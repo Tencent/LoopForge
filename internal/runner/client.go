@@ -337,8 +337,65 @@ func (c *Client) openSocket(ctx context.Context, resource string, header http.He
 	return conn, nil
 }
 
+// Match runnerTaskEventsIngest and the HTTP API's default JSON body limit.
+const (
+	maxEventBatchCount = 500
+	maxEventBatchBytes = 2 << 20
+)
+
 func (c *Client) SendEvents(ctx context.Context, taskID string, events []domain.RunnerTaskEvent) error {
-	return c.do(ctx, http.MethodPost, "/runners/tasks/"+taskID+"/events", map[string]any{"events": events}, nil)
+	_, err := c.sendEventBatches(ctx, taskID, events)
+	return err
+}
+
+// sendEventBatches returns the length of the acknowledged prefix. Measure
+// encoded events, including JSON escaping, before adding them to a request.
+func (c *Client) sendEventBatches(ctx context.Context, taskID string, events []domain.RunnerTaskEvent) (int, error) {
+	const envelope = len(`{"events":[]}`)
+	batch := make([]json.RawMessage, 0, min(len(events), maxEventBatchCount))
+	size, sent := envelope, 0
+	send := func() error {
+		if err := c.do(ctx, http.MethodPost, "/runners/tasks/"+taskID+"/events", map[string]any{"events": batch}, nil); err != nil {
+			return err
+		}
+		sent += len(batch)
+		batch = batch[:0]
+		size = envelope
+		return nil
+	}
+
+	for _, event := range events {
+		raw, err := json.Marshal(event)
+		if err != nil {
+			return sent, err
+		}
+		if envelope+len(raw) > maxEventBatchBytes {
+			// An indivisible event must not block all subsequent output.
+			raw, err = json.Marshal(domain.RunnerTaskEvent{
+				Seq: event.Seq, Ts: event.Ts, Type: "system",
+				Data: fmt.Sprintf("runner event omitted: encoded size %d bytes exceeds request limit", len(raw)),
+			})
+			if err != nil {
+				return sent, err
+			}
+		}
+		if len(batch) == maxEventBatchCount || (len(batch) > 0 && size+1+len(raw) > maxEventBatchBytes) {
+			if err := send(); err != nil {
+				return sent, err
+			}
+		}
+		if len(batch) > 0 {
+			size++ // comma
+		}
+		batch = append(batch, raw)
+		size += len(raw)
+	}
+	if len(batch) > 0 {
+		if err := send(); err != nil {
+			return sent, err
+		}
+	}
+	return sent, nil
 }
 
 type CompleteRequest struct {
