@@ -2861,6 +2861,10 @@ paths:
     put:
       tags: [Assets]
       operationId: upsertSkill
+      description: >-
+        Creates a skill or updates its metadata (name, description, sharing). On create, `content`
+        is stored as SKILL.md. On update, stored files are kept and `content`/`files` are ignored.
+        Upload SKILL.md, references and other files with POST /api/skills/{id}/files.
       requestBody:
         $ref: "#/components/requestBodies/SkillAsset"
       responses:
@@ -2887,6 +2891,77 @@ paths:
           $ref: "#/components/responses/NotFound"
         "409":
           $ref: "#/components/responses/Conflict"
+  /api/skills/{id}/files:
+    post:
+      tags: [Assets]
+      operationId: uploadSkillFiles
+      description: >-
+        Replaces all files of a skill with the uploaded batch. Send one or more `files` parts:
+        a .zip archive is unpacked (symlinks and path traversal are rejected, macOS metadata is
+        skipped, executable bits are kept); other parts are stored at the matching `paths` value,
+        or at their file name when `paths` is omitted. A top-level folder shared by every path
+        is stripped, so a folder or a zipped folder can be uploaded as is. Limits: 10MB per file,
+        500 files and 64MB per skill. Create the skill with PUT /api/skills first, without
+        `content` (the upload provides SKILL.md). Files of a
+        SkillHub skill are read-only.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: {type: string}
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [files]
+              properties:
+                files:
+                  type: array
+                  description: File parts; a .zip part is unpacked
+                  items: {type: string, format: binary}
+                paths:
+                  type: array
+                  description: Relative path of each file part, in the same order (for example references/cli.md)
+                  items: {type: string}
+      responses:
+        "200": {description: Updated skill with its file manifest (fileRefs)}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "409": {$ref: "#/components/responses/Conflict"}
+  /api/skills/{id}/files/{path}:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema: {type: string}
+      - name: path
+        in: path
+        required: true
+        description: Relative file path inside the skill, for example SKILL.md
+        schema: {type: string}
+    get:
+      tags: [Assets]
+      operationId: downloadSkillFile
+      responses:
+        "200": {description: File content (application/octet-stream)}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "404": {$ref: "#/components/responses/NotFound"}
+    delete:
+      tags: [Assets]
+      operationId: deleteSkillFile
+      description: Removes one file and keeps the others.
+      responses:
+        "200": {description: Updated skill with its file manifest (fileRefs)}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "409": {$ref: "#/components/responses/Conflict"}
   /api/skillhub/skills:
     get:
       tags: [Assets]
@@ -5561,7 +5636,7 @@ components:
         workflowIds: {type: array, items: {type: string}}
     SkillAsset:
       type: object
-      required: [id, name, content]
+      required: [id, name, projectId]
       additionalProperties: true
       properties:
         id: {type: string}
@@ -5569,8 +5644,8 @@ components:
         projectId: {type: string}
         shared: {type: boolean}
         description: {type: string}
-        content: {type: string, description: SKILL.md body}
-        files: {type: object, additionalProperties: {type: string}, description: Extra text files keyed by relative path}
+        content: {type: string, description: "SKILL.md body, stored only when the skill is created; ignored on update"}
+        files: {type: object, additionalProperties: {type: string}, description: "Ignored on save; upload files with POST /api/skills/{id}/files"}
     MCPServerAsset:
       type: object
       required: [id, name, transport]
