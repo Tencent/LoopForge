@@ -654,3 +654,118 @@ func TestBotDraftChoosesRepository(t *testing.T) {
 		t.Fatalf("default repository = %q", got.RepositoryID)
 	}
 }
+
+// A requirement the model drafts with several repositories keeps all of them
+// from the chat summary through the page to the saved requirement; the page
+// may change the set, an empty set is the project default, a foreign
+// repository stops the whole draft, and the chat card never narrows the set.
+func TestBotDraftKeepsSeveralRepositories(t *testing.T) {
+	s, h, bot, _, last := confirmModeFixtureFor(t, domain.BotChannelFeishu)
+	member, _ := s.User(43)
+	s.PutProject(domain.Project{ID: "q", OwnerID: 42})
+	for _, r := range []domain.Repository{
+		{ID: "repo-api", ProjectID: "p", Name: "api-server", DefaultBranch: "main"},
+		{ID: "repo-main", ProjectID: "p", Name: "lf-loop-sandbox", DefaultBranch: "main"},
+		{ID: "repo-web", ProjectID: "p", Name: "web-console", DefaultBranch: "main"},
+		{ID: "repo-other", ProjectID: "q", Name: "其他项目仓库", DefaultBranch: "main"},
+	} {
+		if err := s.PutRepository(r); err != nil {
+			t.Fatal(err)
+		}
+	}
+	project, _ := s.Project("p")
+	project.DefaultRepositoryID = "repo-main"
+	s.PutProject(project)
+	title := 0
+	h.generate = func(ctx context.Context, prompt string, user domain.User) (string, error) {
+		session := botTestToolSession(t, user.ID)
+		title++
+		body, _ := json.Marshal(map[string]any{"projectId": "p", "title": "多仓库需求" + strings.Repeat("!", title), "repositoryIds": []string{"repo-api", "repo-web"}})
+		session.commitFinal(AgentTerminalResult{Kind: AgentTerminalAssistant, Assistant: &assistantReply{Message: "我会创建这个需求。", Drafts: []assistantDraft{{Tool: "issues_save", Body: body}}}})
+		return "", nil
+	}
+	ask := func() string {
+		reply, err := h.generateBotReply(context.Background(), bot, domain.BotConversation{SessionID: "bot-session", ChatType: "single"}, nil, domain.BotInteraction{ID: "turn-" + time.Now().Format("150405.000000"), SenderID: "new-wecom-user", Content: "帮我建个需求"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		*last = reply
+		m := botDraftLink.FindStringSubmatch(reply)
+		if m == nil {
+			t.Fatalf("no confirmation link in %q", reply)
+		}
+		return m[1]
+	}
+	created := func(title string) domain.Issue {
+		for _, issue := range s.Issues() {
+			if issue.Title == title {
+				return issue
+			}
+		}
+		return domain.Issue{}
+	}
+
+	// Summary and page show both repositories; confirming unchanged keeps them.
+	id := ask()
+	if !strings.Contains(*last, "（仓库：api-server、web-console）") {
+		t.Fatalf("summary = %q", *last)
+	}
+	_, view := draftCall(t, h, member, "GET", "/api/bot-drafts/"+id, false)
+	issue := view["newIssues"].([]any)[0].(map[string]any)
+	if strings.Join(toStrings(issue["repositoryIds"]), ",") != "repo-api,repo-web" || issue["repositoryId"] != "repo-api" {
+		t.Fatalf("new issue = %v", issue)
+	}
+	if _, out := draftChoice(t, h, member, id, `{"choices":[{"index":0,"workflowId":""}]}`); out["status"] != repo.BotDraftExecuted {
+		t.Fatalf("confirm = %v", out)
+	}
+	if got := created("多仓库需求!").EffectiveRepositoryIDs(); strings.Join(got, ",") != "repo-api,repo-web" {
+		t.Fatalf("unchanged = %v", got)
+	}
+
+	// The page changes the set.
+	id = ask()
+	if _, out := draftChoice(t, h, member, id, `{"choices":[{"index":0,"workflowId":"","repositoryIds":["repo-web","repo-main","repo-web"]}]}`); out["status"] != repo.BotDraftExecuted || !strings.Contains(strings.Join(toStrings(out["results"]), "\n"), "（仓库：web-console、lf-loop-sandbox）") {
+		t.Fatalf("changed = %v", out)
+	}
+	if got := created("多仓库需求!!").EffectiveRepositoryIDs(); strings.Join(got, ",") != "repo-web,repo-main" {
+		t.Fatalf("changed = %v", got)
+	}
+
+	// An empty set is the project default repository.
+	id = ask()
+	if _, out := draftChoice(t, h, member, id, `{"choices":[{"index":0,"workflowId":"","repositoryIds":[]}]}`); out["status"] != repo.BotDraftExecuted || !strings.Contains(strings.Join(toStrings(out["results"]), "\n"), "（仓库：项目默认 · lf-loop-sandbox）") {
+		t.Fatalf("default = %v", out)
+	}
+	if got := created("多仓库需求!!!").EffectiveRepositoryIDs(); strings.Join(got, ",") != "repo-main" {
+		t.Fatalf("default = %v", got)
+	}
+
+	// One foreign repository stops the whole draft: nothing is created.
+	before := len(s.Issues())
+	id = ask()
+	if _, out := draftChoice(t, h, member, id, `{"choices":[{"index":0,"workflowId":"","repositoryIds":["repo-web","repo-other"]}]}`); out["status"] != repo.BotDraftFailed || len(s.Issues()) != before {
+		t.Fatalf("foreign = %v", out)
+	}
+
+	// The chat card lists the repositories without a drop-down and refuses
+	// a repository pick; a LOOP pick and the confirm button keep both.
+	id = ask()
+	draft, _ := s.BotPendingDraft(id, time.Now().UTC())
+	if draft.SOP == nil || strings.Join(draft.SOP.RepositoryNames, ",") != "api-server,web-console" || len(draft.SOP.Repositories) != 0 {
+		t.Fatalf("card options = %+v", draft.SOP)
+	}
+	for _, pick := range []string{"repo-web", domain.BotDraftDefaultSOP} {
+		if _, err := s.SetBotPendingDraftRepository(id, bot.ID, "new-wecom-user", pick, time.Now().UTC()); err != repo.ErrBotDraftNotPending {
+			t.Fatalf("card pick %s = %v", pick, err)
+		}
+	}
+	if _, err := s.SetBotPendingDraftChoice(id, bot.ID, "new-wecom-user", domain.BotDraftDefaultSOP, time.Now().UTC()); err != nil {
+		t.Fatal(err)
+	}
+	if reply, err := h.handleBotCardAction(context.Background(), bot, domain.BotInteraction{SenderID: "new-wecom-user", Action: botinteraction.DraftActionConfirm, DeliveryID: id}, domain.BotConversation{}); err != nil || !strings.Contains(reply, "（仓库：api-server、web-console）") {
+		t.Fatalf("card confirm = %q %v", reply, err)
+	}
+	if got := created("多仓库需求!!!!!").EffectiveRepositoryIDs(); strings.Join(got, ",") != "repo-api,repo-web" {
+		t.Fatalf("card confirm = %v", got)
+	}
+}
