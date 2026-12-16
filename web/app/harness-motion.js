@@ -1294,11 +1294,12 @@
     if (event.target instanceof Element) play(event.target.closest(hostSelector));
   });
 
-  if (rail) new MutationObserver(records => {
+  const navHost = document.querySelector(".app-shell") || rail;
+  if (navHost) new MutationObserver(records => {
     if (records.some(record => record.target instanceof Element && record.target.matches(".rail-btn"))) {
-      play(rail.querySelector(".rail-btn.active"));
+      play(document.querySelector(".rail-btn.active"));
     }
-  }).observe(rail, { subtree: true, attributes: true, attributeFilter: ["class"] });
+  }).observe(navHost, { subtree: true, attributes: true, attributeFilter: ["class"] });
   new MutationObserver(records => {
     for (const record of records) {
       const host = record.target;

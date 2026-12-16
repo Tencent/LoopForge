@@ -41,6 +41,7 @@
     ['.collab-dock-tabs:not(.collab-overview-head)', '.active', ':scope > [role="tab"]'],
     ['.collab-browser-tabs', '.active', ':scope > [role="tab"]'],
     ['.upp-theme-seg', '.active'],
+    ['.upp-nav-layout-seg', '.active'],
     ['.lang-switch', '.active'],
     ['.req-steps', '[aria-selected="true"]'],
   ];

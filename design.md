@@ -58,6 +58,7 @@
 - 个人配置里，Codex、Claude Code，以及带协议的 Agent CLI，可以获取、勾选、排序模型并修改显示名。目录为空时，官方端点使用该 CLI 自带的模型，填写 Base URL 后跟随该服务公布的模型。保存过的目录在官方服务和自定义地址上都生效。Cursor CLI 只使用官方模型。
 - 模型目录每行可展开「思考强度」，选择自动或自定义可选档位；自定义全部取消表示仅使用模型默认强度。获取模型时保留服务提供的档位，缺失时沿用已有 CLI 目录能力；用户自定义优先，Cursor 的档位与模型 ID 映射独立保留。相同 ID 补充的能力信息也需要保存。
 - 主题入口在左下角头像卡片（`#userProfilePopover`）的「外观」行：「浅色 / 深色 / 跟随系统」三段开关（`.upp-theme-seg`，`role="radiogroup"`），访客与登录卡片都显示，选项文案与 chatbot 设置一致，偏好写入共享键 `agentflow.theme.v3`。三段前分别是 Harness `sun`、`moon`、`monitor` 图标，悬停、聚焦或点击时播放一次动效；选中滑块由 SlidingTabs 驱动，卡片展开时立即对准当前选项。切换时页面颜色约 280ms 渐变，减少动态效果时直接切换。
+- 导航位置入口紧跟头像卡片（`#userProfilePopover`）的「外观」行下方，为「导航」行：「左侧 / 顶部」两段开关（`.upp-nav-layout-seg`，`role="radiogroup"`），访客与登录卡片都显示，偏好写入 `agentflow.navLayout.v1`（默认 `left`）。两段前分别是 Harness `panel-left`、`layout` 图标，选中滑块由 SlidingTabs 驱动。切到「顶部」时隐藏左侧 56px 图标栏（`#platformRail`），将 `.rail-nav` 与 `.rail-bottom`（设置入口、用户头像与个人卡片）合并至 `.topbar` 同一行左右两端，AI 工作台下同步保留 `.topbar` 显示；头像卡片改为右上角向下展开，窄屏（≤1200px）主导航折叠为纯图标并保留向下 Tooltip。
 - 顶栏 `#themeToggle` 只在宽度 ≤1000px（图标栏隐藏）时显示，作为浅色、深色一键切换的兜底；宽屏下仅隐藏，DOM 节点保留给 AI 助手按钮定位。
 
 ### 顶栏标题
