@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"os/exec"
 	"strings"
 	"sync"
@@ -80,6 +81,48 @@ func runCommand(cmd *exec.Cmd, sink EventSink, commands ...CommandSpec) (string,
 	// at 100ms a busy host (CI running Go and JS tests together) dropped the
 	// tail of a 50KB failure log, which is the part users need.
 	cmd.WaitDelay = processWaitDelay
+	var (
+		stopMu   sync.Mutex
+		waited   bool
+		stopWG   sync.WaitGroup
+		waitDone = make(chan struct{})
+	)
+	if command.GracefulStop && cmd.SysProcAttr != nil && cmd.SysProcAttr.Setpgid {
+		grace := processGroupStopGrace
+		if grace <= 0 {
+			grace = 3 * time.Second
+		}
+		cmd.WaitDelay = max(processWaitDelay, grace+processWaitDelay)
+		cmd.Cancel = func() error {
+			if cmd.Process == nil {
+				return os.ErrProcessDone
+			}
+			stopMu.Lock()
+			if waited {
+				stopMu.Unlock()
+				return os.ErrProcessDone
+			}
+			pgid := -cmd.Process.Pid
+			err := syscall.Kill(pgid, syscall.SIGTERM)
+			if errors.Is(err, syscall.ESRCH) {
+				stopMu.Unlock()
+				return os.ErrProcessDone
+			}
+			stopWG.Add(1)
+			stopMu.Unlock()
+			go func() {
+				defer stopWG.Done()
+				timer := time.NewTimer(grace)
+				defer timer.Stop()
+				select {
+				case <-waitDone:
+				case <-timer.C:
+					_ = syscall.Kill(pgid, syscall.SIGKILL)
+				}
+			}()
+			return err
+		}
+	}
 	// Start launches the stdout/stderr copy goroutines. Hold the writers' lock
 	// until process.started is delivered so the sink stays serialized and the
 	// event always precedes the first output line.
@@ -97,6 +140,11 @@ func runCommand(cmd *exec.Cmd, sink EventSink, commands ...CommandSpec) (string,
 	} else if sink != nil {
 		sink(domain.TelemetryEvent{Category: "process", Name: "process.start_failed", Timestamp: time.Now().UTC(), Phase: "start", Level: "error", Message: err.Error()})
 	}
+	stopMu.Lock()
+	waited = true
+	close(waitDone)
+	stopMu.Unlock()
+	stopWG.Wait()
 	if err != nil && cmd.Process == nil {
 		if errors.Is(err, syscall.E2BIG) {
 			// Retrying with the same input fails again; name the limit so the
@@ -109,7 +157,7 @@ func runCommand(cmd *exec.Cmd, sink EventSink, commands ...CommandSpec) (string,
 		_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
 	}
 	outputIncomplete := errors.Is(err, exec.ErrWaitDelay)
-	if errors.Is(err, exec.ErrWaitDelay) {
+	if errors.Is(err, exec.ErrWaitDelay) && (cmd.ProcessState == nil || cmd.ProcessState.Success()) {
 		err = nil
 	}
 	stdout.flush()
