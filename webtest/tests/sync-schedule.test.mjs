@@ -660,6 +660,41 @@ test('late save responses cannot close a newly opened editor',async t=>{
  assert.equal(form.querySelector('[type=submit]').disabled,false);
 });
 
+test('a completed deletion preserves a different schedule draft opened while waiting', async (t) => {
+  const app = await loadApp();
+  t.after(app.close);
+
+  let completeDeletion;
+  app.router.delete('/api/schedule-jobs/job-delete', () => new Promise(resolve => {
+    completeDeletion = () => resolve({ ok: true });
+  }));
+  app.router.get('/api/schedule-jobs', () => app.evaluate('state.data.scheduleJobs'));
+  app.evaluate(`
+    state.projectFilter='project-1';
+    state.data.scheduleJobs=[
+      { id:'job-delete', projectId:'project-1', name:'Delete me', intervalSec:3600, skipDispatch:true },
+      { id:'job-edit', projectId:'project-1', name:'Edit me', intervalSec:3600, skipDispatch:true, assistantPrompt:'original' }
+    ];
+  `);
+
+  const deletion = app.evaluate("deleteScheduleJob('job-delete')");
+  app.document.querySelector('#confirmOkBtn').click();
+  await settle();
+  assert.equal(typeof completeDeletion, 'function');
+
+  await app.evaluate("openScheduleJobModal('assistant',state.data.scheduleJobs.find(job=>job.id==='job-edit'))");
+  const form = app.document.querySelector('#scheduleJobForm');
+  form.elements.name.value = 'Draft name';
+  form.elements.assistantPrompt.value = 'Draft prompt';
+  completeDeletion();
+  await deletion;
+
+  assert.equal(form.elements.id.value, 'job-edit');
+  assert.equal(form.elements.name.value, 'Draft name');
+  assert.equal(form.elements.assistantPrompt.value, 'Draft prompt');
+  assert.equal(app.evaluate("state.data.scheduleJobs.some(job=>job.id==='job-delete')"), false);
+});
+
 test('AI schedule model picker loads account login CLI models for its project and keeps a saved CLI model', async (t) => {
   const app = await loadApp();
   t.after(app.close);
