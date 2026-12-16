@@ -195,7 +195,14 @@ func (s *dockerSandbox) execOnce(ctx context.Context, command CommandSpec, sink 
 	if err != nil {
 		return "", err
 	}
-	command = prepareOpenCodeCommand(command, func() string { return s.openCodeVersion(ctx, command, cliPath) })
+	configHome := ""
+	if command.PrivateHome {
+		configHome, _ = privateHomePaths(s, s.workspace, command)
+	}
+	command, err = prepareOpenCodeCommand(command, configHome, func() string { return s.openCodeVersion(ctx, command, cliPath) })
+	if err != nil {
+		return "", fmt.Errorf("%w: %w", errProcessNotStarted, err)
+	}
 	if relay := command.gitSSHRelay; relay != nil {
 		stop, err := s.startGitSSHRelay(ctx, relay)
 		if err != nil {

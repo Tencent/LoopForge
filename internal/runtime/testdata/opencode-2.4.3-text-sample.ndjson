@@ -1,0 +1,3 @@
+{"type":"step_start","timestamp":1796362132901,"sessionID":"ses_fixture_text","part":{"id":"prt_fixture_text_1","sessionID":"ses_fixture_text","messageID":"msg_fixture_text_1","type":"step-start"}}
+{"type":"text","timestamp":1796362133021,"sessionID":"ses_fixture_text","part":{"id":"prt_fixture_text_2","sessionID":"ses_fixture_text","messageID":"msg_fixture_text_1","type":"text","text":"你好！很高兴见到你，有什么我可以帮你的吗？","time":{"start":1796362132909,"end":1796362133021}}}
+{"type":"step_finish","timestamp":1796362133028,"sessionID":"ses_fixture_text","part":{"id":"prt_fixture_text_3","sessionID":"ses_fixture_text","messageID":"msg_fixture_text_1","type":"step-finish","reason":"stop","cost":0,"tokens":{"input":29065,"output":14,"reasoning":0,"cache":{"read":2816,"write":0}}}}

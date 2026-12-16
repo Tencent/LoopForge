@@ -337,7 +337,13 @@ func (o *openCodeStream) part(s *ClaudeStream, raw map[string]any) (out []string
 		out = append(out, s.Delta(stringValue(part["id"]), "thinking", stringValue(part["text"]))...)
 	case "tool_use":
 		state, _ := part["state"].(map[string]any)
+		// 1.x prints the call id as callID. 2.x prints it as part.id and moves
+		// the part's own id to partID, so a callID-only read yields an empty id
+		// and both ToolUse and ToolResult drop the call silently.
 		id := stringValue(part["callID"])
+		if id == "" {
+			id = stringValue(part["id"])
+		}
 		tool := stringValue(part["tool"])
 		out = append(out, s.ToolUse(id, tool, state["input"])...)
 		if tool == "task" {
@@ -375,6 +381,10 @@ func (o *openCodeStream) part(s *ClaudeStream, raw map[string]any) (out []string
 			o.failure = "OpenCode 运行失败"
 		}
 		out = append(out, s.Result(o.failure, true)...)
+	case "step_start", "retry", "background_wait":
+		// 2.x-only events. They carry progress (step boundaries, a scheduled
+		// retry, background jobs still running) and no transcript content, so
+		// they are consumed here instead of depending on the missing default.
 	}
 	return out
 }
