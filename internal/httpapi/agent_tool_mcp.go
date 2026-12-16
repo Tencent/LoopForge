@@ -287,7 +287,7 @@ func (h *agentToolGateway) callTool(ctx context.Context, session *AgentToolSessi
 		if err := json.Unmarshal(params.Arguments, &input); err != nil {
 			return nil, err
 		}
-		op, ok := assistantPublicOperations[strings.TrimPrefix(input.Name, "agentflow__")]
+		op, ok := assistantPublicOperations[agentflowOperationName(strings.TrimPrefix(input.Name, "agentflow__"))]
 		if !ok {
 			return nil, errAgentToolUnknown
 		}
