@@ -2559,6 +2559,8 @@ function renderUserProfilePopover() {
       </div>
       <div class="upp-divider"></div>
       ${themeSegmentHTML()}
+      ${langSegmentHTML()}
+      ${navLayoutSegmentHTML()}
       ${versionRow}
       <div class="upp-footer">
         <button id="uppLoginBtn" class="button small primary upp-full-btn" type="button">通过账号登录</button>
@@ -2610,6 +2612,8 @@ function renderUserProfilePopover() {
       </div>
       <div class="upp-divider"></div>
       ${themeSegmentHTML()}
+      ${langSegmentHTML()}
+      ${navLayoutSegmentHTML()}
       ${versionRow}
       <div class="upp-footer">
         <button id="uppLogoutBtn" class="button small ghost upp-btn-danger upp-full-btn" type="button" title="退出当前登录">退出登录</button>
@@ -2628,6 +2632,8 @@ function renderUserProfilePopover() {
     }
   }
   bindThemeSegment(popover);
+  bindLangSegment(popover);
+  bindNavLayoutSegment(popover);
   if (version && isPlatformAdmin()) renderAvailablePlatformRelease(popover);
 }
 
@@ -2662,12 +2668,32 @@ function renderAvailablePlatformRelease(popover) {
 }
 
 const THEME_SEGMENT_OPTIONS = [['light', 'sun', '浅色'], ['dark', 'moon', '深色'], ['system', 'monitor', '跟随系统']];
+const LANG_SEGMENT_OPTIONS = [['zh', '中文'], ['en', 'EN']];
+const NAV_LAYOUT_SEGMENT_OPTIONS = [['left', 'panel-left', '左侧'], ['top', 'layout', '顶部']];
 function themeSegmentHTML() {
   return `
       <div class="upp-theme">
         <span class="upp-label" id="uppThemeLabel">外观</span>
         <div class="upp-theme-seg" role="radiogroup" aria-labelledby="uppThemeLabel">
           ${THEME_SEGMENT_OPTIONS.map(([value, icon, label]) => `<button type="button" role="radio" data-theme-pref="${value}" aria-checked="false" tabindex="-1"><svg class="agent-icon harness-icon" data-icon="${icon}" width="14" height="14" aria-hidden="true" focusable="false"></svg>${label}</button>`).join('')}
+        </div>
+      </div>`;
+}
+function langSegmentHTML() {
+  return `
+      <div class="upp-theme upp-lang">
+        <span class="upp-label" id="uppLangLabel">语言</span>
+        <div class="upp-lang-seg" role="radiogroup" aria-labelledby="uppLangLabel" data-i18n-skip>
+          ${LANG_SEGMENT_OPTIONS.map(([value, label]) => `<button type="button" role="radio" data-upp-lang="${value}" aria-checked="false" tabindex="-1">${label}</button>`).join('')}
+        </div>
+      </div>`;
+}
+function navLayoutSegmentHTML() {
+  return `
+      <div class="upp-theme upp-nav-layout">
+        <span class="upp-label" id="uppNavLayoutLabel">导航</span>
+        <div class="upp-nav-layout-seg" role="radiogroup" aria-labelledby="uppNavLayoutLabel">
+          ${NAV_LAYOUT_SEGMENT_OPTIONS.map(([value, icon, label]) => `<button type="button" role="radio" data-nav-layout="${value}" aria-checked="false" tabindex="-1"><svg class="agent-icon harness-icon" data-icon="${icon}" width="14" height="14" aria-hidden="true" focusable="false"></svg>${label}</button>`).join('')}
         </div>
       </div>`;
 }
@@ -2686,6 +2712,36 @@ function bindThemeSegment(popover) {
     };
   });
   if (typeof renderThemeSegment === 'function') renderThemeSegment();
+}
+function bindLangSegment(popover) {
+  const buttons = [...popover.querySelectorAll('[data-upp-lang]')];
+  buttons.forEach((button, index) => {
+    button.onclick = () => { if (typeof window.lfSetLang === 'function') window.lfSetLang(button.dataset.uppLang); };
+    button.onkeydown = event => {
+      const step = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[event.key];
+      if (!step) return;
+      event.preventDefault();
+      const next = buttons[(index + step + buttons.length) % buttons.length];
+      next.click();
+      next.focus();
+    };
+  });
+  if (typeof renderLangSegment === 'function') renderLangSegment();
+}
+function bindNavLayoutSegment(popover) {
+  const buttons = [...popover.querySelectorAll('[data-nav-layout]')];
+  buttons.forEach((button, index) => {
+    button.onclick = () => { if (typeof setNavLayout === 'function') setNavLayout(button.dataset.navLayout); };
+    button.onkeydown = event => {
+      const step = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[event.key];
+      if (!step) return;
+      event.preventDefault();
+      const next = buttons[(index + step + buttons.length) % buttons.length];
+      next.click();
+      next.focus();
+    };
+  });
+  if (typeof renderNavLayoutSegment === 'function') renderNavLayoutSegment();
 }
 
 if (typeof window !== 'undefined' && typeof window.addEventListener === 'function' && !window.__avatarErrBound) {
