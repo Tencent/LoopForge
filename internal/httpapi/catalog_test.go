@@ -1192,3 +1192,101 @@ func TestExecutorModelsConfiguredFollowsTheCloudPool(t *testing.T) {
 		}
 	}
 }
+
+// A CLI with several connections reports each connection's catalog, so the
+// picker can group models by the connection that offers them.
+func TestExecutorModelsCatalogListsEachConnectionsModels(t *testing.T) {
+	assistant, _ := workbenchFixture(t)
+	stubCLIModelDiscovery(t)
+	user := domain.User{
+		LoginName: "two-connections",
+		// The legacy map only exists so PutUser writes the config row; the
+		// connection list is what the catalog reads.
+		AgentCLICredentials: map[string]domain.AgentCLICredential{
+			"dsh": {APIKey: "fixture-first", BaseURL: "https://api.deepseek.com"},
+		},
+		AgentCLIConnections: map[string][]domain.AgentCLIConnection{
+			"dsh": {
+				{ID: "dsh-1", Name: "api.deepseek.com", Default: true, APIKey: "fixture-first",
+					BaseURL: "https://api.deepseek.com", Models: []domain.CLIModel{{ID: "deepseek-v4-pro", Name: "V4 Pro"}}},
+				{ID: "dsh-2", Name: "备份 Key", APIKey: "fixture-second",
+					BaseURL: "https://relay.example.com", Models: []domain.CLIModel{{ID: "relay/model-x", Name: "Relay X"}}},
+			},
+		},
+	}
+	if err := assistant.repo.PutUser(user); err != nil {
+		t.Fatal(err)
+	}
+	stored, _ := assistant.repo.UserByLoginName(user.LoginName)
+	handler := &catalogHandlers{deps: assistant.deps}
+	c, rec := workbenchContext(stored, http.MethodGet, "/api/executor-models", &bytes.Buffer{})
+	handler.executorModels(c)
+	var catalogs map[string]executorModelCatalog
+	if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &catalogs) != nil {
+		t.Fatalf("catalog request: %d %s", rec.Code, rec.Body)
+	}
+	connections := catalogs["dsh"].Connections
+	if len(connections) != 2 {
+		t.Fatalf("dsh connections = %+v", connections)
+	}
+	if connections[0].ID != "dsh-1" || !connections[0].Default || !connections[0].Personal ||
+		len(connections[0].Models) != 1 || connections[0].Models[0].ID != "deepseek-v4-pro" {
+		t.Fatalf("default connection = %+v", connections[0])
+	}
+	if connections[1].ID != "dsh-2" || connections[1].Default || connections[1].BaseURL != "https://relay.example.com" ||
+		len(connections[1].Models) != 1 || connections[1].Models[0].Name != "Relay X" {
+		t.Fatalf("second connection = %+v", connections[1])
+	}
+	if models := catalogs["dsh"].Models; len(models) != 1 || models[0].ID != "deepseek-v4-pro" {
+		t.Fatalf("flat catalog no longer follows the default connection: %+v", models)
+	}
+	if catalogs["opencode"].Connections != nil {
+		t.Fatal("a CLI without several connections must not report connection catalogs")
+	}
+	if strings.Contains(rec.Body.String(), "fixture-first") || strings.Contains(rec.Body.String(), "fixture-second") {
+		t.Fatal("connection keys leaked into the catalog")
+	}
+}
+
+// The composer groups its picker by connection, so the chat catalog has to
+// carry each connection's models while Models stays the default's list.
+func TestAssistantModelsListsEachConnectionsModels(t *testing.T) {
+	assistant, _ := workbenchFixture(t)
+	stubCLIModelDiscovery(t)
+	user := domain.User{
+		LoginName: "composer-connections",
+		// The legacy map only exists so PutUser writes the config row.
+		AgentCLICredentials: map[string]domain.AgentCLICredential{
+			"dsh": {APIKey: "fixture-first", BaseURL: "https://api.deepseek.com"},
+		},
+		AgentCLIConnections: map[string][]domain.AgentCLIConnection{
+			"dsh": {
+				{ID: "官方", Name: "官方", Default: true, APIKey: "fixture-first",
+					BaseURL: "https://api.deepseek.com", Models: []domain.CLIModel{{ID: "deepseek-v4-pro", Name: "V4 Pro"}}},
+				{ID: "公司网关", Name: "公司网关", APIKey: "fixture-second",
+					BaseURL: "https://relay.example.com", Models: []domain.CLIModel{{ID: "relay/model-x", Name: "Relay X"}}},
+			},
+		},
+	}
+	if err := assistant.repo.PutUser(user); err != nil {
+		t.Fatal(err)
+	}
+	stored, _ := assistant.repo.UserByLoginName(user.LoginName)
+	c, rec := workbenchContext(stored, http.MethodGet, "/api/assistant/models?executor=dsh", &bytes.Buffer{})
+	assistant.models(c)
+	var catalog assistantModelCatalog
+	if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &catalog) != nil {
+		t.Fatalf("assistant models: %d %s", rec.Code, rec.Body)
+	}
+	if len(catalog.Connections) != 2 {
+		t.Fatalf("connections = %+v", catalog.Connections)
+	}
+	if catalog.Connections[0].ID != "官方" || !catalog.Connections[0].Default ||
+		len(catalog.Connections[0].Models) != 1 || catalog.Connections[0].Models[0].ID != "deepseek-v4-pro" {
+		t.Fatalf("default connection = %+v", catalog.Connections[0])
+	}
+	if catalog.Connections[1].Name != "公司网关" || catalog.Connections[1].BaseURL != "https://relay.example.com" ||
+		len(catalog.Connections[1].Models) != 1 || catalog.Connections[1].Models[0].Name != "Relay X" {
+		t.Fatalf("second connection = %+v", catalog.Connections[1])
+	}
+}
