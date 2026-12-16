@@ -3209,7 +3209,7 @@ paths:
     get:
       tags: [Assets]
       operationId: listExecutorModels
-      description: Returns, per built-in CLI, the selectable model IDs, the default model and the reasoning-effort levels. An Agent's model should be one of these IDs. `configured` reports whether a LOOP run can use the CLI for the caller, and `personal` whether the caller saved their own key for it.
+      description: Returns, per built-in CLI, the selectable model IDs, the default model and the reasoning-effort levels. An Agent's model should be one of these IDs. Compare a concrete Bot model against the corresponding models[].id and models[].efforts[].value. `configured` reports whether a LOOP run can use the CLI for the caller, and `personal` whether the caller saved their own key for it.
       parameters:
         - name: projectId
           in: query
@@ -4401,6 +4401,7 @@ paths:
     get:
       summary: List configured project notification Bots and bound chats
       operationId: listNotificationBots
+      description: Read the saved project Bot settings. Compare concrete models with executor_models_list for the same project. The caller's catalog may differ from the one used at execution time.
       parameters:
         - name: projectId
           in: query
@@ -4411,7 +4412,9 @@ paths:
           description: Public Bot records, without credentials
           content:
             application/json:
-              schema: {type: array, items: {type: object}}
+              schema:
+                type: array
+                items: {$ref: "#/components/schemas/NotificationBotSummary"}
         "403":
           description: Project membership required
     post:
@@ -5513,6 +5516,28 @@ components:
             items:
               $ref: "#/components/schemas/ScheduleJob"
   schemas:
+    NotificationBotSummary:
+      type: object
+      required: [id, projectId, name, enabled, interactionEnabled, health]
+      properties:
+        id: {type: string, description: LoopForge Bot reference for notification bindings}
+        projectId: {type: string}
+        botId: {type: string, description: External Bot or application ID}
+        name: {type: string}
+        channel: {type: string, description: Channel type. Legacy records without a channel use WeCom.}
+        model: {type: string, description: "Saved model selection. A concrete model can include a CLI prefix, e.g. codex:gpt-6.1-terra."}
+        effort: {type: string, description: "Saved reasoning effort. Missing or empty uses the model default. An unavailable level falls back to the default at runtime."}
+        enabled: {type: boolean, description: Whether the Bot is enabled}
+        interactionEnabled: {type: boolean, description: Whether the Bot is configured for conversations}
+        health: {type: string, description: Last recorded channel health}
+        lastCheckedAt: {type: string, format: date-time}
+        target:
+          type: object
+          description: Configured notification destination when present
+          properties:
+            id: {type: string}
+            name: {type: string}
+            type: {type: string}
     NotificationBotInput:
       type: object
       required: [name, botId]
@@ -5525,6 +5550,7 @@ components:
         enabled: {type: boolean}
         interactionEnabled: {type: boolean}
         model: {type: string}
+        effort: {type: string, description: "Reasoning effort for a concrete model; empty uses the model default. Omitted keeps the stored level unless the model changes."}
         writeApproval: {type: string, enum: [readonly, auto], description: "auto is WeCom only"}
         targetId: {type: string, description: "WeCom notification target"}
         configVersion: {type: integer, description: "Expected version for updates"}

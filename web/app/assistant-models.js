@@ -163,9 +163,17 @@
   function renderList(menu, selectedId, onPick) {
     renderOptions(menu, catalog.models || [], selectedId, onPick);
   }
-  function featurePickerHTML(modelName = '') {
+  // effortName adds a third select for the reasoning effort of the chosen
+  // model; callers without it keep the two-select picker.
+  function featurePickerHTML(modelName = '', effortName = '') {
     return `<select class="select" data-feature-executor aria-label="选择执行器" disabled><option value="">执行器</option></select>
-      <select class="select" data-feature-model ${modelName ? 'name="' + modelName + '"' : ''} aria-label="选择模型" disabled><option value="">模型</option></select>`;
+      <select class="select" data-feature-model ${modelName ? 'name="' + modelName + '"' : ''} aria-label="选择模型" disabled><option value="">模型</option></select>${effortName ? `
+      <select class="select" data-feature-effort name="${effortName}" aria-label="选择思考档位" disabled><option value="">默认档位</option></select>` : ''}`;
+  }
+  const EFFORT_LABELS = {none: ['关闭', 'Off'], minimal: ['极低', 'Minimal'], low: ['低', 'Low'], medium: ['中', 'Medium'], high: ['高', 'High'], xhigh: ['极高', 'Extra high'], max: ['最大', 'Max'], thinking: ['开启', 'On']};
+  function effortLabel(level) {
+    const pair = EFFORT_LABELS[level];
+    return pair ? lfT(pair[0], pair[1]) : level;
   }
   function qualifiedModel(engine, id) {
     return id.startsWith(engine + ':') ? id : engine + ':' + id;
@@ -189,10 +197,11 @@
     }
     return models[0]?.id || '';
   }
-  function bindFeaturePicker(host, {model = '', legacyModel = '', readOnly = false, keepSaved = false, onChange, loadCatalog = fetchCatalog} = {}) {
+  function bindFeaturePicker(host, {model = '', legacyModel = '', effort = '', readOnly = false, keepSaved = false, onChange, onEffortChange, loadCatalog = fetchCatalog} = {}) {
     if (!host || host.modelPickerReady) return host?.modelPickerReady;
     const executor = host.querySelector('[data-feature-executor]');
     const models = host.querySelector('[data-feature-model]');
+    const efforts = host.querySelector('[data-feature-effort]');
     if (!executor || !models) return;
     host.modelPickerReady = loadCatalog().then(source => {
       if (!host.isConnected) return;
@@ -227,6 +236,18 @@
       executor.value = engine?.id || '';
       executor.disabled = readOnly || !engines.some(item => item.models.length && !item.unavailable);
 
+      // The levels come from the chosen model; one it lacks falls back to
+      // the default (""). With keepSaved, the saved level of the saved model
+      // stays listed even if this catalog lacks it, so showing the form
+      // never reads as choosing the default.
+      const paintEfforts = (current, value, saved = false) => {
+        if (!efforts) return;
+        const levels = [...(current?.models.find(item => item.id === models.value)?.efforts || [])];
+        if (saved && keepSaved && value && !levels.includes(value)) levels.push(value);
+        efforts.replaceChildren(new Option(lfT('默认档位', 'Default effort'), ''), ...levels.map(level => new Option(effortLabel(level), level)));
+        efforts.value = levels.includes(value) ? value : '';
+        efforts.disabled = readOnly || !levels.length;
+      };
       const remembered = new Map();
       const paintModels = (current, value) => {
         const items = current?.models || [];
@@ -241,17 +262,28 @@
         models.disabled = readOnly || current?.unavailable || !items.length;
       };
       paintModels(engine, selected);
+      // A saved level only applies to the saved model.
+      paintEfforts(engine, models.value === selected ? effort : '', true);
+      const effortChanged = () => onEffortChange?.(efforts?.value || '');
       executor.onchange = () => {
         if (engine) remembered.set(engine.id, models.value);
         engine = engines.find(item => item.id === executor.value);
         paintModels(engine, remembered.get(engine?.id));
+        paintEfforts(engine, '');
         onChange?.(models.value);
+        effortChanged();
       };
-      models.onchange = () => onChange?.(models.value);
+      models.onchange = () => {
+        paintEfforts(engine, '');
+        onChange?.(models.value);
+        effortChanged();
+      };
+      if (efforts) efforts.onchange = effortChanged;
     }).catch(() => {
       if (!host.isConnected) return;
       executor.options[0].text = lfT('暂无可用执行器', 'No executor available');
       models.options[0].text = lfT('暂无可选模型', 'No models to choose');
+      if (efforts) efforts.disabled = true;
     });
     return host.modelPickerReady;
   }
@@ -281,6 +313,7 @@
     cliIcon: id => Object.hasOwn(CLI_ICON, id) ? '/images/credentials/' + CLI_ICON[id] : '',
     bindFeaturePicker,
     concreteModelId,
+    effortLabel,
     engineOf,
     familyOf,
     featureExecutors,

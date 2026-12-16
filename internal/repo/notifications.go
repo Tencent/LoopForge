@@ -878,6 +878,7 @@ func (r *NotificationsRepo) enqueueNotification(tx *gorm.DB, key string, binding
 		if item.ReportModel == "" {
 			item.ReportModel = domain.DefaultNotificationReportModel
 		}
+		item.ReportEffort = bot.Effort
 	}
 	item.CreatedAt = time.Now().UTC()
 	item.NextAttemptAt = item.CreatedAt
