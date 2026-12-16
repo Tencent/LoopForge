@@ -38,7 +38,11 @@ var checkpointRestoreExcludedNames = []string{".agentflow"}
 
 // checkpointExcludedNames are skipped when capturing unless preserved as
 // Git-tracked repository files (except checkpointRestoreExcludedNames).
-var checkpointExcludedNames = append(slices.Clone(checkpointRestoreExcludedNames), "node_modules", ".cache", "__pycache__", ".zvec-grep", ".next")
+var checkpointExcludedNames = append(
+	slices.Clone(checkpointRestoreExcludedNames),
+	"node_modules", ".cache", "__pycache__", ".zvec-grep", ".next",
+	".umi", ".umi-production", ".mfsu", ".nuxt", ".turbo", ".vite", ".parcel-cache",
+)
 
 // WorkspaceDirHasContent reports whether root already holds user or repository
 // files on disk. An empty directory or one containing only the platform's
