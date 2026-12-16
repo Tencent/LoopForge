@@ -130,3 +130,21 @@ export function devServerAddress(runId, port, location) {
   const rest = path === prefix ? "/" : path.startsWith(`${prefix}/`) ? path.slice(prefix.length) : path;
   return `${devServerOrigin(port)}${rest}${location?.search || ""}${location?.hash || ""}`;
 }
+
+// devServerFrameURL returns the proxied URL for the iframe's current location.
+// While history_shim.js temporarily strips /devpreview/{runId}/{port} during
+// router boot (or when a page's router fails to boot), location.href points to
+// the bare platform origin; re-applying the prefix prevents "Open in new
+// window" and reload from navigating to the platform root.
+export function devServerFrameURL(runId, port, location, fallback = devServerURL(runId, port, "/")) {
+  if (!location || !location.href || location.href === "about:blank") return fallback;
+  if (typeof window !== "undefined" && location.origin && window.location?.origin && location.origin !== window.location.origin) {
+    return location.href;
+  }
+  const prefix = devServerPrefix(runId, port);
+  const path = location.pathname || "/";
+  if (path === prefix || path.startsWith(`${prefix}/`)) return location.href;
+  const prefixed = devServerURL(runId, port, `${path}${location.search || ""}${location.hash || ""}`);
+  if (location.origin && location.origin !== "null") return `${location.origin}${prefixed}`;
+  return prefixed;
+}

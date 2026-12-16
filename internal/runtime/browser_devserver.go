@@ -26,11 +26,15 @@ import (
 // node); host drivers reach the port directly.
 
 const (
-	// DevServerBodyLimit bounds preview responses and keeps base64-encoded
-	// fallback responses inside the control socket's 20 MiB message limit.
-	DevServerBodyLimit   = 12 << 20
-	devServerEndpointTTL = 15 * time.Second
-	devServerClientIdle  = 10 * time.Minute
+	// DevServerBodyLimit bounds legacy control-socket preview responses so
+	// base64-encoded payloads stay inside the control socket's 20 MiB limit.
+	DevServerBodyLimit = 12 << 20
+	// DevServerTunnelBodyLimit bounds responses streamed over the dedicated
+	// HTTP/2 preview tunnel (raw bytes without a base64/JSON envelope),
+	// allowing large unminified dev bundles such as UmiJS MFSU vendor chunks.
+	DevServerTunnelBodyLimit = 64 << 20
+	devServerEndpointTTL     = 15 * time.Second
+	devServerClientIdle      = 10 * time.Minute
 )
 
 // ErrDevServerUnreachable means nothing accepted a connection on the port.
@@ -143,14 +147,22 @@ func OpenDevServerHTTP(ctx context.Context, runID string, req *domain.BrowserHTT
 
 // ReadDevServerResponse buffers the bounded body for preview URL rewriting.
 func ReadDevServerResponse(state domain.BrowserState, body io.Reader) domain.BrowserState {
-	res, err := io.ReadAll(io.LimitReader(body, DevServerBodyLimit+1))
+	return ReadDevServerResponseWithLimit(state, body, DevServerBodyLimit)
+}
+
+// ReadDevServerResponseWithLimit buffers a dev server response up to limit bytes.
+func ReadDevServerResponseWithLimit(state domain.BrowserState, body io.Reader, limit int) domain.BrowserState {
+	if limit <= 0 {
+		limit = DevServerBodyLimit
+	}
+	res, err := io.ReadAll(io.LimitReader(body, int64(limit)+1))
 	switch {
 	case err != nil:
 		state.HTTP = nil
 		state.Reason = "读取开发服务器响应失败：" + err.Error()
-	case len(res) > DevServerBodyLimit:
+	case len(res) > limit:
 		state.HTTP = nil
-		state.Reason = fmt.Sprintf("响应超过 %d MB，预览暂不支持", DevServerBodyLimit>>20)
+		state.Reason = fmt.Sprintf("响应超过 %d MB，预览暂不支持", limit>>20)
 	default:
 		state.HTTP.Body = res
 	}
