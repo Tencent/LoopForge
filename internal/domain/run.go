@@ -53,6 +53,8 @@ type Run struct {
 	CreatedAt         time.Time           `json:"createdAt"`
 	UpdatedAt         time.Time           `json:"updatedAt"`
 	Revision          int                 `json:"revision"`
+	// RunnerControlDenied is a request-specific hint, never a source of authority.
+	RunnerControlDenied bool `json:"runnerControlDenied,omitempty"`
 }
 
 const RunKindWorkspace = "workspace"

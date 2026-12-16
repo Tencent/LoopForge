@@ -160,6 +160,7 @@ func (e *Engine) startWorkflowDefinitionSeeded(ctx context.Context, wf domain.Wo
 		if !ok {
 			return domain.Run{}, fmt.Errorf("父 LOOP 运行不存在")
 		}
+		executionContext.PrivateRunnerOwnerID = parent.ExecutionContext.PrivateRunnerOwnerID
 		if executionContext.Language == "" {
 			executionContext.Language = parent.ExecutionContext.Language
 		}
@@ -185,6 +186,11 @@ func (e *Engine) startWorkflowDefinitionSeeded(ctx context.Context, wf domain.Wo
 		}
 	}
 	autoAssign := e.selectSOPExecutionTarget(&executionContext, !workspace)
+	if !workspace {
+		if err := e.checkRunnerApprovers(wf, executionContext, nil); err != nil {
+			return domain.Run{}, err
+		}
+	}
 	if len(wf.ProjectCredentialIDs) > 0 {
 		if _, err := e.ResolveRunProjectCredentialEnv(context.Background(), domain.Run{WorkflowSnapshot: wf, ExecutionContext: executionContext}); err != nil {
 			return domain.Run{}, err
@@ -344,12 +350,21 @@ func (e *Engine) startWorkflowDefinitionSeeded(ctx context.Context, wf domain.Wo
 	return r, nil
 }
 
+func ownManualRun(ec domain.TelemetryContext) bool {
+	return ec.ManualRunnerUserID > 0 && ec.ManualRunnerUserID == ec.ResponsibleUserID &&
+		ec.ScheduleJobID == "" && ec.SharedScheduleID == "" && ec.ParentRunID == "" && !ec.IsEvolutionReplay()
+}
+
 func (e *Engine) selectSOPExecutionTarget(executionContext *domain.TelemetryContext, allowAuto bool) bool {
 	if executionContext.ParentRunID != "" && executionContext.ExecutionPool == domain.ExecutionPoolProjectAuto {
 		return false
 	}
 	if executionContext.ParentRunID == "" && !executionContext.ExecutionPinned && !executionContext.WorkflowRunnerPinned {
-		defaults := e.repo.ResolveRunnerDefaults(executionContext.ResponsibleUserID, executionContext.ProjectID)
+		resolve := e.repo.ResolveRunnerDefaults
+		if ownManualRun(*executionContext) {
+			resolve = e.repo.ResolveManualRunnerDefaults
+		}
+		defaults := resolve(executionContext.ResponsibleUserID, executionContext.ProjectID)
 		if allowAuto && executionContext.WorkspaceRunID == "" && executionContext.ProjectID != "" &&
 			defaults.ProjectRunnerMode == domain.RunnerSelectionModeAuto {
 			executionContext.ExecutionPool = domain.ExecutionPoolProjectAuto
@@ -359,6 +374,10 @@ func (e *Engine) selectSOPExecutionTarget(executionContext *domain.TelemetryCont
 			return true
 		}
 		executionContext.ExecutionRunnerID = defaults.Runner.ID
+		if executionContext.ProjectID != "" && defaults.Runner.OwnerUserID > 0 && defaults.Runner.OwnerUserID == executionContext.ResponsibleUserID &&
+			!e.repo.CanUseRunner(defaults.Runner, executionContext.ProjectID, executionContext.ResponsibleUserID) {
+			executionContext.PrivateRunnerOwnerID = defaults.Runner.OwnerUserID
+		}
 		executionContext.WorkspaceRunID = ""
 	}
 	if executionContext.ExecutionRunnerID == "" && !executionContext.ExecutionPinned {

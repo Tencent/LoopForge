@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"agentflow/internal/apperr"
 	"agentflow/internal/domain"
 	"agentflow/internal/locale"
 	"agentflow/internal/repo"
@@ -26,7 +27,8 @@ type dispatchRequest struct {
 	ChatOrigin *domain.BotChatOrigin
 	// Clarification is what the user and the assistant settled in a
 	// conversation before dispatching.
-	Clarification string
+	Clarification      string
+	manualRunnerUserID int64
 }
 
 type botStartOriginKey struct{}
@@ -172,7 +174,8 @@ func planIssueDispatch(d *deps, req dispatchRequest, issue domain.Issue, respons
 		Language:  req.Language,
 		ProjectID: issue.ProjectID, IssueID: issue.ID, TAPDID: issue.RequirementTAPDID(), ResponsibleUserID: runUserID, IssueNumber: issue.Number,
 		ScheduleJobID: strings.TrimSpace(req.ScheduleJobID), WorkspaceRunID: req.WorkspaceRunID,
-		IssueRunnerID: strings.TrimSpace(issue.ExecutionRunnerID),
+		IssueRunnerID:      strings.TrimSpace(issue.ExecutionRunnerID),
+		ManualRunnerUserID: req.manualRunnerUserID,
 	}
 	return issueDispatchPlan{
 		project: project, workflowID: workflowID, repositories: repositories, execution: execution,
@@ -232,25 +235,26 @@ func dispatchIssue(d *deps, req dispatchRequest) (domain.Task, error) {
 	if err != nil {
 		return domain.Task{}, err
 	}
-	if issue.AssigneeUserID == 0 {
-		issue, err = d.repo.PatchIssue(issue.ID, func(current *domain.Issue) error {
-			if current.AssigneeUserID == 0 {
-				current.AssigneeUserID = responsibleUserID
-			}
-			return nil
-		})
-		if err != nil {
-			if errors.Is(err, repo.ErrIssueNotFound) {
-				return domain.Task{}, HTTPError{http.StatusNotFound, err.Error()}
-			}
-			return domain.Task{}, err
-		}
-	}
 	plan, err := planIssueDispatch(d, req, issue, responsibleUserID)
 	if err != nil {
+		// Preserve the legacy assignee backfill for invalid repository selections.
+		var he HTTPError
+		if issue.AssigneeUserID == 0 && errors.As(err, &he) && he.Status == http.StatusBadRequest {
+			if _, patchErr := d.repo.PatchIssue(issue.ID, func(current *domain.Issue) error {
+				if current.AssigneeUserID == 0 {
+					current.AssigneeUserID = responsibleUserID
+				}
+				return nil
+			}); patchErr != nil {
+				return domain.Task{}, patchErr
+			}
+		}
 		return domain.Task{}, err
 	}
 	project, workflowID, repositories := plan.project, plan.workflowID, plan.repositories
+	if err := d.engine.CheckDispatchRunner(workflowID, repositories, plan.execution); err != nil {
+		return domain.Task{}, err
+	}
 	scheduled := plan.execution.ScheduleJobID != ""
 	input, clarification := issueRunInput(issue, req.Clarification, locale.Language(req.Language))
 	// Assign workspace directories before building the prompt so the Agent
@@ -311,17 +315,6 @@ func dispatchIssue(d *deps, req dispatchRequest) (domain.Task, error) {
 		}
 		return domain.Task{}, HTTPError{http.StatusConflict, "该需求的这条 LOOP 正在创建或已经完成首次执行，请选择重新运行"}
 	}
-	if req.WorkspaceRunID == "" {
-		if _, err := d.repo.PatchIssue(issue.ID, func(current *domain.Issue) error {
-			current.LatestTaskID = stored.ID
-			current.Status = "in_progress"
-			return nil
-		}); err != nil {
-			task.Status = "failed"
-			_ = d.repo.PutTask(task)
-			return domain.Task{}, err
-		}
-	}
 	exec := plan.execution
 	exec.TaskID = taskID
 	exec.ClarificationInput = &clarification
@@ -336,7 +329,8 @@ func dispatchIssue(d *deps, req dispatchRequest) (domain.Task, error) {
 	}
 	run, err := d.engine.StartWithRepositoriesContext(workflowID, input, repositories, exec)
 	if err != nil {
-		if req.WorkspaceRunID != "" {
+		ae, _ := apperr.As(err)
+		if req.WorkspaceRunID != "" || errors.Is(err, repo.ErrRunnerProjectDenied) || (ae != nil && (ae.Kind == apperr.Forbidden || ae.Kind == apperr.Conflict)) {
 			if releaseErr := d.repo.ReleaseTaskReservation(task.ID); releaseErr != nil {
 				return domain.Task{}, errors.Join(err, releaseErr)
 			}
@@ -348,7 +342,8 @@ func dispatchIssue(d *deps, req dispatchRequest) (domain.Task, error) {
 		task.Status = "failed"
 		_ = d.repo.PutTask(task)
 		_, _ = d.repo.PatchIssue(issue.ID, func(current *domain.Issue) error {
-			if current.LatestTaskID == task.ID {
+			if current.LatestTaskID == issue.LatestTaskID && current.Status == issue.Status {
+				current.LatestTaskID = task.ID
 				current.Status = "blocked"
 			}
 			return nil
@@ -366,7 +361,10 @@ func dispatchIssue(d *deps, req dispatchRequest) (domain.Task, error) {
 	// A failed start returns above and does not reach this write.
 	alreadyStarted := strings.TrimSpace(issue.WorkflowID) != "" && issue.WorkflowID != workflowID && d.repo.IssueHasTaskForWorkflow(issue.ID, issue.WorkflowID)
 	if _, err := d.repo.PatchIssue(issue.ID, func(current *domain.Issue) error {
-		if req.WorkspaceRunID != "" {
+		if current.AssigneeUserID == 0 {
+			current.AssigneeUserID = responsibleUserID
+		}
+		if current.LatestTaskID == issue.LatestTaskID && current.Status == issue.Status {
 			current.LatestTaskID = stored.ID
 			current.Status = "in_progress"
 		}

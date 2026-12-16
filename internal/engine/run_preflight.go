@@ -80,8 +80,15 @@ func (e *Engine) bindSOPConversationWorkspace(lang locale.Language, ec *domain.T
 		if !ok || !runner.SupportsWorkspaceOwnerPreparation() || owner.ExecutionContext.RunnerWorkspaceLayout != domain.RunnerWorkspaceLayoutShared {
 			return "", errors.New(lang.Text("原执行机器或工作区不支持共享检出目录，请更新执行机器并重新打开工作区", "The original runner or workspace does not support a shared checkout directory. Update the runner and reopen the workspace."))
 		}
-		if runner.OwnerUserID > 0 && !e.repo.CanUseRunner(runner, ec.ProjectID, ec.ResponsibleUserID) {
+		canUse := e.repo.CanUseRunner
+		if ownManualRun(*ec) {
+			canUse = e.repo.CanUseConversationRunner
+		}
+		if runner.OwnerUserID > 0 && !canUse(runner, ec.ProjectID, ec.ResponsibleUserID) {
 			return "", apperr.New(apperr.Forbidden, repo.ErrRunnerProjectDenied.Error())
+		}
+		if runner.OwnerUserID > 0 && runner.OwnerUserID == ec.ResponsibleUserID && ec.ProjectID != "" && !e.repo.CanUseRunner(runner, ec.ProjectID, ec.ResponsibleUserID) {
+			ec.PrivateRunnerOwnerID = runner.OwnerUserID
 		}
 		if len(repositories) > 0 && !runner.SupportsConversationSOPWorkspace() {
 			return "", fmt.Errorf(lang.Text("复用对话中的仓库检出需要执行机器升级至 %s", "Reusing the conversation repository checkout requires upgrading the runner to %s."), domain.RunnerVersionConversationSOPWorkspace)
@@ -171,6 +178,9 @@ func (e *Engine) PreflightSOPDefinition(ctx context.Context, wf domain.WorkflowD
 		return out, err
 	}
 	autoAssign := e.selectSOPExecutionTarget(&ec, true)
+	if err := e.checkRunnerApprovers(wf, ec, &out.Warnings); err != nil {
+		return out, err
+	}
 	if _, err := e.ResolveRunProjectCredentialEnv(ctx, domain.Run{WorkflowSnapshot: wf, ExecutionContext: ec}); err != nil {
 		return out, err
 	}

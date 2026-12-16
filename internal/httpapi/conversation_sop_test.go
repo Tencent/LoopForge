@@ -13,17 +13,30 @@ import (
 )
 
 func TestConversationSOPDispatchUsesBoundWorkspace(t *testing.T) {
+	type runnerAccess int
+	const (
+		ownerShared runnerAccess = iota
+		ownerAfterUnshare
+		borrowerShared
+		borrowerAfterUnshare
+	)
+	const startBody = `{"projectId":"workbench","workflowId":"handoff-sop"}`
+	const dispatchPath = "/api/issues/handoff-issue/dispatch"
 	for _, tc := range []struct {
 		name, path, body string
 		native, share    bool
-		revokeGrant      bool
+		access           runnerAccess
 	}{
-		{"confirmed issue dispatch", "/mcp", `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"issues_dispatch","arguments":{"path":{"id":"handoff-issue"}}}}`, false, true, false},
-		{"automatic issue dispatch", "/api/issues/handoff-issue/dispatch", `{}`, true, true, false},
-		{"direct LOOP start", "/api/runs", `{"projectId":"workbench","workflowId":"handoff-sop"}`, false, true, false},
-		{"ordinary issue dispatch", "/api/issues/handoff-issue/dispatch", `{}`, false, false, false},
-		{"revoked LOOP start", "/api/runs", `{"projectId":"workbench","workflowId":"handoff-sop"}`, false, true, true},
-		{"revoked issue dispatch", "/api/issues/handoff-issue/dispatch", `{}`, false, true, true},
+		{"confirmed issue dispatch", "/mcp", `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"issues_dispatch","arguments":{"path":{"id":"handoff-issue"}}}}`, false, true, ownerShared},
+		{"automatic issue dispatch", dispatchPath, `{}`, true, true, ownerShared},
+		{"direct LOOP start", "/api/runs", startBody, false, true, ownerShared},
+		{"ordinary issue dispatch", dispatchPath, `{}`, false, false, ownerShared},
+		{"owner LOOP start after unsharing", "/api/runs", startBody, false, true, ownerAfterUnshare},
+		{"owner issue dispatch after unsharing", dispatchPath, `{}`, false, true, ownerAfterUnshare},
+		{"borrower LOOP start", "/api/runs", startBody, false, true, borrowerShared},
+		{"borrower issue dispatch", dispatchPath, `{}`, false, true, borrowerShared},
+		{"revoked LOOP start", "/api/runs", startBody, false, true, borrowerAfterUnshare},
+		{"revoked issue dispatch", dispatchPath, `{}`, false, true, borrowerAfterUnshare},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			h, user, _ := chatSandboxFixture(t)
@@ -39,11 +52,28 @@ func TestConversationSOPDispatchUsesBoundWorkspace(t *testing.T) {
 			if err := h.repo.PutIssue(issue); err != nil {
 				t.Fatal(err)
 			}
+			// Keep the caller and their project permissions unchanged. Only the
+			// machine owner and the presence of a sharing grant vary.
 			runner := domain.Runner{ID: "conversation-machine", OwnerUserID: user.ID, Status: domain.RunnerStatusOnline, RunnerVersion: "0.12.0"}
+			if tc.access == borrowerShared || tc.access == borrowerAfterUnshare {
+				machineOwner, err := h.repo.CreateLocalAccount("machine-owner", "test-password", false)
+				if err != nil {
+					t.Fatal(err)
+				}
+				project, ok := h.repo.Project(wf.ProjectID)
+				if !ok {
+					t.Fatal("workbench project missing")
+				}
+				project.Members = append(project.Members, domain.ProjectMember{UserID: machineOwner.ID, Role: domain.ProjectRoleMember})
+				if err := h.repo.PutProject(project); err != nil {
+					t.Fatal(err)
+				}
+				runner.OwnerUserID = machineOwner.ID
+			}
 			if err := h.repo.PutRunner(runner); err != nil {
 				t.Fatal(err)
 			}
-			if err := h.repo.SetRunnerSharedProjects(runner.ID, user.ID, []string{wf.ProjectID}); err != nil {
+			if err := h.repo.SetRunnerSharedProjects(runner.ID, runner.OwnerUserID, []string{wf.ProjectID}); err != nil {
 				t.Fatal(err)
 			}
 			owner, err := h.engine.StartConversationWorkspace("Conversation", domain.TelemetryContext{
@@ -58,8 +88,8 @@ func TestConversationSOPDispatchUsesBoundWorkspace(t *testing.T) {
 			}); err != nil {
 				t.Fatal(err)
 			}
-			if tc.revokeGrant {
-				if err := h.repo.SetRunnerSharedProjects(runner.ID, user.ID, nil); err != nil {
+			if tc.access == ownerAfterUnshare || tc.access == borrowerAfterUnshare {
+				if err := h.repo.SetRunnerSharedProjects(runner.ID, runner.OwnerUserID, nil); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -78,7 +108,7 @@ func TestConversationSOPDispatchUsesBoundWorkspace(t *testing.T) {
 					c.Request.Header.Set(chatSessionHeader, sessionID)
 				}
 				api.ServeHTTP(rec, c.Request)
-				if tc.revokeGrant {
+				if tc.access == borrowerAfterUnshare {
 					if rec.Code != http.StatusForbidden || !bytes.Contains(rec.Body.Bytes(), []byte(repo.ErrRunnerProjectDenied.Error())) {
 						t.Fatalf("dispatch with revoked runner access returned %d: %s", rec.Code, rec.Body)
 					}
@@ -92,7 +122,7 @@ func TestConversationSOPDispatchUsesBoundWorkspace(t *testing.T) {
 					sop = run
 				}
 			}
-			if tc.revokeGrant {
+			if tc.access == borrowerAfterUnshare {
 				if sop.ID != "" || h.repo.IssueHasTaskForWorkflow(issue.ID, wf.ID) {
 					t.Fatal("dispatch with revoked runner access left a run or task")
 				}
@@ -109,6 +139,13 @@ func TestConversationSOPDispatchUsesBoundWorkspace(t *testing.T) {
 			}
 			if sop.ExecutionContext.WorkspaceRunID != owner.ID || h.engine.RunExecutionRunner(sop) != runner.ID {
 				t.Fatalf("LOOP did not use workspace %s on %s: %+v", owner.ID, runner.ID, sop.ExecutionContext)
+			}
+			var wantPrivateOwner int64
+			if tc.access == ownerAfterUnshare {
+				wantPrivateOwner = user.ID
+			}
+			if got := sop.ExecutionContext.PrivateRunnerOwnerID; got != wantPrivateOwner {
+				t.Fatalf("private runner owner = %d, want %d", got, wantPrivateOwner)
 			}
 			if sop.WorkflowSnapshot.SandboxProfileID != wf.SandboxProfileID {
 				t.Fatalf("LOOP sandbox was replaced by %s", sop.WorkflowSnapshot.SandboxProfileID)
