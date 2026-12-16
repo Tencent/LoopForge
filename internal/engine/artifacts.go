@@ -340,7 +340,7 @@ func collectArtifactsMode(outputs nodeOutputs, run domain.Run, node domain.Workf
 		patchTargets = []domain.RepositoryContext{{}}
 	}
 	for _, rc := range patchTargets {
-		patch, err := outputs.repositoryPatch(rc.WorkspaceDir)
+		patch, err := outputs.repositoryPatch(rc)
 		if err != nil {
 			warn(fmt.Sprintf("跳过仓库变更清单 %s：%s", rc.WorkspaceDir, err))
 			continue

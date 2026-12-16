@@ -826,8 +826,9 @@ type RunnerRepository struct {
 	// receive intermediate node commits (it is not a shared base/integration
 	// branch). Only such repositories are touched by the work-branch actions.
 	SyncWorkBranch bool `json:"syncWorkBranch,omitempty"`
-	// IntegrateBranch is set only on integrate actions: the branch whose
-	// latest state is merged into WorkBranch. PushIntegrate additionally
+	// IntegrateBranch identifies the integration baseline for node output
+	// inventories and the branch merged into WorkBranch on integrate actions.
+	// PushIntegrate additionally
 	// pushes the merged result to it (no Gongfeng MR is used).
 	IntegrateBranch string `json:"integrateBranch,omitempty"`
 	PushIntegrate   bool   `json:"pushIntegrate,omitempty"`

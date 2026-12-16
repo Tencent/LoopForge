@@ -1237,6 +1237,7 @@ func invocationRepositoryContexts(inv *domain.RunnerInvocation) []domain.Reposit
 			WorkspaceDir:              repository.Dir,
 			CloneURL:                  repository.CloneURL,
 			BaseBranch:                repository.Ref,
+			IntegrateBranch:           repository.IntegrateBranch,
 			WorkBranch:                repository.WorkBranch,
 			RequireExistingWorkBranch: repository.RequireExistingWorkBranch,
 			CreateNewWorkBranch:       repository.CreateNewWorkBranch,
@@ -1423,7 +1424,7 @@ func cloneRepository(ctx context.Context, workspace string, repo *domain.RunnerR
 	// The clone's credential helper is scoped to the command. Origin keeps
 	// the clean URL and the token never lands in .git/config.
 	ref, workBranch := strings.TrimSpace(repo.Ref), strings.TrimSpace(repo.WorkBranch)
-	options := gitwork.CloneOptions{Shallow: repo.ShallowClone}
+	options := gitwork.CloneOptions{SingleBranch: true, Shallow: repo.ShallowClone}
 	var args []string
 	if ref != "" {
 		args = append(args, "--branch", ref)
@@ -1457,26 +1458,24 @@ func cloneRepository(ctx context.Context, workspace string, repo *domain.RunnerR
 		return createNewRepositoryBranch(cloneCtx, workspace, repo)
 	}
 	if workBranch != "" && workBranch != ref {
-		return checkoutGeneratedRepositoryBranch(cloneCtx, workspace, workBranch, options.Shallow)
+		return checkoutGeneratedRepositoryBranch(cloneCtx, workspace, workBranch)
 	}
 	return nil
 }
 
-func checkoutGeneratedRepositoryBranch(ctx context.Context, workspace, branch string, checkRemote bool) error {
-	if checkRemote {
-		if err := gitwork.TrackRemoteBranches(ctx, workspace); err != nil {
-			return err
-		}
-	}
+func checkoutGeneratedRepositoryBranch(ctx context.Context, workspace, branch string) error {
 	remoteRef := "refs/remotes/origin/" + branch
 	_, found := gitwork.RevParse(ctx, workspace, remoteRef)
-	if checkRemote && !found {
+	if !found {
 		// A generated branch may already be published when a run rebuilds
-		// its workspace. The shallow clone only loaded the base branch.
+		// its workspace. Even a full-history clone only loaded the base branch.
 		if err := gitwork.FetchWorkBranchHistoryIfExists(ctx, workspace, branch); err != nil {
 			return fmt.Errorf("fetch work branch %q: %w", branch, err)
 		}
 		_, found = gitwork.RevParse(ctx, workspace, remoteRef)
+	}
+	if err := gitwork.TrackWorkBranch(ctx, workspace, branch); err != nil {
+		return err
 	}
 	args := []string{"checkout", "--quiet", "-b", branch}
 	if found {
@@ -1511,6 +1510,9 @@ func checkoutExistingRepositoryBranch(ctx context.Context, workspace string, rep
 	if _, ok := gitwork.RevParse(repoCtx, workspace, trackingRef); !ok {
 		return fmt.Errorf("找不到已有远端分支 %s", branch)
 	}
+	if err := gitwork.TrackWorkBranch(repoCtx, workspace, branch); err != nil {
+		return err
+	}
 	if current, _ := gitwork.C(repoCtx, workspace, "branch", "--show-current"); strings.TrimSpace(current) == branch {
 		return nil
 	}
@@ -1536,7 +1538,7 @@ func createNewRepositoryBranch(ctx context.Context, workspace string, repo *doma
 	if err := gitwork.RequireNewRemoteWorkBranch(repoCtx, workspace, branch); err != nil {
 		return err
 	}
-	if err := gitwork.TrackRemoteBranches(repoCtx, workspace); err != nil {
+	if err := gitwork.TrackWorkBranch(repoCtx, workspace, branch); err != nil {
 		return err
 	}
 	if _, err := gitwork.C(ctx, workspace, "checkout", "--quiet", "-b", branch); err != nil {
@@ -1565,7 +1567,7 @@ func checkoutCreatedRepositoryBranch(ctx context.Context, workspace string, repo
 	if err := gitwork.RequireNewRemoteWorkBranch(repoCtx, workspace, branch); err != nil {
 		return err
 	}
-	if err := gitwork.TrackRemoteBranches(repoCtx, workspace); err != nil {
+	if err := gitwork.TrackWorkBranch(repoCtx, workspace, branch); err != nil {
 		return err
 	}
 	base := strings.TrimSpace(repo.Ref)

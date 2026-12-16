@@ -1003,6 +1003,10 @@ func TestPrepareRepositoryTracksPushedWorkBranch(t *testing.T) {
 	mustGit(t, workspace, "config", "user.email", "test@example.com")
 	mustGit(t, workspace, "config", "user.name", "Test")
 	mustGit(t, workspace, "commit", "--allow-empty", "-m", "work")
+	mustGit(t, workspace, "fetch", "origin")
+	if _, ok := gitwork.RevParse(t.Context(), workspace, "refs/remotes/origin/feature/fix-issue-18"); ok {
+		t.Fatal("ordinary fetch acquired an unrelated branch")
+	}
 	mustGit(t, workspace, "push", "-u", "origin", ctx.WorkBranch)
 	if _, err := exec.Command("git", "-C", workspace, "rev-parse", "--verify", "refs/remotes/origin/"+ctx.WorkBranch).Output(); err != nil {
 		t.Fatalf("push -u did not create the remote-tracking ref that gh pr create needs: %v", err)
@@ -3209,7 +3213,7 @@ func TestCollectRepositoryPatchSkipsQuotedAgentflowModuleCache(t *testing.T) {
 	if err := os.WriteFile(e2e, []byte("package httpapi\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	patch, err := collectRepositoryPatch(workspace, workspace)
+	patch, err := collectRepositoryPatch(workspace, domain.RepositoryContext{})
 	if err != nil {
 		t.Fatalf("collectRepositoryPatch: %v", err)
 	}
@@ -3297,7 +3301,7 @@ func TestCollectRepositoryPatchUsesNearerUpstreamAfterMerge(t *testing.T) {
 		t.Fatalf("merge integrate: %v: %s", err, output)
 	}
 
-	patch, err := collectRepositoryPatch(work, work)
+	patch, err := collectRepositoryPatch(work, domain.RepositoryContext{IntegrateBranch: "agentflow/integration", WorkBranch: "feature/issue"})
 	if err != nil {
 		t.Fatalf("collectRepositoryPatch: %v", err)
 	}
@@ -3305,7 +3309,7 @@ func TestCollectRepositoryPatchUsesNearerUpstreamAfterMerge(t *testing.T) {
 	if !strings.Contains(text, "fix.go") {
 		t.Fatalf("patch missing issue change:\n%s", text)
 	}
-	if strings.Contains(text, "func Upstream") || strings.Contains(text, "padding") {
+	if strings.Contains(text, "upstream.go") || strings.Contains(text, "func Upstream") || strings.Contains(text, "padding") {
 		t.Fatalf("patch included already-merged integrate history:\n%s", text)
 	}
 }
@@ -3594,7 +3598,7 @@ func TestCollectRepositoryPatchExcludesMultiLanguageDependencies(t *testing.T) {
 		}
 	}
 
-	patch, err := collectRepositoryPatch(workspace, workspace)
+	patch, err := collectRepositoryPatch(workspace, domain.RepositoryContext{})
 	if err != nil {
 		t.Fatalf("collectRepositoryPatch: %v", err)
 	}
