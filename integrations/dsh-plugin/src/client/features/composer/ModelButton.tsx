@@ -146,7 +146,7 @@ function Picker({ data, current, onSelect, onDone }: {
               <div key={model.id} role="option" className="lf-opt" aria-selected={model.id === current?.model} data-active={index === active}
                 onPointerMove={() => setActive(index)} onClick={() => pick(model)}>
                 <BrandMark name={modelBrand(model)} label={model.name} size={16} />
-                <span className="lf-opt-main"><span className="lf-opt-label">{model.name}</span>{model.family && !model.name.toLowerCase().includes(model.family.toLowerCase()) ? <span className="lf-opt-desc">{model.family}</span> : null}</span>
+                <span className="lf-opt-main"><span className="lf-opt-label">{model.name}</span></span>
                 <Check className="lf-opt-check" size={14} />
               </div>
             ))}
