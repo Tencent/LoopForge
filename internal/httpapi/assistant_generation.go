@@ -196,8 +196,8 @@ func (h *assistantHandlers) startGeneration(c *gin.Context) {
 		for _, message := range req.Messages {
 			if message.Role == "user" {
 				title := []rune(strings.TrimSpace(message.Content))
-				if len(title) > 36 {
-					title = append(title[:36], '…')
+				if len(title) > assistantTitleLimit {
+					title = append(title[:assistantTitleLimit], '…')
 				}
 				pending.Title = string(title)
 				break

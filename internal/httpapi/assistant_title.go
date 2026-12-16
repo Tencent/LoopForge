@@ -71,10 +71,10 @@ func assistantPromptTitleMatches(session domain.AssistantSession, title string) 
 			continue
 		}
 		runes := []rune(text)
-		if len(runes) <= 36 {
+		if len(runes) <= assistantTitleLimit {
 			return title == text
 		}
-		short := string(runes[:36])
+		short := string(runes[:assistantTitleLimit])
 		return title == short || title == short+"…"
 	}
 	return false
