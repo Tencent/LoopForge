@@ -187,7 +187,13 @@ func (s *Service) FindBranchMR(project, sourceBranch string) (domain.DeliveryMR,
 func (s *Service) FindBranchMRsInto(q domain.BranchMRQuery) ([]domain.DeliveryMR, error) {
 	project := strings.TrimSpace(q.RemoteProject)
 	src, target := strings.TrimSpace(q.SourceBranch), strings.TrimSpace(q.TargetBranch)
-	if project == "" || src == "" || target == "" {
+	if src == "" || target == "" {
+		return nil, nil
+	}
+	if project == "" {
+		if strings.TrimSpace(q.RepositoryURL) != "" {
+			return s.findExternalBranchMRsInto(q)
+		}
 		return nil, nil
 	}
 	if strings.HasPrefix(project, "github:") {

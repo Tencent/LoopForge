@@ -1,6 +1,7 @@
 package tracker
 
 import (
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -101,5 +102,138 @@ func TestFindBranchMRsIntoReadsWithTheRunCredentials(t *testing.T) {
 	gf := domain.BranchMRQuery{ProjectID: "run", RemoteProject: "group/r", SourceBranch: "feat", TargetBranch: "main", ResponsibleUserID: 9}
 	if _, err := s.FindBranchMRsInto(gf); err == nil || !strings.Contains(err.Error(), "本轮责任人 9") {
 		t.Fatalf("Gongfeng lookups run as the run's responsible user: %v", err)
+	}
+}
+
+func TestFindBranchMRsIntoSupportsHTTPSGitLabAndGHE(t *testing.T) {
+	var seenTokens []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.URL.EscapedPath() == "/projects/wecode%2Fechos-ios/merge_requests":
+			tok := r.Header.Get("PRIVATE-TOKEN")
+			seenTokens = append(seenTokens, "gitlab:"+tok)
+			if tok == "bad-token" {
+				w.WriteHeader(http.StatusUnauthorized)
+				return
+			}
+			if r.URL.Query().Get("source_branch") != "feat/x" || r.URL.Query().Get("target_branch") != "main" || r.URL.Query().Get("state") != "all" {
+				t.Errorf("unexpected GitLab query %s", r.URL.RawQuery)
+			}
+			_, _ = w.Write([]byte(`[
+				{"iid":16,"web_url":"https://git.example.org/wecode/echos-ios/-/merge_requests/16","state":"opened","source_branch":"feat/x","target_branch":"main","sha":"tip-sha"},
+				{"iid":12,"web_url":"https://git.example.org/wecode/echos-ios/-/merge_requests/12","state":"merged","source_branch":"feat/x","target_branch":"main","sha":"old-sha"},
+				{"iid":14,"web_url":"https://git.example.org/wecode/echos-ios/-/merge_requests/14","state":"opened","source_branch":"feat/x","target_branch":"release","sha":"other-target"}
+			]`))
+		case r.URL.Path == "/repos/team/svc/pulls":
+			seenTokens = append(seenTokens, "ghe:"+r.Header.Get("Authorization"))
+			if r.URL.Query().Get("head") != "team:feat/x" || r.URL.Query().Get("base") != "main" || r.URL.Query().Get("state") != "all" {
+				t.Errorf("unexpected GHE query %s", r.URL.RawQuery)
+			}
+			_, _ = w.Write([]byte(`[{"number":8,"state":"open","head":{"ref":"feat/x","sha":"ghe-tip"},"base":{"ref":"main"}}]`))
+		default:
+			t.Errorf("unexpected request %s %s", r.Method, r.URL)
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+
+	s := NewService()
+	s.gitHostAPIBase = srv.URL
+	s.projectAuth = projectAuthFixture{
+		projects: map[string]domain.Project{
+			"echos": {ID: "echos", OwnerID: 2},
+		},
+		credentials: map[int64]map[string]domain.GitHTTPCredentialSecret{
+			1: {
+				"git.example.org": {
+					GitHTTPCredential: domain.GitHTTPCredential{Platform: domain.GitPlatformGitLab, Host: "git.example.org"},
+					Token:             "resp-gl-token",
+				},
+				"ghe.example.com": {
+					GitHTTPCredential: domain.GitHTTPCredential{Platform: domain.GitPlatformGitHub, Host: "ghe.example.com"},
+					Token:             "resp-ghe-token",
+				},
+			},
+			2: {
+				"git.example.org": {
+					GitHTTPCredential: domain.GitHTTPCredential{Platform: domain.GitPlatformGitLab, Host: "git.example.org"},
+					Token:             "owner-gl-token",
+				},
+			},
+			3: {
+				"git.example.org": {
+					GitHTTPCredential: domain.GitHTTPCredential{Platform: domain.GitPlatformGitLab, Host: "git.example.org"},
+					Token:             "bad-token",
+				},
+			},
+		},
+	}
+
+	// 1. GitLab with responsible user's credential.
+	mrs, err := s.FindBranchMRsInto(domain.BranchMRQuery{
+		ProjectID:         "echos",
+		RepositoryURL:     "https://git.example.org/wecode/echos-ios.git",
+		SourceBranch:      "feat/x",
+		TargetBranch:      "main",
+		ResponsibleUserID: 1,
+	})
+	if err != nil {
+		t.Fatalf("gitlab lookup failed: %v", err)
+	}
+	if len(mrs) != 2 || mrs[0].IID != 16 || mrs[0].State != "opened" || mrs[0].HeadSHA != "tip-sha" || mrs[0].URL != "https://git.example.org/wecode/echos-ios/-/merge_requests/16" || mrs[1].IID != 12 || mrs[1].State != "merged" || mrs[1].HeadSHA != "old-sha" {
+		t.Fatalf("unexpected GitLab MRs = %+v", mrs)
+	}
+
+	// 2. Fallback to project Owner's GitLab credential when responsible user has none.
+	mrs, err = s.FindBranchMRsInto(domain.BranchMRQuery{
+		ProjectID:         "echos",
+		RepositoryURL:     "https://git.example.org/wecode/echos-ios",
+		SourceBranch:      "feat/x",
+		TargetBranch:      "main",
+		ResponsibleUserID: 99,
+	})
+	if err != nil || len(mrs) != 2 {
+		t.Fatalf("owner fallback lookup = %+v %v", mrs, err)
+	}
+
+	// 3. GitHub Enterprise HTTPS repository.
+	prs, err := s.FindBranchMRsInto(domain.BranchMRQuery{
+		ProjectID:         "echos",
+		RepositoryURL:     "https://ghe.example.com/team/svc.git",
+		SourceBranch:      "feat/x",
+		TargetBranch:      "main",
+		ResponsibleUserID: 1,
+	})
+	if err != nil || len(prs) != 1 || prs[0].IID != 8 || prs[0].State != "opened" || prs[0].HeadSHA != "ghe-tip" || prs[0].Project != "ghe:ghe.example.com/team/svc" {
+		t.Fatalf("GHE lookup = %+v %v", prs, err)
+	}
+
+	if got := strings.Join(seenTokens, ","); got != "gitlab:resp-gl-token,gitlab:owner-gl-token,ghe:Bearer resp-ghe-token" {
+		t.Fatalf("credentials used = %q", got)
+	}
+
+	// 4. Missing credential for host -> ErrMRHostUnsupported.
+	_, err = s.FindBranchMRsInto(domain.BranchMRQuery{
+		ProjectID:         "echos",
+		RepositoryURL:     "https://unknown.example.org/wecode/echos-ios.git",
+		SourceBranch:      "feat/x",
+		TargetBranch:      "main",
+		ResponsibleUserID: 1,
+	})
+	if !errors.Is(err, domain.ErrMRHostUnsupported) {
+		t.Fatalf("missing host credential want ErrMRHostUnsupported, got %v", err)
+	}
+
+	// 5. HTTP 401 from GitLab -> error naming the identity (not ErrMRHostUnsupported).
+	_, err = s.FindBranchMRsInto(domain.BranchMRQuery{
+		ProjectID:         "echos",
+		RepositoryURL:     "https://git.example.org/wecode/echos-ios.git",
+		SourceBranch:      "feat/x",
+		TargetBranch:      "main",
+		ResponsibleUserID: 3,
+	})
+	if err == nil || errors.Is(err, domain.ErrMRHostUnsupported) || !strings.Contains(err.Error(), "本轮责任人的 Git 凭据") || !strings.Contains(err.Error(), "HTTP 401") {
+		t.Fatalf("401 lookup want identity error, got %v", err)
 	}
 }
