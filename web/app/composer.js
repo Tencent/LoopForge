@@ -189,6 +189,85 @@ function renderReqWorkflowPreview(){
     void renderWorkflowStartPreflight(check,workflow,{projectId:state.projectFilter,repositoryId,hideSteps:true,heading});
   });
 }
+// Parent and prerequisites of the new requirement. Nothing sits below a new
+// requirement yet, so only the chosen parent and its ancestors leave the
+// prerequisites: waiting on one of them always forms a cycle.
+// Requirements the wizard knows apart from the list: a parent opened from
+// its own link before the list loaded.
+let reqParentDetail=null;
+function reqProjectIssues(){
+  const projectId=currentProject()?.id;
+  const list=(state.data.issues||[]).filter(x=>x.projectId===projectId);
+  if(reqParentDetail?.projectId===projectId&&!list.some(issue=>issue.id===reqParentDetail.id))list.push(reqParentDetail);
+  return list.sort((a,b)=>(a.number||0)-(b.number||0));
+}
+function selectedReqParentId(){
+  return $('#reqParent')?.value||'';
+}
+function selectedReqDependsOn(){
+  const box=$('#reqDependsOn');
+  return box?[...box.querySelectorAll('input[type="checkbox"]:checked')].map(input=>input.value):[];
+}
+function selectedReqAutoDispatch(){
+  return reqUsesSOP()&&!!$('#reqAutoDispatch')?.checked;
+}
+function renderReqBreakdown({parentId,dependsOn,autoDispatch}={}){
+  const select=$('#reqParent'),box=$('#reqDependsOn');
+  if(!select||!box)return;
+  const parent=parentId===undefined?select.value:parentId;
+  const deps=new Set(dependsOn===undefined?selectedReqDependsOn():dependsOn);
+  // A chosen ID that is not in the list yet (a restored draft before the
+  // list loads) stays chosen under a placeholder; the list re-renders it.
+  const listed=reqProjectIssues(),known=new Set(listed.map(x=>x.id));
+  const missing=id=>({id,missing:true});
+  const all=[...listed,...[parent,...deps].filter(id=>id&&!known.has(id)).filter((id,i,a)=>a.indexOf(id)===i).map(missing)];
+  const label=x=>x.missing?lfT(`需求 ${x.id}（列表加载中或已删除）`,`Requirement ${x.id} (loading or deleted)`):`${issueKeyLabel(x)} ${x.title||''}`;
+  select.innerHTML=`<option value="">${escapeHTML(lfT('无（独立需求）','None (standalone)'))}</option>`+all.filter(x=>!x.missing||x.id===parent).map(x=>`<option value="${escapeHTML(x.id)}" data-i18n-skip>${escapeHTML(label(x))}</option>`).join('');
+  select.value=all.some(x=>x.id===parent)?parent:'';
+  window.enhanceSelect?.(select)?.refresh?.();
+  const above=new Set();
+  for(let up=all.find(x=>x.id===select.value);up&&!above.has(up.id);up=all.find(x=>x.id===up.parentId))above.add(up.id);
+  const candidates=all.filter(x=>!above.has(x.id)&&(!x.missing||deps.has(x.id)));
+  box.innerHTML=candidates.length?candidates.map(x=>`<label class="repo-check" title="${escapeHTML(label(x))}"><input type="checkbox" value="${escapeHTML(x.id)}"${deps.has(x.id)?' checked':''}><span data-i18n-skip>${escapeHTML(label(x))}</span><small>${escapeHTML(x.missing?'':issueStatusLabel(x.status||'backlog'))}</small></label>`).join(''):`<p class="muted">${escapeHTML(lfT('当前项目还没有其他需求','This project has no other requirements yet'))}</p>`;
+  const auto=$('#reqAutoDispatch');
+  if(auto&&autoDispatch!==undefined)auto.checked=!!autoDispatch;
+  select.onchange=()=>{renderReqBreakdown();persistRequirementComposer()};
+  box.onchange=()=>{renderReqBreakdownSummary();persistRequirementComposer()};
+  if(auto)auto.onchange=()=>{renderReqBreakdownSummary();persistRequirementComposer()};
+  renderReqBreakdownSummary();
+}
+// The collapsed section still says what is set, so a parent chosen from the
+// parent's detail page stays visible.
+function renderReqBreakdownSummary(){
+  const row=$('#reqAutoDispatchRow');
+  if(row)row.hidden=!reqUsesSOP();
+  const summary=$('#reqBreakdownSummary');
+  if(!summary)return;
+  const parentId=selectedReqParentId(),parent=reqProjectIssues().find(x=>x.id===parentId);
+  const deps=selectedReqDependsOn().length;
+  const parts=[];
+  if(parentId)parts.push(lfT(`父需求 ${parent?issueKeyLabel(parent):parentId}`,`Parent ${parent?issueKeyLabel(parent):parentId}`));
+  if(deps)parts.push(lfT(`前置 ${deps} 个`,`${deps} prerequisite${deps>1?'s':''}`));
+  // The start waits on this requirement's own prerequisites and children,
+  // never on its parent.
+  if(selectedReqAutoDispatch())parts.push(deps?lfT('前置和子需求完成后自动启动','Starts once its prerequisites and children finish'):lfT('子需求完成后自动启动','Starts once its children finish'));
+  summary.textContent=parts.join(' · ');
+}
+// Only set fields are sent, so a standalone requirement posts what it did
+// before the breakdown section existed.
+// The issue list arrived or changed while the wizard is open: re-render the
+// choices, keeping what is chosen (placeholders resolve to their titles).
+function refreshReqBreakdown(){
+  if(!requirementComposerOpen())return;
+  renderReqBreakdown();
+}
+function reqBreakdownPayload(){
+  const out={},parentId=selectedReqParentId(),dependsOn=selectedReqDependsOn();
+  if(parentId)out.parentId=parentId;
+  if(dependsOn.length)out.dependsOn=dependsOn;
+  if(selectedReqAutoDispatch())out.autoDispatch=true;
+  return out;
+}
 function reqUsesSOP(){
   return state.reqDelivery!=='none'&&runnableWorkflowOptions().length>0;
 }
@@ -211,6 +290,7 @@ function renderReqDelivery(){
   const field=$('#reqWorkflowField');
   if(field)field.hidden=delivery!=='sop';
   renderReqWorkflowPreview();
+  renderReqBreakdownSummary();
   hydrateReqIcons($('#reqDelivery'));
 }
 function setReqDelivery(delivery){
@@ -415,6 +495,9 @@ function persistRequirementComposer(){
     baseBranch:selectedReqBaseBranch(),
     workflowId:selectedReqWorkflowId(),
     playbookId:selectedReqPlaybookId(),
+    parentId:selectedReqParentId(),
+    dependsOn:selectedReqDependsOn(),
+    autoDispatch:!!$('#reqAutoDispatch')?.checked,
   };
   try{sessionStorage.setItem('agentflow.requirementComposer',JSON.stringify(draft))}catch{}
 }
@@ -422,13 +505,16 @@ function clearRequirementComposer(){
   try{sessionStorage.removeItem('agentflow.requirementComposer')}catch{}
 }
 function resetRequirementComposer(){
+  reqParentDetail=null;
   Object.assign(state,{reqCreating:'',reqTarget:'local',reqDelivery:'sop'});
   const preview=$('#reqWorkflowPreview');if(preview)preview.open=false;
+  const breakdown=$('#reqBreakdown');if(breakdown)breakdown.open=false;
   ['#reqBaseBranch','#reqTitle','#chatInput'].forEach(id=>{const el=$(id);if(el)el.value=''});
   reqAttachments.splice(0).forEach(({url})=>{if(url)URL.revokeObjectURL(url)});
   renderReqAttachments();
   setReqPreview(false);
   renderReqContext();
+  renderReqBreakdown({parentId:'',dependsOn:[],autoDispatch:false});
   renderReqTarget();
   updateReqCharCount();
   renderReqFooter();
@@ -448,6 +534,8 @@ function applyRequirementComposerDraft(raw){
   renderReqRepoChip();
   fillReqWorkflow(raw.workflowId||raw.playbookId);
   renderReqDelivery();
+  renderReqBreakdown({parentId:raw.parentId||'',dependsOn:Array.isArray(raw.dependsOn)?raw.dependsOn:[],autoDispatch:!!raw.autoDispatch});
+  const breakdown=$('#reqBreakdown');if(breakdown&&(raw.parentId||raw.dependsOn?.length))breakdown.open=true;
   const title=$('#reqTitle');if(title)title.value=typeof raw.title==='string'?raw.title:'';
   const input=$('#chatInput');if(input)input.value=raw.input||'';
   renderReqTarget();
@@ -456,7 +544,7 @@ function applyRequirementComposerDraft(raw){
 }
 function restoreRequirementComposer(){
   const raw=readRequirementComposerDraft();
-  if(!raw?.open)return false;
+  if(!raw?.open || (raw.projectId&&raw.projectId!==currentProject()?.id))return false;
   applyRequirementComposerDraft(raw);
   $('#requirementModal').classList.add('open');
   persistRequirementComposer();
@@ -468,17 +556,37 @@ async function closeRequirementComposer(){
   resetRequirementComposer();
   clearRequirementComposer();
 }
-function openRequirementWizard(){
+// parentId (from a requirement's detail page) starts a child requirement:
+// the breakdown section opens with that parent chosen. Click handlers pass an
+// event, which carries no parentId.
+function openRequirementWizard(options){
   if(!(state.data.projects||[]).length){switchView('projects');return toast('请先创建项目')}
+  const parentId=typeof options?.parentId==='string'?options.parentId:'';
   if(requirementComposerOpen()){
+    if(options?.parent)reqParentDetail=options.parent;
+    if(parentId){renderReqBreakdown({parentId});$('#reqBreakdown').open=true;persistRequirementComposer()}
     setTimeout(()=>$('#chatInput')?.focus(),0);
     return;
   }
   resetRequirementComposer();
   clearRequirementComposer();
+  reqParentDetail=options?.parent||null;
+  if(parentId){
+    renderReqBreakdown({parentId});
+    const breakdown=$('#reqBreakdown');if(breakdown)breakdown.open=true;
+  }
   $('#requirementModal').classList.add('open');
   persistRequirementComposer();
   setTimeout(()=>$('#reqTitle').focus(),0);
+}
+async function openChildRequirementWizard(parentId){
+  // A detail opened from a link can arrive before the list.
+  const detail=state.issueDetailData?.issue;
+  const parent=(state.data.issues||[]).find(x=>x.id===parentId)||(detail?.id===parentId?detail:null);
+  if(!parent)return toast(lfT('需求还在加载，请稍后再试','The requirement is still loading. Try again in a moment.'));
+  if(parent.projectId&&parent.projectId!==currentProject()?.id&&!await selectProject(parent.projectId))return;
+  closeIssueDrawer();
+  openRequirementWizard({parentId,parent});
 }
 function parseClarifyPayload(data){
   if(data?.parsed && typeof data.parsed==='object') return normalizeClarifyParsed(data.parsed);
@@ -567,6 +675,7 @@ async function createIssueFromChat(target,mode){
       repositoryIds:selectedReqRepositoryIds(),
       baseBranch:selectedReqBaseBranch(),
       assigneeUserId:Number(state.currentUser?.id)||0,
+      ...reqBreakdownPayload(),
       title:draft.title||'新工作项',
       description:draft.description,
       priority:'medium',

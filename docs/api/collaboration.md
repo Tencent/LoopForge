@@ -128,7 +128,39 @@ curl -u "$AGENTFLOW_USER:$AGENTFLOW_PASS" -X POST \
 
 不能把需求挂到自己或自己的子孙下面，不能依赖自己或不存在的需求，也不能形成循环等待，否则返回 `400`，例如 `依赖会形成循环等待：#2 → #4 → #2`。更新时省略这三个字段保留原值，显式 `""`、`[]`、`false` 清空。外部同步覆盖需求时保留这三个字段。定时 LOOP 跳过仍有前置未完成的需求。
 
-新 Issue 必须绑定外部 tracker：若请求未带有效 `source/externalRef`，`syncTarget` 必须为 `gongfeng` 或 `tapd`，服务会同步创建后保存；工蜂还要求仓库。更新时多个空字段会继承原值。成功 `200` 返回 Issue；校验/同步错误通常为 `400`。
+网页上新建需求时，可以在「需求拆解」中直接设置这三个字段，也可以在父需求详情点「新建子需求」，新建时会预先选好父需求。
+
+#### 用 MCP 拆解需求
+
+先用 `issues_save` 创建父需求「用户管理模块」，再依次创建数据库设计、后端接口、前端页面和集成测试。使用保存结果中的内部 `id` 填写下一个需求的关系字段。同一父需求下的子需求相互独立，执行顺序由 `dependsOn` 指定。
+
+| 需求 | 保存时的 parentId | dependsOn | 自动启动 |
+|---|---|---|---|
+| 用户管理模块 | 省略 | 省略 | 按需在子需求全部建好后开启 |
+| 数据库设计 | 父需求 ID | 省略 | 无前置，手动启动 |
+| 后端接口 | 父需求 ID | 数据库设计 ID | 可开启 |
+| 前端页面 | 父需求 ID | 后端接口 ID | 可开启 |
+| 集成测试 | 父需求 ID | 后端接口、前端页面的 ID | 可开启 |
+
+例如，用户要求自动启动集成测试，并继续两个仓库的已有工作分支时，可按下面的格式调用 `issues_save`。请换成实际的项目、需求和仓库 ID。
+
+```json
+{
+  "body": {
+    "projectId": "platform",
+    "title": "集成测试",
+    "parentId": "issue-parent",
+    "dependsOn": ["issue-api", "issue-web"],
+    "autoDispatch": true,
+    "repositoryIds": ["repo-api", "repo-web"],
+    "repositoryBranches": {"repo-api": "feature/accounts", "repo-web": "feature/profile"}
+  }
+}
+```
+
+用 `issues_get` 传入 `{"path":{"id":"<需求内部 ID>"}}`，从返回的 `issue` 对象核对关系和分支。查子需求时，用 `issues_list` 获取同项目需求，按 `parentId` 匹配。未设置的关系和关闭的自动启动可能省略。只有存在前置需求或未取消的子需求时才会按依赖自动启动。若要先审阅整个拆解结果，创建时省略 `autoDispatch`，确认后再开启。
+
+编辑时传入 `id`、`projectId` 和 `title`，只提供需要修改的关系字段。新建时省略 `syncTarget` 创建本地需求，指定 `gongfeng` 或 `tapd` 才会同步创建外部事项。
 
 ### `GET /api/issues/{issueId}`
 

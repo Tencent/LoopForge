@@ -604,6 +604,7 @@ function applyIssueSnapshot(ticket,data){
   state.issueSnapshotReady=true;
   state.issueSnapshotError='';
   state.issueSnapshotAt=Date.now();
+  if(Array.isArray(data.issues)&&typeof refreshReqBreakdown==='function')refreshReqBreakdown();
   return true;
 }
 // A successful local write is newer than every snapshot requested before it,
