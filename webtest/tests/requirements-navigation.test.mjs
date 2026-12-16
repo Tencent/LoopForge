@@ -271,6 +271,34 @@ test('the selected workflow previews declared artifacts and asks the server abou
   assert.equal(app.router.calls.some(call => call.method === 'POST' && call.path === '/api/runs'), false);
 });
 
+test('a requirement can target a shared project machine and restore it from the draft', async t => {
+  const app = await loadApp({ hash: '/issues' });
+  t.after(app.close);
+  app.router.get('/api/runners?projectId=project-1', [
+    { id: 'personal', name: 'Personal machine', status: 'online' },
+    { id: 'mac', name: 'Build Mac', status: 'online', canUseInProject: true },
+  ]);
+  app.router.post('/api/issues', request => ({ ...request.body, id: 'requirement-new' }));
+  const doc = app.document;
+  doc.querySelector('#newIssue').click();
+  await settle();
+  const select = doc.querySelector('#reqExecutionRunner');
+  assert.equal(doc.querySelector('#reqExecutionRunnerField').hidden, false);
+  assert.deepEqual([...select.options].map(option => option.value), ['', 'mac']);
+  assert.equal(select.value, '');
+  doc.querySelector('#chatInput').value = 'Build for iOS';
+  select.value = 'mac';
+  select.dispatchEvent(new app.window.Event('change', { bubbles: true }));
+  select.value = '';
+  app.evaluate('restoreRequirementComposer()');
+  await settle();
+  assert.equal(select.value, 'mac');
+  await app.evaluate("createIssueFromChat(undefined,'chat')");
+  const created = app.router.calls.find(call => call.path === '/api/issues' && call.method === 'POST');
+  assert.equal(created.body.workflowId, 'flow-1');
+  assert.equal(created.body.executionRunnerId, 'mac');
+});
+
 test('an independent requirement title survives the draft and is sent with its own description', async t => {
   const shell = sampleBootstrap();
   shell.projects.push({ id: 'project-2', name: 'Launch', key: 'LAUNCH' });
@@ -289,6 +317,7 @@ test('an independent requirement title survives the draft and is sent with its o
   const raw = JSON.parse(app.window.sessionStorage.getItem('agentflow.requirementComposer'));
   assert.equal(raw.title, '发布复盘');
   assert.equal(raw.projectId, 'project-2');
+  assert.equal(doc.querySelector('#reqExecutionRunnerField').hidden, true);
   title.value = '';
   app.evaluate('restoreRequirementComposer()');
   assert.equal(title.value, '发布复盘');
@@ -299,6 +328,7 @@ test('an independent requirement title survives the draft and is sent with its o
     kind: 'requirement',
     sopMode: 'none',
     workflowId: '',
+    executionRunnerId: '',
     playbookId: '',
     repositoryId: '',
     repositoryIds: [],
