@@ -12,6 +12,7 @@ import (
 
 	"agentflow/internal/domain"
 	"agentflow/internal/runtime"
+	"agentflow/internal/workspaceprep"
 )
 
 // A workspace request is authenticated by the control plane, which supplies
@@ -92,20 +93,42 @@ func (d *Daemon) prepareRunnerWorkspace(ctx context.Context, root string, reques
 	if err := os.MkdirAll(root, 0700); err != nil {
 		return runnerWorkspaceError(err)
 	}
-	sb, release, err := d.acquireTaskSandbox(ctx, task)
+	var sb, execution runtime.Sandbox
+	var release func()
+	err = workspaceprep.Do(ctx, "build", "正在准备沙箱环境", func(ctx context.Context) error {
+		acquired, free, err := d.acquireTaskSandbox(ctx, task)
+		if err != nil {
+			return err
+		}
+		sb, release = acquired, free
+		// The sandbox selects the Git executor and the repository cache, so the
+		// repositories are checked out once it has been acquired.
+		checkoutCtx := taskRepositoryContext(ctx, task, sb, request.PreparationInvocation)
+		if err := checkoutInvocationRepositories(checkoutCtx, root, request.PreparationInvocation, request.RefreshCleanRepositories); err != nil {
+			return fmt.Errorf("prepare workspace repositories: %w", err)
+		}
+		execution, err = d.workspaceExecutionSandbox(ctx, sb, request)
+		if err != nil {
+			return err
+		}
+		// Docker acquisition is lazy. Materialize the execution environment here
+		// so image builds use the build deadline, before initialization starts
+		// its separate, shorter deadline in EnsureWorkspacePreparation.
+		_, err = runtime.SandboxEnvironmentIdentity(ctx, execution)
+		return err
+	})
+	if release != nil {
+		defer release()
+	}
 	if err != nil {
 		return runnerWorkspaceError(err)
 	}
-	defer release()
-	checkoutCtx := taskRepositoryContext(ctx, task, sb, request.PreparationInvocation)
-	if err := checkoutInvocationRepositories(checkoutCtx, root, request.PreparationInvocation, request.RefreshCleanRepositories); err != nil {
-		return runnerWorkspaceError(fmt.Errorf("prepare workspace repositories: %w", err))
-	}
-	execution, err := d.workspaceExecutionSandbox(ctx, sb, request)
-	if err != nil {
-		return runnerWorkspaceError(err)
-	}
-	status, err := runtime.EnsureWorkspacePreparation(checkoutCtx, execution, *request.Workflow, request.Repositories, nil)
+	var status runtime.WorkspacePreparationStatus
+	err = workspaceprep.Do(ctx, "prepare", "正在初始化工作区", func(ctx context.Context) error {
+		var err error
+		status, err = runtime.EnsureWorkspacePreparation(taskRepositoryContext(ctx, task, sb, request.PreparationInvocation), execution, *request.Workflow, request.Repositories, nil)
+		return err
+	})
 	if err != nil {
 		return domain.RunnerWorkspaceResponse{Status: 409, Error: err.Error()}
 	}
