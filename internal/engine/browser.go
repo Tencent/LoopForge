@@ -89,8 +89,14 @@ func (e *Engine) ensureRunBrowser(ctx context.Context, run domain.Run) error {
 			defer cancel()
 			_ = e.EndConversationWorkspaceUse(saveCtx, run.ID, token)
 		}()
-		if _, err := e.PrepareConversationWorkspace(ctx, run.ID, token); err != nil {
-			return err
+		// A LOOP launched from a conversation keeps its own sandbox but works
+		// in the conversation's checkout. That checkout is not this run's to
+		// restore or rebind, so only the use lease is taken and the browser
+		// opens in the LOOP's own sandbox, where its dev servers listen.
+		if !borrowsConversationWorkspace(run) {
+			if _, err := e.PrepareConversationWorkspace(ctx, run.ID, token); err != nil {
+				return err
+			}
 		}
 		if latest, ok := e.repo.RunState(run.ID); ok {
 			run = latest
