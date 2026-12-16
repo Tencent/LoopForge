@@ -119,7 +119,7 @@ func (s *Service) accept(ctx context.Context, connected domain.NotificationBot, 
 			return s.acceptCardAction(bot, item, ev)
 		}
 		switch {
-		case ev.MsgType != "text":
+		case ev.MsgType != "text" && ev.MsgType != "post":
 			return s.enqueueNotice(item, ev, noticeUnsupported)
 		case item.ContentLength > channelTextLimit:
 			return s.enqueueNotice(item, ev, noticeTooLong)

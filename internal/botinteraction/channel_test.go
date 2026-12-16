@@ -488,6 +488,16 @@ func TestFeishuPrivateChatLoopWithTenantConfirmation(t *testing.T) {
 	if msg := waitReplyMsg(t, conn); msg.Text != noticeUnsupported {
 		t.Fatalf("image notice = %+v", msg)
 	}
+	// A rich-text (post) message carrying text is accepted like text.
+	conn.push(t, event("e6", "om_6", "tenant-1", "single", "post", "富文本正文"))
+	if msg := waitReplyMsg(t, conn); msg.Text != "答复：富文本正文" {
+		t.Fatalf("post reply = %+v", msg)
+	}
+	// An over-long post hits the length notice, not the unsupported one.
+	conn.push(t, event("e7", "om_7", "tenant-1", "single", "post", strings.Repeat("字", channelTextLimit+1)))
+	if msg := waitReplyMsg(t, conn); msg.Text != noticeTooLong {
+		t.Fatalf("long post notice = %+v", msg)
+	}
 	select {
 	case msg := <-conn.replies:
 		t.Fatalf("unexpected reply %+v", msg)
@@ -495,7 +505,7 @@ func TestFeishuPrivateChatLoopWithTenantConfirmation(t *testing.T) {
 	}
 	mu.Lock()
 	defer mu.Unlock()
-	if len(generated) != 2 || generated["项目状态"] != 1 || generated["群里问进度"] != 1 {
+	if len(generated) != 3 || generated["项目状态"] != 1 || generated["群里问进度"] != 1 || generated["富文本正文"] != 1 {
 		t.Fatalf("model calls = %v", generated)
 	}
 	// Records use the configuration as identity scope.
