@@ -77,12 +77,15 @@ type WorkflowNode struct {
 	JoinRule        string             `json:"joinRule,omitempty"`
 	DefaultTarget   string             `json:"defaultTarget,omitempty"`
 	RejectTo        string             `json:"rejectTo,omitempty"`
-	OnFailure       string             `json:"onFailure,omitempty"`     // fail, reject
-	RetryStrategy   string             `json:"retryStrategy,omitempty"` // targeted_fix, full_redo
-	CarryOver       []string           `json:"carryOver,omitempty"`
-	MaxAttempts     int                `json:"maxAttempts"`
-	MaxReworks      int                `json:"maxReworks"`
-	Notifications   []NodeNotification `json:"notifications,omitempty"`
+	// ReworkTargets are the additional upstream nodes an agent may choose when
+	// it submits a "rework" decision. RejectTo stays the default target.
+	ReworkTargets []string           `json:"reworkTargets,omitempty"`
+	OnFailure     string             `json:"onFailure,omitempty"`     // fail, reject
+	RetryStrategy string             `json:"retryStrategy,omitempty"` // targeted_fix, full_redo
+	CarryOver     []string           `json:"carryOver,omitempty"`
+	MaxAttempts   int                `json:"maxAttempts"`
+	MaxReworks    int                `json:"maxReworks"`
+	Notifications []NodeNotification `json:"notifications,omitempty"`
 	// NotificationMentions are who this node's failure and waiting reminders
 	// @ through a WeCom group webhook; nil keeps the LOOP notification's members.
 	NotificationMentions *BotMentions `json:"notificationMentions,omitempty"`

@@ -42,6 +42,9 @@ func TestDecodeGateResultValidation(t *testing.T) {
 	if result, problem := decodeResult(json.RawMessage(valid)); problem != "" || result.Decision != "human" {
 		t.Fatalf("valid = %#v, %q", result, problem)
 	}
+	if result, problem := decodeResult(json.RawMessage(`{"decision":"rework","reason":"fix it","target":"design"}`)); problem != "" || result.Target != "design" {
+		t.Fatalf("valid rework target = %#v, %q", result, problem)
+	}
 	cases := []string{
 		``, `null`, `[]`, `{"unknown":1}`, `{"findings":null}`,
 		`{"decision":"bad","reason":"x"}`,
@@ -49,6 +52,8 @@ func TestDecodeGateResultValidation(t *testing.T) {
 		`{"decision":"human","reason":"x"}`,
 		`{"decision":"rework","reason":"x","route":"small"}`,
 		`{"decision":"fail","reason":"x","route":"small"}`,
+		`{"decision":"pass","reason":"x","target":"implement"}`,
+		`{"decision":"rework","reason":"x","target":"` + strings.Repeat("x", 129) + `"}`,
 		`{"decision":"pass","reason":"x","findings":[{"bad":1}]}`,
 		`{"decision":"pass","reason":"x","findings":[{"title":""}]}`,
 		`{"decision":"pass","reason":"x","findings":[{"title":"x","severity":"` + strings.Repeat("x", 65) + `"}]}`,

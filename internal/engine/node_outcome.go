@@ -65,7 +65,8 @@ func (e *Engine) nodeFailedAt(runID string, node domain.WorkflowNode, attempt, g
 		nr.Error = err.Error()
 		nr.RecoveryState = domain.RunRecoveryForError(err)
 		nr.FinishedAt = time.Now().UTC()
-		reworkBudget := node.RejectTo != "" && r.Nodes[node.RejectTo] != nil && r.Nodes[node.RejectTo].ReworkCount >= max(1, node.MaxReworks)
+		target := effectiveRejectTarget(node, nr)
+		reworkBudget := target != "" && r.Nodes[target] != nil && r.Nodes[target].ReworkCount >= max(1, node.MaxReworks)
 		if shouldRetryFailedAttempt(node, nr.Attempt, err) && !gateReworkReject(allowReject, nr) {
 			// The retry gets a clean workspace, so carry the concrete failure into
 			// {{feedback}} instead of making the next attempt rediscover it.
@@ -82,14 +83,14 @@ func (e *Engine) nodeFailedAt(runID string, node domain.WorkflowNode, attempt, g
 			nr.Status = "waiting_approval"
 			nr.RecoveryState = domain.RunRecoveryNone
 			nr.Activity = "返工预算耗尽，等待人工决策"
-			nr.Error = fmt.Sprintf("上游节点 %s 返工次数已用尽（MaxReworks=%d），无法再次打回，等待人工决策（批准=接受当前结果继续下游）。Agent 理由：%s", node.RejectTo, max(1, node.MaxReworks), err.Error())
+			nr.Error = fmt.Sprintf("上游节点 %s 返工次数已用尽（MaxReworks=%d），无法再次打回，等待人工决策（批准=接受当前结果继续下游）。Agent 理由：%s", target, max(1, node.MaxReworks), err.Error())
 			e.event(r, node.ID, "gate.waiting", "返工预算耗尽，等待人工决策："+err.Error())
 		} else {
 			nr.Status = "failed"
 			e.event(r, node.ID, "node.failed", err.Error())
 		}
-		if !configurationFailure && allowReject && nr.Status == "failed" && node.RejectTo != "" &&
-			r.Nodes[node.RejectTo] != nil && !reworkBudget {
+		if !configurationFailure && allowReject && nr.Status == "failed" && target != "" &&
+			r.Nodes[target] != nil && !reworkBudget {
 			rejectFrom = NodeExpectation{NodeID: node.ID, Status: previousStatus, Attempt: nr.Attempt, ReworkCount: nr.ReworkCount}
 		}
 	}
@@ -114,7 +115,11 @@ func (e *Engine) nodeFailedAt(runID string, node domain.WorkflowNode, attempt, g
 		if writeErr == nil {
 			rejectFrom.Status = "failed"
 		}
-		req := domain.RejectRequest{NodeID: node.ID, TargetID: node.RejectTo, Reason: "节点失败自动打回：" + err.Error()}
+		target := node.RejectTo
+		if current, ok := e.repo.RunState(runID); ok {
+			target = effectiveRejectTarget(node, current.Nodes[node.ID])
+		}
+		req := domain.RejectRequest{NodeID: node.ID, TargetID: target, Reason: "节点失败自动打回：" + err.Error()}
 		if rejectErr := e.Reject(runID, req, rejectFrom); rejectErr != nil {
 			log.Printf("automatically reject run %s node %s: %v", runID, node.ID, rejectErr)
 		}
@@ -160,6 +165,17 @@ func gateReworkReject(allowReject bool, nr *domain.NodeRun) bool {
 	return allowReject && nr != nil && nr.GateResult != nil && strings.EqualFold(strings.TrimSpace(nr.GateResult.Decision), "rework")
 }
 
+// effectiveRejectTarget prefers the target chosen in the agent's terminal
+// result, falling back to the node's static rejectTo for legacy workflows.
+func effectiveRejectTarget(node domain.WorkflowNode, nr *domain.NodeRun) string {
+	if nr != nil && nr.GateResult != nil && strings.EqualFold(strings.TrimSpace(nr.GateResult.Decision), "rework") {
+		if target := strings.TrimSpace(nr.GateResult.Target); target != "" {
+			return target
+		}
+	}
+	return strings.TrimSpace(node.RejectTo)
+}
+
 func resolveGateOnFailure(gateOnFailure, fallback string) string {
 	for _, candidate := range []string{gateOnFailure, fallback} {
 		switch strings.ToLower(strings.TrimSpace(candidate)) {
@@ -196,7 +212,7 @@ func forbidClosedGongfengIssue(st *repo.Store, r domain.Run) error {
 }
 
 func nodeRejects(node domain.WorkflowNode) bool {
-	return node.RejectTo != "" && (node.OnFailure == "" || node.OnFailure == "reject")
+	return (node.RejectTo != "" || len(node.ReworkTargets) > 0) && (node.OnFailure == "" || node.OnFailure == "reject")
 }
 
 func allowRejectOnFailure(node domain.WorkflowNode, err error, gateRejected bool) bool {

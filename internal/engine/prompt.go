@@ -92,6 +92,7 @@ func applyPromptPlaceholders(st *repo.Store, wf domain.WorkflowDefinition, node 
 		rejectTo = lang.Text("上游实现节点", "upstream implementation node")
 	}
 	replacements = append(replacements, "{{rejectTo}}", rejectTo)
+	replacements = append(replacements, "{{reworkTargets}}", reworkTargetList(wf, node, lang))
 	subject := lang.Text("本次任务", "this task")
 	switch {
 	case strings.Contains(wf.ID, "issue"):
@@ -152,6 +153,33 @@ func applyPromptPlaceholders(st *repo.Store, wf domain.WorkflowDefinition, node 
 	// Treat the values as data. Text copied from a requirement or a previous
 	// node may itself contain the same spelling as a taskbook placeholder.
 	return strings.NewReplacer(replacements...).Replace(prompt)
+}
+
+// reworkTargetList renders the allowed rework targets as "id（name）" pairs so
+// a routing role can choose a concrete upstream node.
+func reworkTargetList(wf domain.WorkflowDefinition, node domain.WorkflowNode, lang locale.Language) string {
+	names := make(map[string]string, len(wf.Nodes))
+	for _, candidate := range wf.Nodes {
+		names[candidate.ID] = candidate.Name
+	}
+	separator := "、"
+	if lang == locale.English {
+		separator = ", "
+	}
+	parts := make([]string, 0)
+	for _, id := range reworkTargetIDs(node) {
+		name := strings.TrimSpace(names[id])
+		if name == "" {
+			parts = append(parts, id)
+			continue
+		}
+		if lang == locale.English {
+			parts = append(parts, id+" ("+name+")")
+			continue
+		}
+		parts = append(parts, id+"（"+name+"）")
+	}
+	return strings.Join(parts, separator)
 }
 
 // promptRepositoryLine renders the {{repository}} placeholder value for the

@@ -33,3 +33,38 @@ func TestValidateWorkflowRejectTargets(t *testing.T) {
 		t.Fatalf("multi-hop ancestor must pass: %v", err)
 	}
 }
+
+func TestValidateWorkflowReworkTargets(t *testing.T) {
+	base := func(targets ...string) WorkflowDefinition {
+		return WorkflowDefinition{
+			Nodes: []WorkflowNode{
+				{ID: "s"}, {ID: "d"},
+				{ID: "triage", Name: "分析", RejectTo: "s", ReworkTargets: targets},
+			},
+			Edges: []WorkflowEdge{{Source: "s", Target: "d"}, {Source: "d", Target: "triage"}},
+		}
+	}
+	if err := ValidateWorkflowRejectTargets(base("d")); err != nil {
+		t.Fatalf("upstream rework target must pass: %v", err)
+	}
+	for _, tc := range []struct {
+		targets []string
+		want    string
+	}{
+		{[]string{"triage"}, "不能打回到自己"},
+		{[]string{"ghost"}, "不存在"},
+		{[]string{"s", "s"}, "重复"},
+		{[]string{""}, "空目标"},
+		{[]string{"s"}, "不应重复默认 rejectTo"},
+	} {
+		err := ValidateWorkflowRejectTargets(base(tc.targets...))
+		if err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Fatalf("reworkTargets=%v: err=%v, want %q", tc.targets, err, tc.want)
+		}
+	}
+	missingDefault := base("d")
+	missingDefault.Nodes[2].RejectTo = ""
+	if err := ValidateWorkflowRejectTargets(missingDefault); err == nil || !strings.Contains(err.Error(), "rejectTo") {
+		t.Fatalf("reworkTargets without rejectTo must fail: %v", err)
+	}
+}

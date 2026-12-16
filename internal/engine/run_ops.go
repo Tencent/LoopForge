@@ -404,7 +404,11 @@ func (e *Engine) Reject(runID string, req domain.RejectRequest, expected ...Node
 			nr.FinishedAt = time.Time{}
 			if id == target {
 				nr.ReworkCount++
-				nr.Feedback = recordHumanContext(&r, req.NodeID, req.Reason, req.Context)
+				feedback := recordHumanContext(&r, req.NodeID, req.Reason, req.Context)
+				if strings.TrimSpace(feedback) == "" {
+					feedback = fmt.Sprintf("上游节点「%s」请求返工；请读取失败证据后处理。", req.NodeID)
+				}
+				nr.Feedback = feedback
 			} else {
 				nr.Feedback = ""
 			}
