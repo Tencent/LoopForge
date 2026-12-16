@@ -1,0 +1,4 @@
+interface:
+  display_name: "LoopForge develop"
+  short_description: "Platform boundaries, checks, and public HTTP/MCP API"
+  default_prompt: "Use $loopforge-develop to follow LoopForge repo/handler boundaries, run CONTRIBUTING checks, or call the public /api and /mcp surfaces."

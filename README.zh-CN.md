@@ -243,6 +243,22 @@ LoopForge 不替代它们，而是编排它们。每个 Agent 步骤和每轮对
 | 功能覆盖与发布就绪情况 | [实测记录](docs/validation.md) · [验收矩阵](docs/testing/acceptance-matrix.md) · [发布评审](docs/release-readiness.md) |
 | 来源与长期维护方式 | [开源范围](docs/open-source-scope.md) · [上游同步策略](docs/upstream-sync.md) |
 
+### Agent Skills 市场
+
+仓库提供面向多 Agent 的插件市场入口 [`.agents/plugins/marketplace.json`](.agents/plugins/marketplace.json)，包含安装运维、平台贡献与外部工作流用量上报等 Skills。可从本仓库克隆或 GitHub 源安装，例如：
+
+```bash
+# Codex CLI
+codex plugin marketplace add Tencent/LoopForge
+codex plugin add loopforge@loopforge
+
+# Claude Code
+/plugin marketplace add Tencent/LoopForge
+/plugin install loopforge@loopforge
+```
+
+Skills 位于 [`skills/`](skills/)。本仓库不含 Cursor 专用插件清单。
+
 ## 交流群
 
 扫描二维码加入 LoopForge 交流群。
