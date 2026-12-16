@@ -29,7 +29,7 @@ function element(value = "") {
 const elements = {};
 for (const id of [
   "reqRepository", "reqBaseBranch", "reqBaseBranchHint", "requirementModal", "reqRepoChip", "reqRepoChipLabel",
-  "reqTitle", "chatInput", "reqComposerHint", "reqWorkflow",
+  "reqTitle", "chatInput", "reqComposerHint", "reqWorkflow", "reqExecutionRunner",
   "importTAPDModal", "importTAPDURL", "importTAPDWorkflow",
   "importTAPDRepository", "importTAPDBaseBranch", "importTAPDBaseBranchHint", "importTAPDRepositoryBranches", "confirmImportTAPD",
 ]) elements["#" + id] = element();
@@ -47,6 +47,14 @@ const ctx = {
   },
   $: selector => elements[selector],
   currentProject: () => ({id: "p", defaultRepositoryId: "r1"}),
+  lfT: zh => zh,
+  FormData: class {
+    append(key, value) { this[key] = value; }
+  },
+  loadProjectRunnerOptions: (select, projectId, value) => {
+    assert.equal(projectId, "p");
+    select.value = value;
+  },
   escapeHTML: s => String(s).replace(/[&<>"]/g, c => ({"&":"&amp;", "<":"&lt;", ">":"&gt;", '"':"&quot;"}[c])),
   requirementComposerOpen: () => true, requirementComposerBusy: () => false, requirementComposerDirty: () => true,
   selectedReqWorkflowId: () => elements["#reqWorkflow"].value, selectedReqPlaybookId: () => "", reqUsesSOP: () => true,
@@ -61,8 +69,8 @@ const ctx = {
   renderIssues: () => {}, invalidateIssueSnapshots: () => {}, openIssueDetail: (id, tab) => opened.push([id, tab || ""]), openIssueInChat: (issue, opts) => chats.push([issue.id, opts?.intent || ""]),
   toast: message => notices.push(message),
   api: async (url, init) => {
-    const body = JSON.parse(init.body);
-    requests.push({url, body});
+    const body = JSON.parse(init.body.issue || init.body);
+    requests.push({url, body, multipart: init.body instanceof ctx.FormData});
     return url.endsWith("/dispatch") ? {id: "task"} : {...body, id: "created", title: body.title || "TAPD 任务"};
   },
 };
@@ -71,7 +79,7 @@ load(ctx, [
   "updateIssueBaseBranchInput", "reqProjectRepositories", "selectedReqRepositoryIds", "selectedReqRepositoryId", "selectedReqBaseBranch",
   "renderReqRepositoryPicker", "syncReqBaseBranch", "setReqRepositoryIds", "renderReqWorkflowPreview",
   "reqRepoNames", "renderReqRepoChip", "reqTitle", "reqDescription", "collectRequirementDraft",
-  "persistRequirementComposer", "applyRequirementComposerDraft", "pushExistingIssueToTAPD",
+  "fillReqRunners", "selectedReqRunnerId", "persistRequirementComposer", "applyRequirementComposerDraft", "pushExistingIssueToTAPD",
   "createIssueFromChat", "rememberIssue", "clearRequirementComposer", "selectedImportTAPDRepositoryIds", "importTAPDStory",
   "selectedIssueRepositoryBranches", "renderIssueRepositoryBranchInputs", "renderImportTAPDRepositoryPicker", "setImportTAPDRepositoryIds",
 ]);
@@ -112,18 +120,25 @@ input.value = " feature/continue ";
 elements["#chatInput"].value = "继续开发已有分支";
 elements["#reqTitle"].value = "独立的标题";
 ctx.state.reqTarget = "tapd";
+const runner = elements["#reqExecutionRunner"];
+ctx.fillReqRunners({projectId: "other", executionRunnerId: "foreign"});
+assert.equal(runner.value, "", "a different project's machine must not be restored");
+runner.value = "ios-mac";
 ctx.persistRequirementComposer();
+runner.value = "";
 const draft = JSON.parse(storage.get("agentflow.requirementComposer"));
 assert.equal(draft.baseBranch, "feature/continue");
 assert.equal(draft.input, "继续开发已有分支");
 assert.equal(draft.title, "独立的标题");
 assert.equal(draft.target, "tapd");
+assert.equal(draft.executionRunnerId, "ios-mac");
 for (const gone of ["step", "history", "answers", "clarifyResult", "jobId"]) assert.ok(!(gone in draft), `the draft must not keep ${gone}`);
 input.value = "";
 elements["#chatInput"].value = "";
 elements["#reqTitle"].value = "";
 ctx.state.reqTarget = "local";
 ctx.applyRequirementComposerDraft(draft);
+assert.equal(runner.value, "ios-mac");
 assert.equal(elements["#reqTitle"].value, "独立的标题");
 assert.equal(input.value, "feature/continue");
 assert.equal(ctx.selectedReqRepositoryId(), "r1");
@@ -141,6 +156,12 @@ assert.equal(elements["#chatInput"].value, "继续开发已有分支");
   assert.equal(created.body.title, "个人主页增加徽章", "the title comes from the first line of the description");
   assert.equal(created.body.description, "个人主页增加徽章\n兼容现有成就体系");
   assert.equal(created.body.baseBranch, "feature/continue");
+  assert.equal(created.body.executionRunnerId, "ios-mac");
+  ctx.reqUsesSOP = () => false;
+  assert.equal(ctx.selectedReqRunnerId(), "", "a hidden machine is ignored without a LOOP");
+  ctx.reqUsesSOP = () => true;
+  ctx.fillReqRunners();
+  assert.equal(ctx.selectedReqRunnerId(), "", "a new requirement defaults to inherited scheduling");
   assert.equal(created.body.clarification, undefined, "creating no longer carries a clarification");
   assert.deepEqual(opened.at(-1), ["created", ""], "plain creation opens the issue detail without dispatching");
   assert.equal(chats.length, 0);
@@ -164,6 +185,14 @@ assert.equal(elements["#chatInput"].value, "继续开发已有分支");
   elements["#chatInput"].value = "空分支";
   await ctx.createIssueFromChat("local");
   assert.equal(requests.at(-1).body.baseBranch, "", "blank branch preserves server-side repository defaults");
+
+  runner.value = "ios-mac";
+  const attachments = vm.runInContext("reqAttachments", ctx);
+  attachments.push({file: {}, name: "design.md"});
+  await ctx.createIssueFromChat("local");
+  assert.equal(requests.at(-1).body.executionRunnerId, "ios-mac", "the multipart issue carries its machine");
+  assert.equal(requests.at(-1).multipart, true);
+  attachments.length = 0;
 
   const share = "【关闭套餐后清理付费队列】\nhttps://tapd.example.com/tapd_fe/10000000/task/detail/1010000000100001554";
   elements["#importTAPDURL"].value = share;
