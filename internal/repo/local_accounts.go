@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"golang.org/x/crypto/bcrypt"
+	"gorm.io/gorm"
 )
 
 // Local accounts are an optional identity adapter. User IDs, permissions and
@@ -75,16 +76,81 @@ func (r *UsersRepo) SetUserDisabled(id int64, disabled bool, by string) (domain.
 	if disabled == user.Disabled() {
 		return user, nil
 	}
+	if err := updateUserDisabled(r.DB, id, disabled, by); err != nil {
+		return domain.User{}, err
+	}
+	user, _ = r.User(id)
+	return user, nil
+}
+
+func updateUserDisabled(db *gorm.DB, id int64, disabled bool, by string) error {
 	now := time.Now().UTC()
 	values := map[string]any{"disabled_at": nil, "disabled_by": "", "updated_at": now}
 	if disabled {
 		values["disabled_at"], values["disabled_by"] = now, by
 	}
-	if err := r.DB.Model(&userRow{}).Where("id = ?", id).Updates(values).Error; err != nil {
-		return domain.User{}, err
-	}
-	user, _ = r.User(id)
-	return user, nil
+	return db.Model(&userRow{}).Where("id = ?", id).Updates(values).Error
+}
+
+var (
+	ErrAccountNotFound = errors.New("account not found")
+	ErrDisableSelf     = errors.New("cannot disable own account")
+	ErrLastActiveAdmin = errors.New("cannot disable last active administrator")
+)
+
+func accountAdmin(login, role string) bool {
+	return IsAllowlistedPlatformAdmin(login) || domain.IsPlatformAdmin(domain.User{PlatformRole: role})
+}
+
+// SetPlatformAccountDisabled protects administrative access for API callers.
+// The recovery CLI retains the unrestricted SetUserDisabled operation.
+func (r *UsersRepo) SetPlatformAccountDisabled(id int64, disabled bool, actorID int64, by string) error {
+	return r.DB.Transaction(func(tx *gorm.DB) error {
+		ids := []int64{id}
+		if disabled {
+			// Find candidate IDs first so the locking read only locks admins
+			// and the target, not the entire user directory.
+			var candidates []userRow
+			if err := tx.Select("id", "login_name", "platform_role").Find(&candidates).Error; err != nil {
+				return err
+			}
+			for _, u := range candidates {
+				if u.ID != id && accountAdmin(u.LoginName, u.PlatformRole) {
+					ids = append(ids, u.ID)
+				}
+			}
+		}
+		// Always take locks in the same order and re-check current state
+		// under the locks, including administrators granted by environment.
+		var rows []userRow
+		if err := r.locking(tx).Select("id", "login_name", "platform_role", "disabled_at").
+			Where("id IN ?", ids).Order("id").Find(&rows).Error; err != nil {
+			return err
+		}
+		var target *userRow
+		otherActiveAdmin := false
+		for i := range rows {
+			u := &rows[i]
+			if u.ID == id {
+				target = u
+			} else if (u.DisabledAt == nil || u.DisabledAt.IsZero()) && accountAdmin(u.LoginName, u.PlatformRole) {
+				otherActiveAdmin = true
+			}
+		}
+		if target == nil {
+			return ErrAccountNotFound
+		}
+		if disabled && (id == actorID || (by != "" && by == target.LoginName)) {
+			return ErrDisableSelf
+		}
+		if disabled == (target.DisabledAt != nil && !target.DisabledAt.IsZero()) {
+			return nil
+		}
+		if disabled && accountAdmin(target.LoginName, target.PlatformRole) && !otherActiveAdmin {
+			return ErrLastActiveAdmin
+		}
+		return updateUserDisabled(tx, id, disabled, by)
+	})
 }
 
 // ListPlatformAccounts lists every user, oldest first.
@@ -115,7 +181,7 @@ func (r *UsersRepo) ListPlatformAccounts() ([]PlatformAccount, error) {
 	for _, row := range rows {
 		out = append(out, PlatformAccount{
 			UserID: row.ID, LoginName: row.LoginName, ChineseName: row.ChineseName,
-			Admin:    IsAllowlistedPlatformAdmin(row.LoginName) || domain.IsPlatformAdmin(domain.User{PlatformRole: row.PlatformRole}),
+			Admin:    accountAdmin(row.LoginName, row.PlatformRole),
 			Password: row.HasPassword, CodeBuddyAPIKey: row.HasKey, CreatedAt: row.CreatedAt,
 			Disabled: row.DisabledAt != nil && !row.DisabledAt.IsZero(), DisabledAt: row.DisabledAt, DisabledBy: row.DisabledBy,
 		})
