@@ -1198,11 +1198,17 @@ function renderAgentGateEditors(d){
       if(!gate)return;
       openCodeEditorModal({
         title:`验收命令 · ${gate.name||'门禁 '+(idx+1)}`,
-        subtitle:'Shell 验证脚本，支持多行控制流（if/for/函数等），整体作为一个脚本执行',
-        language:'shell',
+        subtitle:lfT('脚本整体执行。选择 Python 时，运行环境需要安装 python3。','The script runs as a whole. Python gates require python3 in the execution environment.'),
+        language:gate.scriptLanguage==='python'?'python':'shell',
         value:(gate.commands||[]).join('\n'),
-        onSave:(newVal)=>{
-          gate.commands=newVal.split('\n').map(s=>s.trim()).filter(Boolean);
+        onSave:(newVal,lang)=>{
+          if(lang==='python'){
+            gate.scriptLanguage='python';
+            gate.commands=[newVal];
+          }else{
+            delete gate.scriptLanguage;
+            gate.commands=newVal.split('\n').map(s=>s.trim()).filter(Boolean);
+          }
           renderAgentGateEditors(d);
           renderAgentSummary();
           dirty();

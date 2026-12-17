@@ -437,6 +437,13 @@ func (h *assistantHandlers) session(c *gin.Context) {
 			return
 		}
 		conv := body.assistantConversation
+		// A metadata-only PUT keeps the freshly read transcript. Full GET/PUT
+		// clients also carry the version they originally read.
+		expected := existing.UpdatedAt
+		if conv.Messages != nil && !conv.UpdatedAt.IsZero() && !conv.UpdatedAt.Equal(expected) {
+			c.JSON(409, gin.H{"error": repo.ErrAssistantSessionVersion.Error(), "code": "session_version_conflict"})
+			return
+		}
 		if !restoreAssistantActivities(conv.Messages, existing.Messages) {
 			c.JSON(409, gin.H{"error": "会话执行记录已更新，请重新打开后保存"})
 			return
@@ -592,9 +599,13 @@ func (h *assistantHandlers) session(c *gin.Context) {
 		if shared {
 			saveErr = h.repo.PutSharedAssistantReceipt(ownerID, conv, existing)
 		} else {
-			saveErr = saveAssistantConversation(h.repo, ownerID, conv)
+			saveErr = h.repo.PutAssistantSessionAtVersion(ownerID, prepareAssistantConversation(conv), &existing)
 		}
 		if saveErr != nil {
+			if errors.Is(saveErr, repo.ErrAssistantSessionVersion) {
+				c.JSON(409, gin.H{"error": saveErr.Error(), "code": "session_version_conflict"})
+				return
+			}
 			if errors.Is(saveErr, repo.ErrAssistantExecutionLocked) || errors.Is(saveErr, repo.ErrAssistantPersonalWorkspaceProject) {
 				c.JSON(409, gin.H{"error": saveErr.Error()})
 				return
@@ -696,6 +707,10 @@ func saveAssistantConversation(st *repo.Store, userID int64, conv assistantConve
 	if st == nil {
 		return os.ErrInvalid
 	}
+	return st.PutAssistantSession(userID, prepareAssistantConversation(conv))
+}
+
+func prepareAssistantConversation(conv assistantConversation) assistantConversation {
 	if conv.ID == "" {
 		conv.ID = newAssistantSessionID()
 	}
@@ -713,7 +728,7 @@ func saveAssistantConversation(st *repo.Store, userID int64, conv assistantConve
 	if runes := []rune(conv.Title); len(runes) > 36 {
 		conv.Title = string(runes[:36]) + "…"
 	}
-	return st.PutAssistantSession(userID, conv)
+	return conv
 }
 
 func loadAssistantConversation(st *repo.Store, userID int64, id string) (assistantConversation, error) {

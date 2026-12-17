@@ -1605,10 +1605,31 @@ export function useChat() {
             location.origin,
           );
       }
-      stored.messages[messageIndex].content = JSON.stringify(reply);
-      const saved = await write(sessionPath(id), {
-        ...stored, title: undefined, titleEdited: undefined, titleGenerated: undefined,
-      }, "PUT");
+      const original = stored.messages[messageIndex];
+      const saveReceipt = (session) => {
+        const messages = session.messages.slice();
+        messages[messageIndex] = { ...messages[messageIndex], content: JSON.stringify(reply) };
+        return write(sessionPath(id), {
+          ...session, messages, title: undefined, titleEdited: undefined, titleGenerated: undefined,
+        }, "PUT");
+      };
+      let saved;
+      try {
+        saved = await saveReceipt(stored);
+      } catch (error) {
+        if (error.status !== 409 || error.code !== "session_version_conflict") throw error;
+        // The tool already ran. Retry only the receipt, once, and only if
+        // the original assistant message is still in the same place.
+        const latest = await readSession(id);
+        const message = latest.messages?.[messageIndex];
+        if (message?.role !== "assistant" || message.content !== original.content ||
+            message.createdAt !== original.createdAt || latest.historyRevision !== stored.historyRevision)
+          throw error;
+        saved = await saveReceipt(latest);
+        // Don't start another generation over a concurrent conversation.
+        if (currentId.current === id) setSession(saved);
+        return draft;
+      }
       if (currentId.current === id) {
         setSession(saved);
         // Confirmation resumes the original goal, while subsequent writes still

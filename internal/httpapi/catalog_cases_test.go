@@ -584,3 +584,29 @@ func TestCatalogCrossProjectAssetConflicts(t *testing.T) {
 		}
 	}
 }
+
+func TestAgentPythonGateRoundTrip(t *testing.T) {
+	f := cvBNewHTTPFixture(t)
+	project := domain.Project{ID: "gate-project", Key: "GATE", Name: "Gate", OwnerID: f.user.ID}
+	if err := f.s.PutProject(project); err != nil {
+		t.Fatal(err)
+	}
+	const script = "if True:\n    print('ok')\n\n    assert 1\n"
+	gate := map[string]any{"id": "check", "mode": "command", "executionScope": "run", "scriptLanguage": "python", "commands": []string{script}}
+	body := map[string]any{"id": "gate-agent", "projectId": project.ID, "name": "Agent", "verification": []any{gate}}
+	if rec := cvBRequest(t, f, http.MethodPut, "/api/agents", body, true); rec.Code != http.StatusOK {
+		t.Fatal(rec.Body.String())
+	}
+	agent, ok := f.s.Agent("gate-agent")
+	if !ok || len(agent.Verification) != 1 {
+		t.Fatal("missing saved gate")
+	}
+	saved := agent.Verification[0]
+	if saved.ScriptLanguage != "python" || len(saved.Commands) != 1 || saved.Commands[0] != script {
+		t.Fatalf("saved gate = %+v", saved)
+	}
+	gate["scriptLanguage"] = "unknown"
+	if rec := cvBRequest(t, f, http.MethodPut, "/api/agents", body, true); rec.Code != http.StatusBadRequest {
+		t.Fatalf("unknown language: HTTP %d", rec.Code)
+	}
+}

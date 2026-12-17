@@ -552,6 +552,7 @@ func ApplyAgentCLICredential(kind string, cred ProviderCredential, options Agent
 		env["KIMI_DISABLE_TELEMETRY"] = "1"
 	case AgentCLIPi:
 		api := agentCLIPiAPI(protocol)
+		baseURL = piGatewayBaseURL(baseURL, protocol)
 		modelConfig := map[string]any{"id": model, "reasoning": true}
 		if options.ImageInput {
 			modelConfig["input"] = []string{"text", "image"}
@@ -573,6 +574,20 @@ func ApplyAgentCLICredential(kind string, cred ProviderCredential, options Agent
 		return nil, nil, fmt.Errorf("unknown agent CLI %q", kind)
 	}
 	return argv, env, nil
+}
+
+// Pi's Anthropic client appends /v1/messages itself. Keep any gateway prefix.
+func piGatewayBaseURL(baseURL, protocol string) string {
+	if protocol != AgentCLIProtocolMessages {
+		return baseURL
+	}
+	u, err := url.Parse(baseURL)
+	if err != nil || !strings.HasSuffix(u.EscapedPath(), "/v1") {
+		return baseURL
+	}
+	u.Path = strings.TrimSuffix(u.Path, "/v1")
+	u.RawPath = strings.TrimSuffix(u.RawPath, "/v1")
+	return u.String()
 }
 
 // agentCLIPiAPI maps a wire protocol to the pi-ai api name shared by Pi and
@@ -692,6 +707,7 @@ func applyDeepSeekCredential(home AgentCLIHome, homeEnv, key, baseURL, protocol,
 		}
 	} else {
 		api := agentCLIPiAPI(protocol)
+		baseURL = piGatewayBaseURL(baseURL, protocol)
 		env[agentCLIKeyEnv] = key
 		provider := "agentflow"
 		modelConfig := map[string]any{"id": model}

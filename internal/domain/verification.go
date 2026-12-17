@@ -85,6 +85,9 @@ func ValidateVerificationGate(gate VerificationGate) error {
 	default:
 		return fmt.Errorf("verification gate %s has invalid mode %q", gate.ID, gate.Mode)
 	}
+	if gate.ScriptLanguage != "" && gate.ScriptLanguage != "shell" && gate.ScriptLanguage != "python" {
+		return fmt.Errorf("verification gate %s has invalid scriptLanguage %q", gate.ID, gate.ScriptLanguage)
+	}
 	scope := strings.TrimSpace(gate.ExecutionScope)
 	if scope != "" && scope != ExecutionScopeRun && scope != ExecutionScopeRepositories {
 		return fmt.Errorf("verification gate %s has invalid executionScope %q", gate.ID, gate.ExecutionScope)
