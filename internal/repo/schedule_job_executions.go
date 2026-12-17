@@ -279,14 +279,16 @@ func (r *CatalogRepo) ScheduleJobExecutionPage(q ScheduleJobExecutionPageQuery) 
 // a JSON string of the stored payload. Encoding escapes quotes, backslashes and
 // control characters, and Go also escapes <, > and & and U+2028/U+2029, so a
 // query holding any of them never occurs in the payload text as typed; every
-// run between them still does.
+// run between them still does. SQLite LOWER only folds ASCII. Skip non-ASCII
+// runes and the ASCII results of Unicode simple lowercasing (İ → i, K → k)
+// so a matching payload is never discarded solely by that difference.
 func payloadVerbatimParts(text string) []string {
 	return strings.FieldsFunc(text, func(r rune) bool {
 		switch r {
 		case '"', '\\', '<', '>', '&', '\u2028', '\u2029':
 			return true
 		}
-		return r < 0x20
+		return r < 0x20 || r >= 0x80 || r == 'i' || r == 'k'
 	})
 }
 
