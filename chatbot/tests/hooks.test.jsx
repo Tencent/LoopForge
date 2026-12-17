@@ -1731,6 +1731,34 @@ describe("conversation hooks", () => {
     expect(result.current.activeId).toBeNull();
   });
 
+  test.each([true, false])("receipt conflict only retries an unchanged message (%s)", async (unchanged) => {
+    const { result } = renderHook(() => useChat());
+    await waitFor(() => expect(result.current.ready).toBe(true));
+    act(() => result.current.open("s1"));
+    await waitFor(() => expect(result.current.session?.id).toBe("s1"));
+    const original = { role: "assistant", content: JSON.stringify({ drafts: [{ tool: "issues_save", body: { title: "需求" } }] }) };
+    const stored = { id: "s1", updatedAt: "v1", messages: [original] };
+    const appended = { role: "user", content: "newer message" };
+    const latest = { ...stored, updatedAt: "v2", messages: [unchanged ? original : { ...original, content: "changed" }, appended] };
+    apiMock.mockResolvedValueOnce(stored)
+      .mockResolvedValueOnce({ result: { structuredContent: { data: { id: "saved" } } } })
+      .mockResolvedValueOnce(latest);
+    writeMock.mockRejectedValueOnce(Object.assign(Error("conflict"), { status: 409, code: "session_version_conflict" }));
+    await act(async () => {
+      const pending = result.current.applyDraft(0, 0, { approved: true });
+      if (unchanged) await pending;
+      else await expect(pending).rejects.toMatchObject({ executed: true });
+    });
+    expect(apiMock.mock.calls.filter(([path]) => path === "/mcp")).toHaveLength(1);
+    const saves = writeMock.mock.calls.filter(([, , method]) => method === "PUT");
+    expect(saves).toHaveLength(unchanged ? 2 : 1);
+    if (unchanged) {
+      expect(saves[1][1].updatedAt).toBe("v2");
+      expect(saves[1][1].messages[1]).toEqual(appended);
+      expect(JSON.parse(saves[1][1].messages[0].content).drafts[0].saved).toBe(true);
+    }
+  });
+
   test("a confirmed project change refreshes both project pickers and new questions carry a time", async () => {
     const parent = { postMessage: vi.fn() };
     const original = Object.getOwnPropertyDescriptor(window, "parent");
