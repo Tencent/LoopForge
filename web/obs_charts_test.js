@@ -1,6 +1,7 @@
 'use strict';
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
+const path = require('node:path');
 const vm = require('node:vm');
 
 // ---------- 极简 DOM ----------
@@ -161,14 +162,16 @@ function makeContext({ echarts, reduced } = {}) {
     toast() {}, userById() { return null; }, userDisplay: u => String(u?.id || ''),
     paginateList: (key, items) => ({ items, total: items.length, size: 20, page: 1, pages: 1, start: 0, end: items.length }),
     pagerHTML: () => '', bindPager() {}, resetListPage() {}, resetListPages() {}, listPageSize: () => 20,
+    // i18n.js loads before the app and defines lfT; Chinese mode returns the Chinese copy.
+    lfT: zh => zh,
   };
   ctx.window = ctx;
   if (echarts) ctx.echarts = echarts;
   ctx.__frames = frames;
   ctx.__IO = IO;
   vm.createContext(ctx);
-  vm.runInContext(fs.readFileSync('app/obs-charts.js', 'utf8'), ctx);
-  vm.runInContext(fs.readFileSync('app/observability.js', 'utf8'), ctx);
+  vm.runInContext(fs.readFileSync('app/obs-charts.js', 'utf8'), ctx, { filename: path.resolve('app/obs-charts.js') });
+  vm.runInContext(fs.readFileSync('app/observability.js', 'utf8'), ctx, { filename: path.resolve('app/observability.js') });
   return ctx;
 }
 const plain = v => JSON.parse(JSON.stringify(v));
@@ -258,11 +261,15 @@ function fireVisible(ctx) {
   assert.equal(ctx.obsHeatPeak(cells, 'runs').hour, 9);
 
   const stages = [{ name: 'A', value: 10 }, { name: 'B', value: 8 }, { name: 'C', value: 2 }, { name: 'D', value: 2 }];
-  const funnel = ctx.obsFunnelStats(stages);
-  assert.equal(funnel.worst, 2);
-  assert.equal(Math.round(funnel.stages[1].conv), 80);
-  assert.equal(funnel.stages[2].lost, 6);
-  assert.equal(ctx.obsFunnelOption(stages, opts).series[0].data.length, 4);
+  const funnel = ctx.obsFunnelOption(stages, opts);
+  same(funnel.series[0].data.map(stage => stage.value), [10, 8, 2, 2]);
+  const label = index => funnel.series[0].label.formatter({ dataIndex: index });
+  assert.equal(label(0), '10');
+  assert.match(label(1), /20%/);
+  assert.match(label(2), /75% · 最大阶段降幅/);
+  assert.equal(label(3), '2');
+  const growing = ctx.obsFunnelOption([{ name: 'A', value: 2 }, { name: 'B', value: 4 }], opts);
+  assert.equal(growing.series[0].label.formatter({ dataIndex: 1 }), '4');
 
   const owners = ctx.obsOwnersOption([{ name: 'u', delivered: 2, active: 1, undelivered: 3 }], opts);
   same(owners.series.map(s => s.data[0]), [2, 1, 3]);
@@ -299,11 +306,13 @@ function fireVisible(ctx) {
   const tip = stack.tooltip.formatter([{ dataIndex: 1 }]);
   assert.ok(tip.includes('三阶段均值之和') && tip.includes('>13m<'));
   assert.ok(tip.includes('已采集耗时（按条平均）') && tip.includes('>10m<'), 'collected total comes from point.total');
-  assert.ok(tip.includes('2 条') && tip.includes('6m（1 条）'));
+  assert.ok(tip.includes('完成项样本') && tip.includes('>2<') && tip.includes('6m (1)'));
   const partial = stack.tooltip.formatter([{ dataIndex: 2 }]);
-  assert.ok(partial.includes('待采集'), 'missing phase shows 待采集');
+  assert.ok(partial.includes('未采集'), 'missing phase is marked unrecorded');
   assert.ok(partial.includes('>0m<'), 'observed zero is not 待采集');
   assert.ok(stack.tooltip.formatter([{ dataIndex: 0 }]).includes('没有完成项样本'));
+  const missingTimings=ctx.obsPhaseStackOption([{...phase[0],deliveries:1}],opts);
+  assert.ok(missingTimings.tooltip.formatter([{dataIndex:0}]).includes('完成项未采集阶段耗时'));
   const year = Array.from({ length: 46 }, (_, i) => ({ label: String(i), development: 60000, deliveries: 1 }));
   assert.equal(ctx.obsPhaseStackOption(year, opts).series.find(s => s.name === '合计').label.show, false, '>45 days hides bar-top labels');
   assert.equal(ctx.obsPhaseStackOption(year.slice(0, 45), opts).series.find(s => s.name === '合计').label.show, true);
@@ -472,7 +481,7 @@ function fireVisible(ctx) {
   assert.ok(csv.includes('"1,2"'));
   assert.ok(csv.includes('a & b'));
   assert.ok(csv.includes('"""q"""'));
-  assert.match(ctx.obsCsvFileName('SOP 一览'), /^SOP_一览-P-\d{4}-\d{2}-\d{2}\.csv$/);
+  assert.match(ctx.obsCsvFileName('LOOP 一览'), /^LOOP_一览-P-\d{4}-\d{2}-\d{2}\.csv$/);
 }).then(() => {
   // ---------- 改版不丢统计：原表头全部仍在明细中 ----------
   const ctx = makeContext();
@@ -482,7 +491,7 @@ function fireVisible(ctx) {
     runTraces: [{ runId: 'r1', status: 'failed', tokens: 5, createdAt: '2026-10-01T00:00:00Z', errorMessage: 'boom' }],
     workflows: [{ key: 'w', name: 'W', runs: 1, tokens: 5, nodeCount: 2, nodeTypes: { agent: 2 } }], models: [{ key: 'm', runs: 1, tokens: 5 }],
     userUsage: [{ date: '2026-10-01', userId: 'u', runs: 1, tokens: 5 }], issueSources: [{ key: 'local', runs: 1 }], categories: [{ key: 'other', runs: 1 }],
-    workflowVersions: [{ workflowId: 'w', version: 1, runs: 1 }], nodes: [{ key: 'n', runs: 1, averageExecutionDurationMs: 10 }], failures: [{ nodeId: 'n', code: 'boom', count: 1 }],
+    workflowVersions: [{ workflowId: 'w', version: 1, runs: 1 }], nodes: [{ key: 'n', runs: 1, nodeStatuses: { pending: 1 }, startedNodes: 0, averageExecutionDurationMs: 10 }], failures: [{ nodeId: 'n', code: 'boom', count: 1 }],
     deliveries: [{ issueId: 'i', source: 'tapd', delivered: true, mrState: 'merged' }], delivery: { issues: 1, delivered: 1 },
   };
   ctx.relativeTime = () => '';
@@ -494,19 +503,23 @@ function fireVisible(ctx) {
     '关联与追溯': ['TAPD / 需求', 'workflow_task_id', 'Run / Trace', '状态', '耗时', 'Tokens', '成本', '工具', '人工', '错误位置'],
     '最近运行': ['需求 / 流程', '状态', '耗时', 'Tokens', '成本'],
     '趋势': ['月', '运行', '需求', '成功', '失败', 'Tokens', '输入 / 输出', '成本', '执行耗时'],
-    'SOP 一览': ['SOP', '运行', '成功率', '返工率', '取消率', 'Tokens', '输入 / 输出', 'Token 占比', '成本', '成本占比', '均执行'],
+    'LOOP 一览': ['LOOP', '运行', '成功率', '返工率', '取消率', 'Tokens', '输入 / 输出', 'Token 占比', '成本', '成本占比', '均执行'],
     '各模型用量': ['模型', '调用', 'Tokens', '输入 / 输出', 'Token 占比', '成本', '成本占比', '成功率', '均执行'],
     '成员汇总': ['成员', '运行', '成功', '失败', 'Tokens', '输入 / 输出', '成本', '执行耗时'],
     '每人每日用量': ['日期', '成员', '运行', 'Tokens', '输入 / 输出', '成本', '执行耗时'],
-    '需求类型分布': ['来源', '关联执行', 'SOP 成功', '已交付需求', 'Tokens', '成本', '平均执行'],
+    '需求类型分布': ['来源', '关联执行', 'LOOP 成功', '完成需求', 'Tokens', '成本', '平均执行'],
     '编排类型分布': ['统计标签', '执行', '成功', '完成需求', 'Tokens', '成本'],
-    'SOP 版本对比': ['SOP', '版本', '运行', '成功率', '均执行耗时', 'Tokens', '成本', '提示'],
-    'SOP 编排画像': ['SOP', '节点数', '节点类型构成', '统计标签', '使用频次'],
-    '节点质量明细': ['节点', '执行', '成功', '失败', '返工', '重试率', '均执行耗时', 'Tokens', '工具调用'],
+    'LOOP 版本对比': ['LOOP', '版本', '运行', '成功率', '均执行耗时', 'Tokens', '成本', '提示'],
+    'LOOP 编排画像': ['LOOP', '节点数', '节点类型构成', '统计标签', '使用频次'],
+    '节点质量明细': ['节点', '节点状态', '已启动', '返工', '重试率', '均执行耗时', 'Tokens', '工具调用'],
     '失败原因': ['节点', '错误', '次数'],
-    '慢节点': ['节点', '执行', '均耗时', 'P95', '成功率', 'Tokens'],
+    '慢节点': ['节点', '状态', '已启动', '均耗时', 'P95', '成功率', 'Tokens'],
   };
   for (const [name, headers] of Object.entries(legacy)) assert.ok(has(headers), `detail keeps ${name}`);
+  const pendingNode = tables.find(t => t.title === '节点质量明细').rows[0];
+  assert.deepEqual(Array.from(pendingNode.cells.slice(1, 3)), ['未启动 1', '0']);
+  assert.equal(tables.find(t => t.title === '慢节点').rows[0].cells[5], '—');
+  assert.equal(tables.find(t => t.title === 'LOOP 版本对比').rows[0].cells[3], '—');
   const keys = groups.flatMap(g => g.items).map(i => i.key);
   for (const key of ['traces', 'recent', 'trend', 'sops', 'models', 'users', 'dist', 'nodes', 'fails', 'versions']) assert.ok(keys.includes(key), key);
   const delivery = ctx.obsDeliveryTableDef();

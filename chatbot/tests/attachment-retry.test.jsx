@@ -25,9 +25,20 @@ describe("message image attachments", () => {
   beforeEach(() => vi.useFakeTimers());
   afterEach(() => vi.useRealTimers());
 
+  test("falls back to the saved thumbnail if the browser-local screenshot cannot be decoded", () => {
+    render(<Attachment attachment={image} sessionId="s1" localPreviewURL="blob:local-shot" />);
+    expect(source()).toBe("blob:local-shot");
+    fireEvent.error(screen.getByAltText("shot.png"));
+    expect(source()).toBe("/api/assistant/attachments/a1?sessionId=s1&view=thumbnail");
+    fireEvent.load(screen.getByAltText("shot.png"));
+    fireEvent.click(screen.getByAltText("shot.png"));
+    expect(screen.getByRole("dialog").querySelector("img")).toHaveAttribute("src", "/api/assistant/attachments/a1?sessionId=s1");
+  });
+
   test("retries a failed first fetch before showing the failure", () => {
-    render(<Attachment attachment={image} sessionId="s1" onOpen={vi.fn()} />);
-    expect(source()).toBe("/api/assistant/attachments/a1?sessionId=s1");
+    const onOpen = vi.fn();
+    render(<Attachment attachment={image} sessionId="s1" onOpen={onOpen} />);
+    expect(source()).toBe("/api/assistant/attachments/a1?sessionId=s1&view=thumbnail");
 
     fireEvent.error(screen.getByAltText("shot.png"));
     expect(screen.queryByText("图片加载失败")).toBeNull();
@@ -43,6 +54,10 @@ describe("message image attachments", () => {
 
     fireEvent.error(screen.getByAltText("shot.png"));
     expect(screen.getByText("图片加载失败")).toBeInTheDocument();
+    // A broken image has nothing to zoom; open it in the artifact panel instead.
+    fireEvent.click(screen.getByAltText("shot.png"));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(onOpen).toHaveBeenCalledWith(expect.objectContaining({ id: "a1", kind: "attachment" }));
   });
 
   test("a late load clears the failure instead of waiting for a refresh", () => {
@@ -55,19 +70,22 @@ describe("message image attachments", () => {
   });
 
   test("renders no filename caption bar under the image", () => {
+    const onOpen = vi.fn();
     const { container } = render(
-      <Attachment attachment={image} sessionId="s1" onOpen={vi.fn()} />,
+      <Attachment attachment={image} sessionId="s1" onOpen={onOpen} />,
     );
     expect(container.querySelector(".image-caption")).toBeNull();
     // The file name moves to the hover title.
     expect(container.querySelector(".message-image").getAttribute("title")).toBe(
-      "shot.png\n单击在产物栏打开，双击查看大图",
+      "shot.png\n单击查看大图",
     );
-    // The image itself stays accessible; double-click still opens the viewer.
+    // A single click opens the image viewer instead of the artifact panel.
     expect(screen.getByAltText("shot.png")).toBeInTheDocument();
-    fireEvent.doubleClick(screen.getByAltText("shot.png"));
+    fireEvent.click(screen.getByAltText("shot.png"));
     expect(
       screen.getByRole("dialog", { name: "查看大图 shot.png" }),
     ).toBeInTheDocument();
+    expect(screen.getByRole("dialog").querySelector("img")).toHaveAttribute("src", "/api/assistant/attachments/a1?sessionId=s1");
+    expect(onOpen).not.toHaveBeenCalled();
   });
 });

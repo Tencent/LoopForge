@@ -83,6 +83,33 @@ test("loads untracked file content on demand", async () => {
   expect(changes.loadFile).toHaveBeenCalledTimes(1);
 });
 
+test("prepares a workflow draft from the selected workspace text preview", async () => {
+  const loadFile = vi.fn(async () => ({ binary: false, additions: 1, deletions: 0, hunks: [
+    { header: "@@ -0,0 +1 @@", lines: [{ kind: "add", text: "# 发布计划", newNo: 1 }] },
+  ] }));
+  const prepare = vi.fn();
+  const files = mergeChanges([
+    { path: "docs/launch.md", index: "?", worktree: "?" },
+    { path: "docs/deleted.md", index: " ", worktree: "D" },
+  ], []);
+  render(<ChangesPanel changes={readyChanges({ files, loadFile })} onPrepareWorkflowDraft={prepare} />);
+  fireEvent.click(screen.getByText("launch.md"));
+  const use = await screen.findByRole("button", { name: "存为流程草稿" });
+  fireEvent.click(use);
+  expect(prepare).toHaveBeenCalledWith({ workspacePath: "docs/launch.md" });
+  fireEvent.click(screen.getByText("返回改动列表"));
+  fireEvent.click(screen.getByText("deleted.md"));
+  expect(await screen.findByText("# 发布计划")).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "存为流程草稿" })).toBeNull();
+});
+
+test("an unavailable Git view never reports a clean working tree", () => {
+  const warning = "当前无法读取 Git 变更和历史，工作区文件仍可浏览。";
+  render(<ChangesPanel changes={readyChanges({ files: [], gitUnavailable: true, warning })} />);
+  expect(screen.getByRole("alert")).toHaveTextContent(warning);
+  expect(screen.queryByText("工作区没有未提交改动。")).toBeNull();
+});
+
 test("shows the empty state and the workspace reason", () => {
   const { rerender } = render(
     <ChangesPanel changes={readyChanges({ files: [], additions: 0, deletions: 0 })} />,

@@ -2,9 +2,11 @@ package preview
 
 import (
 	"bytes"
+	"context"
 	_ "embed"
 	"encoding/json"
 	"errors"
+	"html"
 	"mime"
 	"net/http"
 	"net/url"
@@ -13,6 +15,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"time"
 
 	"agentflow/internal/domain"
 )
@@ -61,26 +64,64 @@ func (s *Service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.RenewSession(session)
-	if rel == "" {
-		rel = preview.EntryFile
-	} else if strings.HasSuffix(r.URL.Path, "/") {
+	entry := preview.EntryFile
+	site := ""
+	multi := preview.HasRepositorySites()
+	if multi {
+		site = repositoryPreviewSite(rel)
+	}
+	if site != "" {
+		prefix += "/" + site
+		entry = path.Join(site, entry)
+		if rel == entry || rel == site && !strings.HasSuffix(r.URL.Path, "/") {
+			// A router should boot at the site root when the archive's index
+			// is opened by the site list or linked directly.
+			u := *r.URL
+			u.Path, u.RawPath = prefix+"/", ""
+			http.Redirect(w, r, u.RequestURI(), http.StatusFound)
+			return
+		}
+		if rel == site {
+			rel = entry
+		}
+	} else if rel == "" {
+		rel = entry
+	} else if !multi && strings.HasSuffix(r.URL.Path, "/") {
 		rel = path.Join(rel, "index.html")
 	}
-	body, name, err := s.memberBytes(r, preview, rel)
+	spaFallback := preview.SPAFallback && (!multi || site != "")
+	body, name, err := s.memberBytes(r, preview, rel, entry, spaFallback)
 	if err != nil {
 		http.NotFound(w, r)
 		return
 	}
 	ext := strings.ToLower(path.Ext(name))
-	if ext == ".html" || ext == ".htm" {
-		body = rewritePreviewDocument(body, prefix, session.BackendURL, s.routedBundle(r, preview), name)
+	modified := preview.UpdatedAt
+	backend := session.BackendURL
+	if configured, ok := preview.SiteBackends[site]; site != "" && ok {
+		backend = configured
+	}
+	if multi && name == preview.EntryFile {
+		body = rewriteRepositoryPicker(body, prefix, entry)
+		// The picker can change when the platform updates, independent of the archive timestamp.
+		modified = time.Time{}
+	} else if ext == ".html" || ext == ".htm" {
+		member := name
+		if multi {
+			member = "index.html"
+		}
+		body = rewritePreviewDocument(body, prefix, backend, s.routedBundle(r, preview, site), member)
+		if site != "" {
+			// A site's backend can change while a session URL stays valid.
+			modified = time.Time{}
+		}
 	} else if ext == ".css" {
 		body = []byte(rewriteCSSURLs(string(body), prefix))
 	} else if ext == ".js" || ext == ".mjs" || ext == ".cjs" {
 		body = []byte(rewriteJSRootURLs(string(body), prefix))
 	}
-	s.writePreviewHeaders(w, name, session.BackendURL)
-	http.ServeContent(w, r, name, preview.UpdatedAt, bytes.NewReader(body))
+	s.writePreviewHeaders(w, name, backend)
+	http.ServeContent(w, r, name, modified, bytes.NewReader(body))
 }
 
 // StrayNavigationTarget maps a page navigation that a preview document sent
@@ -95,7 +136,7 @@ func (s *Service) StrayNavigationTarget(r *http.Request) (string, bool) {
 	if err != nil || ref.Host == "" {
 		return "", false
 	}
-	token, _, ok := ParsePreviewPath(ref.Path)
+	token, rel, ok := ParsePreviewPath(ref.Path)
 	if !ok {
 		return "", false
 	}
@@ -110,7 +151,13 @@ func (s *Service) StrayNavigationTarget(r *http.Request) (string, bool) {
 	default:
 		return "", false
 	}
-	target := PreviewBasePath(token) + r.URL.EscapedPath()
+	prefix := PreviewBasePath(token)
+	if site := repositoryPreviewSite(rel); site != "" {
+		if _, p, ok := s.LookupSession(token); ok && p.HasRepositorySites() {
+			prefix += "/" + site
+		}
+	}
+	target := prefix + r.URL.EscapedPath()
 	if r.URL.RawQuery != "" {
 		target += "?" + r.URL.RawQuery
 	}
@@ -124,19 +171,32 @@ func isNavigation(r *http.Request) bool {
 	return (r.Method == http.MethodGet || r.Method == http.MethodHead) && strings.Contains(r.Header.Get("Accept"), "text/html")
 }
 
-func (s *Service) memberBytes(r *http.Request, preview domain.RunPreview, rel string) ([]byte, string, error) {
+func repositoryPreviewSite(rel string) string {
+	root, rest, _ := strings.Cut(rel, "/")
+	if root != domain.RepositoryPreviewSitesDir {
+		return ""
+	}
+	segment, _, _ := strings.Cut(rest, "/")
+	n, err := strconv.Atoi(segment)
+	if err != nil || n <= 0 || segment != strconv.Itoa(n) {
+		return ""
+	}
+	return root + "/" + segment
+}
+
+func (s *Service) memberBytes(r *http.Request, preview domain.RunPreview, rel, entry string, spaFallback bool) ([]byte, string, error) {
 	safe, err := SanitizeArchiveMember(rel)
 	if err != nil {
 		return nil, "", err
 	}
-	body, err := s.readMember(r, preview, safe)
+	body, err := s.readMember(r.Context(), preview, safe)
 	if err == nil {
 		return body, safe, nil
 	}
-	if preview.SPAFallback && acceptsHTML(r) {
-		body, err = s.readMember(r, preview, preview.EntryFile)
+	if spaFallback && safe != entry && acceptsHTML(r) {
+		body, err = s.readMember(r.Context(), preview, entry)
 		if err == nil {
-			return body, preview.EntryFile, nil
+			return body, entry, nil
 		}
 	}
 	return nil, "", err
@@ -152,10 +212,11 @@ func bundleKey(preview domain.RunPreview) string {
 // routedBundle reports whether the preview ships a client-side router; pages
 // without one keep their real address from the start. Bundles are
 // content-addressed, so each key is scanned once.
-func (s *Service) routedBundle(r *http.Request, preview domain.RunPreview) bool {
+func (s *Service) routedBundle(r *http.Request, preview domain.RunPreview, site string) bool {
 	key := bundleKey(preview)
+	cacheKey := key + ":" + site
 	s.routedMu.Lock()
-	routed, ok := s.routed[key]
+	routed, ok := s.routed[cacheKey]
 	s.routedMu.Unlock()
 	if ok {
 		return routed
@@ -165,7 +226,7 @@ func (s *Service) routedBundle(r *http.Request, preview domain.RunPreview) bool 
 		return true
 	}
 	defer obj.Close()
-	routed, err = UsesHistoryAPI(obj, s.limits())
+	routed, err = usesHistoryAPI(obj, s.limits(), site)
 	if err != nil {
 		return true
 	}
@@ -173,17 +234,17 @@ func (s *Service) routedBundle(r *http.Request, preview domain.RunPreview) bool 
 	if s.routed == nil {
 		s.routed = map[string]bool{}
 	}
-	s.routed[key] = routed
+	s.routed[cacheKey] = routed
 	s.routedMu.Unlock()
 	return routed
 }
 
-func (s *Service) readMember(r *http.Request, preview domain.RunPreview, name string) ([]byte, error) {
+func (s *Service) readMember(ctx context.Context, preview domain.RunPreview, name string) ([]byte, error) {
 	key := bundleKey(preview)
 	if key == "" {
 		return nil, os.ErrNotExist
 	}
-	obj, _, err := s.store.Open(r.Context(), key)
+	obj, _, err := s.store.Open(ctx, key)
 	if err != nil {
 		return nil, err
 	}
@@ -263,9 +324,9 @@ func rewritePreviewDocument(body []byte, prefix, backend string, routed bool, me
 	return []byte(html)
 }
 
-func injectBaseTag(html, prefix string) string {
-	if strings.Contains(strings.ToLower(html), "<base") {
-		return html
+func injectBaseTag(doc, prefix string) string {
+	if strings.Contains(strings.ToLower(doc), "<base") {
+		return doc
 	}
 	href := prefix
 	if href == "" {
@@ -274,11 +335,11 @@ func injectBaseTag(html, prefix string) string {
 	if !strings.HasSuffix(href, "/") {
 		href += "/"
 	}
-	tag := `<base href="` + href + `">`
-	if out, ok := insertAfterHeadOpen(html, tag); ok {
+	tag := `<base href="` + html.EscapeString(href) + `">`
+	if out, ok := insertAfterHeadOpen(doc, tag); ok {
 		return out
 	}
-	return tag + html
+	return tag + doc
 }
 
 // insertAfterHeadOpen places tag right after the first <head> or <head ...>

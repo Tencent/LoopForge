@@ -8,9 +8,9 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"net"
 	"net/http"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"sort"
 	"strconv"
@@ -120,11 +120,24 @@ func (d *Daemon) readRunnerWorkspace(ctx context.Context, request domain.RunnerW
 	if d.updateReady.Load() {
 		return domain.RunnerWorkspaceResponse{Status: http.StatusConflict, Error: "Runner 即将重启，请稍后重试"}
 	}
-	if request.Operation == "conversation_process" {
+	if request.Operation == domain.RunnerWorkspaceOperationRootSettings {
+		return d.workspaceRootSettings(ctx, request.WorkspaceRootSettings)
+	}
+	ctx = d.withDockerRunnerHelperWait(ctx)
+	ctx = gitwork.WithSSHKnownHosts(ctx, request.GitSSHKnownHosts)
+	if request.Operation == domain.RunnerWorkspaceOperationConversationCLI {
 		return d.conversationProcess(ctx, request)
 	}
 	if request.Operation == domain.RunnerWorkspaceOperationLoginModels {
 		return d.runnerLoginModels(ctx, request.ModelProvider)
+	}
+	if request.Operation == domain.RunnerWorkspaceOperationSSHHostKeyProbe {
+		dialer := &net.Dialer{}
+		key, err := gitwork.ProbeSSHHostPublicKey(ctx, request.SSHHostKeyAddress, dialer.DialContext)
+		if err != nil {
+			return domain.RunnerWorkspaceResponse{Status: http.StatusBadGateway, Error: err.Error()}
+		}
+		return runnerWorkspacePayload(key)
 	}
 	if request.Operation == domain.RunnerWorkspaceOperationBrowser {
 		return d.handleRunnerWorkspaceBrowser(ctx, request)
@@ -191,6 +204,25 @@ func (d *Daemon) readRunnerWorkspace(ctx context.Context, request domain.RunnerW
 	}
 	if request.Operation == domain.RunnerWorkspaceOperationPreparationStatus {
 		return runnerWorkspacePayload(d.runnerWorkspacePreparationStatus(ctx, root, request))
+	}
+	if request.Operation == domain.RunnerWorkspaceOperationPreviewService {
+		return d.workspacePreviewService(ctx, root, request)
+	}
+
+	if request.RunKind == domain.RunKindWorkspace && request.ReadsGit() && request.Sandbox != nil && len(request.Repositories) == 0 {
+		if discovered := gitwork.UnboundWorkspaceRepositories(root); len(discovered) > 0 {
+			task, err := d.workspaceSandboxTask(root, request)
+			if err != nil {
+				return runnerWorkspaceError(err)
+			}
+			sb, release, err := d.acquireTaskSandbox(ctx, task)
+			if err != nil {
+				return runnerWorkspaceError(err)
+			}
+			defer release()
+			ctx = runtime.WithSandboxGit(ctx, sb, runtime.RunCredentials{})
+			request.Repositories = discovered
+		}
 	}
 
 	liveWorkspace := request.RunKind == domain.RunKindWorkspace && (request.RunStatus == "running" || request.RunStatus == "waiting")
@@ -292,8 +324,28 @@ func (d *Daemon) readRunnerWorkspace(ctx context.Context, request domain.RunnerW
 			"available": true, "readOnly": true, "runStatus": request.RunStatus,
 			"changes": changes, "repositories": runnerCollectWorkspaceGitRepositories(root, request.Repositories), "warning": warning,
 		}
-		return runnerWorkspacePayload(payload)
+		response := runnerWorkspacePayload(payload)
+		if request.IncludeHostPath && response.Error == "" {
+			response.HostPath = root
+		}
+		return response
 	case domain.RunnerWorkspaceOperationCheckouts:
+		if request.Sandbox != nil {
+			task, err := d.workspaceSandboxTask(root, request)
+			if err != nil {
+				return runnerWorkspaceError(err)
+			}
+			sandbox, release, err := d.acquireTaskSandbox(ctx, task)
+			if err != nil {
+				return runnerWorkspaceError(err)
+			}
+			defer release()
+			checkouts, err := runtime.SandboxCheckouts(ctx, sandbox)
+			if err != nil {
+				return runnerWorkspaceError(err)
+			}
+			return runnerWorkspacePayload(map[string]any{"checkouts": checkouts})
+		}
 		return runnerWorkspacePayload(map[string]any{"checkouts": gitwork.Checkouts(ctx, root)})
 	case domain.RunnerWorkspaceOperationTree:
 		entries, truncated, readErr := runnerReadWorkspaceTree(root, request.Path)
@@ -346,6 +398,8 @@ func (d *Daemon) readRunnerWorkspace(ctx context.Context, request domain.RunnerW
 			return runnerWorkspaceError(readErr)
 		}
 		return runnerWorkspacePayload(map[string]any{"diff": diff, "original": original, "modified": modified, "truncated": truncated || originalTruncated})
+	case domain.RunnerWorkspaceOperationReviewDiff:
+		return runnerWorkspacePayload(gitwork.WorkspaceReviewDiff(ctx, root, request.Repositories))
 	case domain.RunnerWorkspaceOperationSearch:
 		if len([]rune(strings.TrimSpace(request.Query))) < 2 {
 			return domain.RunnerWorkspaceResponse{Error: "q must contain at least 2 characters", Status: http.StatusBadRequest}
@@ -362,19 +416,28 @@ func (d *Daemon) readRunnerWorkspace(ctx context.Context, request domain.RunnerW
 
 func (d *Daemon) runnerWorkspaceRoot(request domain.RunnerWorkspaceRequest) (string, error) {
 	runID := strings.TrimSpace(request.RunID)
-	if runID == "" || runID == "." || runID == ".." || safeWorkspaceComponent(runID) != runID {
+	if !validWorkspaceOwner(runID) {
 		return "", fmt.Errorf("invalid run id")
 	}
-	root, err := filepath.Abs(d.cfg.DefaultWorkspaceRoot)
+	ownerID := requestGateKey(request)
+	if !validWorkspaceOwner(ownerID) {
+		return "", fmt.Errorf("invalid workspace owner run id")
+	}
+	switch request.Operation {
+	case domain.RunnerWorkspaceOperationPrepare, domain.RunnerWorkspaceOperationConversationCLI:
+		if request.WorkspaceLayout == domain.RunnerWorkspaceLayoutShared && request.Sandbox != nil && request.Workflow != nil {
+			if err := d.bindWorkspace(ownerID, true); err != nil {
+				return "", err
+			}
+		}
+	case domain.RunnerWorkspaceOperationRestore, domain.RunnerWorkspaceOperationCheckpointUpload, domain.RunnerWorkspaceOperationCheckpointCommit:
+		if err := d.bindWorkspace(ownerID, false); err != nil {
+			return "", err
+		}
+	}
+	root, err := filepath.Abs(d.workspaceBase(ownerID))
 	if err != nil {
 		return "", err
-	}
-	ownerID := runID
-	if request.WorkspaceLayout == domain.RunnerWorkspaceLayoutShared && request.WorkspaceRunID != "" {
-		ownerID = strings.TrimSpace(request.WorkspaceRunID)
-		if ownerID == "" || ownerID == "." || ownerID == ".." || safeWorkspaceComponent(ownerID) != ownerID {
-			return "", fmt.Errorf("invalid workspace owner run id")
-		}
 	}
 	target := filepath.Join(root, "runs", ownerID)
 	if request.WorkspaceLayout == domain.RunnerWorkspaceLayoutShared {
@@ -385,6 +448,10 @@ func (d *Daemon) runnerWorkspaceRoot(request domain.RunnerWorkspaceRequest) (str
 		return "", fmt.Errorf("workspace escapes runner root")
 	}
 	return target, nil
+}
+
+func validWorkspaceOwner(owner string) bool {
+	return owner != "" && owner != "." && owner != ".." && safeWorkspaceComponent(owner) == owner
 }
 
 func safeWorkspaceComponent(value string) string {
@@ -689,7 +756,7 @@ func runnerCollectWorkspaceChanges(ctx context.Context, root string, repositorie
 		if _, err := os.Stat(filepath.Join(repository.path, ".git")); err != nil {
 			continue
 		}
-		out, err := exec.CommandContext(ctx, "git", "--no-optional-locks", "-C", repository.path, "status", "--porcelain=v1", "-z", "--untracked-files=all").Output()
+		out, err := gitwork.ReadWorkspaceGit(ctx, repository.path, "status", "--porcelain=v1", "-z", "--untracked-files=all")
 		if err != nil {
 			return changes, "Git 状态读取失败"
 		}
@@ -737,11 +804,11 @@ func runnerReadWorkspaceDiff(ctx context.Context, root string, repositories []do
 		}
 		// Browsing must never take .git/index.lock: a concurrent preparation
 		// or commit would otherwise fail with "index.lock: File exists".
-		args := []string{"--no-optional-locks", "-C", repository.path, "diff", "--no-ext-diff", "--no-color", "HEAD", "--"}
+		args := []string{"diff", "--no-ext-diff", "--no-textconv", "--no-color", "HEAD", "--"}
 		if rel != "" {
 			args = append(args, filepath.FromSlash(rel))
 		}
-		out, err := exec.CommandContext(ctx, "git", args...).Output()
+		out, err := gitwork.ReadWorkspaceGit(ctx, repository.path, args...)
 		if err != nil {
 			return "", false, fmt.Errorf("read git diff: %w", err)
 		}
@@ -774,10 +841,10 @@ func runnerReadWorkspaceBaseFile(ctx context.Context, root string, repositories 
 		}
 		// The base is HEAD's blob. A path HEAD never had (untracked, or
 		// registered with `git add -N` by a node) has an empty base.
-		if err := exec.CommandContext(ctx, "git", "-C", repository.path, "cat-file", "-e", "HEAD:"+filepath.ToSlash(rel)).Run(); err != nil {
+		if _, err := gitwork.ReadWorkspaceGit(ctx, repository.path, "cat-file", "-e", "HEAD:"+filepath.ToSlash(rel)); err != nil {
 			return "", false, nil
 		}
-		out, err := exec.CommandContext(ctx, "git", "-C", repository.path, "show", "HEAD:"+filepath.ToSlash(rel)).Output()
+		out, err := gitwork.ReadWorkspaceGit(ctx, repository.path, "show", "HEAD:"+filepath.ToSlash(rel))
 		if err != nil {
 			return "", false, fmt.Errorf("read base file: %w", err)
 		}
@@ -853,9 +920,9 @@ func runnerCollectWorkspaceLog(ctx context.Context, root string, repositories []
 	}
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	branchOut, _ := exec.CommandContext(ctx, "git", "-C", path, "rev-parse", "--abbrev-ref", "HEAD").Output()
-	headOut, _ := exec.CommandContext(ctx, "git", "-C", path, "rev-parse", "HEAD").Output()
-	out, err := exec.CommandContext(ctx, "git", "-C", path, "log", "-n", strconv.Itoa(runnerWorkspaceLogLimit), "--format=%H%x1f%P%x1f%s%x1f%an%x1f%at").Output()
+	branchOut, _ := gitwork.ReadWorkspaceGit(ctx, path, "rev-parse", "--abbrev-ref", "HEAD")
+	headOut, _ := gitwork.ReadWorkspaceGit(ctx, path, "rev-parse", "HEAD")
+	out, err := gitwork.ReadWorkspaceGit(ctx, path, "log", "-n", strconv.Itoa(runnerWorkspaceLogLimit), "--format=%H%x1f%P%x1f%s%x1f%an%x1f%at")
 	if err != nil {
 		return map[string]any{"repository": label, "branch": strings.TrimSpace(string(branchOut)), "head": strings.TrimSpace(string(headOut)), "commits": []runnerWorkspaceCommit{}}, nil
 	}
@@ -896,7 +963,7 @@ func runnerCollectWorkspaceCommitFiles(ctx context.Context, root string, reposit
 	}
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, "git", "-C", path, "diff-tree", "--no-commit-id", "--name-status", "-r", "--root", "--no-renames", "-z", commit).Output()
+	out, err := gitwork.ReadWorkspaceGit(ctx, path, "diff-tree", "--no-commit-id", "--name-status", "-r", "--root", "--no-renames", "-z", commit)
 	if err != nil {
 		return nil, fmt.Errorf("read commit files: %w", err)
 	}
@@ -940,7 +1007,7 @@ func runnerReadWorkspaceGitBlob(ctx context.Context, root string, repositories [
 		if _, err := os.Stat(filepath.Join(repository.path, ".git")); err != nil {
 			continue
 		}
-		out, err := exec.CommandContext(ctx, "git", "-C", repository.path, "show", object+":"+fileRel).Output()
+		out, err := gitwork.ReadWorkspaceGit(ctx, repository.path, "show", object+":"+fileRel)
 		if err != nil {
 			return "", 0, nil
 		}

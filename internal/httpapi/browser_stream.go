@@ -35,6 +35,11 @@ const (
 	browserStreamPullGap    = 15 * time.Millisecond
 )
 
+// browserStreamAccountCheck is how often an open stream re-reads its viewer:
+// the handshake alone would let a 停用 account keep watching and driving the
+// browser for as long as the socket stays up.
+var browserStreamAccountCheck = browserStreamRunRefresh
+
 type browserStreamMessage struct {
 	Type  string               `json:"type"`
 	State *domain.BrowserState `json:"state,omitempty"`
@@ -82,6 +87,7 @@ func (h *browserHandlers) stream(c *gin.Context) {
 	go s.read(cancel, commands)
 	go s.execute(ctx, cancel, commands, control)
 	go s.ping(ctx, cancel)
+	go s.watchAccount(ctx, cancel, user.LoginName)
 	s.frames(ctx, cancel)
 }
 
@@ -283,6 +289,24 @@ func (s *browserStream) ping(ctx context.Context, cancel context.CancelFunc) {
 			err := s.ws.WriteControl(websocket.PingMessage, nil, time.Now().Add(browserStreamWriteWait))
 			s.writeMu.Unlock()
 			if err != nil {
+				cancel()
+				return
+			}
+		}
+	}
+}
+
+// watchAccount closes the stream once its viewer's account is 停用.
+func (s *browserStream) watchAccount(ctx context.Context, cancel context.CancelFunc, login string) {
+	ticker := time.NewTicker(browserStreamAccountCheck)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			if s.h.loginDisabled(login) {
+				_ = s.send(browserStreamMessage{Type: "error", Error: accountDisabledMessage})
 				cancel()
 				return
 			}

@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"agentflow/internal/domain"
+	"agentflow/internal/locale"
 	"agentflow/internal/runtime"
 )
 
@@ -271,21 +272,34 @@ func captureClarifySessionID(line string) string {
 	return strings.TrimSpace(sid)
 }
 
+func clarifyMessageText(lang locale.Language, message string) string {
+	message = strings.TrimSpace(message)
+	switch message {
+	case domain.ClarificationKickoff:
+		return lang.Text(domain.ClarificationKickoff, "Review the work item's description and relevant code, then identify the key information still missing.")
+	case "请基于已有澄清结论继续检查，还有哪些重要信息需要补充？":
+		return lang.Text(message, "Review the existing clarification and identify any important information still missing.")
+	}
+	return message
+}
+
 // clarifyResumeTurnPrompt re-anchors every resumed round on the original
 // work item: long sessions otherwise drift toward whatever the latest answer
 // or the code just read happened to mention.
-func clarifyResumeTurnPrompt(title, message string, assistantRounds int) string {
+func clarifyResumeTurnPrompt(lang locale.Language, title, message string, assistantRounds int) string {
 	msg := strings.TrimSpace(message)
 	if msg == "" {
-		msg = "请基于会话里已有信息继续澄清。"
+		msg = lang.Text("请基于会话里已有信息继续澄清。", "Continue clarifying with the information already in this conversation.")
 	}
 	var b strings.Builder
-	b.WriteString("这是用户对本轮澄清的回复。结合会话中已读过的代码、原单、评论和对话继续，不要重复已问过的问题，不要再读已经成功读过的同一原单/评论/文档。")
+	b.WriteString(lang.Text("这是用户对本轮澄清的回复。结合会话中已读过的代码、原单、评论和对话继续，不要重复已问过的问题，不要再读已经成功读过的同一原单/评论/文档。",
+		"This is the user's answer to the last clarification round. Continue from the code, source work item, comments, and conversation already reviewed. Do not repeat questions or refetch an item, comments, or document you already read. Write all progress updates, questions, options, and the summary in English."))
 	if title = strings.TrimSpace(title); title != "" {
-		b.WriteString("\n范围锚点：本次只澄清「" + title + "」本身，遵守首轮约定的范围规则；用户回答若带出这条需求以外的新诉求，不要沿着追问，写进 summary 的「不在本次范围」并建议另建需求。")
+		fmt.Fprintf(&b, lang.Text("\n范围锚点：本次只澄清「%s」本身，遵守首轮约定的范围规则；用户回答若带出这条需求以外的新诉求，不要沿着追问，写进 summary 的「不在本次范围」并建议另建需求。",
+			"\nScope: clarify only %q and follow the original scope rules. If the reply brings up a separate request, list it under Out of scope in the summary and suggest opening a separate work item."), title)
 	}
-	b.WriteString(clarifyRoundBudgetHint(assistantRounds))
-	b.WriteString("完成后调用 submit_clarification。\n用户：")
+	b.WriteString(clarifyRoundBudgetHint(lang, assistantRounds))
+	b.WriteString(lang.Text("\n完成后调用 submit_clarification。\n用户：", "\nCall submit_clarification when done.\nUser: "))
 	b.WriteString(msg)
 	return b.String()
 }
@@ -293,15 +307,17 @@ func clarifyResumeTurnPrompt(title, message string, assistantRounds int) string 
 // clarifyRoundBudgetHint nudges the model to conclude once several rounds
 // have passed; without a stop condition it keeps finding "new" questions,
 // and the only new ones left are about neighbouring features.
-func clarifyRoundBudgetHint(assistantRounds int) string {
+func clarifyRoundBudgetHint(lang locale.Language, assistantRounds int) string {
 	if assistantRounds < 3 {
 		return ""
 	}
-	return fmt.Sprintf("\n已经澄清了 %d 轮：除非还有不回答就无法开工的缺口，本轮直接给出结论（ready=true），剩余不确定点按现有代码惯例做合理假设并写进 summary。", assistantRounds)
+	return fmt.Sprintf(lang.Text("\n已经澄清了 %d 轮：除非还有不回答就无法开工的缺口，本轮直接给出结论（ready=true），剩余不确定点按现有代码惯例做合理假设并写进 summary。",
+		"\nThere have been %d clarification rounds. Unless a missing answer blocks implementation, set ready=true and record reasonable assumptions based on the existing code in summary."), assistantRounds)
 }
 
-func clarifyNativeRetryPrompt() string {
-	return "刚才未成功提交有效的澄清结果，本轮尚未结束。请根据工具校验错误修正并重新调用 submit_clarification。ready=false 必须提供具体 questions，不能只有 summary；选择题 options 至少包含两个不同选项，开放填写题设 freeText=true、options=[]。如果其实已经没有阻塞开工的缺口，就提交 ready=true 并给出 summary。"
+func clarifyNativeRetryPrompt(lang locale.Language) string {
+	return lang.Text("刚才未成功提交有效的澄清结果，本轮尚未结束。请根据工具校验错误修正并重新调用 submit_clarification。ready=false 必须提供具体 questions，不能只有 summary；选择题 options 至少包含两个不同选项，开放填写题设 freeText=true、options=[]。如果其实已经没有阻塞开工的缺口，就提交 ready=true 并给出 summary。",
+		"The last submission was invalid and this round is still open. Correct the arguments using the tool validation feedback and call submit_clarification again. Write all questions, options, and summary text in English. With ready=false, supply specific questions. Choice questions require at least two distinct options. For open answers use freeText=true and options=[]. If nothing blocks implementation, submit ready=true with a summary.")
 }
 
 func isClarifyProtocolObject(v any) bool {
@@ -343,7 +359,28 @@ func classifyClarifyProtocolError(err error) string {
 	}
 }
 
-func clarifySystemPrompt(intro, mcpStep, focus string) string {
+func clarifySystemPrompt(lang locale.Language, intro, mcpStep, focus string) string {
+	if lang == locale.English {
+		return fmt.Sprintf(`%s
+1. Use Read/Grep/Glob to examine the code in the current workspace and identify the existing behavior and where the change belongs.
+%s
+3. Focus on %s. Use the code, source work item, comments, and conversation to identify missing information that blocks implementation.
+4. Call submit_clarification to finish the round.
+
+Scope rules:
+- The title and description under Work item define the scope. Clarify only the information needed to complete that work item.
+- Read the code to identify where the requested change belongs and verify existing behavior. Leave neighboring features, unrelated defects, improvements, and future extensions out of your questions and options.
+- Record relevant requests outside the scope under Out of scope in the summary and suggest a separate work item.
+- Use reasonable assumptions based on existing conventions and record them in the summary. Set ready=true when nothing blocks implementation.
+
+Questions and result:
+- Ask concrete questions about things named in the work item, using the code where available. Ask only the one to three most important new questions per round.
+- With ready=false, include questions. Supply at least two distinct, actionable, in-scope options for choice questions. For open answers use freeText=true, options=[], and multiSelect=false.
+- With ready=true, organize summary into In scope, Out of scope, Acceptance criteria, and Assumptions.
+- Correct invalid tool arguments and submit again. Use strings for TAPD id, workspace_id, and entry_id.
+- Use English for every user-facing progress update, question, option, and summary, regardless of the language of the source material. Preserve identifiers and source quotations when needed.
+`, intro, mcpStep, focus)
+	}
 	return fmt.Sprintf(`%s
 1. 用 Read/Grep/Glob 读取当前工作目录代码，定位这条工作项要改的位置和现有实现
 %s

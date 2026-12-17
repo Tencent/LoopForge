@@ -26,7 +26,7 @@ function setup(items, options = {}) {
     toast:(...args) => notices.push(args),
     afConfirm:async opts => {calls.push(['confirm',opts]);return options.confirm !== false;},
     api:async (path,opts) => {calls.push([path,opts.method]);if(options.fail?.(path)) throw new Error('<conflict>');},
-    refreshRuns:async () => calls.push(['refresh']), closeIssueDrawer:() => calls.push(['close'])};
+    refreshRuns:async () => calls.push(['refresh']), invalidateIssueSnapshots:() => {}, closeIssueDrawer:() => calls.push(['close'])};
   vm.createContext(c);
   vm.runInContext(helpers+'\n'+source,c);
   c.renderIssues = () => {c.syncIssueSelection(c.filteredIssues()); c.renderIssueBulkActions(c.filteredIssues());};
