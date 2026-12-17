@@ -427,7 +427,7 @@ function highlightJSON(src){
 function renderMarkdown(md, options={}){
   if(!md)return '';
   const text=String(md).replace(/\r\n/g, '\n').replace(/\r/g, '\n');
-  const inline=text=>parseInlineMarkdown(text,options.images);
+  const inline=text=>parseInlineMarkdown(text,options.images,options.resolveLink);
   const copyButton=options.copyCode===false?'':'<button type="button" class="md-code-copy">复制</button>';
   const lines=text.split('\n');
   const out=[];
@@ -589,21 +589,21 @@ function renderRequirementMarkdown(text){
   return renderMarkdown(text,{images:true,copyCode:false});
 }
 
-function parseInlineMarkdown(text, allowImages=false){
+function parseInlineMarkdown(text, allowImages=false, resolveLink){
   if(allowImages){
     const parts=[];
     let offset=0;
     for(const match of text.matchAll(/`[^`]+`|!\[([^\]]*)\]\(([^()\s]+)\)/g)){
       const [,alt,src]=match;
       if(!src)continue;
-      parts.push(parseInlineMarkdown(text.slice(offset,match.index)));
+      parts.push(parseInlineMarkdown(text.slice(offset,match.index),false,resolveLink));
       const url=safeURL(src);
       if(url==='#')parts.push(escapeHTML(match[0]));
       else if(new URL(url).origin===location.origin)parts.push(`<img src="${escapeHTML(url)}" alt="${escapeHTML(alt)}" loading="lazy">`);
       else parts.push(`<a href="${escapeHTML(url)}" target="_blank" rel="noopener noreferrer">${escapeHTML(alt||src)}</a>`);
       offset=match.index+match[0].length;
     }
-    if(parts.length)return parts.join('')+parseInlineMarkdown(text.slice(offset));
+    if(parts.length)return parts.join('')+parseInlineMarkdown(text.slice(offset),false,resolveLink);
   }
   // Inline code is literal: hold each span aside so emphasis syntax inside it
   // (snake_case identifiers such as `todo_id`) is not rewritten.
@@ -616,7 +616,9 @@ function parseInlineMarkdown(text, allowImages=false){
   s=s.replace(/(^|[^A-Za-z0-9_])_([^_\n]+?)_(?![\w])/g, '$1<em>$2</em>');
   s=s.replace(/~~([^~]+)~~/g, '<del>$1</del>');
   s=s.replace(/\[([^\]]+)\]\(([^)]+)\)/g, (match, label, url)=>{
-    const cleanUrl=safeURL(url.trim());
+    const target=resolveLink?resolveLink(url.trim()):url.trim();
+    if(target===null)return `<span>${label}（${lfT('附件未归档或无法唯一匹配','Attachment not archived or ambiguous')}）</span>`;
+    const cleanUrl=safeURL(target);
     return `<a href="${escapeHTML(cleanUrl)}" target="_blank" rel="noopener noreferrer">${label}</a>`;
   });
   return s.replace(/\u0000(\d+)\u0000/g,(match,i)=>`<code>${codeSpans[Number(i)]}</code>`);
