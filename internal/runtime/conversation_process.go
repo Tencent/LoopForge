@@ -60,6 +60,8 @@ type ConversationFile struct {
 	Path    string `json:"path"`
 	Data    []byte `json:"data"`
 	Mode    uint32 `json:"mode"`
+	Offset  *int64 `json:"offset,omitempty"`
+	Final   bool   `json:"final,omitempty"`
 }
 
 type ConversationCommand struct {
@@ -85,6 +87,7 @@ type ConversationProcessResult struct {
 	WorkingDir       string                  `json:"workingDir,omitempty"`
 	PromptInputFiles bool                    `json:"promptInputFiles,omitempty"`
 	RoleProfileFiles bool                    `json:"roleProfileFiles,omitempty"`
+	AssetChunks      bool                    `json:"assetChunks,omitempty"`
 	ID               string                  `json:"id,omitempty"`
 	Events           []domain.TelemetryEvent `json:"events,omitempty"`
 	Sequence         int64                   `json:"sequence,omitempty"`
@@ -252,10 +255,10 @@ func (p *ConversationProcessPool) Handle(ctx context.Context, root, workspace st
 		}
 	}
 	if req.Operation == "prepare" {
-		return ConversationProcessResult{Root: root, PromptInputFiles: true, RoleProfileFiles: true, RemovedSkillLinks: removedSkillLinks}, nil
+		return ConversationProcessResult{Root: root, PromptInputFiles: true, RoleProfileFiles: true, AssetChunks: true, RemovedSkillLinks: removedSkillLinks}, nil
 	}
 	if req.Operation == "resetAssets" {
-		for _, dir := range conversationAssetTrees {
+		for _, dir := range append([]string{conversationAssetStagingDir}, conversationAssetTrees...) {
 			target := filepath.Join(root, filepath.FromSlash(dir))
 			if err := conversationAssetPath(root, target); err != nil {
 				return ConversationProcessResult{}, err
@@ -280,6 +283,12 @@ func (p *ConversationProcessPool) Handle(ctx context.Context, root, workspace st
 			}
 			if err := os.MkdirAll(filepath.Dir(target), 0700); err != nil {
 				return ConversationProcessResult{}, err
+			}
+			if file.Offset != nil {
+				if err := writeConversationAssetChunk(root, file); err != nil {
+					return ConversationProcessResult{}, err
+				}
+				continue
 			}
 			data := file.Data
 			if file.Rewrite && req.SourceRoot != "" {
@@ -616,6 +625,9 @@ func (p *ConversationProcessPool) start(ctx context.Context, root, workspace str
 		return ConversationProcessResult{}, err
 	}
 	if err = ValidateConversationRoot(root); err != nil {
+		return ConversationProcessResult{}, err
+	}
+	if err := checkConversationAssetSync(root); err != nil {
 		return ConversationProcessResult{}, err
 	}
 	for _, dir := range []string{"home/tmp", "ws"} {

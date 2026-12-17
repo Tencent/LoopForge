@@ -139,6 +139,8 @@ type ElementRect struct {
 	Height float64 `json:"height"`
 }
 
+const WorkbenchAttachmentMaxBytes = 512 << 20
+
 type AssistantAttachment struct {
 	ID       string `json:"id"`
 	Name     string `json:"name"`
