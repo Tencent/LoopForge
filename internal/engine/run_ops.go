@@ -408,6 +408,13 @@ func (e *Engine) Reject(runID string, req domain.RejectRequest, expected ...Node
 			} else {
 				nr.Feedback = ""
 			}
+			if id == target {
+				for _, wn := range wf.Nodes {
+					if wn.ID == id && wn.ResumeOnReject && !isScriptNode(wn) && strings.TrimSpace(nr.SessionID) != "" {
+						nr.ResumeSessionID = strings.TrimSpace(nr.SessionID)
+					}
+				}
+			}
 		}
 	}
 	e.event(&r, req.NodeID, "gate.rejected", fmt.Sprintf("打回到 %s：%s", target, req.Reason))
