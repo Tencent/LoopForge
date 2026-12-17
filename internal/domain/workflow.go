@@ -214,7 +214,8 @@ type WorkflowDefinition struct {
 	// BrowserVerification opts LOOP agents into preparing the built-in browser.
 	BrowserVerification bool `json:"browserVerification,omitempty"`
 
-	ProjectCredentialIDs []string `json:"projectCredentialIds,omitempty"`
+	ProjectCredentialIDs  []string                    `json:"projectCredentialIds,omitempty"`
+	PersonalCredentialEnv []PersonalCredentialBinding `json:"personalCredentialEnv,omitempty"`
 	// MetricCategory 是受控的统计标签（需求开发/Bug 修复/…），用于交付指标归类。
 	// Run 创建时随 WorkflowSnapshot 冻结，历史执行不受后续编辑影响。
 	MetricCategory string `json:"metricCategory,omitempty"`

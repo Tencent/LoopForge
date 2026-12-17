@@ -510,6 +510,7 @@ async function renderWorkflowProjectCredentials(workflow) {
   const visible = state.currentView === 'flow' && workflow?.projectId && !catalogGeneric(workflow) && !catalogForeign(workflow.projectId);
   host.hidden = !visible;
   if (!visible) return;
+  if (typeof renderPersonalBindings === 'function') renderPersonalBindings(host.querySelector('[data-personal-bindings]'), workflow);
   const list = host.querySelector('[data-workflow-credential-list]');
   list.textContent = '正在加载项目凭据…';
   try {

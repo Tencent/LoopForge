@@ -882,11 +882,15 @@ function credentialPanelHTML(user){
   const hasCLI=CREDENTIAL_KINDS.some(kind=>kind.group==='model'&&credentialConfigured(kind,user));
   return `<div class="credential-list">
     <div class="credential-task-preparation" data-i18n-skip>
-      <div><b data-credential-configured-count>${credentialConfiguredCount(user)}</b>
+      <div><b>${lfT('代码仓库和执行器','Repositories and executors')} · <span data-credential-configured-count>${credentialConfiguredCount(user)}</span></b>
       <p>${lfT('按本次任务和执行方式选配，无需配齐全部凭据。任务用到私有仓库或需要推送代码时，再配置对应仓库的授权。','Add only what this task and execution method need; you do not have to set up every credential. Set up repository access when the task uses a private repository or pushes code.')}</p></div>
       <button type="button" class="button ghost small" data-credential-check-workflow>${lfT('到流程模板检查运行条件','Check run requirements in templates')}</button>
     </div>
     ${CREDENTIAL_GROUPS.map(group=>credentialGroupHTML(group,user)).join('')}
+    ${typeof bindPersonalCredentials==='function'?`<details class="credential-group" data-personal-credentials data-i18n-skip>
+      <summary class="credential-group-heading">${lfT('LOOP 个人凭据','Personal LOOP credentials')}</summary>
+      <div class="personal-credentials"></div>
+    </details>`:''}
     ${hasCLI?`<section class="credential-group credential-defaults" aria-labelledby="credentialDefaultsTitle" data-credential-defaults>${credentialDefaultsHeader()}<p class="credential-default-status" role="status">${typeof lfT==='function'?lfT('正在读取执行器…','Loading executors…'):'正在读取执行器…'}</p></section>`:''}
   </div>`;
 }
@@ -1110,6 +1114,7 @@ function renderCredentialPanel(){
     state.data.assistantDefaults={};
   }
   panel.innerHTML=credentialPanelHTML(user);
+  if(typeof bindPersonalCredentials==='function')bindPersonalCredentials(panel.querySelector('[data-personal-credentials]'),state.currentUser?.id);
   if(typeof hydrateGitHubConnections==='function')hydrateGitHubConnections(panel);
   credentialMenuReady(panel);
   hydrateCredentialIcons(panel);

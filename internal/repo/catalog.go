@@ -752,6 +752,9 @@ func (r *CatalogRepo) putWorkflow(v domain.WorkflowDefinition, publishing bool) 
 	if err := domain.ValidateWorkflowKnowledge(v); err != nil {
 		return err
 	}
+	if err := v.ValidatePersonalCredentials(nil); err != nil {
+		return err
+	}
 	if err := domain.ValidateWorkflowMetricStages(v); err != nil {
 		return err
 	}
