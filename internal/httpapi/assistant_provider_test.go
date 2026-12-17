@@ -93,17 +93,57 @@ func TestAssistantProviderCredentialBoundary(t *testing.T) {
 }
 
 func TestAssistantCodexGuard(t *testing.T) {
-	for _, name := range []string{"mcp__agentflow_session__submit_assistant_reply", "shell_command", "apply_patch", "exec_command", "", "mcp__other__write"} {
-		cmd := exec.Command("python3", "-c", assistantCodexGuard)
-		body, _ := json.Marshal(map[string]string{"tool_name": name})
+	for _, tc := range []struct {
+		tool      string
+		subagents bool
+		allowed   bool
+	}{
+		{tool: "mcp__agentflow_session__submit_assistant_reply", allowed: true},
+		{tool: "shell_command"},
+		{tool: "apply_patch"},
+		{tool: "exec_command"},
+		{tool: ""},
+		{tool: "mcp__other__write"},
+		{tool: "multi_agent_v1wait_agent", subagents: true, allowed: true},
+		{tool: "multi_agent_v1close_agent", subagents: true, allowed: true},
+		{tool: "multi_agent_v1wait_agent"},
+		{tool: "multi_agent_v1exec_command", subagents: true},
+		{tool: "other.multi_agent_v1wait_agent", subagents: true},
+	} {
+		args := []string{"-c", assistantCodexGuard}
+		if tc.subagents {
+			args = append(args, "allow-subagents")
+		}
+		cmd := exec.Command("python3", args...)
+		body, _ := json.Marshal(map[string]string{"tool_name": tc.tool})
 		cmd.Stdin = strings.NewReader(string(body))
 		out, err := cmd.CombinedOutput()
-		allowed := strings.HasPrefix(name, "mcp__agentflow_session__")
-		if allowed && err != nil {
-			t.Fatal(err)
+		if tc.allowed && err != nil {
+			t.Errorf("%q was denied: %s (%v)", tc.tool, out, err)
 		}
-		if !allowed && (err == nil || !strings.Contains(string(out), `"permissionDecision": "deny"`)) {
-			t.Fatalf("%s was not denied", name)
+		if !tc.allowed && (err == nil || !bytes.Contains(out, []byte(`"permissionDecision": "deny"`))) {
+			t.Errorf("%q was not denied: %s (%v)", tc.tool, out, err)
+		}
+	}
+}
+
+func TestAssistantCodexGuardBlocksSubagentTurnControls(t *testing.T) {
+	args := append([]string{"-c", assistantCodexGuard, "allow-subagents"}, subagentBlockedTools...)
+	for _, name := range append(append([]string{}, subagentBlockedTools...), "mcp__agentflow_session__workbench_publish_artifact") {
+		for _, agentID := range []string{"", "child-thread"} {
+			command := exec.Command("python3", args...)
+			input, _ := json.Marshal(map[string]string{"tool_name": name, "agent_id": agentID})
+			command.Stdin = bytes.NewReader(input)
+			var stderr bytes.Buffer
+			command.Stderr = &stderr
+			out, err := command.Output()
+			allowed := agentID == "" || name == "mcp__agentflow_session__workbench_publish_artifact"
+			if allowed && err != nil {
+				t.Fatalf("allowed tool %s was blocked for %q: %s (%v)", name, agentID, &stderr, err)
+			}
+			if !allowed && (err == nil || !bytes.Contains(out, []byte(`"permissionDecision": "deny"`)) || !strings.Contains(stderr.String(), "Only Main Bot")) {
+				t.Fatalf("subagent tool %s was not blocked: stdout=%s stderr=%s (%v)", name, out, &stderr, err)
+			}
 		}
 	}
 }
@@ -199,9 +239,22 @@ func TestAssistantNativeProviderGateway(t *testing.T) {
 				first := requests == 1
 				callMCP := first || (provider == "codex" && requests == 2)
 				mu.Unlock()
+				if first {
+					field, imageType := "messages", "image"
+					if provider == "codex" {
+						field, imageType = "input", "input_image"
+					}
+					modelInput, _ := json.Marshal(body[field])
+					if !bytes.Contains(modelInput, []byte(`"type":"`+imageType+`"`)) {
+						t.Errorf("first model request did not include the user image as %s", imageType)
+					}
+				}
 				tools, _ := json.Marshal(body["tools"])
 				if provider == "codex" {
-					for _, name := range []string{"view_image", "shell_command", "exec_command", "apply_patch", "spawn_agent", "create_goal"} {
+					if !bytes.Contains(tools, []byte(`"name":"spawn_agent"`)) {
+						t.Error("native Codex dispatch tool not available")
+					}
+					for _, name := range []string{"view_image", "shell_command", "exec_command", "apply_patch", "create_goal"} {
 						if strings.Contains(string(tools), `"name":"`+name+`"`) {
 							t.Errorf("native tool exposed: %s", name)
 						}
@@ -248,19 +301,20 @@ func TestAssistantNativeProviderGateway(t *testing.T) {
 			}))
 			defer gateway.Close()
 			dir := t.TempDir()
+			imagePath := filepath.Join(dir, "screenshot.png")
+			if err := os.WriteFile(imagePath, conversationTestPNG(t), 0o600); err != nil {
+				t.Fatal(err)
+			}
 			config := filepath.Join(dir, "mcp.json")
 			raw, _ := json.Marshal(map[string]any{"mcpServers": map[string]any{"agentflow_session": map[string]string{"type": "http", "url": mcp.URL}}})
 			os.WriteFile(config, raw, 0600)
 			user := domain.User{CodexAPIKey: "fixture-provider-key", CodexBaseURL: gateway.URL + "/v1", ClaudeCodeAPIKey: "fixture-provider-key", ClaudeCodeBaseURL: gateway.URL}
 			ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 			defer cancel()
-			var out string
-			var err error
-			if provider == "codex" {
-				out, _, err = runAssistantCLI(ctx, assistantCLIRequest{Executor: provider, Model: "gateway-test-model", Prompt: "Read demo then reply JSON.", MCPConfig: config, Native: true, SessionRoot: dir}, user, nil)
-			} else {
-				out, _, err = runAlternateAssistantCLI(ctx, assistantCLIRequest{Executor: provider, Model: "gateway-test-model", Prompt: "Read demo then reply JSON.", MCPConfig: config}, user, nil)
-			}
+			out, _, err := runAssistantCLI(ctx, assistantCLIRequest{
+				Executor: provider, Model: "gateway-test-model", Prompt: "Read demo then reply JSON.",
+				MCPConfig: config, Native: true, SessionRoot: dir, ImagePaths: []string{imagePath},
+			}, user, nil)
 			if err != nil {
 				t.Fatal(err)
 			}

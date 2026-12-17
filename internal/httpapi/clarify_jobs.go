@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"net/http"
@@ -13,6 +14,7 @@ import (
 	"time"
 
 	"agentflow/internal/domain"
+	"agentflow/internal/locale"
 
 	"github.com/gin-gonic/gin"
 )
@@ -42,6 +44,7 @@ type clarifyJob struct {
 	cancel    context.CancelFunc
 	done      chan struct{}
 	err       string
+	errStatus int
 	result    map[string]any
 }
 
@@ -130,6 +133,11 @@ func (h *streamHandlers) resumeClarifyIssue(issueID string) {
 	if issueID == "" || h == nil || h.repo == nil {
 		return
 	}
+	if h.repo.ActiveBotClarifyIssue(issueID) {
+		// A chat clarification reruns its own interrupted round, keeping
+		// the conclusion out of the requirement until it is saved.
+		return
+	}
 	issue, ok := h.repo.Issue(issueID)
 	if !ok || !domain.ShouldResumeClarification(issue) {
 		return
@@ -137,7 +145,7 @@ func (h *streamHandlers) resumeClarifyIssue(issueID string) {
 	if h.jobRunning(issueID) {
 		return
 	}
-	req := chatClarifyRequest{Message: domain.ClarificationKickoff, History: historyToClarify(issue.Clarification.History)}
+	req := chatClarifyRequest{Message: domain.ClarificationKickoff, History: historyToClarify(issue.Clarification.History), language: locale.Language(issue.Clarification.Language)}
 	if _, err := h.ensureClarifyJob(issue, req); err != nil {
 		log.Printf("resume clarify %s: %v", issueID, err)
 	}
@@ -171,7 +179,23 @@ func historyToClarify(history []domain.ClarificationMessage) []struct {
 	return out
 }
 
+// clarifyJobOptions adapt a clarification job for chat clarification.
+type clarifyJobOptions struct {
+	// HoldReady keeps a ready conclusion out of the requirement: the
+	// analysis is recorded in the history and handed to OnDone, and the
+	// conclusion is saved later by an authorized member.
+	HoldReady bool
+	// OnDone receives the outcome of the round (err set when it failed).
+	OnDone func(model clarifyModelResult, err error)
+}
+
 func (h *streamHandlers) ensureClarifyJob(issue domain.Issue, request chatClarifyRequest) (*clarifyJob, error) {
+	return h.startClarifyJob(issue, request, clarifyJobOptions{})
+}
+
+// startClarifyJob is ensureClarifyJob with options. A round already running
+// for the issue is returned as is (its options stay those it started with).
+func (h *streamHandlers) startClarifyJob(issue domain.Issue, request chatClarifyRequest, opts clarifyJobOptions) (*clarifyJob, error) {
 	if strings.TrimSpace(issue.ID) == "" {
 		return nil, fmt.Errorf("issue id is required")
 	}
@@ -186,7 +210,7 @@ func (h *streamHandlers) ensureClarifyJob(issue domain.Issue, request chatClarif
 			return nil, fmt.Errorf("澄清仍在进行（服务升级中），请稍后刷新查看结果")
 		}
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), clarifyJobTimeout)
+	ctx, cancel := context.WithTimeout(locale.WithContext(context.Background(), request.language), clarifyJobTimeout)
 	job := &clarifyJob{
 		issueID:   issue.ID,
 		startedAt: time.Now().UTC(),
@@ -199,9 +223,9 @@ func (h *streamHandlers) ensureClarifyJob(issue domain.Issue, request chatClarif
 
 	message := strings.TrimSpace(request.Message)
 	if message == "" {
-		message = domain.ClarificationKickoff
-		request.Message = message
+		message = clarifyMessageText(request.language, domain.ClarificationKickoff)
 	}
+	request.Message = message
 	if err := h.markIssueAnalyzing(issue.ID, message, request); err != nil {
 		cancel()
 		h.jobs.mu.Lock()
@@ -212,7 +236,7 @@ func (h *streamHandlers) ensureClarifyJob(issue domain.Issue, request chatClarif
 	untrack := inflightTasks.Add()
 	go func() {
 		defer untrack()
-		h.runClarifyJob(ctx, job, issue.ID, request)
+		h.runClarifyJob(ctx, job, issue.ID, request, opts)
 	}()
 	return job, nil
 }
@@ -251,7 +275,7 @@ func (h *streamHandlers) ensureComposerJob(issue domain.Issue, request chatClari
 		h.jobs.mu.Unlock()
 		return existing, nil
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), clarifyJobTimeout)
+	ctx, cancel := context.WithTimeout(locale.WithContext(context.Background(), request.language), clarifyJobTimeout)
 	job := &clarifyJob{
 		issueID:   jobID,
 		startedAt: time.Now().UTC(),
@@ -266,11 +290,11 @@ func (h *streamHandlers) ensureComposerJob(issue domain.Issue, request chatClari
 		defer untrack()
 		h.runComposerClarifyJob(ctx, job, issue, request)
 	}()
-	job.publish("thought", map[string]string{"kind": "status", "text": "正在准备分析…"})
 	return job, nil
 }
 
 func (h *streamHandlers) runComposerClarifyJob(ctx context.Context, job *clarifyJob, issue domain.Issue, request chatClarifyRequest) {
+	lang := locale.FromContext(ctx)
 	defer func() {
 		job.cancel()
 		close(job.done)
@@ -285,11 +309,15 @@ func (h *streamHandlers) runComposerClarifyJob(ctx context.Context, job *clarify
 	select {
 	case h.jobs.tokens <- struct{}{}:
 	default:
-		job.publish("thought", map[string]string{"kind": "status", "text": "分析排队中…"})
+		job.publish("thought", map[string]string{"kind": "status", "text": lang.Text("分析排队中…", "Analysis queued…")})
 		select {
 		case h.jobs.tokens <- struct{}{}:
 		case <-ctx.Done():
-			job.fail("分析已取消")
+			status, msg := clarifyJobFailure(ctx, ctx.Err())
+			if ctx.Err() == context.Canceled {
+				msg = lang.Text("分析已取消", "Analysis was canceled.")
+			}
+			job.fail(status, msg)
 			return
 		}
 	}
@@ -301,13 +329,14 @@ func (h *streamHandlers) runComposerClarifyJob(ctx context.Context, job *clarify
 	}
 	parsed, raw, repoInfo, err := h.jobs.runner()(ctx, issue, request, emit)
 	if err != nil {
-		msg := "AI 分析失败: " + err.Error()
-		if ctx.Err() == context.DeadlineExceeded {
-			msg = "AI 分析超时（10 分钟），请重试或简化需求描述"
-		} else if ctx.Err() != nil {
-			msg = "分析已取消"
+		status, msg := clarifyJobFailure(ctx, err)
+		switch ctx.Err() {
+		case context.Canceled:
+			msg = lang.Text("分析已取消", "Analysis was canceled.")
+		case nil:
+			msg = lang.Text("AI 分析失败: ", "AI analysis failed: ") + msg
 		}
-		job.fail(msg)
+		job.fail(status, msg)
 		job.publish("error", map[string]string{"error": msg})
 		return
 	}
@@ -332,6 +361,7 @@ func (h *streamHandlers) runComposerClarifyJob(ctx context.Context, job *clarify
 }
 
 func (h *streamHandlers) handleComposerClarify(c *gin.Context, issue domain.Issue, request chatClarifyRequest) {
+	request.language = locale.Request(c.Request)
 	job, err := h.ensureComposerJob(issue, request)
 	if err != nil {
 		c.JSON(http.StatusBadRequest, map[string]string{"error": err.Error()})
@@ -345,13 +375,9 @@ func (h *streamHandlers) handleComposerClarify(c *gin.Context, issue domain.Issu
 	select {
 	case <-job.done:
 		job.mu.Lock()
-		errMsg, result := job.err, job.result
+		errMsg, status, result := job.err, job.errStatus, job.result
 		job.mu.Unlock()
 		if errMsg != "" {
-			status := http.StatusInternalServerError
-			if strings.Contains(errMsg, "超时") {
-				status = http.StatusGatewayTimeout
-			}
 			c.JSON(status, map[string]string{"error": errMsg})
 			return
 		}
@@ -399,12 +425,22 @@ func (h *streamHandlers) markIssueAnalyzing(issueID, message string, request cha
 		}
 		issue.Clarification.History = history
 		issue.Clarification.Status = domain.ClarificationAnalyzing
+		issue.Clarification.Language = string(request.language)
 		return nil
 	})
 	return err
 }
 
-func (h *streamHandlers) runClarifyJob(ctx context.Context, job *clarifyJob, issueID string, request chatClarifyRequest) {
+func (h *streamHandlers) runClarifyJob(ctx context.Context, job *clarifyJob, issueID string, request chatClarifyRequest, opts ...clarifyJobOptions) {
+	var opt clarifyJobOptions
+	if len(opts) > 0 {
+		opt = opts[0]
+	}
+	done := func(model clarifyModelResult, err error) {
+		if opt.OnDone != nil {
+			opt.OnDone(model, err)
+		}
+	}
 	defer func() {
 		job.cancel()
 		close(job.done)
@@ -420,13 +456,16 @@ func (h *streamHandlers) runClarifyJob(ctx context.Context, job *clarifyJob, iss
 	case h.jobs.tokens <- struct{}{}:
 		defer func() { <-h.jobs.tokens }()
 	case <-ctx.Done():
-		job.fail("澄清已取消")
+		status, msg := clarifyJobFailure(ctx, ctx.Err())
+		job.fail(status, msg)
 		h.revertAnalyzing(issueID, ctx.Err())
+		done(clarifyModelResult{}, errors.New(msg))
 		return
 	}
 	issue, ok := h.repo.Issue(issueID)
 	if !ok {
-		job.fail("issue not found")
+		job.fail(http.StatusInternalServerError, "issue not found")
+		done(clarifyModelResult{}, errors.New(locale.FromContext(ctx).Text("需求不存在", "Work item not found.")))
 		return
 	}
 	emit := func(event string, payload any) {
@@ -436,23 +475,36 @@ func (h *streamHandlers) runClarifyJob(ctx context.Context, job *clarifyJob, iss
 	}
 	parsed, raw, repoInfo, err := h.jobs.runner()(ctx, issue, request, emit)
 	if err != nil {
-		msg := err.Error()
-		if ctx.Err() == context.DeadlineExceeded {
-			msg = "AI 分析超时（10 分钟），请重试或简化需求描述"
-		} else if ctx.Err() != nil {
-			msg = "澄清已取消"
+		status, msg := clarifyJobFailure(ctx, err)
+		job.fail(status, msg)
+		if ctx.Err() != nil {
+			h.revertAnalyzing(issueID, ctx.Err())
+		} else {
+			h.revertAnalyzing(issueID, errors.New(msg))
 		}
-		job.fail(msg)
-		h.revertAnalyzing(issueID, err)
 		job.publish("error", map[string]string{"error": msg})
+		done(clarifyModelResult{}, errors.New(msg))
 		return
 	}
-	stored, persistErr := h.persistClarifyOutcome(issueID, parsed, raw)
+	model := parseClarifyModel(parsed, raw)
+	var stored domain.Issue
+	var persistErr error
+	if opt.HoldReady && model.Ready {
+		stored, persistErr = h.holdClarifyConclusion(issueID, model)
+	} else {
+		stored, persistErr = h.persistClarifyOutcome(issueID, parsed, raw)
+	}
 	if persistErr != nil {
-		job.fail(persistErr.Error())
-		job.publish("error", map[string]string{"error": persistErr.Error()})
+		if opt.HoldReady {
+			h.revertAnalyzing(issueID, nil)
+		}
+		status, msg := clarifyJobFailure(ctx, persistErr)
+		job.fail(status, msg)
+		job.publish("error", map[string]string{"error": msg})
+		done(clarifyModelResult{}, errors.New(msg))
 		return
 	}
+	defer done(model, nil)
 	result := map[string]any{"result": raw, "parsed": clarificationAPIPayload(stored.Clarification), "repository": repoInfo, "issue": stored}
 	job.mu.Lock()
 	job.result = result
@@ -460,9 +512,25 @@ func (h *streamHandlers) runClarifyJob(ctx context.Context, job *clarifyJob, iss
 	job.publish("done", result)
 }
 
-func (j *clarifyJob) fail(msg string) {
+func clarifyJobFailure(ctx context.Context, err error) (int, string) {
+	lang := locale.FromContext(ctx)
+	switch ctx.Err() {
+	case context.DeadlineExceeded:
+		return http.StatusGatewayTimeout, lang.Text("AI 分析超时（10 分钟），请重试或简化需求描述", "Analysis timed out after 10 minutes. Try again or simplify the work item description.")
+	case context.Canceled:
+		return http.StatusInternalServerError, lang.Text("澄清已取消", "Clarification was canceled.")
+	}
+	message := err.Error()
+	if lang == locale.English {
+		message = englishErrorMessage(message, http.StatusInternalServerError)
+	}
+	return http.StatusInternalServerError, message
+}
+
+func (j *clarifyJob) fail(status int, msg string) {
 	j.mu.Lock()
 	j.err = msg
+	j.errStatus = status
 	j.mu.Unlock()
 }
 
@@ -533,6 +601,22 @@ func (h *streamHandlers) revertAnalyzing(issueID string, cause error) {
 		if cause != nil && cause != context.Canceled && cause != context.DeadlineExceeded {
 			issue.Clarification.WriteBackError = cause.Error()
 		}
+		return nil
+	})
+}
+
+// holdClarifyConclusion records a ready analysis of a chat clarification
+// in the history without saving it into the requirement: the status goes
+// back to in progress until an authorized member saves the conclusion.
+func (h *streamHandlers) holdClarifyConclusion(issueID string, model clarifyModelResult) (domain.Issue, error) {
+	if err := model.userFacingOK(); err != nil {
+		return domain.Issue{}, fmt.Errorf("澄清结果无效，未保存原文: %w", err)
+	}
+	encoded, _ := json.Marshal(stripClarifyMCPCalls(model.raw))
+	return h.repo.PatchIssue(issueID, func(issue *domain.Issue) error {
+		issue.Clarification.History = append(append([]domain.ClarificationMessage(nil), issue.Clarification.History...), domain.ClarificationMessage{Role: "assistant", Content: string(encoded)})
+		issue.Clarification.Questions = nil
+		issue.Clarification.Status = domain.ClarificationInProgress
 		return nil
 	})
 }
@@ -616,7 +700,7 @@ func (r clarifyModelResult) userFacingOK() error {
 		}
 		return nil
 	}
-	return validateSubmitClarification(r)
+	return validateSubmitClarification(locale.Chinese, r)
 }
 
 func clarificationAPIPayload(c domain.ClarificationAssessment) map[string]any {
@@ -820,7 +904,7 @@ func (h *streamHandlers) saveClarificationAssessment(issueID string, result clar
 				return fmt.Errorf("clarification summary is required")
 			}
 			assessment.Status = domain.ClarificationReady
-			issue.Description = appendClarificationDescription(issue.Description, assessment.Summary)
+			issue.Description = appendClarificationDescription(locale.Language(assessment.Language), issue.Description, assessment.Summary)
 			promoteClarifiedIssueTodo(issue)
 			fingerprint := fmt.Sprintf("%x", sha256.Sum256([]byte(assessment.Summary)))
 			if assessment.WriteBackStatus != "succeeded" || assessment.WriteBackFingerprint != fingerprint {
@@ -851,6 +935,7 @@ func rawSummaryFallback(raw map[string]any) string {
 }
 
 func (h *streamHandlers) handleIssueClarify(c *gin.Context, issue domain.Issue, request chatClarifyRequest) {
+	request.language = locale.Request(c.Request)
 	job, err := h.ensureClarifyJob(issue, request)
 	if err != nil {
 		status := http.StatusBadRequest
@@ -870,13 +955,9 @@ func (h *streamHandlers) handleIssueClarify(c *gin.Context, issue domain.Issue, 
 	select {
 	case <-job.done:
 		job.mu.Lock()
-		errMsg, result := job.err, job.result
+		errMsg, status, result := job.err, job.errStatus, job.result
 		job.mu.Unlock()
 		if errMsg != "" {
-			status := http.StatusInternalServerError
-			if strings.Contains(errMsg, "超时") {
-				status = http.StatusGatewayTimeout
-			}
 			c.JSON(status, map[string]string{"error": errMsg})
 			return
 		}
@@ -896,7 +977,11 @@ func (h *streamHandlers) attachIssueClarify(c *gin.Context, issue domain.Issue) 
 			return
 		}
 		if issue.Clarification.Status == domain.ClarificationAnalyzing {
-			req := chatClarifyRequest{Message: domain.ClarificationKickoff, History: historyToClarify(issue.Clarification.History)}
+			lang := locale.Language(issue.Clarification.Language)
+			if lang == "" {
+				lang = locale.Request(c.Request)
+			}
+			req := chatClarifyRequest{Message: domain.ClarificationKickoff, History: historyToClarify(issue.Clarification.History), language: lang}
 			var err error
 			job, err = h.ensureClarifyJob(issue, req)
 			if err != nil {
@@ -935,7 +1020,7 @@ func (h *streamHandlers) followPredecessorClarify(c *gin.Context, issueID string
 		fmt.Fprintf(c.Writer, "event: %s\ndata: %s\n\n", event, data)
 		c.Writer.Flush()
 	}
-	send("thought", map[string]string{"kind": "status", "text": "服务升级中，澄清仍在继续…"})
+	send("thought", map[string]string{"kind": "status", "text": locale.Request(c.Request).Text("服务升级中，澄清仍在继续…", "Clarification is continuing during the service upgrade…")})
 	poll := time.NewTicker(time.Second)
 	defer poll.Stop()
 	ping := time.NewTicker(15 * time.Second)

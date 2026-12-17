@@ -2,28 +2,63 @@ package runtime
 
 import (
 	"agentflow/internal/domain"
+	"agentflow/internal/managedcli"
 	"context"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	goruntime "runtime"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"time"
 	"unicode/utf8"
 )
+
+var defaultSOPNodeStallTimeout = 30 * time.Minute
+
+// SOPNodeStallTimeout returns how long an SOP executor may stay completely
+// silent (no stdout, stderr, or telemetry events) before being terminated as
+// stalled. Set AGENTFLOW_SOP_NODE_STALL_TIMEOUT=0 to disable.
+func SOPNodeStallTimeout() time.Duration {
+	raw := strings.TrimSpace(os.Getenv("AGENTFLOW_SOP_NODE_STALL_TIMEOUT"))
+	if raw == "" {
+		return defaultSOPNodeStallTimeout
+	}
+	if raw == "0" {
+		return 0
+	}
+	if d, err := time.ParseDuration(raw); err == nil && d >= 0 {
+		return d
+	}
+	return defaultSOPNodeStallTimeout
+}
 
 type ExecutorRunner struct{}
 
 func NewExecutorRunner() *ExecutorRunner { return &ExecutorRunner{} }
 
 func (r *ExecutorRunner) Run(ctx context.Context, sb Sandbox, invocationID string, ex domain.ExecutorDefinition, agent domain.AgentDefinition, assets domain.AgentAssetBundle, prompt string, options InvocationOptions, sink EventSink) (string, error) {
+	if options.DisableBrowser {
+		options.BrowserMCP = nil
+	}
 	provider := providerForKind(ex.Kind)
 	if err := ProvisionMCPAssets(ctx, sb, sb.Workspace(), assets, sink); err != nil {
 		return "", err
 	}
 	driver := sandboxDriver(sb)
-	if options.BrowserMCP == nil && BrowserWantedForExecutor(ex.Kind) {
+	binary, cliLease, err := pinNativeExecutorCLI(ctx, driver, options.RunID, ex)
+	if err != nil {
+		return "", err
+	}
+	if cliLease != nil {
+		defer cliLease.Close()
+	}
+	if binary != "" {
+		ex.Binary = binary
+	}
+	if !options.DisableBrowser && options.BrowserMCP == nil && BrowserWantedForExecutor(ex.Kind) {
 		options.BrowserMCP = EnsureSandboxBrowser(ctx, sb, sb.Workspace(), options.RunID, sink)
 	}
 	compiled, err := materializeInvocationForDriver(sb.Workspace(), invocationID, ex, agent, assets, options, driver)
@@ -58,17 +93,28 @@ func (r *ExecutorRunner) Run(ctx context.Context, sb Sandbox, invocationID strin
 			return "", err
 		}
 	}
-	command, err := provider.Prepare(providerInvocation{Executor: ex, Compiled: compiled, Prompt: prompt, PromptFile: promptRel, Driver: driver, Options: options})
+	command, err := provider.Prepare(providerInvocation{Executor: ex, Compiled: compiled, Prompt: prompt, PromptFile: promptRel, Driver: driver, Options: options, SOP: true})
 	if err != nil {
 		return "", err
+	}
+	command = withBwrapManagedCLI(command, driver)
+	if cliLease != nil {
+		command = WithCommandEnvironment(command, managedcli.AutoUpdateEnvironment(command.Provider))
 	}
 	if strings.EqualFold(command.Provider, "codex") {
 		overlay := map[string]string{}
 		for key, value := range sandboxIsolationEnv(sb) {
 			overlay[key] = value
 		}
-		if driver == "local" {
-			overlay["GIT_CEILING_DIRECTORIES"] = filepath.Dir(sb.Workspace())
+		if driver == "local" || driver == domain.SandboxDriverBwrap || driver == domain.SandboxDriverSeatbelt {
+			ceiling := filepath.Dir(sb.Workspace())
+			// A conversation CLI runs at <ConversationRoot>/ws, which the
+			// run workspace's parent does not cover; sandboxes that enforce
+			// a discovery ceiling report it (both entries).
+			if value := sandboxGitCeiling(sb); value != "" {
+				ceiling = value
+			}
+			overlay["GIT_CEILING_DIRECTORIES"] = ceiling
 		}
 		command.Argv = withCodexIsolationEnv(command.Argv, overlay)
 	}
@@ -76,32 +122,67 @@ func (r *ExecutorRunner) Run(ctx context.Context, sb Sandbox, invocationID strin
 		command.HookOutput = compiled.HookOutput
 	}
 	command = WithCommandEnvironment(command, hookExecutionEnvironment(options.Repositories))
+	command.OwnProcessGroup = true
 	adapter := provider.Protocol(ex, sink)
+	command, closeInput, err := adapter.openSOPInput(command)
+	if err != nil {
+		return "", err
+	}
+	defer closeInput()
 	execCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	stopObservation := provider.StartObservation(execCtx, compiled, sink)
 	defer stopObservation()
 	stopHookObservation := startHookObservation(execCtx, compiled, sink)
 	defer stopHookObservation()
+	var stoppedAfterDrain atomic.Bool
+	var stalledOut atomic.Bool
+	var lastActivity atomic.Int64
+	lastActivity.Store(time.Now().UnixNano())
 	go func() {
-		select {
-		case <-adapter.Completed():
-			// Some CLI hook processes stay alive after the protocol has emitted its
-			// terminal result. Give stdout a short drain window, then stop the process.
-			timer := time.NewTimer(2500 * time.Millisecond)
-			defer timer.Stop()
-			select {
-			case <-timer.C:
-				cancel()
-			case <-execCtx.Done():
-			}
-		case <-execCtx.Done():
+		if waitForProcessTerminalDrain(execCtx, adapter.Completed(), nil) {
+			stoppedAfterDrain.Store(true)
+			cancel()
 		}
 	}()
-	raw, err := sb.Exec(execCtx, command, adapter.Handle)
+	stallTimeout := SOPNodeStallTimeout()
+	if stallTimeout > 0 {
+		go func() {
+			checkInterval := min(stallTimeout/4, 30*time.Second)
+			if checkInterval < 50*time.Millisecond {
+				checkInterval = 50 * time.Millisecond
+			}
+			ticker := time.NewTicker(checkInterval)
+			defer ticker.Stop()
+			for {
+				select {
+				case <-execCtx.Done():
+					return
+				case now := <-ticker.C:
+					if time.Duration(now.UnixNano()-lastActivity.Load()) >= stallTimeout {
+						stalledOut.Store(true)
+						cancel()
+						return
+					}
+				}
+			}
+		}()
+	}
+	handleEvent := func(event domain.TelemetryEvent) {
+		lastActivity.Store(time.Now().UnixNano())
+		adapter.Handle(event)
+	}
+	raw, err := sb.Exec(execCtx, command, handleEvent)
+	adapter.finishCodeBuddyStream()
+	if stalledOut.Load() && ctx.Err() == nil {
+		return clipExecutorOutput(strings.TrimSpace(adapter.VisibleOutput())), fmt.Errorf("executor produced no output for %s (stall timeout)", stallTimeout)
+	}
+	if stoppedAfterDrain.Load() && ctx.Err() == nil {
+		err = nil
+	}
 	output := strings.TrimSpace(adapter.VisibleOutput())
 	if adapter.Failed() {
-		if isMaxTurnsBudget(adapter.Result(), raw, err) {
+		if isMaxTurnsBudget(adapter.Result(), "", nil) || isMaxTurnsBudget("", raw, err) {
 			adapter.emit(domain.TelemetryEvent{
 				Category: "lifecycle",
 				Name:     "agent.completed",
@@ -123,6 +204,9 @@ func (r *ExecutorRunner) Run(ctx context.Context, sb Sandbox, invocationID strin
 		return clipExecutorOutput(output), err
 	}
 	if output != "" {
+		if command.codexSOP != nil {
+			return clipExecutorOutput(output), err
+		}
 		return clipExecutorOutput(output), nil
 	}
 	if !adapter.Finished() {
@@ -174,8 +258,16 @@ type PreparedRemote struct {
 // execution and requests no credentials: Agent CLI credentials stay on the
 // runner machine by design (cli-connect.md).
 func (r *ExecutorRunner) PrepareRemote(workspace string, inv RemoteInvocation) (*PreparedRemote, error) {
+	if inv.Options.DisableBrowser {
+		inv.Options.BrowserMCP = nil
+	}
 	provider := providerForKind(inv.Executor.Kind)
 	driver := strings.TrimSpace(inv.Driver)
+	if driver == domain.SandboxDriverNative && goruntime.GOOS == "darwin" && provider.Kind() == "codex" {
+		// Older control planes can send the native alias. Only the macOS
+		// Codex path needs to prepare for Seatbelt in this case.
+		driver = domain.SandboxDriverSeatbelt
+	}
 	if driver == "" || driver == "local" {
 		// Driver "runner" keeps the CLI's own host login state usable: no
 		// private HOME and no user-config isolation flags.
@@ -202,7 +294,7 @@ func (r *ExecutorRunner) PrepareRemote(workspace string, inv RemoteInvocation) (
 			return nil, err
 		}
 	}
-	command, err := provider.Prepare(providerInvocation{Executor: inv.Executor, Compiled: compiled, Prompt: inv.Prompt, PromptFile: promptRel, Driver: driver, Options: inv.Options})
+	command, err := provider.Prepare(providerInvocation{Executor: inv.Executor, Compiled: compiled, Prompt: inv.Prompt, PromptFile: promptRel, Driver: driver, Options: inv.Options, SOP: true})
 	if err != nil {
 		return nil, err
 	}
@@ -210,7 +302,7 @@ func (r *ExecutorRunner) PrepareRemote(workspace string, inv RemoteInvocation) (
 		command.HookOutput = compiled.HookOutput
 	}
 	command = WithCommandEnvironment(command, hookExecutionEnvironment(inv.Options.Repositories))
-	return &PreparedRemote{Command: command}, nil
+	return &PreparedRemote{Command: withBwrapManagedCLI(command, driver)}, nil
 }
 
 func mockShouldSubmitGate(workspace string, agent domain.AgentDefinition, options InvocationOptions) bool {

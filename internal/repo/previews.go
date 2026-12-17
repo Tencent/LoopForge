@@ -3,6 +3,7 @@ package repo
 import (
 	"crypto/rand"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -26,6 +27,9 @@ func previewFromRow(row runPreviewRow) domain.RunPreview {
 		ScreenshotKey: row.ScreenshotKey, ErrorText: row.ErrorText, UploadTokenHash: row.UploadTokenHash,
 		UploadMaxBytes: row.UploadMaxBytes,
 	}
+	if len(row.SiteBackends) > 0 {
+		_ = json.Unmarshal(row.SiteBackends, &p.SiteBackends)
+	}
 	if row.UploadExpiresAt != nil {
 		p.UploadExpiresAt = *row.UploadExpiresAt
 	}
@@ -48,6 +52,8 @@ func previewFromRow(row runPreviewRow) domain.RunPreview {
 }
 
 func previewRowValues(p domain.RunPreview) map[string]any {
+	// Site backends are written only by UpdatePreviewSiteBackend. Archive and
+	// lifecycle writes may be based on a snapshot taken before a site edit.
 	return map[string]any{
 		"id": p.ID, "run_id": p.RunID, "project_id": p.ProjectID, "kind": p.Kind, "status": p.Status,
 		"source_path": p.SourcePath, "storage_key": p.StorageKey, "content_sha256": p.ContentSHA256,
@@ -225,6 +231,39 @@ func (r *PreviewsRepo) UpdatePreviewBackendURL(id, backendURL string) error {
 			Where("preview_id = ? AND revoked_at IS NULL", id).
 			Update("backend_url", backendURL).Error
 	})
+}
+
+func (r *PreviewsRepo) UpdatePreviewSiteBackend(p domain.RunPreview, site, backendURL string) (domain.RunPreview, error) {
+	var updated domain.RunPreview
+	err := r.DB.Transaction(func(tx *gorm.DB) error {
+		var row runPreviewRow
+		// Serialize updates to the map and check that the archived site we
+		// validated is still part of the active bundle.
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
+			Where("id = ? AND status = ? AND storage_key = ?", p.ID, domain.PreviewReady, p.StorageKey).
+			Take(&row).Error; err != nil {
+			return err
+		}
+		updated = previewFromRow(row)
+		if updated.SiteBackends == nil {
+			updated.SiteBackends = make(map[string]string)
+		}
+		// An empty value is an explicit override of the run-level default.
+		updated.SiteBackends[site] = backendURL
+		raw, err := json.Marshal(updated.SiteBackends)
+		if err != nil {
+			return err
+		}
+		updated.UpdatedAt = time.Now().UTC()
+		return tx.Model(&row).Updates(map[string]any{
+			"site_backends": raw,
+			"updated_at":    updated.UpdatedAt,
+		}).Error
+	})
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return domain.RunPreview{}, errors.New("preview changed while saving the site backend")
+	}
+	return updated, err
 }
 
 func (r *PreviewsRepo) SetRunWorkspaceCleanupHold(runID string, until time.Time) error {

@@ -78,13 +78,17 @@ func TestQueryRunTelemetryFiltersAdapter(t *testing.T) {
 	}
 }
 
-func TestAdapterSQLKeepsLegacyAndCrossCLIHookEventsVisible(t *testing.T) {
+func TestAdapterSQLKeepsLegacyHooksAndOTLPVisible(t *testing.T) {
 	hooks := adapterSQLFilter("hooks")
 	if hooks.clause != " AND adapter IN (?, ?)" || len(hooks.args) != 2 {
 		t.Fatalf("hooks SQL filter = %+v", hooks)
 	}
+	otel := adapterSQLFilter("otel")
+	if otel.clause != " AND adapter IN (?, ?)" || len(otel.args) != 2 {
+		t.Fatalf("OTLP SQL filter = %+v", otel)
+	}
 	live := adapterSQLFilter("live")
-	if live.clause != " AND adapter NOT IN (?, ?, ?)" || len(live.args) != 3 {
+	if live.clause != " AND adapter NOT IN (?, ?, ?, ?)" || len(live.args) != 4 {
 		t.Fatalf("live SQL filter = %+v", live)
 	}
 }
@@ -169,5 +173,25 @@ func TestRunSummariesKeepSnapshotNameOnly(t *testing.T) {
 	}
 	if len(summary.WorkflowSnapshot.Nodes) != 0 || summary.Nodes["comments"].Output != "" {
 		t.Fatalf("summary transferred the graph or node output: %+v", summary.WorkflowSnapshot)
+	}
+}
+
+func TestRunViewKeepsUndeliveredChangesWarning(t *testing.T) {
+	s, err := OpenTest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { s.Close() })
+	run := domain.Run{ID: "run-undelivered", Status: "succeeded", Nodes: map[string]*domain.NodeRun{}, Events: []domain.RunEvent{
+		{ID: "e1", NodeID: "implement", Type: "node.succeeded"},
+		{ID: "e2", NodeID: "deliver", Type: domain.RunEventUndeliveredChanges, Message: "代码改动没有推送到远端仓库"},
+		{ID: "e3", Type: "run.succeeded"},
+	}}
+	if err := s.PutRun(run); err != nil {
+		t.Fatal(err)
+	}
+	view, ok := s.RunView(run.ID)
+	if !ok || len(view.Events) != 1 || view.Events[0].Type != domain.RunEventUndeliveredChanges || view.Events[0].NodeID != "deliver" {
+		t.Fatalf("RunView events = %+v, want only the undelivered-changes warning", view.Events)
 	}
 }

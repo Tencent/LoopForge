@@ -11,6 +11,7 @@ const (
 	ExecutionScopeRepositories = "repositories"
 
 	RunnerWorkspaceLayoutShared = "shared"
+	ExecutionPoolProjectAuto    = "project-auto"
 )
 
 // TelemetrySource identifies the layer that produced an observation and the
@@ -24,19 +25,31 @@ type TelemetrySource struct {
 
 // TelemetryContext correlates all three platform layers plus product context.
 type TelemetryContext struct {
+	// Language is pinned when the run starts so retries and child runs use the same language.
+	Language        string `json:"language,omitempty"`
 	ExecutionPinned bool   `json:"executionPinned,omitempty"`
 	ProjectID       string `json:"projectId,omitempty"`
 	IssueID         string `json:"issueId,omitempty"`
 	// TAPDID is the external requirement key; local IssueID may differ across imports.
 	TAPDID            string `json:"tapdId,omitempty"`
 	ResponsibleUserID int64  `json:"responsibleUserId,omitempty"`
+	// ClarificationInput records which conclusion was included when dispatch froze the run input.
+	ClarificationInput *ClarificationInput `json:"clarificationInput,omitempty"`
+	// KnowledgeRefs optionally pins the running user's connector bindings for
+	// this SOP Run (nil = follow node KnowledgeRefs / role toggle).
+	KnowledgeRefs *[]KnowledgeRef `json:"knowledgeRefs,omitempty"`
 	// ExecutionMode and ExecutionRunnerID freeze the execution target when a
 	// run starts. Retries reconnect to this target instead of following a
 	// user's later default-runner changes.
 	ExecutionMode     string `json:"executionMode,omitempty"` // cloud, runner
 	ExecutionRunnerID string `json:"executionRunnerId,omitempty"`
-	// ExecutionPool is "cloud" when ExecutionRunnerID was picked from the
-	// platform runner pool rather than the user's default machine.
+	// WorkflowRunnerPinned means a requirement, step or role binding chose
+	// ExecutionRunnerID instead of the project or personal default.
+	WorkflowRunnerPinned bool `json:"workflowRunnerPinned,omitempty"`
+	// IssueRunnerID is the machine the requirement asked for at dispatch.
+	IssueRunnerID string `json:"issueRunnerId,omitempty"`
+	// ExecutionPool records cloud-pool or automatic project assignment.
+	// A project-auto run without an ExecutionMode still awaits assignment.
 	ExecutionPool string `json:"executionPool,omitempty"`
 	// RunnerWorkspaceLayout freezes how a self-hosted runner maps workflow
 	// nodes to disk. Empty is the legacy per-node layout; shared gives every
@@ -45,12 +58,18 @@ type TelemetryContext struct {
 	IssueNumber           int    `json:"issueNumber,omitempty"`
 	TaskID                string `json:"taskId,omitempty"`
 	ScheduleJobID         string `json:"scheduleJobId,omitempty"`
-	RunID                 string `json:"runId"`
-	ParentRunID           string `json:"parentRunId,omitempty"`
-	ParentNodeID          string `json:"parentNodeId,omitempty"`
-	// WorkspaceRunID names the run that owns the workspace a child SOP works
-	// in: the top-level run of its SOP chain. Empty means the run owns its
-	// own workspace.
+	SharedScheduleID      string `json:"sharedScheduleId,omitempty"`
+	SharedScheduleVersion int    `json:"sharedScheduleVersion,omitempty"`
+	// BotOriginID is the chat origin (bot_chat_origins) a top-level run was
+	// started from, stored with the run so that its first events already
+	// go back to that chat.
+	BotOriginID  string `json:"botOriginId,omitempty"`
+	RunID        string `json:"runId"`
+	ParentRunID  string `json:"parentRunId,omitempty"`
+	ParentNodeID string `json:"parentNodeId,omitempty"`
+	// WorkspaceRunID names the run that owns the checkout, either a
+	// conversation workspace or the root LOOP in a nested run. Empty means
+	// this run owns its workspace.
 	WorkspaceRunID  string `json:"workspaceRunId,omitempty"`
 	WorkflowID      string `json:"workflowId,omitempty"`
 	WorkflowVersion int    `json:"workflowVersion,omitempty"`
@@ -65,6 +84,24 @@ type TelemetryContext struct {
 	TraceID         string `json:"traceId"`
 	SpanID          string `json:"spanId,omitempty"`
 	ParentSpanID    string `json:"parentSpanId,omitempty"`
+	// Purpose marks non-business runs. RunPurposeEvolutionReplay runs
+	// validate an asset candidate: they never deliver issues, send
+	// notifications, use platform MCP writes or count in analytics. Child
+	// SOP runs inherit it with the rest of the context.
+	Purpose string `json:"purpose,omitempty"`
+	// EvolutionReplayID names the replay whose asset overrides this run uses.
+	EvolutionReplayID string `json:"evolutionReplayId,omitempty"`
+	// EvolutionCanaryIDs name the proposals in a trial whose candidate this
+	// business run uses instead of the live body (assigned at run start).
+	EvolutionCanaryIDs []string `json:"evolutionCanaryIds,omitempty"`
+}
+
+type ClarificationInput struct {
+	Status   string `json:"status"` // included, not_ready, missing
+	Revision string `json:"revision,omitempty"`
+	// Source is "conversation" when the dispatch carried a clarification
+	// agreed in an AI workspace conversation.
+	Source string `json:"source,omitempty"`
 }
 
 type MetricPoint struct {
@@ -77,6 +114,7 @@ type MetricPoint struct {
 
 type ToolObservation struct {
 	Name       string `json:"name"`
+	Command    string `json:"command,omitempty"` // Shell command detail, when available.
 	Operation  string `json:"operation,omitempty"`
 	CallID     string `json:"callId,omitempty"`
 	Success    *bool  `json:"success,omitempty"`

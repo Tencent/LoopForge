@@ -1,14 +1,14 @@
 package gitwork
 
 import (
+	"context"
 	"fmt"
-	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
 )
 
-// PatchExcludeBasenames are SOP deliverables and executor-local files that
+// PatchExcludeBasenames are LOOP deliverables and executor-local files that
 // never belong in a repository change set, wherever they sit in the tree.
 var PatchExcludeBasenames = map[string]bool{
 	"mcporter.json": true, "e2e-cases.md": true, "e2e-report.md": true, "test-report.md": true,
@@ -522,7 +522,7 @@ func IsTestArtifactOrCachePath(rel string) bool {
 }
 
 // Excluded reports whether a workspace-relative path stays out of commits and
-// change inventories: SOP control files, dependencies, test output, secrets.
+// change inventories: LOOP control files, dependencies, test output, secrets.
 func Excluded(rel string) bool {
 	return IsSOPDeliverableOrControlFile(rel) || IsDependencyPath(rel) || IsTestArtifactOrCachePath(rel) || IsCredentialFile(rel)
 }
@@ -553,10 +553,18 @@ func UnquoteLsFilesPath(rel string) string {
 // StageUntracked intent-adds untracked sources that are not Excluded, so they
 // show up in diffs and are picked up by `git add -u`.
 func StageUntracked(workspace string) error {
-	cmd := exec.Command("git", "-C", workspace, "ls-files", "-z", "--others", "--exclude-standard")
-	out, err := cmd.CombinedOutput()
+	inspection, err := openWorkspaceInspection(context.Background(), workspace)
 	if err != nil {
-		return fmt.Errorf("list untracked files: %w: %s", err, strings.TrimSpace(string(out)))
+		return err
+	}
+	defer inspection.root.Close()
+	return inspection.stageUntracked()
+}
+
+func (w *workspaceInspection) stageUntracked() error {
+	out, err := w.git(nil, "ls-files", "-z", "--others", "--exclude-standard")
+	if err != nil {
+		return fmt.Errorf("list untracked files: %w", err)
 	}
 	var files []string
 	for _, rel := range strings.Split(string(out), "\x00") {
@@ -570,10 +578,8 @@ func StageUntracked(workspace string) error {
 		return nil
 	}
 	payload := strings.Join(files, "\x00") + "\x00"
-	add := exec.Command("git", "-C", workspace, "add", "-N", "--pathspec-from-file=-", "--pathspec-file-nul")
-	add.Stdin = strings.NewReader(payload)
-	if out, err := add.CombinedOutput(); err != nil {
-		return fmt.Errorf("intent-add untracked files: %w: %s", err, strings.TrimSpace(string(out)))
+	if _, err := w.git(strings.NewReader(payload), "add", "-N", "--pathspec-from-file=-", "--pathspec-file-nul"); err != nil {
+		return fmt.Errorf("intent-add untracked files: %w", err)
 	}
 	return nil
 }

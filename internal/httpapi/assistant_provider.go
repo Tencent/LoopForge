@@ -1,6 +1,6 @@
 package httpapi
 
-// Main Bot uses the same user-scoped credentials as SOP roles. Its native
+// Main Bot uses the same user-scoped credentials as LOOP roles. Its native
 // tools are deliberately restricted: all platform operations still pass
 // through the authenticated tool gateway and its approval policy.
 import (
@@ -45,7 +45,7 @@ func validateAssistantProvider(req *assistantRequest, user domain.User) error {
 		return fmt.Errorf("请先在个人设置中配置 %s API Key", label)
 	}
 	if req.Executor == "codebuddy" {
-		req.Model = assistantAllowedModel(req.Model, loadAssistantModels(context.Background(), user.CodeBuddyInternetEnvironment))
+		req.Model = assistantAllowedModel(req.Model, loadAssistantModels(user.CodeBuddyInternetEnvironment, user.CodeBuddyAPIKey))
 	} else {
 		req.Model = strings.TrimSpace(req.Model)
 		if len(req.Model) > 256 || strings.ContainsAny(req.Model, "\r\n\x00") {
@@ -57,7 +57,7 @@ func validateAssistantProvider(req *assistantRequest, user domain.User) error {
 
 func assistantProviderCredentials(user domain.User) runtime.RunCredentials {
 	return runtime.RunCredentials{
-		CodeBuddy:  runtime.CodeBuddyCredential{APIKey: user.CodeBuddyAPIKey, InternetEnvironment: user.CodeBuddyInternetEnvironment},
+		CodeBuddy:  runtime.CodeBuddyUserCredential(user),
 		Codex:      runtime.ProviderCredential{APIKey: user.CodexAPIKey, BaseURL: user.CodexBaseURL},
 		ClaudeCode: runtime.ProviderCredential{APIKey: user.ClaudeCodeAPIKey, BaseURL: user.ClaudeCodeBaseURL},
 		Extra:      runtime.ExtraRunCredentials(user.ID),
@@ -67,12 +67,24 @@ func assistantProviderCredentials(user domain.User) runtime.RunCredentials {
 
 // A second boundary for Codex tools, independent of model instructions and
 // feature flags. A built-in tool can never bypass the platform gateway.
-const assistantCodexGuard = `import json,sys
+const assistantCodexGuard = `import json,re,sys
 event=json.load(sys.stdin)
 name=event.get("tool_name", "")
-if not name.startswith("mcp__agentflow_session__"):
-    print(json.dumps({"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"Use the LoopForge session MCP tools; native tools are disabled in Main Bot."}}))
+# Hooks can concatenate the versioned namespace and tool, e.g. multi_agent_v1wait_agent.
+collab_name=re.sub(r"^multi_agent_v[0-9]+[._]?", "multi_agent.", name)
+namespace, _, tool=collab_name.rpartition(".")
+collab_tools={"spawn_agent","wait_agent","send_input","resume_agent","close_agent","send_message","followup_task","interrupt_agent","list_agents"}
+allow_subagents="allow-subagents" in sys.argv[1:]
+subagents=allow_subagents and namespace in {"","multi_agent","collaboration"} and tool in collab_tools
+def deny(reason):
+    print(json.dumps({"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":reason}}))
+    print(reason,file=sys.stderr)
     sys.exit(2)
+session_tool=name.startswith("mcp__agentflow_session__")
+if session_tool and name in sys.argv[1:] and (event.get("agent_id") or event.get("agent_type")):
+    deny("Only Main Bot can use this tool. Report the requested action to Main Bot.")
+if not (subagents or session_tool):
+    deny("Use the tools available through the LoopForge session." if allow_subagents else "Use the LoopForge session MCP tools; native tools are disabled in Main Bot.")
 `
 
 func prepareAlternateAssistantCommand(ctx context.Context, req assistantCLIRequest, dir string) (runtime.CommandSpec, error) {

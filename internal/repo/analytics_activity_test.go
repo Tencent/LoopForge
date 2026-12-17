@@ -185,3 +185,98 @@ func TestAnalyticsActivityTokenUsageUsesReplyTimeAndExcludesInheritedHistory(t *
 		t.Fatalf("fallback=%+v errors=%v", fallback.Activity, fallback.DataErrors)
 	}
 }
+
+func TestAnalyticsIncludesOwnProjectlessConversationsAndWorkspaces(t *testing.T) {
+	s, err := OpenTest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { s.Close() })
+	at := time.Date(2026, 11, 10, 9, 0, 0, 0, time.UTC)
+	if err := s.PutProject(domain.Project{ID: "p-member", Name: "Member Project", OwnerID: 7}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.PutProject(domain.Project{ID: "p-other", Name: "Other Project", OwnerID: 8}); err != nil {
+		t.Fatal(err)
+	}
+	sessions := []domain.AssistantSession{
+		{
+			ID: "chat-proj-7", UserID: 7, ProjectID: "p-member", CreatedAt: at,
+			Messages: []domain.AssistantMessage{
+				{Role: "user", AuthorID: 7, CreatedAt: at},
+				{Role: "assistant", CreatedAt: at.Add(time.Minute), Usage: &domain.TokenUsage{TotalTokens: 100, InputTokens: 60, OutputTokens: 40}},
+			},
+		},
+		{
+			ID: "chat-personal-7", UserID: 7, ProjectID: "", CreatedAt: at.Add(time.Hour),
+			Messages: []domain.AssistantMessage{
+				{Role: "user", AuthorID: 7, CreatedAt: at.Add(time.Hour)},
+				{Role: "assistant", CreatedAt: at.Add(time.Hour + time.Minute), Usage: &domain.TokenUsage{TotalTokens: 250, InputTokens: 150, OutputTokens: 100}},
+			},
+		},
+		{
+			ID: "chat-personal-8", UserID: 8, ProjectID: "", CreatedAt: at.Add(2 * time.Hour),
+			Messages: []domain.AssistantMessage{
+				{Role: "user", AuthorID: 8, CreatedAt: at.Add(2 * time.Hour)},
+				{Role: "assistant", CreatedAt: at.Add(2*time.Hour + time.Minute), Usage: &domain.TokenUsage{TotalTokens: 900}},
+			},
+		},
+	}
+	for _, sess := range sessions {
+		if err := s.PutAssistantSession(sess.UserID, sess); err != nil {
+			t.Fatal(err)
+		}
+	}
+	runs := []domain.Run{
+		{
+			ID: "ws-personal-7", Kind: domain.RunKindWorkspace, Status: "succeeded", CreatedAt: at.Add(time.Hour), UpdatedAt: at.Add(time.Hour + time.Minute),
+			ExecutionContext: domain.TelemetryContext{ProjectID: "", ResponsibleUserID: 7},
+			Usage:            domain.TokenUsage{TotalTokens: 400, InputTokens: 250, OutputTokens: 150, CostUSD: 1, CostStatus: "reported"},
+		},
+		{
+			ID: "ws-personal-8", Kind: domain.RunKindWorkspace, Status: "succeeded", CreatedAt: at.Add(2 * time.Hour), UpdatedAt: at.Add(2*time.Hour + time.Minute),
+			ExecutionContext: domain.TelemetryContext{ProjectID: "", ResponsibleUserID: 8},
+			Usage:            domain.TokenUsage{TotalTokens: 800, CostUSD: 2, CostStatus: "reported"},
+		},
+		{
+			ID: "ws-proj-7", Kind: domain.RunKindWorkspace, Status: "succeeded", CreatedAt: at, UpdatedAt: at.Add(time.Minute),
+			ExecutionContext: domain.TelemetryContext{ProjectID: "p-member", ResponsibleUserID: 7},
+			Usage:            domain.TokenUsage{TotalTokens: 300, CostUSD: 1, CostStatus: "reported"},
+		},
+	}
+	for _, run := range runs {
+		if err := s.PutRun(run); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// Member querying own personal analytics across projects: includes p-member + own project-less chat/workspace, excludes user 8's.
+	own := s.Analytics(domain.AnalyticsFilter{ProjectIDs: []string{"p-member"}, UserID: "7", PersonalOwnerID: 7, Scope: "overview", IncludeDashboard: true})
+	if own.Activity.Sessions != 2 || own.Activity.SessionUsage.Tokens != 350 {
+		t.Fatalf("own personal activity = %+v, want 2 sessions / 350 tokens", own.Activity)
+	}
+	if own.Summary.ConversationWorkspaces != 2 || own.Summary.TotalTokens != 700 {
+		t.Fatalf("own personal summary = %+v, want 2 workspaces / 700 tokens", own.Summary)
+	}
+	var sawUnassigned bool
+	for _, p := range own.ProjectUsage {
+		if p.ProjectID == "unassigned" && p.Tokens == 400 {
+			sawUnassigned = true
+		}
+	}
+	if !sawUnassigned {
+		t.Fatalf("expected unassigned project usage row for personal workspace, got %+v", own.ProjectUsage)
+	}
+
+	// User with zero joined projects still sees their own project-less personal conversations and workspaces.
+	noProjects := s.Analytics(domain.AnalyticsFilter{ProjectIDs: []string{}, UserID: "7", PersonalOwnerID: 7, Scope: "overview", IncludeDashboard: true})
+	if noProjects.Activity.Sessions != 1 || noProjects.Activity.SessionUsage.Tokens != 250 || noProjects.Summary.ConversationWorkspaces != 1 || noProjects.Summary.TotalTokens != 400 {
+		t.Fatalf("zero-project personal analytics = activity:%+v summary:%+v", noProjects.Activity, noProjects.Summary)
+	}
+
+	// Admin querying another user with PersonalOwnerID=-1 never sees that user's private project-less chats/workspaces.
+	other := s.Analytics(domain.AnalyticsFilter{UserID: "8", PersonalOwnerID: -1, Scope: "overview", IncludeDashboard: true})
+	if other.Activity.Sessions != 0 || other.Summary.ConversationWorkspaces != 0 || other.Summary.TotalTokens != 0 {
+		t.Fatalf("other user's private project-less data leaked: activity=%+v summary=%+v", other.Activity, other.Summary)
+	}
+}
