@@ -1,13 +1,9 @@
 package httpapi
 
 import (
-	"crypto/rand"
-	"encoding/hex"
 	"encoding/json"
-	"io"
 	"net/http"
 	"os"
-	"path/filepath"
 	"strings"
 	"time"
 
@@ -195,24 +191,8 @@ func copyForkAttachment(from, to int64, id, project string) (domain.AssistantAtt
 	if record.ProjectID != project {
 		return domain.AssistantAttachment{}, os.ErrNotExist
 	}
-	data, err := io.ReadAll(io.LimitReader(file, workbenchAttachmentLimit+1))
-	if err != nil || len(data) > workbenchAttachmentLimit {
-		return domain.AssistantAttachment{}, os.ErrInvalid
-	}
-	token := make([]byte, 16)
-	if _, err = rand.Read(token); err != nil {
-		return domain.AssistantAttachment{}, err
-	}
-	record.ID = hex.EncodeToString(token)
-	dir := workbenchAttachmentDir(to)
-	if err = os.MkdirAll(dir, 0700); err != nil {
-		return domain.AssistantAttachment{}, err
-	}
-	if err = os.WriteFile(filepath.Join(dir, record.ID+".bin"), data, 0600); err != nil {
-		return domain.AssistantAttachment{}, err
-	}
-	raw, _ := json.Marshal(record)
-	if err = os.WriteFile(filepath.Join(dir, record.ID+".json"), raw, 0600); err != nil {
+	record, err = storeWorkbenchAttachment(to, record, file)
+	if err != nil {
 		return domain.AssistantAttachment{}, err
 	}
 	return record.AssistantAttachment, nil
