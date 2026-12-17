@@ -71,10 +71,13 @@ ${COMMAND}:has([class*="_itemIcon"] path[d^="M4.74024 9.11029"]),
 
 // DSH's own 轨迹 (its system prompt and tools, which LoopForge never receives)
 // gives way to the LoopForge one, the last tab: the tab before it, unless that
-// is the first, and its content if it was left open.
+// is the first, and its content if it was left open. DSH 0.2 mounts the
+// trajectory overlay directly. In 0.3 the slot child is a plugin wrapper,
+// so checking for .lf on that child would also hide LoopForge's own view.
 const TRAJECTORY = `
 [data-slot="conversation.session.header"] [role="tablist"] > [role="tab"]:nth-last-child(2):not(:first-child),
-[class*="_viewArea"] > [data-slot="conversation.view"] > :not(.lf):not(:has([data-slot="conversation.chat.flow"])) { display: none !important; }
+[class*="_viewArea"] > [data-slot="conversation.view"] > [data-conversation-composer-overlay],
+[class*="_viewArea"] > [data-slot="conversation.view"] > [data-plugin="@deepseek-ai/dsh-client-ui-trajectory"] { display: none !important; }
 `
 
 // The right sidebar's 开始 page offers DSH's workspace files and a terminal in
