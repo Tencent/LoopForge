@@ -1368,6 +1368,11 @@ paths:
       tags: [Users]
       operationId: listPlatformAccounts
       summary: List accounts for platform administrators
+      parameters:
+        - name: loginName
+          in: query
+          description: Match one complete login name using sign-in comparison rules. Includes disabled accounts. No match returns an empty accounts array.
+          schema: {type: string, minLength: 1}
       responses:
         "200":
           description: Accounts, oldest first, and whether self sign-up is enabled
@@ -1378,6 +1383,7 @@ paths:
                 properties:
                   accounts: {type: array, items: {$ref: "#/components/schemas/PlatformAccount"}}
                   signupEnabled: {type: boolean}
+        "400": {description: Empty or repeated loginName}
         "403": {description: Platform administrator access required}
     post:
       tags: [Users]
@@ -2029,6 +2035,66 @@ paths:
           $ref: "#/components/responses/NotFound"
         "409":
           $ref: "#/components/responses/Conflict"
+  /api/projects/{projectId}/members:
+    patch:
+      tags: [Projects]
+      operationId: patchProjectMembers
+      summary: Add, change or remove specific project members
+      description: >-
+        Project owner or platform administrator. Accepts a Bearer token or same-origin browser request.
+        Apply 1 to 500 changes atomically. IDs must be unique across both arrays and cannot
+        include the owner. Omitted users keep their roles. Removing a non-member is a no-op.
+      parameters:
+        - name: projectId
+          in: path
+          required: true
+          schema: {type: string}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              anyOf:
+                - required: [upsert]
+                  properties: {upsert: {minItems: 1}}
+                - required: [remove]
+                  properties: {remove: {minItems: 1}}
+              properties:
+                upsert:
+                  type: array
+                  maxItems: 500
+                  items: {$ref: "#/components/schemas/ProjectMember"}
+                remove:
+                  type: array
+                  maxItems: 500
+                  uniqueItems: true
+                  items: {type: integer, format: int64, minimum: 1}
+                membersVersion:
+                  type: string
+                  description: Optional snapshot from getProject or an earlier patch. A stale version prevents all changes.
+            example:
+              upsert: [{userId: 42, role: viewer}]
+              remove: [17]
+      responses:
+        "200":
+          description: Updated project roster
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [projectId, ownerId, members, membersVersion]
+                properties:
+                  projectId: {type: string}
+                  ownerId: {type: integer, format: int64}
+                  members: {type: array, items: {$ref: "#/components/schemas/ProjectMember"}}
+                  membersVersion: {type: string}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404": {description: Project not found or archived}
+        "409": {description: Stale membersVersion or removal would open an ownerless project to everyone}
   /api/projects/{projectId}/restore:
     parameters:
       - name: projectId

@@ -1,12 +1,13 @@
 package repo
 
 import (
-	"agentflow/internal/domain"
 	"errors"
 	"fmt"
 	"time"
 
+	"agentflow/internal/domain"
 	"golang.org/x/crypto/bcrypt"
+	"gorm.io/gorm"
 )
 
 // Local accounts are an optional identity adapter. User IDs, permissions and
@@ -75,20 +76,105 @@ func (r *UsersRepo) SetUserDisabled(id int64, disabled bool, by string) (domain.
 	if disabled == user.Disabled() {
 		return user, nil
 	}
-	now := time.Now().UTC()
-	values := map[string]any{"disabled_at": nil, "disabled_by": "", "updated_at": now}
-	if disabled {
-		values["disabled_at"], values["disabled_by"] = now, by
-	}
-	if err := r.DB.Model(&userRow{}).Where("id = ?", id).Updates(values).Error; err != nil {
+	if err := updateDisabled(r.DB, id, disabled, by); err != nil {
 		return domain.User{}, err
 	}
 	user, _ = r.User(id)
 	return user, nil
 }
 
+func updateDisabled(tx *gorm.DB, id int64, disabled bool, by string) error {
+	now := time.Now().UTC()
+	values := map[string]any{"disabled_at": nil, "disabled_by": "", "updated_at": now}
+	if disabled {
+		values["disabled_at"], values["disabled_by"] = now, by
+	}
+	return tx.Model(&userRow{}).Where("id = ?", id).Updates(values).Error
+}
+
+var (
+	ErrDisableSelf     = errors.New("cannot disable your own account")
+	ErrLastActiveAdmin = errors.New("cannot disable the last active platform administrator")
+)
+
+// SetPlatformAccountDisabled enforces the API safeguards. The recovery CLI
+// deliberately keeps using SetUserDisabled without these restrictions.
+func (r *UsersRepo) SetPlatformAccountDisabled(id int64, disabled bool, actorID int64, by string) error {
+	return RetryDeadlock(func() error {
+		return r.DB.Transaction(func(tx *gorm.DB) error {
+			var target userRow
+			if err := r.locking(tx).Where("id = ?", id).Take(&target).Error; err != nil {
+				return err
+			}
+			if disabled && (id == actorID || target.LoginName == by) {
+				return ErrDisableSelf
+			}
+			if disabled == (target.DisabledAt != nil && !target.DisabledAt.IsZero()) {
+				return nil
+			}
+			if disabled && platformAccountAdmin(target.LoginName, target.PlatformRole) {
+				if err := r.lockOtherActiveAdmin(tx, id); err != nil {
+					return err
+				}
+			}
+			return updateDisabled(tx, id, disabled, by)
+		})
+	})
+}
+
+// Lock only a surviving administrator by primary key. An unlocked directory
+// read identifies candidates, but only the current locking read can authorize
+// the change. RetryDeadlock covers two admins disabling each other.
+func (r *UsersRepo) lockOtherActiveAdmin(tx *gorm.DB, id int64) error {
+	var candidates []userRow
+	if err := tx.Select("id", "login_name", "platform_role").
+		Where("id <> ? AND disabled_at IS NULL", id).Order("id").Find(&candidates).Error; err != nil {
+		return err
+	}
+	for _, u := range candidates {
+		if !platformAccountAdmin(u.LoginName, u.PlatformRole) {
+			continue
+		}
+		var current userRow
+		err := r.locking(tx).Where("id = ? AND disabled_at IS NULL", u.ID).Take(&current).Error
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		if platformAccountAdmin(current.LoginName, current.PlatformRole) {
+			return nil
+		}
+	}
+	return ErrLastActiveAdmin
+}
+
+func platformAccountAdmin(login, role string) bool {
+	return IsAllowlistedPlatformAdmin(login) || domain.IsPlatformAdmin(domain.User{PlatformRole: role})
+}
+
 // ListPlatformAccounts lists every user, oldest first.
 func (r *UsersRepo) ListPlatformAccounts() ([]PlatformAccount, error) {
+	return r.platformAccounts("")
+}
+
+func (r *UsersRepo) PlatformAccountsByLogin(login string) ([]PlatformAccount, error) {
+	return r.platformAccounts(" WHERE "+r.loginNamePredicate(), login)
+}
+
+func (r *UsersRepo) PlatformAccountByID(id int64) (PlatformAccount, error) {
+	accounts, err := r.platformAccounts(" WHERE u.id=?", id)
+	if err != nil {
+		return PlatformAccount{}, err
+	}
+	if len(accounts) == 0 {
+		return PlatformAccount{}, gorm.ErrRecordNotFound
+	}
+	return accounts[0], nil
+}
+
+func (r *UsersRepo) platformAccounts(filter string, args ...any) ([]PlatformAccount, error) {
 	var rows []struct {
 		ID           int64
 		LoginName    string
@@ -106,8 +192,7 @@ func (r *UsersRepo) ListPlatformAccounts() ([]PlatformAccount, error) {
 		(c.codebuddy_api_key IS NOT NULL AND c.codebuddy_api_key <> '') AS has_key
 		FROM users u
 		LEFT JOIN local_accounts l ON l.user_id = u.id
-		LEFT JOIN user_configs c ON c.user_id = u.id
-		ORDER BY u.id ASC`).Scan(&rows).Error
+		LEFT JOIN user_configs c ON c.user_id = u.id`+filter+` ORDER BY u.id ASC`, args...).Scan(&rows).Error
 	if err != nil {
 		return nil, err
 	}
@@ -115,7 +200,7 @@ func (r *UsersRepo) ListPlatformAccounts() ([]PlatformAccount, error) {
 	for _, row := range rows {
 		out = append(out, PlatformAccount{
 			UserID: row.ID, LoginName: row.LoginName, ChineseName: row.ChineseName,
-			Admin:    IsAllowlistedPlatformAdmin(row.LoginName) || domain.IsPlatformAdmin(domain.User{PlatformRole: row.PlatformRole}),
+			Admin:    platformAccountAdmin(row.LoginName, row.PlatformRole),
 			Password: row.HasPassword, CodeBuddyAPIKey: row.HasKey, CreatedAt: row.CreatedAt,
 			Disabled: row.DisabledAt != nil && !row.DisabledAt.IsZero(), DisabledAt: row.DisabledAt, DisabledBy: row.DisabledBy,
 		})

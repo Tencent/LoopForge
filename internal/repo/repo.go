@@ -94,6 +94,7 @@ type BusinessDomainsRepo struct {
 
 type ProjectsRepo struct {
 	*deps
+	users *UsersRepo
 }
 
 // IssuesRepo owns issues and issue comments.
@@ -209,11 +210,11 @@ type Store struct {
 func newStore(db *gorm.DB) *Store {
 	d := &deps{DB: db}
 	s := &Store{deps: d}
-	s.ProjectsRepo = &ProjectsRepo{deps: d}
-	s.ProjectCredentialsRepo = &ProjectCredentialsRepo{deps: d, projects: s.ProjectsRepo}
 	s.BusinessDomainsRepo = &BusinessDomainsRepo{deps: d}
 	s.GitHTTPHostTrustRepo = &GitHTTPHostTrustRepo{deps: d}
 	s.UsersRepo = &UsersRepo{deps: d, gitHTTPHosts: s.GitHTTPHostTrustRepo}
+	s.ProjectsRepo = &ProjectsRepo{deps: d, users: s.UsersRepo}
+	s.ProjectCredentialsRepo = &ProjectCredentialsRepo{deps: d, projects: s.ProjectsRepo}
 	s.BotInteractionsRepo = &BotInteractionsRepo{deps: d}
 	s.TokensRepo = &TokensRepo{deps: d, users: s.UsersRepo}
 	s.AssistantRepo = &AssistantRepo{deps: d, users: s.UsersRepo}

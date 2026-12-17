@@ -147,12 +147,23 @@ func (r *UsersRepo) User(id int64) (domain.User, bool) {
 	return r.userQuery("u.id=?", id)
 }
 
-func (r *UsersRepo) UserByLoginName(loginName string) (domain.User, bool) {
+func (r *UsersRepo) loginNamePredicate() string {
 	if r.isMySQL() {
 		// MySQL collation is already case-insensitive and keeps index usage.
-		return r.userQuery("u.login_name=?", loginName)
+		return "u.login_name=?"
 	}
-	return r.userQuery("LOWER(u.login_name) = LOWER(?)", loginName)
+	return "LOWER(u.login_name) = LOWER(?)"
+}
+
+func (r *UsersRepo) UserByLoginName(loginName string) (domain.User, bool) {
+	return r.userQuery(r.loginNamePredicate(), loginName)
+}
+
+// Check distinct IDs without loading credentials or querying per member.
+func (r *UsersRepo) usersExistInTx(tx *gorm.DB, ids []int64) (bool, error) {
+	var count int64
+	err := tx.Model(&userRow{}).Where("id IN ?", ids).Count(&count).Error
+	return count == int64(len(ids)), err
 }
 
 func (r *UsersRepo) UserByStaffID(staffID int) (domain.User, bool) {

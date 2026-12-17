@@ -77,6 +77,9 @@ curl -H "Authorization: Bearer $AGENTFLOW_TOKEN" "$AGENTFLOW_URL/api/health"
 
 | 方法 | 路径 |
 |---|---|
+| `GET`, `POST` | `/api/platform/accounts` |
+| `PUT` | `/api/platform/accounts/{id}/disabled` |
+| `PATCH` | `/api/projects/{id}/members` |
 | `GET`, `POST`, `PUT` | `/api/projects` |
 | `GET` | `/api/projects/{id}` |
 | `GET`, `POST`, `PUT`, `DELETE` | `/api/repositories` |

@@ -2,6 +2,39 @@
 
 认证、通用状态码和基础 URL 见 [README](README.md)。本页数组接口没有分页。
 
+## 外部系统同步成员
+
+平台账号决定用户能否登录，项目成员决定用户在具体项目里的角色。两者可以独立维护。服务端使用 `Authorization: Bearer $AGENTFLOW_TOKEN`，浏览器使用登录 Cookie 写入时需带同源 Origin。
+
+### 平台账号
+
+以下接口仅限平台管理员。只需要维护项目成员的系统可以使用项目 Owner 的 Token 和已知的用户 ID。
+
+| 操作 | 请求 | 结果 |
+|---|---|---|
+| 按登录名查询 | `GET /api/platform/accounts?loginName=alice` | 按登录规则精确匹配，包含已停用账号。读取 `accounts` 中的 `userId` 和 `disabled`。未找到返回空数组，省略参数时列出全部账号。 |
+| 创建密码账号 | `POST /api/platform/accounts`，提交 `loginName` 和 `password` | 返回 `201` 和新账号。重名返回 `409`，重新查询并核对身份，避免重置已有密码。 |
+| 停用或恢复 | `PUT /api/platform/accounts/{userId}/disabled`，提交 `{"disabled":true}` 或 `{"disabled":false}` | 返回 `200` 和账号状态。重复停用保留原停用时间。禁止停用自己或最后一个可用管理员。 |
+
+停用后登录和 API Token 立即不可用，项目成员关系仍保留。恢复账号后原有权限和未过期、未撤销的 Token 可再次使用。离职时如需永久撤销项目权限，请同时从对应项目移除成员。账号操作和项目操作分别提交，调用方应分别检查结果。
+
+### `PATCH /api/projects/{id}/members`
+
+项目 Owner 或平台管理员可以一次提交 1–500 个成员变更。只改名单中的指定用户，保留其他成员、项目设置和 Owner。每批在一个事务中完成，有一项无效则整批不生效。
+
+```bash
+curl -X PATCH "$AGENTFLOW_URL/api/projects/platform/members" \
+  -H "Authorization: Bearer $AGENTFLOW_TOKEN" \
+  -H 'Content-Type: application/json' \
+  -d '{"upsert":[{"userId":42,"role":"viewer"},{"userId":53,"role":"member"}],"remove":[17]}'
+```
+
+- `upsert` 添加或更新已有平台用户，必须明确指定 `maintainer`、`member` 或 `viewer`。仅移除时可省略。
+- `remove` 接收用户 ID 数组，用户已不在项目中也算成功。仅添加或改角色时可省略。两组内及组间 ID 不得重复，也不能指定 Owner。
+- 默认以最后写入的角色为准。需要基于某个名单做条件更新时，先用 `GET /api/projects/{id}` 读取 `membersVersion`，随变更一起提交。版本冲突时重新读取并核对最新名单后再决定是否重试。
+- 成功返回 `200`，包含 `projectId`、`ownerId`、完整的 `members` 数组和新的 `membersVersion`。名单为空时返回 `[]`。
+- 输入无效返回 `400`，未登录或无权修改返回 `401` 或 `403`，项目不存在或已归档返回 `404`。版本冲突或尝试移除无 Owner 项目的最后一名成员返回 `409`，后者需先设置 Owner，避免项目意外公开。
+
 ## 项目
 
 ### `GET /api/projects`
@@ -17,6 +50,8 @@ curl -u "$AGENTFLOW_USER:$AGENTFLOW_PASS" "$AGENTFLOW_URL/api/projects"
 返回一个脱敏后的 `Project`；不存在返回 `404 {"error":"project not found"}`。
 
 ### `POST|PUT /api/projects`
+
+更新已有项目时，省略 `members` 会保留当前名单。整体替换名单时必须一并提交读取时的 `membersVersion`，缺失或过期返回 `409`。
 
 两种方法语义相同，默认按 `id` 新建或整体更新。提交 `createOnly: true` 时只创建。标识已存在时返回 `409` 和 `code: "project_id_conflict"`，原项目保留。请求是 `Project`，可附加清除开关。
 
