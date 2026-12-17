@@ -93,6 +93,15 @@ func (e *Engine) Cancel(runID string) error {
 		return nil
 	}
 	if e.Interrupt(runID) {
+		// Cancel the execution context before removing its container. Drop the
+		// cached handle as well, so a later retry cannot reuse started=true.
+		// API-only and draining processes must leave worker sandboxes alone.
+		if e.executes() {
+			if err := e.releaseRunEnvironment(runID, false); err != nil {
+				log.Printf("release cancelled run sandbox %s: %v", runID, err)
+			}
+			e.sandboxes.DiscardRunContainer(context.Background(), runID)
+		}
 		return nil
 	}
 	e.notifyRunControl(runID)
