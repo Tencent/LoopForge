@@ -345,3 +345,51 @@ func TestDeepSeekHarnessZhipuFlashWireEffort(t *testing.T) {
 		}
 	}
 }
+
+func TestPiGatewayVersionPath(t *testing.T) {
+	for _, tc := range []struct{ protocol, base, want string }{
+		{AgentCLIProtocolMessages, "https://gw.example/proxy/v1/", "https://gw.example/proxy"},
+		{AgentCLIProtocolMessages, "https://gw.example/v1", "https://gw.example"},
+		{AgentCLIProtocolMessages, "https://gw.example/v1/team", "https://gw.example/v1/team"},
+		{AgentCLIProtocolMessages, "https://v1", "https://v1"},
+		{AgentCLIProtocolChat, "https://gw.example/v1", "https://gw.example/v1"},
+		{AgentCLIProtocolResponses, "https://gw.example/v1", "https://gw.example/v1"},
+	} {
+		for _, kind := range []string{AgentCLIDeepSeek, AgentCLIPi} {
+			t.Run(kind+"/"+tc.protocol+"/"+tc.base, func(t *testing.T) {
+				home := t.TempDir()
+				_, _, err := ApplyAgentCLICredential(kind,
+					ProviderCredential{APIKey: "k", BaseURL: tc.base, Protocol: tc.protocol},
+					AgentCLIOptions{Model: "deepseek-flash"}, HostAgentCLIHome(home), home,
+					[]string{"dsh", "--profile", "headless"})
+				if err != nil {
+					t.Fatal(err)
+				}
+				file := ".pi/agent/models.json"
+				if kind == AgentCLIDeepSeek {
+					file = ".dsh/agentflow-model.json"
+				}
+				data, err := os.ReadFile(filepath.Join(home, file))
+				if err != nil {
+					t.Fatal(err)
+				}
+				var cfg struct {
+					Providers map[string]struct{ BaseURL string }
+				}
+				if kind == AgentCLIDeepSeek {
+					var patch []struct{ Config json.RawMessage }
+					if err := json.Unmarshal(data, &patch); err != nil || len(patch) < 2 {
+						t.Fatalf("invalid DSH patch: %v", err)
+					}
+					data = patch[1].Config
+				}
+				if err := json.Unmarshal(data, &cfg); err != nil {
+					t.Fatal(err)
+				}
+				if got := cfg.Providers["agentflow"].BaseURL; got != tc.want {
+					t.Errorf("base URL = %q, want %q", got, tc.want)
+				}
+			})
+		}
+	}
+}
