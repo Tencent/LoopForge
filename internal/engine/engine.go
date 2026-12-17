@@ -55,6 +55,12 @@ type Engine struct {
 	// The default branch is never an automatic merge target.
 	MergeIntoBranch func(projectID, sourceBranch, targetBranch, title, description string) (string, error)
 
+	// MergeBranchMRInto is MergeIntoBranch in a run's execution context. It
+	// also merges pull requests the platform reaches as the run's responsible
+	// user (a "gitea:" project). Nil leaves those repositories to a direct
+	// push.
+	MergeBranchMRInto func(domain.BranchMRMerge) (string, error)
+
 	// FindBranchMR resolves the Gongfeng MR whose source is a run repository's
 	// work branch. Nil (local/dev) falls back to MR links in run artifacts.
 	FindBranchMR func(projectID, sourceBranch string) (domain.DeliveryMR, bool, error)
@@ -62,6 +68,12 @@ type Engine struct {
 	// FindBranchMRsInto lists the MRs from a work branch into one target
 	// branch with their head commits, for mode=mr gates. Nil cannot verify.
 	FindBranchMRsInto func(domain.BranchMRQuery) ([]domain.DeliveryMR, error)
+
+	// ExternalMRProject names the MR project of an HTTPS repository without a
+	// hosting adapter (a "gitea:" key) when the platform can look up its pull
+	// requests with userID's credential for its host, else "". Nil leaves such
+	// repositories to a person, as before.
+	ExternalMRProject func(cloneURL string, userID int64) string
 
 	// knowledgeExecutor resolves user-owned Connectors and builds L0 catalogs.
 	knowledge *knowledge.Executor

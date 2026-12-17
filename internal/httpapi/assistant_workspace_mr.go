@@ -95,7 +95,7 @@ func (p workspacePull) link() string {
 // delivery (the conversation's open requirement, or a new one titled after
 // the first one), so MR polling completes the requirement once they merge.
 // Only hosts this turn fetched a token for are asked, on GitHub (github.com
-// and Enterprise) and GitLab. A PR counts when the speaker's token authored it
+// and Enterprise), GitLab and Gitea. A PR counts when the speaker's token authored it
 // after the workspace was created, a local branch in the workspace points at
 // its head commit, and no requirement tracks it yet; PRs opened elsewhere are
 // left alone. It returns a note for the reply, empty when nothing was
@@ -132,7 +132,7 @@ func (h *assistantHandlers) registerTurnDeliveries(ctx context.Context, s *Agent
 			if !ok || count >= turnDeliveryRepoMax || slices.Contains(repos[host], path) {
 				continue
 			}
-			if platform := hosts[host]; platform == domain.GitPlatformGitHub || platform == domain.GitPlatformGitLab {
+			if platform := hosts[host]; platform == domain.GitPlatformGitHub || platform == domain.GitPlatformGitLab || platform == domain.GitPlatformGitea {
 				repos[host] = append(repos[host], path)
 				count++
 			}
@@ -264,9 +264,9 @@ func (h *assistantHandlers) workspaceCheckouts(ctx context.Context, run domain.R
 	return gitwork.Checkouts(ctx, root), nil
 }
 
-// workspacePulls returns the open or merged GitHub PRs in repos (owner/repo)
-// that the token's user created since the given time and whose head commit
-// is in heads.
+// workspacePulls returns the open or merged GitHub or Gitea PRs in repos
+// (owner/repo) that the token's user created since the given time and whose
+// head commit is in heads.
 func workspacePulls(ctx context.Context, client *http.Client, cred domain.GitHTTPCredentialSecret, repos []string, heads map[string]bool, since time.Time) ([]workspacePull, error) {
 	var user struct {
 		Login string `json:"login"`
@@ -275,19 +275,32 @@ func workspacePulls(ctx context.Context, client *http.Client, cred domain.GitHTT
 		return nil, err
 	}
 	if user.Login == "" {
-		return nil, errors.New("GitHub did not return the token's user")
+		return nil, fmt.Errorf("%s did not return the token's user", cred.Host)
 	}
+	gitea := cred.Platform == domain.GitPlatformGitea
 	out := []workspacePull{}
 	for _, repo := range repos {
 		var list []workspacePull
 		path := "/repos/" + repo + fmt.Sprintf("/pulls?state=all&sort=created&direction=desc&per_page=%d", turnDeliveryPullsMax)
+		if gitea {
+			// Gitea 1.12 sorts by update time at best and pages with limit.
+			path = "/repos/" + repo + fmt.Sprintf("/pulls?state=all&sort=recentupdate&limit=%d", turnDeliveryPullsMax)
+		}
 		if err := gitHostGet(ctx, client, cred, path, &list); err != nil {
 			log.Printf("list pull requests of %s/%s: %v", cred.Host, repo, err)
 			continue
 		}
 		for _, p := range list {
 			if p.CreatedAt.Before(since) {
+				if gitea {
+					continue
+				}
 				break
+			}
+			if gitea {
+				// Gitea builds html_url from its configured root URL; keep
+				// tracking on the endpoint and repository that were queried.
+				p.URL = domain.GongfengMRURL(domain.MRProjectGitea+cred.Host+"/"+repo, p.Number)
 			}
 			if !strings.EqualFold(p.User.Login, user.Login) || !heads[p.Head.SHA] || (p.State == "closed" && p.MergedAt == nil) || !sameDeliveryHost(p.URL, cred.Host) {
 				continue

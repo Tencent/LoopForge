@@ -54,14 +54,7 @@ func (s *Service) EnsureAndMergeBranchMR(project, sourceBranch, targetBranch, ti
 		if tgt == "" {
 			return "", ErrNoOpenMR
 		}
-		createTitle := strings.TrimSpace(title)
-		if createTitle == "" {
-			createTitle = fmt.Sprintf("LoopForge: %s → %s", src, tgt)
-		}
-		createDesc := strings.TrimSpace(description)
-		if createDesc == "" {
-			createDesc = fmt.Sprintf("定时 LOOP 将 `%s` 合入 `%s`。", src, tgt)
-		}
+		createTitle, createDesc := mergeRequestText(src, tgt, title, description)
 		_, createErr := client.Clone(30*time.Second).CallTool("create_merge_request", map[string]any{
 			"project_id":    project,
 			"source_branch": src,
@@ -94,6 +87,30 @@ func (s *Service) EnsureAndMergeBranchMR(project, sourceBranch, targetBranch, ti
 		return "", fmt.Errorf("merge MR !%d: %w", iid, err)
 	}
 	return "!" + strconv.Itoa(iid), nil
+}
+
+// mergeRequestText fills in the title and description of an MR the platform
+// opens to merge sourceBranch into targetBranch.
+func mergeRequestText(sourceBranch, targetBranch, title, description string) (string, string) {
+	title, description = strings.TrimSpace(title), strings.TrimSpace(description)
+	if title == "" {
+		title = fmt.Sprintf("LoopForge: %s → %s", sourceBranch, targetBranch)
+	}
+	if description == "" {
+		description = fmt.Sprintf("定时 LOOP 将 `%s` 合入 `%s`。", sourceBranch, targetBranch)
+	}
+	return title, description
+}
+
+// MergeBranchMRInto is EnsureAndMergeBranchMR in a run's execution context.
+// A Gitea pull request is opened and merged with the run's responsible
+// user's Gitea credential.
+func (s *Service) MergeBranchMRInto(m domain.BranchMRMerge) (string, error) {
+	project := strings.TrimSpace(m.RemoteProject)
+	if strings.HasPrefix(project, domain.MRProjectGitea) {
+		return s.giteaMergeBranch(project, m.ResponsibleUserID, m.SourceBranch, m.TargetBranch, m.Title, m.Description)
+	}
+	return s.EnsureAndMergeBranchMR(project, m.SourceBranch, m.TargetBranch, m.Title, m.Description)
 }
 
 func (s *Service) findOpenBranchMR(client *MCPClient, project, sourceBranch, targetBranch string) (globalID, iid int, found bool, err error) {
@@ -183,12 +200,19 @@ func (s *Service) FindBranchMR(project, sourceBranch string) (domain.DeliveryMR,
 // caller can tell an earlier merged MR from one that carries the current tip.
 // It reads with the run's credentials: GitHub uses the token the run pushed
 // with, else the Owner of the run's project; Gongfeng uses the MCP binding of
-// the run's project.
+// the run's project; Gitea uses the responsible user's Gitea credential.
 func (s *Service) FindBranchMRsInto(q domain.BranchMRQuery) ([]domain.DeliveryMR, error) {
 	project := strings.TrimSpace(q.RemoteProject)
 	src, target := strings.TrimSpace(q.SourceBranch), strings.TrimSpace(q.TargetBranch)
 	if project == "" || src == "" || target == "" {
 		return nil, nil
+	}
+	if strings.HasPrefix(project, domain.MRProjectGitea) {
+		pulls, err := s.giteaBranchPulls(project, q.ResponsibleUserID, src, target)
+		if err != nil {
+			return nil, fmt.Errorf("以本轮责任人的 Gitea 令牌查询 PR 失败：%w", err)
+		}
+		return pulls, nil
 	}
 	if strings.HasPrefix(project, "github:") {
 		g, identity, err := s.githubClientForRun(project, q.ProjectID, q.GitToken)
