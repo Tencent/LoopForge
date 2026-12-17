@@ -18,8 +18,7 @@ const REVIEW_DIFF_ESCAPES = {n: 10, t: 9, r: 13, b: 8, f: 12, v: 11, a: 7, '"': 
 // keeps plain whole-line colors instead of stalling the dialog.
 const REVIEW_DIFF_WORD_CELLS = 250000;
 const REVIEW_DIFF_WORD_BUDGET = 4000000;
-// Code splits at punctuation, CJK by character, and a carriage return is its
-// own token so a CRLF-only change is visible.
+// Keep embedded carriage returns distinct from ordinary whitespace.
 const REVIEW_DIFF_TOKEN = /\r|[\u3400-\u9fff\uf900-\ufaff]|[A-Za-z0-9_$]+|[^\S\r]+|[^\sA-Za-z0-9_$\u3400-\u9fff\uf900-\ufaff]/gu;
 
 // Git quotes paths with special or non-ASCII bytes ("a/\346\226\207.md").
@@ -71,6 +70,8 @@ function parseReviewDiff(text) {
   let newNo = 0;
   for (const line of lines) {
     if (hunk && line.startsWith('\\')) {
+      const previous = hunk.lines.at(-1);
+      if (previous) previous.noNewline = true;
       hunk.lines.push({kind: 'meta', oldNo: '', newNo: '', text: line.slice(2)});
       continue;
     }
@@ -216,14 +217,37 @@ function reviewDiffWords(delTexts, addTexts, budget) {
     if (op !== 'del') push(add, op, token);
   }
   if (del.length !== delTexts.length || add.length !== addTexts.length) return null;
-  // An unchanged carriage return is not shown, like on any other line.
+  // Line endings have already been removed from the word comparison.
   const html = (segments, tag) => segments.map(({op, text}) => op !== 'eq' ? reviewDiffWordHTML(tag, text) : text === '\r' ? '' : escapeHTML(text)).join('');
   return {del: del.map(line => html(line, 'del')), add: add.map(line => html(line, 'ins'))};
 }
 
+function reviewDiffCode(line) {
+  return line.noNewline ? line.text : line.text.replace(/\r$/, '');
+}
+
+// Compare only adjacent replacement blocks. A standalone insertion or deletion
+// gives no evidence of a conversion. Never infer an LF from an unterminated line.
+function reviewDiffEndings(dels, adds, changes) {
+  const ending = line => line.noNewline ? '' : line.text.endsWith('\r') ? 'CRLF' : 'LF';
+  const record = (before, after) => {
+    if (before && after && before !== after) changes.add(`${before} → ${after}`);
+  };
+  if (dels.length === adds.length) {
+    dels.forEach((line, i) => record(ending(line), ending(adds[i])));
+  } else {
+    // With unequal counts there is no reliable line pairing in a mixed block.
+    const uniform = lines => {
+      const first = ending(lines[0]);
+      return lines.every(line => ending(line) === first) ? first : '';
+    };
+    record(uniform(dels), uniform(adds));
+  }
+}
+
 // reviewDiffMarkWords sets line.html on removed/added lines that were paired.
 // "\ No newline at end of file" may sit between the two runs.
-function reviewDiffMarkWords(hunk, budget) {
+function reviewDiffMarkWords(hunk, budget, changes) {
   const lines = hunk.lines;
   let k = 0;
   while (k < lines.length) {
@@ -238,32 +262,33 @@ function reviewDiffMarkWords(hunk, budget) {
       if (lines[k].kind === 'add') adds.push(lines[k]);
       k++;
     }
-    const words = adds.length ? reviewDiffWords(dels.map(line => line.text), adds.map(line => line.text), budget) : null;
+    if (!adds.length) continue;
+    reviewDiffEndings(dels, adds, changes);
+    const words = reviewDiffWords(dels.map(reviewDiffCode), adds.map(reviewDiffCode), budget);
     if (!words) continue;
     dels.forEach((line, index) => { line.html = words.del[index]; });
     adds.forEach((line, index) => { line.html = words.add[index]; });
   }
 }
 
-function reviewDiffHunksHTML(file, budget) {
+function reviewDiffHunksHTML(file) {
   return file.hunks.map(hunk => {
-    reviewDiffMarkWords(hunk, budget);
     const start = hunk.newStart || hunk.oldStart;
     const head = `<div class="review-diff-hunk" title="${escapeHTML(hunk.header)}"><span>${escapeHTML(lfT(`第 ${start} 行起`, `From line ${start}`))}</span>${hunk.section ? `<code>${escapeHTML(hunk.section)}</code>` : ''}</div>`;
     const rows = hunk.lines.map(line => {
       const sign = line.kind === 'add' ? '+' : line.kind === 'del' ? '−' : '';
-      const code = line.html ?? escapeHTML(line.text.replace(/\r$/, ''));
+      const code = line.html ?? escapeHTML(reviewDiffCode(line));
       return `<div class="review-diff-line is-${line.kind}"><span class="review-diff-no">${line.oldNo}</span><span class="review-diff-no">${line.newNo}</span><span class="review-diff-sign" aria-hidden="true">${sign}</span><code>${code || ' '}</code></div>`;
     }).join('');
     return head + rows;
   }).join('');
 }
 
-function reviewDiffFileBodyHTML(file, budget) {
+function reviewDiffFileBodyHTML(file) {
   if (file.binary) return reviewDiffNoteHTML(lfT('二进制文件，不显示内容。', 'Binary file; content is not shown.'));
   const mode = reviewDiffModeText(file);
   const rest = file.partial ? reviewDiffNoteHTML(lfT('后面的内容超出预览上限，未显示。', 'The rest is past the preview size limit and is not shown.')) : '';
-  if (file.hunks.length) return (mode ? reviewDiffNoteHTML(mode) : '') + reviewDiffHunksHTML(file, budget) + rest;
+  if (file.hunks.length) return (mode ? reviewDiffNoteHTML(mode) : '') + reviewDiffHunksHTML(file) + rest;
   if (rest) return rest;
   if (mode) return reviewDiffNoteHTML(mode);
   if (file.status === 'A') return reviewDiffNoteHTML(lfT('新增的空文件。', 'New empty file.'));
@@ -288,10 +313,15 @@ function reviewDiffHTML(text, {truncated = false} = {}) {
     const size = sizes[index];
     const open = openAll || (index < REVIEW_DIFF_OPEN_FILES && size <= REVIEW_DIFF_OPEN_LINES && shown + size <= REVIEW_DIFF_OPEN_TOTAL);
     if (open) shown += size;
+    const changes = new Set();
+    for (const hunk of file.hunks) reviewDiffMarkWords(hunk, budget, changes);
+    const endings = changes.size && !file.partial
+      ? `<span class="review-diff-status" title="${escapeHTML(lfT('改动行的换行格式', 'Line endings in changed lines'))}">${changes.size === 1 ? [...changes][0] : 'LF ↔ CRLF'}</span>`
+      : '';
     const counts = file.hunks.length ? reviewDiffCountsHTML(file.additions, file.deletions) : '';
     return `<details class="review-diff-file"${open ? ' open' : ''}>
-      <summary><svg class="agent-icon harness-icon review-diff-chevron" data-icon="chevron-right" width="13" height="13" aria-hidden="true" focusable="false"></svg>${reviewDiffStatusHTML(file.status)}<code class="review-diff-path" title="${escapeHTML(file.path)}">${escapeHTML(file.path)}</code>${counts}</summary>
-      <div class="review-diff-body">${reviewDiffFileBodyHTML(file, budget)}</div>
+      <summary><svg class="agent-icon harness-icon review-diff-chevron" data-icon="chevron-right" width="13" height="13" aria-hidden="true" focusable="false"></svg>${reviewDiffStatusHTML(file.status)}<code class="review-diff-path" title="${escapeHTML(file.path)}">${escapeHTML(file.path)}</code>${endings}${counts}</summary>
+      <div class="review-diff-body">${reviewDiffFileBodyHTML(file)}</div>
     </details>`;
   }).join('');
   const summary = truncated

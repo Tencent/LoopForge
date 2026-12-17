@@ -174,13 +174,27 @@ assert.deepEqual(codeOf(words, 'del'), ['需求<del class="review-diff-word">列
 assert.deepEqual(codeOf(words, 'add'), ['需求<ins class="review-diff-word">清单</ins> &lt;<ins class="review-diff-word">i</ins>&gt;', 'x']);
 assert.doesNotMatch(words, /<b>|<i>/);
 
-// A CRLF-only change is marked; an unchanged CR is hidden.
+// Extra lines in a CRLF replacement must not turn unmatched CRs into code.
+words = one(['@@ -1 +1,2 @@', '-return value + 1;\r', '+prepare();\r', '+return value + 2;\r']);
+assert.doesNotMatch(words, /is-cr|CRLF|\r/);
+assert.match(words, /review-diff-word/);
+assert.doesNotMatch(one(['@@ -1,2 +1 @@', '-prepare();\r', '-return value + 1;\r', '+return value + 2;\r']), /is-cr|CRLF|\r/);
+
+// A change in line endings is reported once in the file header, outside code.
 words = one(['@@ -1,2 +1,2 @@', '-line1\r', '+line1', ' line2\r']);
-assert.deepEqual(codeOf(words, 'del'), ['line1<del class="review-diff-word is-cr" title="行尾回车符（CR）"></del>']);
+assert.match(words, /<summary>.*>CRLF → LF<\/span>.*<\/summary>/);
+assert.deepEqual(codeOf(words, 'del'), ['line1']);
 assert.deepEqual(codeOf(words, 'add'), ['line1']);
 assert.deepEqual(codeOf(words, 'context'), ['line2']);
 
-// "\ No newline at end of file" between the runs still pairs them.
+words = one(['@@ -1,2 +1,2 @@', '-first', '-second', '+first\r', '+second\r']);
+assert.equal(words.match(/LF → CRLF/g).length, 1);
+assert.doesNotMatch(words, /is-cr|review-diff-word/);
+assert.match(one(['@@ -1 +1,2 @@', '-a\r', '+b', '+c']), /CRLF → LF/);
+assert.match(one(['@@ -1 +1 @@', '-a', '+a\r', '@@ -8 +8 @@', '-b\r', '+b']), /LF ↔ CRLF/);
+assert.doesNotMatch(one(['@@ -1 +1,2 @@', '-a\r', '+b', '+c\r']), /CRLF/);
+assert.doesNotMatch(one(['@@ -1,2 +1,2 @@', '-a\r', ' same', '+b']), /CRLF/);
+assert.doesNotMatch(ctx.reviewDiffHTML('diff --git a/x b/x\n@@ -1 +1 @@\n-a\r\n+b', {truncated: true}), /CRLF/);
 
 // CRLF files: the hunk section copied from the file ends with \r.
 const crlf = ctx.parseReviewDiff('diff --git a/w.cs b/w.cs\n--- a/w.cs\n+++ b/w.cs\n@@ -3,2 +3,2 @@ class Program\r\n-  int a = 1;\r\n+  int a = 2;\r\n   }\r\n')[0];
@@ -190,11 +204,15 @@ assert.equal(crlf.hunks[0].header, '@@ -3,2 +3,2 @@ class Program');
 assert.equal(crlf.additions, 1);
 assert.equal(crlf.deletions, 1);
 
-// A CR-only change on an empty line is still visible.
+// An empty line still contributes to the summary.
 words = one(['@@ -1,2 +1,2 @@', '-\r', '+', ' x']);
-assert.deepEqual(codeOf(words, 'del'), ['<del class="review-diff-word is-cr" title="行尾回车符（CR）"></del>']);
+assert.match(words, /CRLF → LF/);
+assert.deepEqual(codeOf(words, 'del'), [' ']);
 
-words = one(['@@ -1 +1 @@', '-done', '\\ No newline at end of file', '+done.']);
+// An unterminated line is not LF. Keep pairing and the Git notice.
+words = one(['@@ -1 +1 @@', '-done', '\\ No newline at end of file', '+done.\r']);
+assert.match(words, /No newline at end of file/);
+assert.doesNotMatch(words, /CRLF|is-cr/);
 assert.match(codeOf(words, 'add')[0], /^done<ins class="review-diff-word">\.<\/ins>$/);
 
 // Rewrites and oversized runs keep whole-line colors.
