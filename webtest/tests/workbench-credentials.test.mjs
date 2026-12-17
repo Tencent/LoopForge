@@ -70,6 +70,26 @@ test('personal settings summarizes saved credentials instead of a completion rat
   assert.equal(summary.querySelector('[data-credential-configured-count]').textContent, '已保存 3 类个人凭据');
 });
 
+test('Gitea uses its monochrome logo in the Git menu and saved credentials', async t => {
+  const app = await loadApp();
+  t.after(app.close);
+  app.router.get('/api/users/1/git-http-credentials', [
+    {id:'gt',name:'Team Git',host:'git.example.test',platform:'gitea'},
+  ]);
+  app.evaluate(`
+    state.currentUser={...state.data.users[0],id:1,isGuest:false,gitHttpCredentialsConfigured:true};
+    state.data.users[0]=state.currentUser;
+    renderPersonalSettings();
+  `);
+  await settle(4);
+  const option = app.document.querySelector('[data-credential-add-menu] option[value="gitea"]');
+  assert.equal(option.getAttribute('data-brand'), 'gitea.svg');
+  assert.ok(option.hasAttribute('data-brand-monochrome'));
+  const logo = app.document.querySelector('[data-credential-git-rows] .credential-logo.monochrome img');
+  assert.equal(logo.getAttribute('src'), '/images/credentials/gitea.svg');
+  assert.match(await readFile(path.join(WEB_ROOT, 'images/credentials/gitea.svg'), 'utf8'), /<title>Gitea<\/title>/);
+});
+
 test('personal settings counts Git HTTPS tokens for other hosts separately from the GitHub token', async (t) => {
   const app = await loadApp();
   t.after(app.close);
