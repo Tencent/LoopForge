@@ -385,6 +385,9 @@ func (h *marketHandlers) mcpCustomInstall(c *gin.Context) {
 func visibleMCPServersForUser(items []domain.MCPServerDefinition, userID int64, allowedProjects map[string]bool) []domain.MCPServerDefinition {
 	out := make([]domain.MCPServerDefinition, 0, len(items))
 	for _, item := range items {
+		if item.Scope == "shared" && (userID <= 0 || item.ProjectID != "" || item.OwnerUserID != 0) {
+			continue
+		}
 		if item.Scope == "personal" {
 			if userID <= 0 || item.OwnerUserID != userID {
 				continue
