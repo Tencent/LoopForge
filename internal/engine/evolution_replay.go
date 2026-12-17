@@ -27,6 +27,9 @@ func (e *Engine) ValidateEvolutionReplay(source domain.Run) error {
 }
 
 func (e *Engine) validateEvolutionReplayDefinition(wf domain.WorkflowDefinition, repositories []domain.RepositoryContext, execCtx ...domain.TelemetryContext) error {
+	if len(wf.PersonalCredentialEnv) > 0 {
+		return fmt.Errorf("进化回放不允许使用个人凭据")
+	}
 	if len(normalizeRepositories(repositories)) > 0 {
 		return fmt.Errorf("当前仅支持未绑定代码仓库的历史回放，Git / MR 流程暂不支持")
 	}

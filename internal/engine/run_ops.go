@@ -1204,6 +1204,11 @@ func overlayLatestNodeBindings(st *repo.Store, r *domain.Run, nodeIDs map[string
 	if st == nil || r == nil || len(nodeIDs) == 0 {
 		return
 	}
+	// Retrying must not combine an old personal grant with a newer prompt,
+	// role or executor. An explicit LOOP refresh takes the new revision as a whole.
+	if len(r.WorkflowSnapshot.PersonalCredentialEnv) > 0 {
+		return
+	}
 	// A frozen artifact condition resolves a contract by name, so pair this node
 	// with a newer role and the agent may write the renamed artifact while the
 	// edge still looks for the old one and quietly takes the default branch. The
