@@ -1337,7 +1337,7 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 						if strings.EqualFold(candidate.gate.Mode, "manual") || strings.EqualFold(candidate.gate.Mode, "submit") {
 							continue
 						}
-						if joinGateCommands(candidate.gate.Commands, effectiveNode.ArtifactOutputs) == "" {
+						if verificationCommand(candidate.gate, effectiveNode.ArtifactOutputs) == "" {
 							continue
 						}
 						skippedGates++
@@ -1410,7 +1410,7 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 					e.observe(runID, node.ID, domain.TelemetryEvent{Category: "verification", Name: "gate.mr.passed", Phase: "finish", Message: lang.Text("门禁通过：", "Gate passed: ") + gate.Name, Attributes: map[string]any{"gateId": gate.ID, "gateName": gate.Name, "iteration": iteration}})
 					continue
 				}
-				gateCmd := joinGateCommands(gate.Commands, effectiveNode.ArtifactOutputs)
+				gateCmd := verificationCommand(gate, effectiveNode.ArtifactOutputs)
 				if gateCmd == "" {
 					continue
 				}
@@ -1824,6 +1824,19 @@ func clipHumanGateDetail(detail string) string {
 		return detail
 	}
 	return detail[:limit] + "…"
+}
+
+func verificationCommand(gate domain.VerificationGate, artifacts []domain.ArtifactContract) string {
+	if gate.ScriptLanguage != "python" {
+		return joinGateCommands(gate.Commands, artifacts)
+	}
+	// Python indentation and blank lines are significant. Do not apply shell
+	// command rewrites to Python source.
+	script := strings.Join(gate.Commands, "\n")
+	if strings.TrimSpace(script) == "" {
+		return ""
+	}
+	return "python3 -c " + shellSingleQuote(script)
 }
 
 // joinGateCommands binds each configured gate command against the node's
