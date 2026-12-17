@@ -55,26 +55,25 @@ type AssistantRunResult struct {
 }
 
 type Service struct {
-	repo           *repo.Store
-	sync           *tracker.Service
-	dispatch       Dispatcher
-	runDispatch    RunDispatcher
-	guard          BaselineGuard
-	assistant      AssistantPrep
-	assistantRun   AssistantSessionPrep
-	mu             sync.Mutex
-	stopCh         chan struct{}
-	stopped        bool
-	startedAt      time.Time
-	running        map[string]bool
-	lastFinishedAt map[string]time.Time
+	repo         *repo.Store
+	sync         *tracker.Service
+	dispatch     Dispatcher
+	runDispatch  RunDispatcher
+	guard        BaselineGuard
+	assistant    AssistantPrep
+	assistantRun AssistantSessionPrep
+	mu           sync.Mutex
+	stopCh       chan struct{}
+	stopped      bool
+	startedAt    time.Time
+	running      map[string]bool
 	// dispatchMu serializes issue scanning and LOOP dispatch across jobs so two
 	// trigger jobs cannot both claim the same issue; AI prompts run outside it.
 	dispatchMu sync.Mutex
 }
 
 func New(st *repo.Store, sy *tracker.Service, d Dispatcher) *Service {
-	return &Service{repo: st, sync: sy, dispatch: d, running: map[string]bool{}, lastFinishedAt: map[string]time.Time{}}
+	return &Service{repo: st, sync: sy, dispatch: d, running: map[string]bool{}}
 }
 
 func (s *Service) SetBaselineGuard(g BaselineGuard) {
@@ -208,6 +207,11 @@ func NextRunAt(job domain.ScheduleJob) (next time.Time, ok bool) {
 		return time.Time{}, false
 	}
 	anchor := job.LastRunAt
+	// Drop cron occurrences missed during execution. Fixed intervals still
+	// count from the start, even when the previous run took longer.
+	if strings.TrimSpace(job.Cron) != "" && job.LastFinishedAt.After(anchor) {
+		anchor = job.LastFinishedAt
+	}
 	if job.EnabledAt.After(anchor) {
 		anchor = job.EnabledAt
 	}
@@ -314,17 +318,8 @@ func (s *Service) claimJob(id string, dueAt time.Time) (domain.ScheduleJob, erro
 	if s.running[id] || job.LastStatus == "running" {
 		return job, ErrAlreadyRunning
 	}
-	if !dueAt.IsZero() {
-		candidate := job
-		// Cron occurrences while this job runs are dropped, not queued.
-		// Use completion as the lower bound without changing LastRunAt,
-		// which continues to describe the actual execution shown in the UI.
-		if finished := s.lastFinishedAt[id]; strings.TrimSpace(job.Cron) != "" && finished.After(candidate.LastRunAt) {
-			candidate.LastRunAt = finished
-		}
-		if !jobDue(candidate, dueAt) {
-			return job, errNotDue
-		}
+	if !dueAt.IsZero() && !jobDue(job, dueAt) {
+		return job, errNotDue
 	}
 	s.running[id] = true
 	job.LastRunAt = time.Now().UTC()
@@ -342,7 +337,6 @@ func (s *Service) claimJob(id string, dueAt time.Time) (domain.ScheduleJob, erro
 func (s *Service) release(id string) {
 	s.mu.Lock()
 	delete(s.running, id)
-	s.lastFinishedAt[id] = time.Now().UTC()
 	s.mu.Unlock()
 }
 
@@ -360,6 +354,7 @@ func (s *Service) executeJob(job domain.ScheduleJob, triggerOrigin string, exec 
 	// finish records the outcome computed here: saveResult may return a newer
 	// stored state when the job was edited or re-run meanwhile.
 	finish := func(result domain.ScheduleJob, err error) (domain.ScheduleJob, error) {
+		result.LastFinishedAt = time.Now().UTC()
 		s.finishExecution(exec, result)
 		return s.saveResult(result), err
 	}
@@ -525,7 +520,7 @@ func (s *Service) finishExecution(exec *domain.ScheduleJobExecution, result doma
 	if exec == nil {
 		return
 	}
-	finished := time.Now().UTC()
+	finished := result.LastFinishedAt
 	exec.Status = result.LastStatus
 	exec.Error = result.LastError
 	exec.Pulled = result.LastPulled

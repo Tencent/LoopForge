@@ -961,6 +961,7 @@ func (r *CatalogRepo) PutScheduleJob(v domain.ScheduleJob) error {
 		}
 		v.UpdatedAt = now
 		v.NextRunAt = nil
+		v.LastFinishedAt = old.LastFinishedAt
 		if v.Enabled && (old.ID == "" || !old.Enabled) {
 			v.EnabledAt = now
 		} else {

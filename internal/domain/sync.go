@@ -113,6 +113,8 @@ type ScheduleJob struct {
 	RunAsUserID int64     `json:"runAsUserId,omitempty"`
 	RunAsName   string    `json:"runAsName,omitempty"`
 	LastRunAt   time.Time `json:"lastRunAt,omitempty"`
+	// LastFinishedAt is server-managed. Cron skips occurrences during a run.
+	LastFinishedAt time.Time `json:"lastFinishedAt,omitzero"`
 	// EnabledAt is server-managed: when the job was created enabled or last
 	// switched on. The timer counts the first period from it, so saving or
 	// re-enabling a job does not start it at once. Jobs saved before the
