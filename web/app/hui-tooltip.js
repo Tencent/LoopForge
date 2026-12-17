@@ -37,10 +37,10 @@
   }
   // Nearest ancestor with a non-blank title (or the element already shown).
   function findTarget(node) {
+    if (node?.closest?.(SKIP)) return null;
     for (let at = node; at && at.nodeType === 1; at = at.parentElement) {
       const hit = at.closest?.('[title], [data-hui-title]');
       if (!hit) return null;
-      if (hit.closest(SKIP)) return null;
       if (titleOf(hit).trim()) return hit;
       at = hit;
     }
