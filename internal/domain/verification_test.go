@@ -83,6 +83,25 @@ func TestCommandNeedsRepository(t *testing.T) {
 	if !CommandNeedsRepository(`! git ls-files --others --exclude-standard | grep -Eq '_e2e_test\.go$'`) {
 		t.Fatal("negated git commands must be repository-scoped")
 	}
+
+	if CommandNeedsRepository(`echo legit work`) {
+		t.Fatal("'legit' must not false-positive on substring 'git'")
+	}
+	if CommandNeedsRepository(`digital signing check`) {
+		t.Fatal("'digital' must not false-positive on substring 'git'")
+	}
+	if !CommandNeedsRepository(`git`) {
+		t.Fatal("bare 'git' must match")
+	}
+	if !CommandNeedsRepository("echo ok\ngit diff") {
+		t.Fatal("'git' after newline must match")
+	}
+	if !CommandNeedsRepository(`/usr/bin/git status`) {
+		t.Fatal("absolute path '/usr/bin/git' must match")
+	}
+	if !CommandNeedsRepository(`git.exe status`) {
+		t.Fatal("'git.exe' must match")
+	}
 }
 
 func TestPartitionGateCommandsSkipsBlankAndRewritesRepoCommands(t *testing.T) {
