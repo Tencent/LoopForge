@@ -20,9 +20,10 @@ import (
 )
 
 const (
-	skillhubDefaultPageSize = 24
-	skillhubMaxPageSize     = 50
-	skillhubMaxDescription  = 500
+	skillhubDefaultPageSize  = 24
+	skillhubMaxPageSize      = 50
+	skillhubMaxDescription   = 500
+	skillhubFilePreviewLimit = 1 << 20
 	// skillhubZipLimit bounds the downloaded archive; unpacked content is
 	// still checked against the per-file and total caps.
 	skillhubZipLimit = domain.SkillTotalMaxBytes + 1<<20
@@ -316,7 +317,7 @@ func (h *skillhubHandlers) file(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, map[string]string{"error": "无效的文件路径"})
 		return
 	}
-	content, err := h.client.file(c.Request.Context(), slug, namespace, version, filePath, h.userKey(c), domain.SkillFileMaxBytes)
+	content, err := h.client.file(c.Request.Context(), slug, namespace, version, filePath, h.userKey(c), skillhubFilePreviewLimit)
 	var se *skillhubError
 	if errors.As(err, &se) && se.Upstream == http.StatusRequestEntityTooLarge {
 		c.JSON(http.StatusOK, map[string]any{"path": filePath, "previewable": false, "reason": "文件超过 1MB，不支持预览"})
@@ -380,7 +381,7 @@ func (h *skillhubHandlers) skillhubPackage(c *gin.Context, slug, namespace, vers
 	if err != nil {
 		return nil, err
 	}
-	files, err := readSkillZipBytes(raw, slug+"-"+version+".zip", nil)
+	files, err := readSkillZipBytes(raw, slug+"-"+version+".zip", nil, domain.SkillFileMaxBytes)
 	if err != nil {
 		return nil, HTTPError{Status: http.StatusUnprocessableEntity, Message: "技能包无法安装：" + err.Error()}
 	}
@@ -426,6 +427,9 @@ func (h *skillhubHandlers) install(c *gin.Context) {
 	}
 	if _, exists := h.repo.Project(projectID); !exists {
 		c.JSON(http.StatusNotFound, map[string]string{"error": "项目不存在"})
+		return
+	}
+	if !h.requireProjectWriter(c, projectID) {
 		return
 	}
 	id := strings.TrimSpace(firstNonEmpty(input.ID, slug))
@@ -476,6 +480,9 @@ func (h *skillhubHandlers) install(c *gin.Context) {
 
 	h.writeMu.Lock()
 	defer h.writeMu.Unlock()
+	if !h.requireProjectWriter(c, projectID) {
+		return
+	}
 	if err := h.installConflict(projectID, namespace, slug, id); err != nil {
 		respond(c, err)
 		return
@@ -526,6 +533,9 @@ func (h *skillhubHandlers) update(c *gin.Context) {
 		c.JSON(http.StatusNotFound, map[string]string{"error": "skill not found"})
 		return
 	}
+	if projectID := strings.TrimSpace(skill.ProjectID); !h.requireAssetWriter(c, projectID, projectID == "") {
+		return
+	}
 	if skill.Source == nil || skill.Source.Provider != domain.SkillSourceSkillHub {
 		c.JSON(http.StatusBadRequest, map[string]string{"error": "该技能不是从 SkillHub 安装的，无法更新"})
 		return
@@ -555,8 +565,11 @@ func (h *skillhubHandlers) update(c *gin.Context) {
 	defer h.writeMu.Unlock()
 	// Re-read so concurrent metadata edits (name, sharing) are kept.
 	current, found := h.repo.Skill(skillID)
-	if !found || current.Source == nil {
+	if !found || current.Source == nil || *current.Source != src {
 		c.JSON(http.StatusConflict, map[string]string{"error": "技能已被删除或修改，请刷新后重试"})
+		return
+	}
+	if projectID := strings.TrimSpace(current.ProjectID); !h.requireAssetWriter(c, projectID, projectID == "") {
 		return
 	}
 	next := *current.Source
@@ -567,6 +580,10 @@ func (h *skillhubHandlers) update(c *gin.Context) {
 	}
 	current.Source = &next
 	if err := h.repo.PutSkillSnapshot(current, files, false); err != nil {
+		if errors.Is(err, repo.ErrSkillChanged) {
+			c.JSON(http.StatusConflict, map[string]string{"error": "技能已被删除或修改，请刷新后重试"})
+			return
+		}
 		respond(c, err)
 		return
 	}

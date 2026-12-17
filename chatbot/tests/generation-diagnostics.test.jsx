@@ -26,6 +26,7 @@ const report = {
     {
       id: "turn-one/1",
       engine: "codebuddy",
+      cliVersion: "v2.185.0",
       model: "model-example",
       status: "failed",
       phase: "execution",
@@ -65,8 +66,12 @@ describe("generation diagnostics", () => {
     expect(read).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: "查看详情" }));
     expect(await screen.findByText("request-example")).toBeInTheDocument();
+    const details = screen.getByText("最近一次模型服务错误").closest(".diagnostic-details");
+    expect(details.firstElementChild).toHaveTextContent("HTTP 429");
+    expect(details.firstElementChild).toHaveTextContent("rate limit reached");
     expect(screen.getByText("trace-example")).toBeInTheDocument();
     expect(screen.getByText("退出码 7")).toBeInTheDocument();
+    expect(screen.getByText("调用 1 · codebuddy v2.185.0")).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "下载诊断" })).toHaveAttribute(
       "href",
       "/api/assistant/sessions/session-one/generations/turn-one/diagnostics?download=1",
@@ -75,6 +80,16 @@ describe("generation diagnostics", () => {
       "aria-expanded",
       "true",
     );
+  });
+  test("keeps private provider evidence inside authorized details when switching to a shared view", async () => {
+    const props = {sessionId: "session-one", generationId: "turn-one", failure};
+    const {rerender} = render(<GenerationDiagnostics {...props} />);
+    expect(screen.queryByText("rate limit reached")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", {name: "查看详情"}));
+    expect(await screen.findByText("rate limit reached")).toBeInTheDocument();
+    rerender(<GenerationDiagnostics {...props} readOnly />);
+    expect(screen.queryByText("rate limit reached")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", {name: "查看详情"})).not.toBeInTheDocument();
   });
   test("copies the report belonging to this failure even after a retry", async () => {
     const writeText = vi.fn(async () => {});

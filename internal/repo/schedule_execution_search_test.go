@@ -22,6 +22,8 @@ func TestScheduleExecutionSearchUsesDecodedText(t *testing.T) {
 		{"<ready>", "<ready>"},
 		{`C:\work\output`, `c:\work`},
 		{"ÉCOLE deployed", "école"},
+		{"Kelvin reading", "kelvin"},
+		{"İzmir report", "izmir"},
 		{"first\nsecond", "first\nsecond"},
 	}
 	base := time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC)

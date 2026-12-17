@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"gorm.io/gorm"
 	"os"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -15,6 +16,11 @@ func notificationFixture(t *testing.T, s *Store, suffix string) (domain.Notifica
 	bot := domain.NotificationBot{ID: "bot-" + suffix, ProjectID: "project-" + suffix, Name: "通知 Bot", BotID: "wecom-test", Enabled: true, SecretConfigured: true, Target: &domain.BotChat{ID: "chat-test", Name: "研发群", Type: "group"}}
 	if err := s.PutProject(domain.Project{ID: bot.ProjectID, Name: "研发项目"}); err != nil {
 		t.Fatal(err)
+	}
+	// Stores opened with Open (MySQL tests) have no keyring until the
+	// process installs one; secrets are sealed, so tests install the test key.
+	if s.credentialKeyring() == nil {
+		s.SetCredentialKeyring(testCredentialKeyring)
 	}
 	if err := s.SaveNotificationBot(bot, "ciphertext-not-a-real-secret"); err != nil {
 		t.Fatal(err)
@@ -99,6 +105,45 @@ func TestNotificationOutboxAtomicAndIdempotent(t *testing.T) {
 		t.Fatal("current owner could not finish")
 	}
 }
+
+func TestApprovalReminderDeduplicatesAnOriginThatMatchesTheWorkflowBinding(t *testing.T) {
+	s, err := OpenTest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	bot, run := notificationFixture(t, s, "shared-recipient")
+	run.Status = "waiting"
+	run.Nodes["agent"].Status = "waiting_approval"
+	run.Events[0].Type = "gate.waiting"
+	if err := s.RecordBotChatOrigin(domain.BotChatOrigin{ConfigID: bot.ID, ProjectID: bot.ProjectID,
+		ConversationID: "conv", ChatType: bot.Target.Type, ChatID: bot.Target.ID, SenderID: "sender", RunID: run.ID}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.PutRun(run); err != nil {
+		t.Fatal(err)
+	}
+	run.Events = append(run.Events, domain.RunEvent{ID: "again", NodeID: "agent", Type: "approval.waiting", Timestamp: run.Events[0].Timestamp.Add(time.Second)})
+	if err := s.PutRun(run); err != nil {
+		t.Fatal(err)
+	}
+	items, err := s.NotificationDeliveries(bot.ProjectID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var immediate, followUp int
+	for _, item := range items {
+		if item.EventType == domain.NotificationEventWaitingReminder {
+			followUp++
+		} else if item.EventType == "waiting" {
+			immediate++
+		}
+	}
+	if immediate != 2 || followUp != 1 {
+		t.Fatalf("got %d waiting notices and %d follow-ups, want 2 and 1", immediate, followUp)
+	}
+}
+
 func TestWorkflowNotificationValidation(t *testing.T) {
 	s, err := OpenTest()
 	if err != nil {
@@ -124,6 +169,11 @@ func TestWorkflowNotificationValidation(t *testing.T) {
 	w.Shared = true
 	if err = s.PutWorkflow(w); err == nil {
 		t.Fatal("project bot leaked into shared workflow")
+	}
+	w.Shared = false
+	w.Nodes[0].NotificationMentions = &domain.BotMentions{UserIDs: []string{"not a user id"}}
+	if err = s.PutWorkflow(w); err == nil || !strings.Contains(err.Error(), "提醒成员") {
+		t.Fatalf("invalid node members accepted, err=%v", err)
 	}
 }
 func TestMySQLNotificationConcurrentClaims(t *testing.T) {
@@ -230,6 +280,29 @@ func TestDisabledBotDoesNotPreventEditingItsWorkflow(t *testing.T) {
 	}
 }
 
+func TestNodeRemindersUseTheNodeMembersOrTheLOOPMembers(t *testing.T) {
+	loop := []domain.NotificationBinding{{BotID: "bot-sop", Events: []string{"succeeded"}, Scope: "run", Mentions: &domain.BotMentions{UserIDs: []string{"zhangsan"}}}}
+	review := domain.WorkflowNode{ID: "review", Type: "agent", NotificationMentions: &domain.BotMentions{UserIDs: []string{"lisi"}, Mobiles: []string{"13800000000"}}}
+	build := domain.WorkflowNode{ID: "build", Type: "agent"}
+	run := domain.Run{WorkflowSnapshot: domain.WorkflowDefinition{Notifications: loop, Nodes: []domain.WorkflowNode{review, build}}}
+
+	got := runNotificationBindings(run, review, "")
+	if len(got) != 1 || got[0].Mentions == nil || fmt.Sprint(got[0].Mentions.UserIDs, got[0].Mentions.Mobiles) != "[lisi] [13800000000]" {
+		t.Fatalf("a node with members should remind them, got %+v", got)
+	}
+	got = runNotificationBindings(run, build, "")
+	if len(got) != 1 || got[0].Mentions == nil || fmt.Sprint(got[0].Mentions.UserIDs) != "[zhangsan]" {
+		t.Fatalf("a node without members should remind the LOOP members, got %+v", got)
+	}
+	got = runNotificationBindings(run, domain.WorkflowNode{Type: "agent", Notifications: domain.WorkflowNotifications(run.WorkflowSnapshot)}, "succeeded")
+	if len(got) != 1 || got[0].Mentions == nil || fmt.Sprint(got[0].Mentions.UserIDs) != "[zhangsan]" {
+		t.Fatalf("the LOOP completion report should remind the LOOP members, got %+v", got)
+	}
+	if fmt.Sprint(loop[0].Mentions.UserIDs) != "[zhangsan]" {
+		t.Fatalf("node members must not change the LOOP binding, got %+v", loop[0].Mentions)
+	}
+}
+
 func TestRunNotificationBindings(t *testing.T) {
 	sopBindings := []domain.NotificationBinding{{BotID: "bot-sop", Events: []string{"succeeded", "failed"}, Scope: "run"}}
 	run := domain.Run{WorkflowSnapshot: domain.WorkflowDefinition{Notifications: sopBindings, Nodes: []domain.WorkflowNode{{ID: "agent", Type: "agent"}}}}
@@ -238,19 +311,19 @@ func TestRunNotificationBindings(t *testing.T) {
 
 	got := runNotificationBindings(run, domain.WorkflowNode{ID: "agent"}, "failed")
 	if len(got) != 1 || got[0].BotID != "bot-sop" || got[0].Scope != "node" || fmt.Sprint(got[0].Events) != "[waiting failed]" {
-		t.Fatalf("workflow node should use SOP reminder bindings, got %+v", got)
+		t.Fatalf("workflow node should use LOOP reminder bindings, got %+v", got)
 	}
 	if got := runNotificationBindings(run, sopNode, "succeeded"); fmt.Sprint(got) != fmt.Sprint(sopBindings) {
-		t.Fatalf("SOP node on success should keep its own bindings, got %+v", got)
+		t.Fatalf("LOOP node on success should keep its own bindings, got %+v", got)
 	}
 	run.Events = nodeFailed
 	if got := runNotificationBindings(run, sopNode, "failed"); fmt.Sprint(got) != fmt.Sprint(sopBindings) {
-		t.Fatalf("SOP node after a node failure should keep its own bindings, got %+v", got)
+		t.Fatalf("LOOP node after a node failure should keep its own bindings, got %+v", got)
 	}
 	run.Events = nil
 	got = runNotificationBindings(run, sopNode, "failed")
 	if len(got) != 1 || got[0].BotID != "bot-sop" || got[0].Scope != "run" || fmt.Sprint(got[0].Events) != "[failed]" || got[0].WaitingPolicy != "actionable" {
-		t.Fatalf("SOP node failing without node failure should fall back to run-scoped failed reminders, got %+v", got)
+		t.Fatalf("LOOP node failing without node failure should fall back to run-scoped failed reminders, got %+v", got)
 	}
 	if fmt.Sprint(sopBindings[0].Events) != "[succeeded failed]" {
 		t.Fatalf("fallback must not mutate the workflow bindings, got %+v", sopBindings)

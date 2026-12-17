@@ -20,7 +20,7 @@ func (d *Daemon) executePreviewArchive(ctx context.Context, task domain.RunnerTa
 	if spec == nil {
 		return execResult{status: domain.RunnerTaskFailed, errMsg: "missing preview archive spec"}
 	}
-	root, err := filepath.Abs(d.cfg.DefaultWorkspaceRoot)
+	root, err := filepath.Abs(d.taskWorkspaceBase(task))
 	if err != nil {
 		return execResult{status: domain.RunnerTaskFailed, errMsg: fmt.Sprintf("resolve workspace root: %v", err)}
 	}
@@ -31,6 +31,12 @@ func (d *Daemon) executePreviewArchive(ctx context.Context, task domain.RunnerTa
 	rel, err := filepath.Rel(root, target)
 	runRoot := filepath.Join("runs", task.RunID)
 	shared := filepath.Join(runRoot, "workspace")
+	if owner := spec.WorkspaceRunID; owner != "" {
+		if !domain.SafeWorkspaceRelPath(owner) || strings.Contains(owner, "/") {
+			return execResult{status: domain.RunnerTaskFailed, errMsg: "refusing unsafe preview workspace owner"}
+		}
+		shared = filepath.Join("runs", owner, "workspace")
+	}
 	if err != nil || task.RunID == "" || (filepath.Clean(rel) != runRoot && filepath.Clean(rel) != shared) || strings.HasPrefix(rel, "..") {
 		return execResult{status: domain.RunnerTaskFailed, errMsg: fmt.Sprintf("refusing unsafe preview workspace %q", target)}
 	}
@@ -43,6 +49,7 @@ func (d *Daemon) executePreviewArchive(ctx context.Context, task domain.RunnerTa
 		errCh <- archiveErr
 	}()
 	uploadErr := d.client.UploadPreview(ctx, spec.PreviewID, spec.UploadToken, pr)
+	_ = pr.CloseWithError(uploadErr)
 	archiveErr := <-errCh
 	if archiveErr != nil {
 		return execResult{status: domain.RunnerTaskFailed, errMsg: archiveErr.Error()}

@@ -31,7 +31,7 @@ func cvERunner(t *testing.T, e *Engine, id string, status string, providers ...s
 func cvERunnerRun(id, runnerID string) domain.Run {
 	return domain.Run{
 		ID: id, Status: "failed",
-		WorkflowSnapshot: domain.WorkflowDefinition{ID: "wf", SandboxProfileID: "local"},
+		WorkflowSnapshot: domain.WorkflowDefinition{ID: "wf", SandboxProfileID: "test-native"},
 		ExecutionContext: domain.TelemetryContext{
 			ExecutionMode: domain.ExecutionModeRunner, ExecutionRunnerID: runnerID,
 			RunnerWorkspaceLayout: domain.RunnerWorkspaceLayoutShared, ResponsibleUserID: 1,
@@ -85,17 +85,17 @@ func TestRunnerCallbacksPathsBindingsAndReconnect(t *testing.T) {
 	run := domain.Run{
 		Repository: domain.RepositoryContext{RepositoryID: "legacy", CloneURL: "https://legacy", BaseBranch: "main", WorkBranch: "work"},
 	}
-	bindRunnerRepositories(invocation, run, "token", " Name ", " mail ")
-	if invocation.Repository == nil || invocation.Repository.GitToken != "token" || invocation.GitUserName != "Name" {
+	bindRunnerRepositories(invocation, run, " Name ", " mail ")
+	if invocation.Repository == nil || invocation.Repository.GitToken != "" || invocation.GitUserName != "Name" {
 		t.Fatalf("legacy binding = %+v", invocation)
 	}
 	invocation = &domain.RunnerInvocation{}
 	run.Repositories = []domain.RepositoryContext{{RepositoryID: "one", CloneURL: "https://one", WorkspaceDir: "one"}, {RepositoryID: "skip"}}
-	bindRunnerRepositories(invocation, run, "token", "", "")
+	bindRunnerRepositories(invocation, run, "", "")
 	if len(invocation.Repositories) != 1 || invocation.Repositories[0].Dir != "one" {
 		t.Fatalf("bindings = %+v", invocation.Repositories)
 	}
-	bindRunnerRepositories(nil, run, "", "", "")
+	bindRunnerRepositories(nil, run, "", "")
 
 	if err := e.requireRunnerProvider("missing", "codex"); err == nil {
 		t.Fatal("missing runner accepted")
@@ -249,8 +249,11 @@ func TestRunnerDispatchEarlyAndCanceledPaths(t *testing.T) {
 	sb.credentials.Codex.APIKey = "key"
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	if _, err := e.dispatchRunnerTask(ctx, r.ID, run, node, sb, "workspace", domain.ExecutorDefinition{ID: "codex", Kind: "codex"}, domain.AgentDefinition{ID: "a"}, domain.AgentAssetBundle{}, "prompt", "inv", runtime.InvocationOptions{GateResultPath: "gate.json"}, func(domain.TelemetryEvent) {}); !errors.Is(err, context.Canceled) {
+	if _, err := e.dispatchRunnerTask(ctx, r.ID, run, node, sb, "workspace", domain.ExecutorDefinition{ID: "codex", Kind: "codex"}, domain.AgentDefinition{ID: "a"}, domain.AgentAssetBundle{}, "prompt", "inv", runtime.InvocationOptions{GateResultPath: "gate.json", DisableBrowser: true}, func(domain.TelemetryEvent) {}); !errors.Is(err, context.Canceled) {
 		t.Fatalf("dispatch cancel = %v", err)
+	}
+	if tasks := e.repo.RunnerTasks(); len(tasks) != 1 || tasks[0].Invocation == nil || !tasks[0].Invocation.DisableBrowser {
+		t.Fatal("runner task did not carry the browser opt-out")
 	}
 	ctx, cancel = context.WithCancel(context.Background())
 	cancel()

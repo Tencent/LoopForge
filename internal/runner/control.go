@@ -2,6 +2,7 @@ package runner
 
 import (
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -11,6 +12,8 @@ import (
 	"time"
 
 	"agentflow/internal/domain"
+	"agentflow/internal/preview"
+	"agentflow/internal/runtime"
 
 	"github.com/gorilla/websocket"
 )
@@ -29,15 +32,17 @@ var controlReadTimeout = 75 * time.Second
 var controlWriteTimeout = 10 * time.Second
 
 type controlMessage struct {
-	ToolRequest       *domain.RunnerToolRequest       `json:"toolRequest,omitempty"`
-	ToolResponse      *domain.RunnerToolResponse      `json:"toolResponse,omitempty"`
-	Type              string                          `json:"type"`
-	TaskID            string                          `json:"taskId,omitempty"`
-	DesiredState      string                          `json:"desiredState,omitempty"`
-	ActiveTaskIDs     []string                        `json:"activeTaskIds,omitempty"`
-	RequestID         string                          `json:"requestId,omitempty"`
-	WorkspaceRequest  *domain.RunnerWorkspaceRequest  `json:"workspaceRequest,omitempty"`
-	WorkspaceResponse *domain.RunnerWorkspaceResponse `json:"workspaceResponse,omitempty"`
+	ToolRequest        *domain.RunnerToolRequest           `json:"toolRequest,omitempty"`
+	ToolResponse       *domain.RunnerToolResponse          `json:"toolResponse,omitempty"`
+	Type               string                              `json:"type"`
+	TaskID             string                              `json:"taskId,omitempty"`
+	DesiredState       string                              `json:"desiredState,omitempty"`
+	ActiveTaskIDs      []string                            `json:"activeTaskIds,omitempty"`
+	RequestID          string                              `json:"requestId,omitempty"`
+	WorkspaceRequest   *domain.RunnerWorkspaceRequest      `json:"workspaceRequest,omitempty"`
+	WorkspaceResponse  *domain.RunnerWorkspaceResponse     `json:"workspaceResponse,omitempty"`
+	ObserveImageBuild  bool                                `json:"observeImageBuild,omitempty"`
+	ImageBuildProgress *domain.WorkspaceImageBuildProgress `json:"imageBuildProgress,omitempty"`
 }
 
 // controlLoop maintains one outbound WebSocket for immediate server-to-runner
@@ -46,7 +51,8 @@ type controlMessage struct {
 func (d *Daemon) controlLoop(ctx context.Context) {
 	backoff := controlReconnectMin
 	for ctx.Err() == nil {
-		conn, err := d.client.OpenControl(ctx)
+		previewConnection := rand.Text()
+		conn, err := d.client.openControl(ctx, previewConnection)
 		if err != nil {
 			log.Printf("control websocket connect: %v", err)
 			if errors.Is(err, ErrUnauthorized) {
@@ -68,7 +74,20 @@ func (d *Daemon) controlLoop(ctx context.Context) {
 		backoff = controlReconnectMin
 		_ = conn.SetWriteDeadline(time.Now().Add(controlWriteTimeout))
 		if err = conn.WriteJSON(controlMessage{Type: "hello", ActiveTaskIDs: d.activeTaskIDs()}); err == nil {
+			previewCtx, stopPreview := context.WithCancel(ctx)
+			var previewDone chan struct{}
+			if conn.Subprotocol() == preview.RunnerTunnelProtocol {
+				previewDone = make(chan struct{})
+				go func() {
+					defer close(previewDone)
+					d.previewLoop(previewCtx, previewConnection)
+				}()
+			}
 			err = d.readControls(ctx, conn)
+			stopPreview()
+			if previewDone != nil {
+				<-previewDone
+			}
 		}
 		d.wsOnline.Store(false)
 		_ = conn.Close()
@@ -84,8 +103,8 @@ func (d *Daemon) controlLoop(ctx context.Context) {
 func (d *Daemon) readControls(daemonCtx context.Context, conn *websocket.Conn) error {
 	ctx, cancel := context.WithCancel(daemonCtx)
 	var requests sync.WaitGroup
-	var checkpointMu sync.Mutex
-	checkpointCancels := map[string]context.CancelFunc{}
+	var workspaceCancelMu sync.Mutex
+	workspaceCancels := map[string]context.CancelFunc{}
 	var writeMu sync.Mutex
 	writeMessage := func(message controlMessage) error {
 		writeMu.Lock()
@@ -105,7 +124,7 @@ func (d *Daemon) readControls(daemonCtx context.Context, conn *websocket.Conn) e
 		return d.forwardConversationTool(ctx, callCtx, writeMessage, token, body)
 	}
 	d.conversationMu.Unlock()
-	slots := make(chan struct{}, 8)
+	controlSlots := make(chan struct{}, 8)
 	defer func() { cancel(); _ = conn.Close(); requests.Wait(); d.checkpointTransfers.Close() }()
 	done := make(chan struct{})
 	go func() {
@@ -139,12 +158,16 @@ func (d *Daemon) readControls(daemonCtx context.Context, conn *websocket.Conn) e
 			continue
 		}
 		if message.Type == "workspace.cancel" {
-			checkpointMu.Lock()
-			stop := checkpointCancels[message.RequestID]
-			checkpointMu.Unlock()
+			workspaceCancelMu.Lock()
+			stop := workspaceCancels[message.RequestID]
+			workspaceCancelMu.Unlock()
 			if stop != nil {
 				stop()
 			}
+			continue
+		}
+		if message.Type == "heartbeat.request" {
+			d.wakeHeartbeat()
 			continue
 		}
 		if message.Type == "task.control" {
@@ -152,39 +175,59 @@ func (d *Daemon) readControls(daemonCtx context.Context, conn *websocket.Conn) e
 			continue
 		}
 		if message.Type == "workspace.request" && message.WorkspaceRequest != nil {
-			select {
-			case slots <- struct{}{}:
-			default:
-				response := domain.RunnerWorkspaceResponse{Status: 429, Error: "too many workspace requests"}
-				err := writeMessage(controlMessage{Type: "workspace.response", RequestID: message.RequestID, WorkspaceResponse: &response})
-				if err != nil {
-					return err
+			var fileSlot *runtime.WorkspaceRequestSlot
+			if message.WorkspaceRequest.IsFileOperation() {
+				fileSlot = d.workspaceRequests.Enqueue(requestGateKey(*message.WorkspaceRequest))
+			} else {
+				select {
+				case controlSlots <- struct{}{}:
+				default:
+					response := domain.RunnerWorkspaceResponse{Status: 429, Error: "too many workspace requests"}
+					err := writeMessage(controlMessage{Type: "workspace.response", RequestID: message.RequestID, WorkspaceResponse: &response})
+					if err != nil {
+						return err
+					}
+					continue
 				}
-				continue
 			}
 			requestCtx := ctx
 			stopRequest := func() {}
-			if domain.IsWorkspaceCheckpointTransferOperation(message.WorkspaceRequest.Operation) || message.WorkspaceRequest.Operation == domain.RunnerWorkspaceOperationCheckpoint {
+			if message.WorkspaceRequest.CancelWithCaller() {
 				requestCtx, stopRequest = context.WithCancel(ctx)
-				checkpointMu.Lock()
-				checkpointCancels[message.RequestID] = stopRequest
-				checkpointMu.Unlock()
+				workspaceCancelMu.Lock()
+				workspaceCancels[message.RequestID] = stopRequest
+				workspaceCancelMu.Unlock()
 			}
 			requests.Add(1)
 			go func(message controlMessage, requestCtx context.Context, stopRequest context.CancelFunc) {
 				defer requests.Done()
-				defer func() { <-slots }()
 				defer func() {
 					stopRequest()
-					checkpointMu.Lock()
-					delete(checkpointCancels, message.RequestID)
-					checkpointMu.Unlock()
+					workspaceCancelMu.Lock()
+					delete(workspaceCancels, message.RequestID)
+					workspaceCancelMu.Unlock()
 				}()
+				if fileSlot == nil {
+					defer func() { <-controlSlots }()
+				} else {
+					release, err := fileSlot.Wait(requestCtx)
+					if err != nil {
+						return
+					}
+					defer release()
+				}
 				var response domain.RunnerWorkspaceResponse
 				var startUpdate func()
 				if message.WorkspaceRequest.Operation == domain.RunnerWorkspaceOperationMaintenance {
 					response, startUpdate = d.maintenanceResponse(requestCtx, daemonCtx, message.WorkspaceRequest.Maintenance)
 				} else {
+					if message.ObserveImageBuild {
+						requestCtx = runtime.WithDockerBuildProgress(requestCtx, func(progress domain.WorkspaceImageBuildProgress) {
+							if requestCtx.Err() == nil {
+								_ = writeMessage(controlMessage{Type: "workspace.image_progress", RequestID: message.RequestID, ImageBuildProgress: &progress})
+							}
+						})
+					}
 					response = d.readRunnerWorkspace(requestCtx, *message.WorkspaceRequest)
 				}
 				err := writeMessage(controlMessage{Type: "workspace.response", RequestID: message.RequestID, WorkspaceResponse: &response})

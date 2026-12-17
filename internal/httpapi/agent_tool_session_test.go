@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"agentflow/internal/domain"
+	"agentflow/internal/locale"
 )
 
 func TestAgentToolSessionTokenIsRandomAndOpaque(t *testing.T) {
@@ -83,27 +84,27 @@ func TestAgentToolSessionJanitorPurgesExpired(t *testing.T) {
 }
 
 func TestSubmitClarificationValidation(t *testing.T) {
-	_, err := parseSubmitClarificationArgs(json.RawMessage(`{"summary":"","questions":[],"ready":true}`))
+	_, err := parseSubmitClarificationArgs(locale.Chinese, json.RawMessage(`{"summary":"","questions":[],"ready":true}`))
 	if err == nil || !strings.Contains(err.Error(), "summary") {
 		t.Fatalf("ready without summary: %v", err)
 	}
-	_, err = parseSubmitClarificationArgs(json.RawMessage(`{"summary":"x","questions":[],"ready":false}`))
+	_, err = parseSubmitClarificationArgs(locale.Chinese, json.RawMessage(`{"summary":"x","questions":[],"ready":false}`))
 	if err == nil || !strings.Contains(err.Error(), "questions") {
 		t.Fatalf("summary-only not-ready must fail: %v", err)
 	}
-	_, err = parseSubmitClarificationArgs(json.RawMessage(`{"summary":"","questions":[],"ready":false}`))
+	_, err = parseSubmitClarificationArgs(locale.Chinese, json.RawMessage(`{"summary":"","questions":[],"ready":false}`))
 	if err == nil || !strings.Contains(err.Error(), "问题") && !strings.Contains(err.Error(), "summary") {
 		t.Fatalf("not ready without summary or questions: %v", err)
 	}
-	_, err = parseSubmitClarificationArgs(json.RawMessage(`{"summary":"x","questions":[{"id":"q1","question":"A","options":["1","2"],"multiSelect":false},{"id":"q1","question":"B","options":["1","2"],"multiSelect":false}],"ready":false}`))
+	_, err = parseSubmitClarificationArgs(locale.Chinese, json.RawMessage(`{"summary":"x","questions":[{"id":"q1","question":"A","options":["1","2"],"multiSelect":false},{"id":"q1","question":"B","options":["1","2"],"multiSelect":false}],"ready":false}`))
 	if err == nil || !strings.Contains(err.Error(), "重复") {
 		t.Fatalf("duplicate ids: %v", err)
 	}
-	_, err = parseSubmitClarificationArgs(json.RawMessage(`{"summary":"x","questions":[{"id":"q1","question":"A","options":[" "],"multiSelect":false}],"ready":false,"mcpCalls":[{"server":"tapd"}]}`))
+	_, err = parseSubmitClarificationArgs(locale.Chinese, json.RawMessage(`{"summary":"x","questions":[{"id":"q1","question":"A","options":[" "],"multiSelect":false}],"ready":false,"mcpCalls":[{"server":"tapd"}]}`))
 	if err == nil || !strings.Contains(err.Error(), "mcpCalls") {
 		t.Fatalf("mcpCalls must be rejected: %v", err)
 	}
-	got, err := parseSubmitClarificationArgs(json.RawMessage(`{"summary":"enough","questions":[{"id":"q1","question":"改哪个模块？","options":["  A  ","","B"],"multiSelect":false}],"ready":false}`))
+	got, err := parseSubmitClarificationArgs(locale.Chinese, json.RawMessage(`{"summary":"enough","questions":[{"id":"q1","question":"改哪个模块？","options":["  A  ","","B"],"multiSelect":false}],"ready":false}`))
 	if err != nil {
 		t.Fatal(err)
 	}
