@@ -43,6 +43,7 @@ func applyMessageUsage(run *domain.Run, nr *domain.NodeRun, sessionID, parentID 
 	key := messageUsageKey(sessionID, parentID)
 	cursor := nr.UsageStreamCursors[key]
 	delta := subUsage(snap, cursor)
+	delta.TotalTokens = billedTokens(delta)
 	// Later message deltas may omit input/cache fields from message_start.
 	// Retain each token counter's high-water mark until the next message.
 	addUsage(&cursor, delta)
@@ -52,7 +53,6 @@ func applyMessageUsage(run *domain.Run, nr *domain.NodeRun, sessionID, parentID 
 	nr.UsagePending[sessionID] = pending
 	addUsage(&run.Usage, delta)
 	addUsage(&nr.Usage, delta)
-	run.Usage.TotalTokens, nr.Usage.TotalTokens = billedTokens(run.Usage), billedTokens(nr.Usage)
 }
 
 func applyFinalUsage(run *domain.Run, nr *domain.NodeRun, event domain.TelemetryEvent) {
@@ -86,10 +86,13 @@ func settlePendingMessageUsage(run *domain.Run, nr *domain.NodeRun, sessionID st
 	if !ok {
 		return
 	}
+	// Older persisted pending messages lack a total. These provisional
+	// streams count only input and output.
+	pending.TotalTokens = billedTokens(pending)
 	for _, usage := range []*domain.TokenUsage{&run.Usage, &nr.Usage} {
 		status := usage.CostStatus
 		*usage = subUsage(*usage, pending)
-		usage.CostStatus, usage.TotalTokens = status, billedTokens(*usage)
+		usage.CostStatus = status
 	}
 	delete(nr.UsagePending, sessionID)
 	for key := range nr.UsageStreamCursors {
@@ -111,6 +114,13 @@ func applyUsage(run *domain.Run, nr *domain.NodeRun, sessionID string, snap doma
 		nr.UsageCursor = domain.TokenUsage{}
 	}
 	delta := subUsage(snap, nr.UsageCursor)
+	// Pi totals include cache reads and writes outside input. Preserve those
+	// deltas even when the next node uses a cache-inclusive provider.
+	if nr.Provider == "pi" {
+		delta.TotalTokens = clampNonNeg(piTotal(snap) - piTotal(nr.UsageCursor))
+	} else {
+		delta.TotalTokens = billedTokens(delta)
+	}
 	// 成本识别状态与 token 数值变化解耦：跟随最近一次带状态的快照，
 	// 让"真实零成本"与"成本未识别"在 run 级汇总上也可区分。
 	if snap.CostStatus != "" {
@@ -124,8 +134,15 @@ func applyUsage(run *domain.Run, nr *domain.NodeRun, sessionID string, snap doma
 	addUsage(&run.Usage, delta)
 	addUsage(&nr.Usage, delta)
 	nr.UsageCursor = snap
-	run.Usage.TotalTokens = billedTokens(run.Usage)
-	nr.Usage.TotalTokens = billedTokens(nr.Usage)
+}
+
+// Older runners only forwarded input + output. Normalize both sides of
+// the cursor so changing runner versions cannot count a cache hit twice.
+func piTotal(u domain.TokenUsage) int64 {
+	if u.TotalTokens <= billedTokens(u) {
+		return billedTokens(u) + u.CacheReadTokens + u.CacheWriteTokens
+	}
+	return u.TotalTokens
 }
 
 func billedTokens(usage domain.TokenUsage) int64 {
@@ -133,10 +150,11 @@ func billedTokens(usage domain.TokenUsage) int64 {
 }
 
 func usageHasValues(usage domain.TokenUsage) bool {
-	return usage.InputTokens > 0 || usage.OutputTokens > 0 || usage.CacheReadTokens > 0 || usage.CacheWriteTokens > 0 || usage.ReasoningTokens > 0 || usage.CostUSD != 0
+	return usage.TotalTokens > 0 || usage.InputTokens > 0 || usage.OutputTokens > 0 || usage.CacheReadTokens > 0 || usage.CacheWriteTokens > 0 || usage.ReasoningTokens > 0 || usage.CostUSD != 0
 }
 
 func addUsage(dst *domain.TokenUsage, src domain.TokenUsage) {
+	dst.TotalTokens += src.TotalTokens
 	dst.InputTokens += src.InputTokens
 	dst.OutputTokens += src.OutputTokens
 	dst.CacheReadTokens += src.CacheReadTokens
@@ -147,6 +165,7 @@ func addUsage(dst *domain.TokenUsage, src domain.TokenUsage) {
 
 func subUsage(cur, prev domain.TokenUsage) domain.TokenUsage {
 	return domain.TokenUsage{
+		TotalTokens:      clampNonNeg(cur.TotalTokens - prev.TotalTokens),
 		InputTokens:      clampNonNeg(cur.InputTokens - prev.InputTokens),
 		OutputTokens:     clampNonNeg(cur.OutputTokens - prev.OutputTokens),
 		CacheReadTokens:  clampNonNeg(cur.CacheReadTokens - prev.CacheReadTokens),
