@@ -177,46 +177,25 @@ func (h *usersHandlers) setPlatformAccountDisabled(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "disabled is required"})
 		return
 	}
-	accounts, err := h.repo.ListPlatformAccounts()
-	if err != nil {
-		respond(c, err)
-		return
-	}
-	var target *repo.PlatformAccount
-	activeAdmins := 0
-	for i := range accounts {
-		if accounts[i].UserID == id {
-			target = &accounts[i]
-		}
-		if accounts[i].Admin && !accounts[i].Disabled {
-			activeAdmins++
-		}
+	var actorID int64
+	var by string
+	if actor, _ := h.requestUser(c.Request, true); actor != nil {
+		actorID, by = actor.ID, actor.LoginName
 	}
 	lang := locale.Request(c.Request)
-	if target == nil {
+	err = h.repo.SetPlatformAccountDisabled(id, *input.Disabled, actorID, by)
+	switch {
+	case errors.Is(err, repo.ErrAccountNotFound):
 		c.JSON(http.StatusNotFound, gin.H{"error": lang.Text("账号不存在", "Account not found.")})
-		return
-	}
-	actor, _ := h.requestUser(c.Request, true)
-	if *input.Disabled {
-		if actor != nil && (actor.ID == id || actor.LoginName == target.LoginName) {
-			c.JSON(http.StatusBadRequest, gin.H{"error": lang.Text("不能停用自己的账号", "You cannot disable your own account.")})
-			return
-		}
-		if target.Admin && !target.Disabled && activeAdmins <= 1 {
-			c.JSON(http.StatusBadRequest, gin.H{"error": lang.Text("这是最后一个可用的平台管理员，不能停用", "Cannot disable the last active platform administrator.")})
-			return
-		}
-	}
-	by := ""
-	if actor != nil {
-		by = actor.LoginName
-	}
-	if _, err := h.repo.SetUserDisabled(id, *input.Disabled, by); err != nil {
+	case errors.Is(err, repo.ErrDisableSelf):
+		c.JSON(http.StatusBadRequest, gin.H{"error": lang.Text("不能停用自己的账号", "You cannot disable your own account.")})
+	case errors.Is(err, repo.ErrLastActiveAdmin):
+		c.JSON(http.StatusBadRequest, gin.H{"error": lang.Text("这是最后一个可用的平台管理员，不能停用", "Cannot disable the last active platform administrator.")})
+	case err != nil:
 		respond(c, err)
-		return
+	default:
+		c.JSON(http.StatusOK, h.platformAccount(id))
 	}
-	c.JSON(http.StatusOK, h.platformAccount(id))
 }
 
 var sharedModelPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$`)
