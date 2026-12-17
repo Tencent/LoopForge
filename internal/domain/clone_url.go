@@ -19,7 +19,7 @@ func StripURLCredentials(raw string) string {
 	}
 	u, err := url.Parse(s)
 	if err != nil || u.User == nil {
-		return s
+		return stripCredentialsText(s, i)
 	}
 	switch strings.ToLower(u.Scheme) {
 	case "ssh", "git+ssh", "ssh+git":
@@ -31,6 +31,27 @@ func StripURLCredentials(raw string) string {
 		u.User = nil
 	}
 	return u.String()
+}
+
+// stripCredentialsText removes the userinfo portion of a URL at the text
+// level, used as a fallback when url.Parse cannot handle the input.
+func stripCredentialsText(s string, schemeEnd int) string {
+	rest := s[schemeEnd+3:]
+	at := strings.Index(rest, "@")
+	if at < 0 {
+		return s
+	}
+	scheme := strings.ToLower(s[:schemeEnd])
+	switch scheme {
+	case "ssh", "git+ssh", "ssh+git":
+		colon := strings.Index(rest[:at], ":")
+		if colon < 0 {
+			return s
+		}
+		return s[:schemeEnd+3] + rest[:colon] + "@" + rest[at+1:]
+	default:
+		return s[:schemeEnd+3] + rest[at+1:]
+	}
 }
 
 // URLHasCredentials reports whether StripURLCredentials would change raw.
