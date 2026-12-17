@@ -8,6 +8,7 @@ import (
 	goruntime "runtime"
 	"strings"
 	"testing"
+	"time"
 
 	"agentflow/internal/domain"
 )
@@ -76,8 +77,56 @@ func TestMaterializeInvocationInjectsGateMCP(t *testing.T) {
 			t.Fatalf("mcp config missing %q:\n%s", want, text)
 		}
 	}
+	var config struct {
+		MCPServers map[string]map[string]json.RawMessage `json:"mcpServers"`
+	}
+	if err := json.Unmarshal(raw, &config); err != nil {
+		t.Fatal(err)
+	}
+	if args, ok := config.MCPServers[gateMCPServerID]["args"]; ok {
+		t.Fatalf("gate MCP has no command-line arguments, got args %s", args)
+	}
 	if info, err := os.Stat(filepath.Join(workspace, ".agentflow", "config", "reviewer", "gate-mcp")); err != nil || info.Mode().Perm()&0o111 == 0 {
 		t.Fatal(err)
+	}
+}
+
+func TestMaterializeCursorGateMCPHintMatchesItsConfig(t *testing.T) {
+	workspace := t.TempDir()
+	options := InvocationOptions{GateResultPath: ".agentflow/gate-results/review/attempt-1.json"}
+	agent := domain.AgentDefinition{ID: "reviewer", Name: "Reviewer"}
+	compiled, err := materializeInvocation(workspace, "invoke-cursor", domain.ExecutorDefinition{Kind: AgentCLICursor}, agent, domain.AgentAssetBundle{}, options)
+	if err != nil {
+		t.Fatal(err)
+	}
+	home := WorkspaceAgentCLIHome(workspace, AgentCLIPrivateHomeKey(AgentCLICursor, agent.ID)).Path()
+	raw, err := os.ReadFile(filepath.Join(home, ".cursor", "mcp.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(raw), gateMCPServerID) || !strings.Contains(string(raw), "attempt-1.json") {
+		t.Fatalf("cursor mcp.json misses the gate server:\n%s", raw)
+	}
+	system := compiled.SystemPrompt
+	if strings.Contains(system, "已写入 `--mcp-config") {
+		t.Fatalf("cursor-agent has no --mcp-config; the hint must not claim it:\n%s", system)
+	}
+	for _, want := range []string{"$HOME/.cursor/mcp.json", "agentflow-gate-submit_gate_result", "不要根据进程命令行有没有 `--mcp-config`"} {
+		if !strings.Contains(system, want) {
+			t.Fatalf("cursor system prompt missing %q:\n%s", want, system)
+		}
+	}
+
+	claudeWorkspace := t.TempDir()
+	if _, err := materializeInvocation(claudeWorkspace, "invoke-claude", domain.ExecutorDefinition{Kind: "claude-code"}, agent, domain.AgentAssetBundle{}, options); err != nil {
+		t.Fatal(err)
+	}
+	raw, err = os.ReadFile(filepath.Join(claudeWorkspace, ".agentflow", "config", agent.ID, "agent-system.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(raw), "已写入 `--mcp-config .agentflow/config/<agent>/mcp.json`") {
+		t.Fatalf("claude-code loads MCP through --mcp-config; the hint must say so:\n%s", raw)
 	}
 }
 
@@ -136,5 +185,40 @@ func TestMaterializeGateMCPSelectsLinuxForDocker(t *testing.T) {
 	}
 	if string(raw) != "linux" {
 		t.Fatalf("docker gate helper = %q, want linux artifact", raw)
+	}
+}
+
+// Only Go sources outside dependency and hidden trees can make the cached gate
+// MCP binary stale.
+func TestGateMCPFreshnessIgnoresDependencyAndHiddenTrees(t *testing.T) {
+	root := t.TempDir()
+	cache := filepath.Join(t.TempDir(), "gate-mcp")
+	old := time.Now().Add(-time.Hour)
+	write := func(rel string, at time.Time) {
+		path := filepath.Join(root, rel)
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte("package x\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chtimes(path, at, at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("go.mod", old)
+	write("cmd/agentflow-gate-mcp/main.go", old)
+	if err := os.WriteFile(cache, []byte("binary"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	write("chatbot/node_modules/pkg/x.go", now.Add(time.Minute))
+	write(".local/scratch/x.go", now.Add(time.Minute))
+	if !buildArtifactFresh(cache, root) {
+		t.Fatal("dependency or hidden trees made the binary stale")
+	}
+	write("internal/x/x.go", now.Add(time.Minute))
+	if buildArtifactFresh(cache, root) {
+		t.Fatal("a newer Go source did not make the binary stale")
 	}
 }

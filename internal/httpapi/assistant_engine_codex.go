@@ -31,19 +31,27 @@ func prepareAssistantCodexInvocation(o assistantEngineInvocationOpts) (assistant
 		return assistantCLIInvocation{}, err
 	}
 	argv := []string{o.Bin, "app-server", "-c", `web_search="disabled"`}
+	subagents := !o.ReviewOnly && !o.ReportOnly
 	for _, feature := range codexAssistantDisabledFeatures {
 		if o.Workspace && (feature == "shell_tool" || feature == "unified_exec" || feature == "apply_patch_freeform" || feature == "view_image") {
 			continue
 		}
+		if subagents && (feature == "multi_agent" || feature == "collab") {
+			continue
+		}
 		argv = append(argv, "-c", "features."+feature+"=false")
 	}
+	if subagents {
+		argv = append(argv, "-c", "features.multi_agent=true")
+	}
 	if !o.Workspace {
-		argv = append(argv, codexAssistantGuardArgs(guard)...)
+		argv = append(argv, codexAssistantGuardArgs(guard, subagents)...)
 	}
 	argv = append(argv, codexAssistantMCPArgs(servers)...)
 	if effort := strings.TrimSpace(o.Effort); effort != "" {
 		argv = append(argv, "-c", "model_reasoning_effort="+strconv.Quote(effort))
 	}
+	argv = runtime.WithCodexContextWindow(argv, runtime.CodexModelContextWindow(o.User.Models, o.Model))
 	// BindCodex inserts its provider overrides before the last argument.
 	argv = append(argv, "--stdio")
 	stdin, input, err := os.Pipe()
@@ -60,7 +68,7 @@ func prepareAssistantCodexInvocation(o assistantEngineInvocationOpts) (assistant
 		finish: func(ok bool) {
 			server.closeInput()
 			_ = stdin.Close()
-			if server.threadID != "" && codexConfigKeyRe.MatchString(server.threadID) {
+			if !o.ReviewOnly && server.threadID != "" && codexConfigKeyRe.MatchString(server.threadID) {
 				_ = writeCodexThread(o.Root, o.SessionID, server.threadID)
 			}
 		},
@@ -75,17 +83,24 @@ func prepareAssistantCodexInvocation(o assistantEngineInvocationOpts) (assistant
 // become assistant blocks, tool items become tool_use / tool_result, and the
 // turn's end becomes the result line.
 type codexAppServer struct {
-	input       *os.File
-	inputOnce   sync.Once
-	opts        assistantEngineInvocationOpts
-	resume      string
-	nextID      int
-	pending     map[string]string
-	threadID    string
-	lastMessage string
-	turnError   string
-	usage       map[string]any
-	started     map[string]bool
+	input        *os.File
+	inputOnce    sync.Once
+	opts         assistantEngineInvocationOpts
+	resume       string
+	nextID       int
+	pending      map[string]string
+	threadID     string
+	turnID       string
+	turnPending  bool
+	turnAccepted bool
+	lastMessage  string
+	turnError    string
+	usage        map[string]any
+	usageSum     codexTokenUsage
+	usageTotal   *codexTokenUsage
+	started      map[string]bool
+	subagents    map[string]*codexSubagent
+	roleLookups  map[string]string
 	// block is the key of the open stream_event content block.
 	block string
 }
@@ -101,20 +116,28 @@ type codexRPCMessage struct {
 }
 
 type codexAppItem struct {
-	ID        string          `json:"id"`
-	Type      string          `json:"type"`
-	Text      string          `json:"text"`
-	Summary   []string        `json:"summary"`
-	Content   []string        `json:"content"`
-	Server    string          `json:"server"`
-	Tool      string          `json:"tool"`
-	Arguments json.RawMessage `json:"arguments"`
-	Status    string          `json:"status"`
-	Error     json.RawMessage `json:"error"`
-	Command   string          `json:"command"`
-	Query     string          `json:"query"`
-	Changes   json.RawMessage `json:"changes"`
-	ExitCode  *int            `json:"exitCode"`
+	ID                string                     `json:"id"`
+	Type              string                     `json:"type"`
+	Text              string                     `json:"text"`
+	Summary           []string                   `json:"summary"`
+	Content           []string                   `json:"content"`
+	Server            string                     `json:"server"`
+	Tool              string                     `json:"tool"`
+	Arguments         json.RawMessage            `json:"arguments"`
+	Status            string                     `json:"status"`
+	Error             json.RawMessage            `json:"error"`
+	Command           string                     `json:"command"`
+	Query             string                     `json:"query"`
+	Changes           json.RawMessage            `json:"changes"`
+	ExitCode          *int                       `json:"exitCode"`
+	Kind              string                     `json:"kind"`
+	AgentThreadID     string                     `json:"agentThreadId"`
+	AgentPath         string                     `json:"agentPath"`
+	AgentType         string                     `json:"agentType"`
+	Prompt            string                     `json:"prompt"`
+	Model             string                     `json:"model"`
+	ReceiverThreadIDs []string                   `json:"receiverThreadIds"`
+	AgentsStates      map[string]codexAgentState `json:"agentsStates"`
 }
 
 func codexLine(v any) string {
@@ -131,10 +154,12 @@ func (s *codexAppServer) write(message map[string]any) {
 	_, _ = s.input.Write(append(data, '\n'))
 }
 
-func (s *codexAppServer) request(method string, params any) {
+func (s *codexAppServer) request(method string, params any) string {
 	s.nextID++
-	s.pending[strconv.Itoa(s.nextID)] = method
+	id := strconv.Itoa(s.nextID)
+	s.pending[id] = method
 	s.write(map[string]any{"id": s.nextID, "method": method, "params": params})
+	return id
 }
 
 func (s *codexAppServer) closeInput() {
@@ -144,7 +169,7 @@ func (s *codexAppServer) closeInput() {
 // fail ends the turn with an error line the pipeline reports.
 func (s *codexAppServer) fail(message string) []string {
 	s.closeInput()
-	return append(s.closeBlock(), codexLine(map[string]any{"type": "error", "error": message}))
+	return append(s.closeBlock(), codexLine(map[string]any{"type": "error", "error": message, "usage": s.usage}))
 }
 
 func (s *codexAppServer) translate(line string) []string {
@@ -181,6 +206,8 @@ func (s *codexAppServer) response(message codexRPCMessage) []string {
 		}
 	}
 	switch method {
+	case "thread/read":
+		return s.subagentRole(id, message.Result)
 	case "initialize":
 		if failure != "" {
 			return s.fail("Codex app-server 初始化失败：" + failure)
@@ -217,16 +244,30 @@ func (s *codexAppServer) response(message codexRPCMessage) []string {
 		}
 		_ = json.Unmarshal(message.Result, &result)
 		s.threadID = strings.TrimSpace(result.Thread.ID)
-		if codexConfigKeyRe.MatchString(s.threadID) {
+		if !s.opts.ReviewOnly && codexConfigKeyRe.MatchString(s.threadID) {
 			if err := writeCodexThread(s.opts.Root, s.opts.SessionID, s.threadID); err != nil {
 				return s.fail("无法保存 Codex 原生会话引用")
 			}
 		}
-		s.request("turn/start", map[string]any{"threadId": s.threadID, "input": []map[string]any{{"type": "text", "text": s.opts.Prompt, "text_elements": []any{}}}})
+		s.turnPending = true
+		input := []map[string]any{{"type": "text", "text": s.opts.Prompt, "text_elements": []any{}}}
+		for _, path := range s.opts.ImagePaths {
+			input = append(input, map[string]any{"type": "localImage", "path": path})
+		}
+		s.request("turn/start", map[string]any{"threadId": s.threadID, "input": input})
 		return []string{codexLine(map[string]any{"type": "system", "subtype": "init", "session_id": s.threadID})}
 	case "turn/start":
 		if failure != "" {
 			return s.fail(failure)
+		}
+		s.turnAccepted = true
+		var result struct {
+			Turn struct {
+				ID string `json:"id"`
+			} `json:"turn"`
+		}
+		if json.Unmarshal(message.Result, &result) == nil && result.Turn.ID != "" {
+			s.turnID = result.Turn.ID
 		}
 	}
 	return nil
@@ -234,6 +275,8 @@ func (s *codexAppServer) response(message codexRPCMessage) []string {
 
 func (s *codexAppServer) notification(method string, raw json.RawMessage) []string {
 	var params struct {
+		ThreadID     string       `json:"threadId"`
+		TurnID       string       `json:"turnId"`
 		ItemID       string       `json:"itemId"`
 		Delta        string       `json:"delta"`
 		SummaryIndex int          `json:"summaryIndex"`
@@ -244,13 +287,11 @@ func (s *codexAppServer) notification(method string, raw json.RawMessage) []stri
 			Message string `json:"message"`
 		} `json:"error"`
 		TokenUsage struct {
-			Last struct {
-				InputTokens       int64 `json:"inputTokens"`
-				CachedInputTokens int64 `json:"cachedInputTokens"`
-				OutputTokens      int64 `json:"outputTokens"`
-			} `json:"last"`
+			Last  codexTokenUsage  `json:"last"`
+			Total *codexTokenUsage `json:"total"`
 		} `json:"tokenUsage"`
 		Turn struct {
+			ID     string `json:"id"`
 			Status string `json:"status"`
 			Error  *struct {
 				Message string `json:"message"`
@@ -258,6 +299,22 @@ func (s *codexAppServer) notification(method string, raw json.RawMessage) []stri
 		} `json:"turn"`
 	}
 	if json.Unmarshal(raw, &params) != nil {
+		return nil
+	}
+	if params.ThreadID != "" && params.ThreadID != s.threadID {
+		return s.subagentNotification(params.ThreadID, method, params.ItemID, params.Delta, params.Item, params.Turn.Status)
+	}
+	turnID := firstNonEmpty(params.TurnID, params.Turn.ID)
+	if method == "turn/started" {
+		if s.turnPending && s.turnID == "" {
+			s.turnID = turnID
+		}
+		return nil
+	}
+	if method == "turn/completed" && s.turnAccepted && s.turnID == "" {
+		s.turnID = turnID
+	}
+	if turnID != "" && turnID != s.turnID {
 		return nil
 	}
 	switch method {
@@ -268,20 +325,23 @@ func (s *codexAppServer) notification(method string, raw json.RawMessage) []stri
 	case "item/reasoning/textDelta":
 		return s.delta(fmt.Sprintf("%s#raw%d", params.ItemID, params.ContentIndex), "thinking", params.Delta)
 	case "item/started":
-		return s.item(params.Item, false)
+		return s.item(params.Item, false, nil)
 	case "item/completed":
-		return s.item(params.Item, true)
+		return s.item(params.Item, true, nil)
 	case "thread/tokenUsage/updated":
-		last := params.TokenUsage.Last
-		s.usage = map[string]any{"input_tokens": last.InputTokens, "cached_input_tokens": last.CachedInputTokens, "output_tokens": last.OutputTokens}
+		if s.turnPending {
+			return s.collectUsage(params.TokenUsage.Last, params.TokenUsage.Total)
+		}
 	case "error":
 		if !params.WillRetry {
 			s.turnError = strings.TrimSpace(params.Error.Message)
 		}
 	case "turn/completed":
+		out := s.flushSubagentResults()
 		if params.Turn.Status == "completed" {
 			s.closeInput()
-			return append(s.closeBlock(), codexLine(map[string]any{"type": "result", "result": s.lastMessage, "is_error": false, "usage": s.usage, "session_id": s.threadID}))
+			out = append(out, s.closeBlock()...)
+			return append(out, codexLine(map[string]any{"type": "result", "result": s.lastMessage, "is_error": false, "usage": s.usage, "session_id": s.threadID}))
 		}
 		message := s.turnError
 		if params.Turn.Error != nil && strings.TrimSpace(params.Turn.Error.Message) != "" {
@@ -290,7 +350,7 @@ func (s *codexAppServer) notification(method string, raw json.RawMessage) []stri
 		if message == "" {
 			message = "Codex turn " + params.Turn.Status
 		}
-		return s.fail(message)
+		return append(out, s.fail(message)...)
 	}
 	return nil
 }
@@ -320,12 +380,24 @@ func (s *codexAppServer) closeBlock() []string {
 	return []string{codexLine(map[string]any{"type": "stream_event", "event": map[string]any{"type": "content_block_stop"}})}
 }
 
-func codexAssistantBlock(block map[string]any) string {
-	return codexLine(map[string]any{"type": "assistant", "message": map[string]any{"content": []map[string]any{block}}})
+func codexMessageBlock(kind, parent string, block map[string]any) string {
+	return codexLine(map[string]any{"type": kind, "parent_tool_use_id": parent, "message": map[string]any{"content": []map[string]any{block}}})
 }
 
-func (s *codexAppServer) item(item codexAppItem, completed bool) []string {
+func (s *codexAppServer) item(item codexAppItem, completed bool, subagent *codexSubagent) []string {
 	id := strings.TrimSpace(item.ID)
+	var parent string
+	closeBlock := s.closeBlock
+	if subagent != nil {
+		parent = subagent.callID
+		closeBlock = func() []string { return nil }
+		// Native tool IDs are scoped to a thread.
+		if id != "" {
+			id = parent + "/" + id
+		}
+	} else if item.Type == "subAgentActivity" || item.Type == "collabAgentToolCall" {
+		return s.collaborationItem(item, completed)
+	}
 	var name string
 	var input any
 	switch item.Type {
@@ -333,8 +405,12 @@ func (s *codexAppServer) item(item codexAppItem, completed bool) []string {
 		if !completed || strings.TrimSpace(item.Text) == "" {
 			return nil
 		}
-		s.lastMessage = item.Text
-		return append(s.closeBlock(), codexAssistantBlock(map[string]any{"type": "text", "text": item.Text}))
+		if subagent == nil {
+			s.lastMessage = item.Text
+		} else {
+			subagent.report = item.Text
+		}
+		return append(closeBlock(), codexMessageBlock("assistant", parent, map[string]any{"type": "text", "text": item.Text}))
 	case "reasoning":
 		// Models without reasoning summaries (e.g. DeepSeek) return raw reasoning text instead.
 		text := strings.Join(item.Summary, "\n\n")
@@ -344,7 +420,7 @@ func (s *codexAppServer) item(item codexAppItem, completed bool) []string {
 		if !completed || strings.TrimSpace(text) == "" {
 			return nil
 		}
-		return append(s.closeBlock(), codexAssistantBlock(map[string]any{"type": "thinking", "thinking": text}))
+		return append(closeBlock(), codexMessageBlock("assistant", parent, map[string]any{"type": "thinking", "thinking": text}))
 	case "mcpToolCall":
 		name = "mcp__" + item.Server + "__" + item.Tool
 		input = item.Arguments
@@ -363,14 +439,14 @@ func (s *codexAppServer) item(item codexAppItem, completed bool) []string {
 	if id == "" {
 		return nil
 	}
-	out := s.closeBlock()
+	out := closeBlock()
 	if !s.started[id] {
 		s.started[id] = true
-		out = append(out, codexAssistantBlock(map[string]any{"type": "tool_use", "id": id, "name": name, "input": input}))
+		out = append(out, codexMessageBlock("assistant", parent, map[string]any{"type": "tool_use", "id": id, "name": name, "input": input}))
 	}
 	if completed {
 		failed := item.Status == "failed" || item.Status == "declined" || (len(item.Error) > 0 && string(item.Error) != "null") || (item.ExitCode != nil && *item.ExitCode != 0)
-		out = append(out, codexLine(map[string]any{"type": "user", "message": map[string]any{"content": []map[string]any{{"type": "tool_result", "tool_use_id": id, "is_error": failed, "content": ""}}}}))
+		out = append(out, codexMessageBlock("user", parent, map[string]any{"type": "tool_result", "tool_use_id": id, "is_error": failed, "content": ""}))
 	}
 	return out
 }

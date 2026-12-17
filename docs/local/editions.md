@@ -1,5 +1,7 @@
 # LoopForge Local: Classic / Portable
 
+> **计划下线（仅限 Local 版）。** LoopForge Local（`loopforge-cli`）已计划下线，后续不再维护；自主部署的 **LoopForge 平台版** 不受影响。详见 [LoopForge Local 使用指南](usage.zh-CN.md)。
+
 LoopForge Local 内置两套工作流，源码位于 `local/`。为避免同一宿主同时加载两套工作流，以及状态和
 产物相互冲突，安装器在每个项目中只允许为同一宿主启用一种 edition；需要切换时
 使用 `install --force`。这里的区分是发布合同，不是额外复制一层运行文件。

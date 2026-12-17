@@ -37,8 +37,7 @@ func MergeWorkIntoSharedBranch(ctx context.Context, workspace, workBranch, targe
 	if _, err := C(ctx, workspace, "rev-parse", "--verify", "refs/heads/"+workBranch); err != nil {
 		return "", nil, fmt.Errorf("本地没有工作分支 %s", workBranch)
 	}
-	ref := "+refs/heads/" + targetBranch + ":refs/remotes/origin/" + targetBranch
-	if _, err := C(ctx, workspace, "fetch", "origin", ref); err != nil {
+	if err := FetchBranchHistory(ctx, workspace, targetBranch); err != nil {
 		return "", nil, fmt.Errorf("拉取共享分支 %s 失败（目标分支需已存在且当前账号有权限）: %w", targetBranch, err)
 	}
 	expected, ok := RevParse(ctx, workspace, "refs/remotes/origin/"+targetBranch)

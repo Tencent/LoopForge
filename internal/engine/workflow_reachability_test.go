@@ -24,6 +24,10 @@ func TestWorkflowReachabilityAcrossBranches(t *testing.T) {
 	if !replayUpstreamSucceeded(run, "d") {
 		t.Fatal("all ancestors succeeded")
 	}
+	run.Nodes["b"].Status = "skipped"
+	if !replayUpstreamSucceeded(run, "d") {
+		t.Fatal("rejected skipped branch")
+	}
 	run.Nodes["b"].Status = "failed"
 	if replayUpstreamSucceeded(run, "d") {
 		t.Fatal("accepted failed branch")

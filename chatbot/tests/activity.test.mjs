@@ -1,6 +1,13 @@
 import { test } from "vitest";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { mergeEvents } from "../src/api.js";
+import {
+  groupNodeActivity,
+  nodeActivityStep,
+  nodeConversationItems,
+} from "../src/node-conversation.js";
 import {
   mergeActivity,
   savedActivity,
@@ -57,7 +64,7 @@ test("activity summaries replace internal tool names with readable subjects whil
     detail: "mcp__agentflow_session__agentflow__workflows_list",
   };
   assert.equal(activityFace(tool).kind, "workflow");
-  assert.match(activityFace(tool).done, /SOP/);
+  assert.match(activityFace(tool).done, /LOOP/);
   assert.equal(activityTarget(tool), "");
   const schema = {
     kind: "tool",
@@ -244,9 +251,9 @@ test("paragraphs stay between the tool calls that separate them", () => {
 });
 
 test("thinking rows show a one-line headline like Codex", () => {
-  assert.equal(thoughtLine("**Inspecting SOP**\n细节", true), "Inspecting SOP");
-  assert.equal(thoughtLine("先读取 SOP 列表\n再确认节点", false), "先读取 SOP 列表");
-  assert.equal(thoughtLine("先读取 SOP 列表\n再确认节点", true), "再确认节点");
+  assert.equal(thoughtLine("**Inspecting LOOP**\n细节", true), "Inspecting LOOP");
+  assert.equal(thoughtLine("先读取 LOOP 列表\n再确认节点", false), "先读取 LOOP 列表");
+  assert.equal(thoughtLine("先读取 LOOP 列表\n再确认节点", true), "再确认节点");
   assert.equal(
     activityTarget({ kind: "thinking", text: "用户只是问候。\n直接回复。", finishedAt: "x" }),
     "用户只是问候。",
@@ -254,10 +261,7 @@ test("thinking rows show a one-line headline like Codex", () => {
   assert.equal(activityTarget({ kind: "thinking", text: "" }), "");
 });
 
-test("SOP node events fold into one Codex-style trace per turn", async () => {
-  const { nodeConversationItems, groupNodeActivity } = await import(
-    "../src/node-conversation.js"
-  );
+test("LOOP node events fold into one Codex-style trace per turn", () => {
   const events = [
     { sequence: 1, category: "tool", message: "Read /workspace/a/SKILL.md", timestamp: "2026-10-29T11:43:20Z", tool: { name: "Read", operation: "tool.use", callId: "r" } },
     { sequence: 2, category: "tool", message: "Read 完成", timestamp: "2026-10-29T11:43:21Z", tool: { name: "Read", operation: "tool.result", callId: "r", success: true } },
@@ -285,6 +289,53 @@ test("SOP node events fold into one Codex-style trace per turn", async () => {
   assert.equal(last.live, true);
   assert.equal(last.steps[0].finishedAt, null);
   assert.equal(activityFace(last.steps[0]).busy, "正在更新计划");
+});
+
+test("saved Codex commands containing a whole HTML document open as shell steps", () => {
+  const html = readFileSync(resolve(__dirname, "../../web/index.html"), "utf8");
+  const command = "cat > prototype.html <<'EOF'\n" + html + "\nEOF";
+  const common = { category: "tool", timestamp: "2026-10-29T11:43:20Z" };
+  const events = [
+    {
+      ...common, sequence: 1, phase: "start", message: "cat > prototype.html …",
+      tool: { name: "cat > prototype.html …", callId: "c", operation: "tool.call" },
+    },
+    {
+      ...common, sequence: 2, phase: "finish", message: command + " 完成",
+      tool: { name: command, callId: "c", operation: "command_execution", success: true },
+    },
+  ];
+  const [trace] = groupNodeActivity(nodeConversationItems(events, [], { nodeId: "n" }));
+  const [step] = trace.steps;
+  assert.equal(trace.steps.length, 1);
+  assert.equal(step.tool, "Shell");
+  assert.equal(step.detail, command);
+  assert.equal(activityTarget(step), "cat > prototype.html <<'EOF'");
+  assert.equal(step.output, "");
+  assert.equal(step.finishedAt, common.timestamp);
+  const clipped = nodeActivityStep({ ...events[1], message: command.slice(0, 100) + "…" });
+  assert.equal(clipped.output, "");
+  assert.equal(clipped.detail, command);
+
+  const failure = nodeActivityStep({
+    ...events[1], message: "Shell 失败: disk full",
+    tool: { name: "Shell", command, operation: "command_execution", success: false },
+  });
+  assert.equal(failure.detail, command);
+  assert.equal(failure.output, "Shell 失败: disk full");
+  assert.equal(failure.failed, true);
+});
+
+test("only a literal tool name and its optional completion marker are hidden", () => {
+  const tool = { name: "read.[file]+", operation: "tool.result" };
+  const output = (message) =>
+    nodeActivityStep({ category: "tool", tool, message, request: "read file" }).output;
+  for (const message of ["READ.[FILE]+", "read.[file]+完成", "Read.[File]+\tDoNe"]) {
+    assert.equal(output(message), "");
+  }
+  for (const message of ["readXfile done", "read.[file]+ done: notes.txt", "read.[file]+ 失败"]) {
+    assert.equal(output(message), message);
+  }
 });
 
 test("tool rounds fold into one summary and only the trailing round stays active", () => {

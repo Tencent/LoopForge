@@ -21,7 +21,7 @@ import ActivityTrace from "../src/ActivityTrace.jsx";
 import MentionPicker from "../src/MentionPicker.jsx";
 import ModelPicker from "../src/ModelPicker.jsx";
 import Participants, { Avatar, authorFor, peopleFor } from "../src/Participants.jsx";
-import PermissionPicker, { rememberApprovalMode, storedApprovalMode } from "../src/PermissionPicker.jsx";
+import PermissionPicker, { normalizeApprovalMode } from "../src/PermissionPicker.jsx";
 import { SidebarSection } from "../src/SidebarPreview.jsx";
 
 describe("pickers and activity", () => {
@@ -48,6 +48,26 @@ describe("pickers and activity", () => {
     await user.click(screen.getByText("需求一"));
     expect(selected).toHaveBeenCalledWith(expect.objectContaining({ id: "ISSUE-1" }));
     fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
+  });
+
+  test("marks unavailable linked requirement inside mention picker", () => {
+    const editor = { current: document.createElement("textarea") };
+    render(
+      <MentionPicker
+        projectId="p1"
+        trigger={{ query: "", start: 0, end: 1 }}
+        onSelect={vi.fn()}
+        onClose={vi.fn()}
+        editor={editor}
+        issueId="deleted-issue"
+        issueUnavailable
+        onManageIssue={vi.fn()}
+        canManageIssue
+      />,
+    );
+    const contextButton = screen.getByRole("button", { name: /会话主需求/ });
+    expect(contextButton).toHaveClass("is-unavailable");
+    expect(contextButton).toHaveTextContent("关联需求不可用");
   });
 
   test("filters and selects models and permission modes", async () => {
@@ -81,23 +101,10 @@ describe("pickers and activity", () => {
     expect(selectPermission).toHaveBeenCalledWith("auto");
   });
 
-  test("remembers the approval mode and ignores unknown values", () => {
-    expect(storedApprovalMode()).toBe("confirm");
-    rememberApprovalMode("assisted");
-    expect(storedApprovalMode()).toBe("assisted");
-    rememberApprovalMode("bogus");
-    expect(storedApprovalMode()).toBe("assisted");
-    localStorage.setItem("loopforge.assistant.approvalMode", "bogus");
-    expect(storedApprovalMode()).toBe("confirm");
-  });
-
-  test("never remembers full permission across reloads", () => {
-    rememberApprovalMode("assisted");
-    rememberApprovalMode("auto");
-    expect(storedApprovalMode()).toBe("assisted");
-    // A value stored by an older build does not come back either.
-    localStorage.setItem("loopforge.assistant.approvalMode", "auto");
-    expect(storedApprovalMode()).toBe("confirm");
+  test("uses request approval for an unknown mode", () => {
+    expect(normalizeApprovalMode("auto")).toBe("auto");
+    expect(normalizeApprovalMode("bogus")).toBe("confirm");
+    expect(normalizeApprovalMode(undefined)).toBe("confirm");
   });
 
   test("expands detailed activity including failures", async () => {

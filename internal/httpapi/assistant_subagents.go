@@ -2,6 +2,8 @@ package httpapi
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"log"
@@ -11,13 +13,17 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"unicode/utf8"
+
+	"github.com/pelletier/go-toml/v2"
 
 	"agentflow/internal/domain"
+	"agentflow/internal/locale"
 	"agentflow/internal/runtime"
 )
 
 // roleSubagent is a mentioned role with the rules and skills it is bound to,
-// resolved for the conversation's project the way an SOP node resolves them.
+// resolved for the conversation's project the way a LOOP node resolves them.
 type roleSubagent struct {
 	Role       domain.AgentDefinition
 	Rules      []domain.RuleDefinition
@@ -49,9 +55,30 @@ func (h *assistantHandlers) resolveRoleSubagent(role domain.AgentDefinition, pro
 }
 
 // roleSubagentName is the native subagent type a mentioned role runs as.
+// Pure ASCII IDs keep their readable "role-<slug>" form; IDs containing
+// non-ASCII characters (such as Chinese role IDs) or sanitizing to empty
+// include a deterministic hash of the original ID so distinct roles never
+// collide on "role-" or share the same ASCII fragment.
 func roleSubagentName(id string) string {
 	name := strings.Trim(roleSubagentUnsafe.ReplaceAllString(strings.ToLower(id), "-"), "-")
+	if name == "" || hasNonASCII(id) {
+		sum := sha256.Sum256([]byte(id))
+		digest := hex.EncodeToString(sum[:6])
+		if name == "" {
+			return "role-" + digest
+		}
+		return "role-" + name + "-" + digest
+	}
 	return "role-" + name
+}
+
+func hasNonASCII(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if s[i] >= utf8.RuneSelf {
+			return true
+		}
+	}
+	return false
 }
 
 var roleSubagentUnsafe = regexp.MustCompile(`[^a-z0-9]+`)
@@ -60,38 +87,49 @@ var roleSubagentUnsafe = regexp.MustCompile(`[^a-z0-9]+`)
 // with the subagent name, description and the role's skills (already written
 // to the CLI home), then the role's brief followed by its rules.
 func roleAgentFile(item roleSubagent) string {
-	return renderRoleAgentFile(item, false)
+	return renderConversationRoleMarkdown(item, false, "")
 }
 
-func renderRoleAgentFile(item roleSubagent, workspace bool) string {
+func renderConversationRoleMarkdown(item roleSubagent, workspace bool, provider string) string {
 	role := item.Role
-	description := strings.TrimSpace(role.Description)
-	if description == "" {
-		description = role.Name
-	}
 	quote := func(v string) string {
 		raw, _ := json.Marshal(v)
 		return string(raw)
 	}
 	var b strings.Builder
 	b.WriteString("---\nname: " + roleSubagentName(role.ID) + "\n")
-	b.WriteString("description: " + quote("角色「"+role.Name+"」："+description) + "\n")
+	b.WriteString("description: " + quote(roleAgentDescription(role)) + "\n")
+	if provider == runtime.AgentCLIAntigravity {
+		b.WriteString("subagent: true\nmainAgent: false\n")
+	}
 	// Submitting the reply ends Main Bot's whole turn with the subagent's
 	// text; a write that needs the user's confirmation goes back to Main Bot.
-	b.WriteString("disallowedTools:\n")
-	for _, tool := range subagentBlockedTools {
-		b.WriteString("  - " + tool + "\n")
+	if provider == runtime.AgentCLIOpenCode {
+		b.WriteString("mode: subagent\npermission:\n")
+	} else {
+		b.WriteString("disallowedTools:\n")
 	}
-	if len(item.Skills) > 0 {
+	for _, tool := range subagentBlockedTools {
+		if !workspace && tool == subagentPlatformModeTool {
+			continue
+		}
+		if provider == runtime.AgentCLIOpenCode {
+			b.WriteString("  '*" + strings.TrimPrefix(tool, "mcp__agentflow_session__") + "': deny\n")
+		} else {
+			b.WriteString("  - " + tool + "\n")
+		}
+	}
+	if provider == "" && len(item.Skills) > 0 {
 		b.WriteString("skills:\n")
 		for _, skill := range item.Skills {
 			b.WriteString("  - " + runtime.SkillName(skill.ID) + "\n")
 		}
 	}
 	b.WriteString("---\n")
-	b.WriteString("你是「" + role.Name + "」，由 Main Bot 派发来完成一项任务。按以下角色定义工作，完成后简要汇报做了什么、改了哪些文件、结果如何；做不到时如实说明原因。\n\n")
-	b.WriteString(subagentChatNotes)
-	b.WriteString(subagentRolePrompt(role.Prompt) + subagentRules(item.Rules) + "\n")
+	b.WriteString(roleAgentInstructions(item, workspace))
+	if provider != "" {
+		b.WriteString(roleSkillInstructions(item.Skills, ""))
+	}
 	// The body is rendered by the CLI on the control plane like a skill.
 	if workspace {
 		return b.String()
@@ -99,23 +137,69 @@ func renderRoleAgentFile(item roleSubagent, workspace bool) string {
 	return runtime.InertCLIText(b.String())
 }
 
-// subagentChatNotes tells a role subagent what Main Bot's system prompt tells
-// Main Bot, which a subagent does not receive: where the code is, and that a
-// chat dispatch is not an SOP node.
+func roleAgentDescription(role domain.AgentDefinition) string {
+	description := strings.TrimSpace(role.Description)
+	if description == "" {
+		description = role.Name
+	}
+	return "角色「" + role.Name + "」：" + description
+}
+
+func roleAgentInstructions(item roleSubagent, workspace bool) string {
+	role := item.Role
+	notes := subagentChatNotes
+	if workspace {
+		notes = subagentWorkspaceNotes
+	}
+	return "你是「" + role.Name + "」，由 Main Bot 派发来完成一项任务。按以下角色定义工作，完成后简要汇报做了什么、改了哪些文件、结果如何；做不到时如实说明原因。\n\n" +
+		notes + subagentRolePrompt(role.Prompt) + subagentRules(item.Rules) + "\n"
+}
+
+func roleSkillInstructions(skills []domain.SkillDefinition, lang locale.Language) string {
+	if len(skills) == 0 {
+		return ""
+	}
+	names := make([]string, 0, len(skills))
+	for _, skill := range skills {
+		names = append(names, runtime.SkillName(skill.ID))
+	}
+	return lang.Text("\n按任务需要，用原生技能机制加载角色绑定的技能："+strings.Join(names, "、")+"。\n",
+		"\nLoad the role's bound skills when needed. "+strings.Join(names, ", ")+"\n")
+}
+
+// Codex discovers TOML profiles in CODEX_HOME/agents. Skills are already
+// staged in the same home and can be loaded on demand by the child.
+func codexRoleAgentFile(item roleSubagent, workspace bool) ([]byte, error) {
+	instructions := roleAgentInstructions(item, workspace) + roleSkillInstructions(item.Skills, "")
+	return toml.Marshal(map[string]string{
+		"name":                   roleSubagentName(item.Role.ID),
+		"description":            roleAgentDescription(item.Role),
+		"developer_instructions": instructions,
+	})
+}
+
+const subagentPlatformModeTool = "mcp__agentflow_session__workbench_platform_mode"
+
 // subagentBlockedTools are Main Bot's alone: submitting the reply ends the
-// whole turn, and opening a workspace switches the one Main Bot is bound to.
+// whole turn, opening a workspace switches the one Main Bot is bound to, and
+// memory is what Main Bot keeps for the user.
 var subagentBlockedTools = []string{
 	"mcp__agentflow_session__" + submitAssistantReplyTool,
 	"mcp__agentflow_session__workbench_workspace_open",
+	subagentPlatformModeTool,
+	"mcp__agentflow_session__" + assistantMemoryTool,
 }
 
+// subagentChatNotes gives the child the workbench context it needs to work.
 const subagentChatNotes = `## 在对话里工作
 
-- 这是对话里的派发，不是 SOP 节点：以 Main Bot 交给你的任务为准。角色定义里要求的交付物文件照常写到工作区根目录下对应的路径（如 archive.md），你结束后平台会自动收集并展示给用户，不用再附加；只有 Main Bot 的任务明确说不要写文件时才不写。产物校验脚本、门禁命令和 {{…}} 输入输出是 SOP 节点才有的，对话里不适用。
-- 当前是平台模式，CLI 在会话绑定机器的缓存目录内运行，不能在这里搜索或修改项目代码。需要读写代码或跑命令时请向 Main Bot 汇报，让它先打开工作区并交接模式，再派发编程任务。你不能打开或切换工作区（workbench_workspace_open 对你不可用），也不能切换运行模式。SOP 执行中的文件只能由 Main Bot 查看。
+- 这是对话里的派发，不是 LOOP 节点：以 Main Bot 交给你的任务为准。角色定义里要求的交付物文件照常写到工作区根目录下对应的路径（如 archive.md），你结束后平台会自动收集并展示给用户，不用再附加；只有 Main Bot 的任务明确说不要写文件时才不写。产物校验脚本、门禁命令和 {{…}} 输入输出是 LOOP 节点才有的，对话里不适用。
+- 当前是平台模式，CLI 在会话绑定机器的缓存目录内运行，不能在这里搜索或修改项目代码。需要读写代码或跑命令时请向 Main Bot 汇报，让它先打开工作区并交接模式，再派发编程任务。你不能打开或切换工作区（workbench_workspace_open 对你不可用），也不能切换运行模式。LOOP 执行中的文件只能由 Main Bot 查看。
 - 写操作被拒绝、提示需要用户确认或放入 drafts 时，不要自己提交回复或草稿：在汇报里写明要做的操作和完整参数，由 Main Bot 交给用户确认。
 
 `
+
+const subagentWorkspaceNotes = "你和 Main Bot 在同一工作区，沙箱内的文件和命令直接执行。平台写入以及 git push、gh pr create 等外部写入遵守当前审批模式。由 Main Bot 回复用户、提交草稿和打开或切换工作区。需要这些操作时向 Main Bot 汇报。\n\n"
 
 // labelRoleSubagent names the role an Agent dispatch runs as, so the UI shows
 // the role instead of its subagent type.
@@ -152,7 +236,7 @@ func roleAgentIDs(messages []domain.AssistantMessage) map[string]string {
 	return out
 }
 
-// subagentRules renders rules like an SOP node's agent-system.md, highest
+// subagentRules renders rules like a LOOP node's agent-system.md, highest
 // priority first.
 func subagentRules(rules []domain.RuleDefinition) string {
 	if len(rules) == 0 {
@@ -185,11 +269,18 @@ var rolePromptPlaceholder = regexp.MustCompile(`\{\{[^{}]+\}\}`)
 // SKILL.md unless it is also the project's own, bound or mentioned. A turn
 // with no project, no shared skills and no mentioned roles gets empty
 // directories.
-func (h *assistantHandlers) writeConversationAssets(root string, req assistantRequest) error {
-	if err := runtime.ValidateConversationRoot(root); err != nil {
+func (h *assistantHandlers) writeConversationAssets(root string, req assistantRequest, reportSkillLinks func([]string)) error {
+	removed, err := runtime.RemoveConversationSkillLinks(root)
+	if err != nil {
 		return err
 	}
+	if len(removed) > 0 && reportSkillLinks != nil {
+		reportSkillLinks(removed)
+	}
 	if err := writeConversationAttachments(root, req); err != nil {
+		return err
+	}
+	if err := writeConversationIssueAttachments(root, h.repo, req); err != nil {
 		return err
 	}
 	var skills []domain.SkillDefinition
@@ -265,8 +356,20 @@ func (h *assistantHandlers) writeConversationAssets(root string, req assistantRe
 		return err
 	}
 	agents := filepath.Join(home, "agents")
-	if err := os.RemoveAll(agents); err != nil {
+	roleProvider := ""
+	if rel := runtime.AgentCLIConversationRoleDirectory(engine); rel != "" {
+		agents = filepath.Join(root, rel)
+		roleProvider = engine
+	}
+	roleRoot := agents
+	if engine == runtime.AgentCLICursor {
+		roleRoot = filepath.Join(root, runtime.ConversationCursorRolePlugin)
+	}
+	if err := os.RemoveAll(roleRoot); err != nil {
 		return err
+	}
+	if engine == runtime.AgentCLIDeepSeek {
+		return writeDeepSeekConversationRolePatch(root, req.roles, req.workspaceMode)
 	}
 	if len(req.roles) == 0 {
 		return nil
@@ -274,18 +377,82 @@ func (h *assistantHandlers) writeConversationAssets(root string, req assistantRe
 	if err := os.MkdirAll(agents, 0o755); err != nil {
 		return err
 	}
+	if engine == runtime.AgentCLICursor {
+		manifest := filepath.Join(roleRoot, ".cursor-plugin", "plugin.json")
+		if err := os.MkdirAll(filepath.Dir(manifest), 0o755); err != nil {
+			return err
+		}
+		if err := os.WriteFile(manifest, []byte(`{"name":"loopforge-roles","description":"Conversation roles from LoopForge"}`), 0o644); err != nil {
+			return err
+		}
+	}
 	for _, role := range req.roles {
 		name := roleSubagentName(role.Role.ID)
-		if err := os.WriteFile(filepath.Join(agents, name+".md"), []byte(conversationRoleAgentFile(role, req.workspaceMode)), 0o644); err != nil {
+		filename := name + ".md"
+		var body []byte
+		if engine == assistantEngineCodex {
+			filename = name + ".toml"
+			body, err = codexRoleAgentFile(role, req.workspaceMode)
+			if err != nil {
+				return err
+			}
+		} else {
+			body = []byte(renderConversationRoleMarkdown(role, req.workspaceMode, roleProvider))
+		}
+		if err := os.WriteFile(filepath.Join(agents, filename), body, 0o644); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
+func writeDeepSeekConversationRolePatch(root string, roles []roleSubagent, workspace bool) error {
+	target := filepath.Join(root, runtime.ConversationDeepSeekRolePatch)
+	if len(roles) == 0 {
+		if err := os.Remove(target); err != nil && !os.IsNotExist(err) {
+			return err
+		}
+		return nil
+	}
+	const defaultPreset = "loopforge-default"
+	allowed := []string{defaultPreset}
+	presets := []map[string]any{
+		{"id": "agent-preset-registry", "name": "@deepseek-ai/dsh-agent-preset-registry", "config": map[string]string{"default": defaultPreset}},
+		{"id": "loopforge-default-preset", "name": "@deepseek-ai/dsh-agent-preset", "config": map[string]any{"id": defaultPreset, "plugins": []any{}}},
+	}
+	for _, role := range roles {
+		name := roleSubagentName(role.Role.ID)
+		allowed = append(allowed, name)
+		// The preset persona treats double braces as template variables.
+		// LOOP placeholders have no value inside a conversation.
+		instructions := subagentRolePrompt(roleAgentInstructions(role, workspace) + roleSkillInstructions(role.Skills, ""))
+		if !workspace {
+			instructions = runtime.InertCLIText(instructions)
+		}
+		persona := map[string]any{"name": "@deepseek-ai/dsh-persona", "config": map[string]string{"prefix": instructions}}
+		presets = append(presets, map[string]any{
+			"id": "preset-" + name, "name": "@deepseek-ai/dsh-agent-preset",
+			"config": map[string]any{"id": name, "name": role.Role.Name, "description": roleAgentDescription(role.Role), "plugins": []any{persona}},
+		})
+	}
+	patch, err := json.Marshal([]map[string]any{
+		{"insert": presets},
+		{"id": "tool-subagent", "config": map[string]any{
+			"provider": "spawn", "toolName": "subagent", "agentPreset": defaultPreset, "allowedAgentPresets": allowed,
+		}},
+	})
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(filepath.Dir(target), 0o700); err != nil {
+		return err
+	}
+	return os.WriteFile(target, patch, 0o600)
+}
+
 type roleDeliverableKey struct{}
 
-// collectRoleDeliverables does for a finished role dispatch what an SOP node
+// collectRoleDeliverables does for a finished role dispatch what a LOOP node
 // does after it runs: the files the role's artifactOutputs name are read
 // from the conversation workspace and attached to this turn's reply. Each
 // one becomes a step under the dispatch, so the subagent's 产物 tab lists it;
@@ -330,11 +497,5 @@ func (h *assistantHandlers) collectRoleDeliverables(ctx context.Context, s *Agen
 }
 
 func conversationRoleAgentFile(role roleSubagent, workspace bool) string {
-	body := renderRoleAgentFile(role, workspace)
-	if !workspace {
-		return body
-	}
-	body = strings.Replace(body, subagentChatNotes, "你和 Main Bot 在同一工作区，沙箱内的文件和命令直接执行；平台写入以及 git push、gh pr create 等写入外部系统的命令遵守当前审批模式。不能打开或切换工作区，不能切回平台模式；需要切换时向 Main Bot 汇报。\n", 1)
-	body = strings.Replace(body, "  - mcp__agentflow_session__workbench_workspace_open\n", "  - mcp__agentflow_session__workbench_workspace_open\n  - mcp__agentflow_session__workbench_platform_mode\n", 1)
-	return body
+	return renderConversationRoleMarkdown(role, workspace, "")
 }
