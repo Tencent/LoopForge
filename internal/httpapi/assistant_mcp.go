@@ -41,7 +41,7 @@ func assistantOutboundMCPServers(items []domain.MCPServerDefinition, projectID s
 
 func assistantMCPInProject(item domain.MCPServerDefinition, projectID string) bool {
 	if strings.TrimSpace(projectID) == "" {
-		return false
+		return item.Scope == "personal" || item.Scope == "shared"
 	}
 	if item.Scope == "personal" {
 		return true

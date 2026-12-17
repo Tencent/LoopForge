@@ -76,7 +76,7 @@ type MCPServerDefinition struct {
 	Name             string            `json:"name"`
 	ProjectID        string            `json:"projectId,omitempty"`
 	MarketID         string            `json:"marketId,omitempty"`
-	Scope            string            `json:"scope,omitempty"` // project, personal; empty is a legacy shared asset
+	Scope            string            `json:"scope,omitempty"` // project, personal, shared; empty is legacy
 	OwnerUserID      int64             `json:"ownerUserId,omitempty"`
 	IconURL          string            `json:"iconUrl,omitempty"`
 	Description      string            `json:"description"`
@@ -447,6 +447,10 @@ func validateMCPStdio(v MCPServerDefinition) error {
 func validateMCPScope(v MCPServerDefinition) error {
 	switch strings.TrimSpace(v.Scope) {
 	case "":
+	case "shared":
+		if v.ProjectID != "" || v.OwnerUserID != 0 || v.MarketID != "" {
+			return fmt.Errorf("平台共享 MCP 不能设置项目、所有者或市场条目")
+		}
 	case "project":
 		if strings.TrimSpace(v.ProjectID) == "" {
 			return fmt.Errorf("项目级 MCP 需要 projectId")
@@ -465,7 +469,7 @@ func validateMCPScope(v MCPServerDefinition) error {
 			return fmt.Errorf("市场 MCP 只能安装到项目，个人级 MCP 必须为自定义")
 		}
 	default:
-		return fmt.Errorf("scope 只能为空、project 或 personal")
+		return fmt.Errorf("scope 只能为空、project、personal 或 shared")
 	}
 	return nil
 }

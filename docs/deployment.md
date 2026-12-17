@@ -144,6 +144,12 @@ Browser self-registration is available on password-only installations. SSO count
 
 The single-host Compose platform keeps a stable hostname so existing conversation and run workspaces remain reachable after container replacement. The installer and `./start.sh pull` retain the current container's hostname in `.env` when upgrading an older installation. For an upgrade managed directly with Docker Compose, record the current platform container's `docker inspect --format '{{.Config.Hostname}}'` value in `LOOPFORGE_WORKSPACE_HOSTNAME` before removing the container. Keep this value with the workspace volume.
 
+### Platform-shared MCP servers
+
+A platform administrator can register an MCP server for signed-in users across projects. Use `scope: "shared"` on the server definition with the MCP import API or when creating it with `PUT /api/mcp-servers`. Shared definitions have no project ID, user owner or marketplace item. To explicitly share an existing unscoped server, import its definition with the same ID and the new scope. Review existing role bindings before changing scope.
+
+Shared servers appear in MCP management and can be attached to project roles. The conversation tool catalog can include a shared server when the request or a referenced role selects it. A projectless conversation can also select the current user's own personal servers. Configure shared servers with tools and credentials suitable for all signed-in users.
+
 ### Project credentials
 
 The installer and `./start.sh pull` configure `AGENTFLOW_PROJECT_CREDENTIAL_KEY` in `.env` when the setting is missing or blank. They preserve an existing nonempty setting. For a custom deployment, set it in the platform environment to a Base64-encoded 32-byte random key, which you can generate with `openssl rand -base64 32`. Share the same key across instances and keep it with database backups. After replacing the key, enter every value again on each existing credential to keep its bindings. Leaving values blank requires the previous ciphertext to be readable with the configured key.
