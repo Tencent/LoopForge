@@ -206,7 +206,7 @@ func (r *UsersRepo) ResolvePersonalCredentialEnv(ctx context.Context, userID int
 	for _, binding := range wf.PersonalCredentialEnv {
 		value := allowed[binding.Group][binding.Field]
 		if value == "" {
-			return nil, fmt.Errorf("请运行责任人在个人配置中填写 %s.%s 并授权当前 LOOP 版本", binding.Group, binding.Field)
+			return nil, fmt.Errorf("请运行责任人在「凭据管理 → 个人凭据」中填写 %s.%s 并授权当前 LOOP 版本", binding.Group, binding.Field)
 		}
 		env[binding.Variable] = value
 	}

@@ -1,4 +1,4 @@
-// The LOOP editor only handles references. Secret inputs exist in personal settings.
+// The LOOP editor only handles references. Secret inputs stay in Credentials.
 function renderPersonalBindings(host, workflow) {
   if (!host || (host.workflow === workflow && host.contains(document.activeElement))) return;
   host.workflow = workflow;
@@ -10,7 +10,7 @@ function renderPersonalBindings(host, workflow) {
     ['variable', t('环境变量', 'Environment variable'), 'REGISTRY_TOKEN'],
   ];
   host.innerHTML = `<div class="flow-field-label">${t('个人凭据', 'Personal credentials')}</div>
-    <div class="flow-field-hint">${t('只填组名、字段名和环境变量名。保存后，每位运行责任人需在个人配置中授权该版本。', 'Enter only group, field and environment variable names. Each responsible user must grant access to the saved revision in personal settings.')}</div>
+    <div class="flow-field-hint">${t('只填组名、字段名和环境变量名。保存后，每位运行责任人需在「凭据管理 → 个人凭据」中授权该版本。', 'Enter only group, field and environment variable names. Each responsible user must grant access to the saved revision under Credentials → Personal credentials.')}</div>
     <div class="personal-fields"></div>
     <button type="button" class="button ghost small" data-add-binding>${t('添加映射', 'Add mapping')}</button>`;
   const list = host.querySelector('.personal-fields');
@@ -52,55 +52,96 @@ function renderPersonalBindings(host, workflow) {
   };
 }
 
-function bindPersonalCredentials(section, userId) {
-  if (!section || !userId) return;
-  const host = section.querySelector('.personal-credentials');
-  const endpoint = `/api/users/${userId}/personal-credentials`;
+async function loadPersonalCredentials(stamp) {
+  const host = $('#personalCredentialsContent');
+  const create = $('#newPersonalCredential');
+  const user = state.currentUser;
+  if (!host || !create || !user?.id || user.isGuest) return;
+  const endpoint = `/api/users/${user.id}/personal-credentials`;
   const t = (zh, en) => typeof window.lfT === 'function' ? window.lfT(zh, en) : zh;
-  let request = 0;
-  section.ontoggle = () => {
-    if (section.open) load();
-    else { request++; host.replaceChildren(); }
-  };
-
-  async function load() {
-    const stamp = ++request;
-    host.textContent = t('正在加载…', 'Loading…');
-    try {
-      const { credentials, targets } = await api(endpoint, { silent: true });
-      if (stamp !== request || !section.isConnected) return;
-      host.innerHTML = `<p class="credential-group-note">${t('按运行责任人提供凭据。值加密保存，保存后无法查看。', 'Each run uses its responsible user’s credentials. Values are encrypted and write-only.')}</p>
-        ${credentials.map(item => `<div class="personal-credential-row">
-          <b>${escapeHTML(item.name)}</b><span>${item.fields.map(escapeHTML).join(', ')}</span>
-          <button class="button ghost small" type="button" data-edit>${t('编辑授权与字段', 'Edit access and fields')}</button></div>`).join('')}
-        <button class="button ghost small" type="button" data-create>${t('添加凭据组', 'Add credential group')}</button>`;
-      host.querySelectorAll('[data-edit]').forEach((button, i) => {
-        button.onclick = () => edit(credentials[i], targets);
-      });
-      host.querySelector('[data-create]').onclick = () => edit(null, targets);
-    } catch (error) {
-      if (stamp === request) host.textContent = error.message;
-    }
+  const current = () => stamp === projectCredentialsRequest && state.currentView === 'projectCredentials' && state.currentUser?.id === user.id;
+  host.innerHTML = `<div class="project-credential-panel"><div class="project-credential-loading" role="status">${pcIcon('arc-spinner', 16)}${t('正在加载个人凭据…', 'Loading personal credentials…')}</div></div>`;
+  pcHydrate(host);
+  try {
+    const { credentials, targets } = await api(endpoint, { silent: true });
+    if (!current()) return;
+    const rows = credentials.map(item => {
+      const scopes = new Set(item.scopes || []);
+      const grants = targets.filter(target => scopes.has(target.scope));
+      const variables = new Set();
+      for (const target of grants) {
+        for (const binding of target.bindings) {
+          if (binding.group === item.name) variables.add(binding.variable);
+        }
+      }
+      const summary = grants.length
+        ? t(`自定义 · 已授权 ${grants.length} 个 LOOP 版本`, `Custom · ${grants.length} authorized LOOP revision${grants.length === 1 ? '' : 's'}`)
+        : t('自定义 · 暂无已授权的当前版本', 'Custom · No current revisions authorized');
+      return { ...item, kind: 'custom', variables: [...variables], summary };
+    });
+    renderCredentialTable(host, {
+      credentials: rows, canManage: true, title: t('个人凭据', 'Personal credentials'),
+      variableLabel: t('环境变量', 'Environment variables'),
+      hint: t('仅当前账号可见。LOOP 按运行责任人注入凭据，不随项目共享。', 'Only you can manage these credentials. Each LOOP uses its responsible user’s values.'),
+      help: t('在「流程设计 → 流程设置 → 个人凭据」添加映射，再在这里授权对应的 LOOP 版本。', 'Add mappings in LOOP designer → LOOP settings → Personal credentials, then authorize the revision here.'),
+      empty: t('还没有个人凭据。点击右上角「新增个人凭据」创建。', 'Use Add personal credential above to create your first group.'),
+    }, item => edit(item, targets));
+    create.hidden = false;
+    create.onclick = () => edit(null, targets);
+  } catch (error) {
+    if (!current()) return;
+    host.innerHTML = pcNoticeHTML({
+      icon: 'alert', title: t('个人凭据加载失败', 'Could not load personal credentials'),
+      body: error.message, isError: true,
+      actionHTML: `<button type="button" class="button" data-retry-personal>${pcIcon('refresh')}${t('重试', 'Retry')}</button>`,
+    });
+    pcHydrate(host);
+    host.querySelector('[data-retry-personal]').onclick = () => loadPersonalCredentials(stamp);
   }
 
   function edit(item, targets) {
-    const stamp = request;
-    host.innerHTML = `<form autocomplete="off">
-      <label class="personal-credential-row">${t('凭据组', 'Group')}
-        <input class="input" name="group" required maxlength="48" pattern="[a-z][a-z0-9_\\-]{0,47}" placeholder="registry" ${item ? 'readonly' : ''}>
-      </label>
-      <div class="personal-fields"></div>
-      <button class="button ghost small" type="button" data-add>${t('添加字段', 'Add field')}</button>
-      <b>${t('授权 LOOP 版本', 'Allow LOOP revisions')}</b>
-      <p class="credential-group-note">${t('只授权可信的 LOOP 和执行机器。脚本和 Agent 能读取所列变量。每个新版本都需要重新授权。', 'Only authorize trusted LOOPs and runners. Scripts and agents can read the listed variables. Grant access again for each new revision.')}</p>
-      <div class="personal-grants"></div>
-      <div role="alert" hidden></div>
-      <div class="personal-credential-row">
-        <button type="submit" class="button primary small">${t('保存', 'Save')}</button>
-        <button type="button" class="button ghost small" data-cancel>${t('取消', 'Cancel')}</button>
-        ${item ? `<button type="button" class="button ghost small" data-delete>${t('删除组', 'Delete group')}</button>` : ''}
-      </div>
-    </form>`;
+    if (!current()) return;
+    closeProjectCredentialsPage();
+    host.innerHTML = `<div class="project-credential-panel project-credential-editor" data-i18n-skip>
+      <form class="project-credential-form" autocomplete="off">
+        <div class="project-credential-editor-head">
+          <nav class="project-credential-crumbs" aria-label="${t('位置', 'Location')}">
+            <button type="button" class="project-credential-crumb-link" data-back>${pcIcon('key')}${t('凭据管理', 'Credentials')}</button>
+            ${pcIcon('chevron-right', 13)}
+            <h2 class="project-credential-crumb-current">${item ? t('编辑个人凭据', 'Edit personal credential') : t('新增个人凭据', 'Add personal credential')}</h2>
+          </nav>
+        </div>
+        <div class="project-credential-editor-body">
+          <div class="project-credential-field-group">
+            <label for="personalGroup" class="project-credential-label">${t('凭据组', 'Group')}</label>
+            <input id="personalGroup" class="input project-credential-mono" name="group" required maxlength="48" pattern="[a-z][a-z0-9_\\-]{0,47}" placeholder="registry" ${item ? 'readonly' : ''}>
+            <small class="project-credential-hint">${t('与 LOOP 中的组名一致。以小写字母开头，可包含小写字母、数字、短横线和下划线。', 'Use the group name from the LOOP. Start with a lowercase letter and use lowercase letters, digits, hyphens or underscores.')}</small>
+          </div>
+          <section class="project-credential-section">
+            <div class="project-credential-section-head">
+              <h3>${t('凭据字段', 'Credential fields')}</h3>
+              <p>${t('字段值加密保存，保存后不再显示。', 'Values are encrypted and cannot be viewed after saving.')}</p>
+            </div>
+            <div class="personal-fields"></div>
+            <button class="button ghost small" type="button" data-add>${pcIcon('plus')}${t('添加字段', 'Add field')}</button>
+          </section>
+          <section class="project-credential-section">
+            <div class="project-credential-section-head">
+              <h3>${t('授权 LOOP 版本', 'Allow LOOP revisions')}</h3>
+              <p>${t('只授权可信的 LOOP 和执行机器。脚本和 Agent 能读取所列变量。每个新版本都需要重新授权。', 'Only authorize trusted LOOPs and runners. Scripts and agents can read the listed variables. Grant access again for each new revision.')}</p>
+            </div>
+            <div class="personal-grants"></div>
+          </section>
+          <p class="project-credential-error" role="alert" hidden></p>
+        </div>
+        <div class="project-credential-form-actions">
+          ${item ? `<button type="button" class="button danger-outline" data-delete-credential>${pcIcon('trash')}${t('删除', 'Delete')}</button>` : ''}
+          <button type="button" class="button ghost" data-cancel>${t('取消', 'Cancel')}</button>
+          <button type="submit" class="button primary">${t('保存', 'Save')}</button>
+        </div>
+      </form>
+    </div>`;
+    pcHydrate(host);
     const form = host.querySelector('form');
     const group = form.elements.group;
     group.value = item?.name || '';
@@ -108,7 +149,7 @@ function bindPersonalCredentials(section, userId) {
     function addField(name = '') {
       const row = document.createElement('div');
       row.className = 'personal-credential-row';
-      row.innerHTML = `<input class="input" name="field" required maxlength="64" pattern="[a-zA-Z_][a-zA-Z0-9_]*" aria-label="${t('字段名', 'Field name')}" placeholder="token" ${name ? 'readonly' : ''}>
+      row.innerHTML = `<input class="input" name="field" required maxlength="64" pattern="[a-zA-Z_][a-zA-Z0-9_]*" aria-label="${t('字段名', 'Field name')}" placeholder="${t('字段名', 'Field name')} · token" ${name ? 'readonly' : ''}>
         <input class="input" name="secret" type="password" autocomplete="new-password" aria-label="${t('字段值', 'Field value')}" ${name ? '' : 'required'} placeholder="${name ? t('留空保留原值', 'Leave blank to keep') : t('字段值', 'Field value')}">
         <button type="button" class="button ghost small">${t('移除', 'Remove')}</button>`;
       row.firstElementChild.value = name;
@@ -141,15 +182,16 @@ function bindPersonalCredentials(section, userId) {
     }
     group.oninput = renderGrants;
     renderGrants();
-    form.querySelector('[data-cancel]').onclick = load;
+    form.querySelector('[data-back]').onclick = loadProjectCredentialsPage;
+    form.querySelector('[data-cancel]').onclick = loadProjectCredentialsPage;
     const error = form.querySelector('[role=alert]');
     async function save(method, path, body) {
-      if (stamp !== request || !form.isConnected || form.inert) return;
+      if (!form.isConnected || state.currentUser?.id !== user.id || form.inert) return;
       form.inert = true;
       error.hidden = true;
       try {
         await api(path, { method, body, silent: true });
-        if (stamp === request) await load();
+        if (form.isConnected) await loadProjectCredentialsPage();
       } catch (failure) {
         error.textContent = failure.message;
         error.hidden = false;
@@ -157,7 +199,7 @@ function bindPersonalCredentials(section, userId) {
         form.inert = false;
       }
     }
-    if (item) form.querySelector('[data-delete]').onclick = async () => {
+    if (item) form.querySelector('[data-delete-credential]').onclick = async () => {
       if (await afConfirm({ title: t('删除该凭据组并撤销所有授权？', 'Delete this group and revoke all access?'), danger: true, confirmText: t('删除', 'Delete') })) {
         await save('DELETE', `${endpoint}/${encodeURIComponent(item.name)}?version=${encodeURIComponent(item.version)}`);
       }

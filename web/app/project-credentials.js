@@ -80,16 +80,78 @@ function pcNoticeHTML({ icon = 'key', title, body, steps = [], actionHTML = '', 
   </div>`;
 }
 
+function renderCredentialTable(host, { credentials, canManage, title, hint, variableLabel, help, empty }, onEdit) {
+  host.innerHTML = `<div class="project-credential-panel">
+    <div class="project-credential-panel-head">
+      <h2>${escapeHTML(title)} <span class="project-credential-count">${credentials.length}</span></h2>
+      <div class="project-credential-panel-meta">
+        <span class="project-credential-panel-hint">${pcIcon('info', 14)}<span>${escapeHTML(hint)}</span></span>
+        ${!canManage ? '<span class="hui-badge" data-size="sm" data-tone="neutral"><span class="hui-badge-label">只读查看</span></span>' : ''}
+      </div>
+    </div>
+    <div class="project-credential-table-wrap">
+      <div class="project-credential-row-head" aria-hidden="true">
+        <span>凭据</span>
+        <span>${escapeHTML(variableLabel)}</span>
+        <span>状态</span>
+        <span class="is-end">操作</span>
+      </div>
+      <div class="project-credential-list">
+        ${credentials.map(item => {
+          const spec = projectCredentialKinds[item.kind];
+          const kindLabel = spec?.label || item.kind;
+          const kindIcon = spec?.icon || 'key';
+          const updated = pcFormatDate(item.updatedAt);
+          const sub = item.summary || (updated ? `${kindLabel} · 更新于 ${updated}` : kindLabel);
+          return `<div class="project-credential-item${item.disabled ? ' is-disabled' : ''}">
+            <div class="project-credential-main">
+              <span class="project-credential-tile">${pcIcon(kindIcon, 16)}</span>
+              <div class="project-credential-copy">
+                <strong data-i18n-skip>${escapeHTML(item.name)}</strong>
+                <span class="project-credential-kind">${escapeHTML(sub)}</span>
+              </div>
+            </div>
+            <div class="project-credential-variables">${(item.variables || []).map(name => `<code data-i18n-skip>${escapeHTML(name)}</code>`).join('') || '—'}</div>
+            <div class="project-credential-status">${pcBadge(item.disabled)}</div>
+            <div class="project-credential-actions">
+              ${canManage
+                ? `<button type="button" class="button small hui-btn-soft" data-edit-credential>${pcIcon('edit', 13)}编辑</button>`
+                : '<span class="project-credential-ro-hint">可用</span>'}
+            </div>
+          </div>`;
+        }).join('') || `<p class="project-credential-no-rows">${escapeHTML(empty)}</p>`}
+      </div>
+    </div>
+    <div class="project-credential-panel-foot">
+      ${pcIcon('terminal', 14)}
+      <span>${escapeHTML(help)}</span>
+    </div>
+  </div>`;
+  pcHydrate(host);
+  host.querySelectorAll('[data-edit-credential]').forEach((button, i) => {
+    button.onclick = () => onEdit(credentials[i]);
+  });
+}
+
 function closeProjectCredentialsPage() {
   projectCredentialsRequest++;
   $('#projectCredentialsContent')?.replaceChildren();
+  $('#personalCredentialsContent')?.replaceChildren();
+  for (const button of [$('#newProjectCredential'), $('#newPersonalCredential')]) {
+    if (button) {
+      button.hidden = true;
+      button.onclick = null;
+    }
+  }
 }
 
 async function loadProjectCredentialsPage() {
   const host = $('#projectCredentialsContent');
   if (!host) return;
   const projectID = state.projectFilter;
-  const stamp = ++projectCredentialsRequest;
+  closeProjectCredentialsPage();
+  const stamp = projectCredentialsRequest;
+  if (typeof loadPersonalCredentials === 'function') void loadPersonalCredentials(stamp);
   const project = (state.data?.projects || []).find(item => item.id === projectID);
   const projectBadge = $('#projectCredentialsProject');
   if (projectBadge) {
@@ -97,7 +159,6 @@ async function loadProjectCredentialsPage() {
     projectBadge.hidden = !project?.name;
   }
   const create = $('#newProjectCredential');
-  create.hidden = true;
   if (!projectID) {
     host.innerHTML = pcNoticeHTML({
       icon: 'key',
@@ -126,65 +187,18 @@ async function loadProjectCredentialsPage() {
           ['沙箱注入', '自动转为环境变量并脱敏输出'],
         ],
         actionHTML: canManage
-          ? `<button type="button" class="button hui-btn-soft" data-empty-new>${pcIcon('plus')}新增凭据</button>`
+          ? `<button type="button" class="button hui-btn-soft" data-empty-new>${pcIcon('plus')}新增项目凭据</button>`
           : '<p class="project-credential-ro-note">仅项目负责人、维护者或平台管理员可新增或编辑凭据。</p>',
       });
       pcHydrate(host);
       host.querySelector('[data-empty-new]')?.addEventListener('click', () => editProjectCredential(host, projectID, null, redraw));
       return;
     }
-    host.innerHTML = `<div class="project-credential-panel">
-      <div class="project-credential-panel-head">
-        <h2>项目凭据 <span class="project-credential-count">${credentials.length}</span></h2>
-        <div class="project-credential-panel-meta">
-          <span class="project-credential-panel-hint">${pcIcon('info', 14)}<span>作为环境变量注入已绑定 LOOP 的沙箱进程，日志自动脱敏</span></span>
-          ${!canManage ? '<span class="hui-badge" data-size="sm" data-tone="neutral"><span class="hui-badge-label">只读查看</span></span>' : ''}
-        </div>
-      </div>
-      <div class="project-credential-table-wrap">
-        <div class="project-credential-row-head" aria-hidden="true">
-          <span>凭据</span>
-          <span>沙箱环境变量</span>
-          <span>状态</span>
-          <span class="is-end">操作</span>
-        </div>
-        <div class="project-credential-list">
-          ${credentials.map(item => {
-            const spec = projectCredentialKinds[item.kind];
-            const kindLabel = spec?.label || item.kind;
-            const kindIcon = spec?.icon || 'key';
-            const updated = pcFormatDate(item.updatedAt);
-            const sub = updated ? `${kindLabel} · 更新于 ${updated}` : kindLabel;
-            return `<div class="project-credential-item${item.disabled ? ' is-disabled' : ''}">
-              <div class="project-credential-main">
-                <span class="project-credential-tile">${pcIcon(kindIcon, 16)}</span>
-                <div class="project-credential-copy">
-                  <strong data-i18n-skip>${escapeHTML(item.name)}</strong>
-                  <span class="project-credential-kind">${escapeHTML(sub)}</span>
-                </div>
-              </div>
-              <div class="project-credential-variables">${(item.variables || []).map(name => `<code data-i18n-skip>${escapeHTML(name)}</code>`).join('')}</div>
-              <div class="project-credential-status">${pcBadge(item.disabled)}</div>
-              <div class="project-credential-actions">
-                ${canManage
-                  ? `<button type="button" class="button small hui-btn-soft" data-edit-credential>${pcIcon('edit', 13)}编辑</button>`
-                  : '<span class="project-credential-ro-hint">可用</span>'}
-              </div>
-            </div>`;
-          }).join('')}
-        </div>
-      </div>
-      <div class="project-credential-panel-foot">
-        ${pcIcon('terminal', 14)}
-        <span>使用方式：在「流程设计 → 流程设置 → 项目凭据」勾选后，运行时自动注入沙箱进程环境变量。</span>
-      </div>
-    </div>`;
-    pcHydrate(host);
-    if (canManage) {
-      host.querySelectorAll('[data-edit-credential]').forEach((button, i) => {
-        button.onclick = () => editProjectCredential(host, projectID, credentials[i], redraw);
-      });
-    }
+    renderCredentialTable(host, {
+      credentials, canManage, title: '项目凭据', variableLabel: '沙箱环境变量',
+      hint: '作为环境变量注入已绑定 LOOP 的沙箱进程，日志自动脱敏',
+      help: '使用方式：在「流程设计 → 流程设置 → 项目凭据」勾选后，运行时自动注入沙箱进程环境变量。',
+    }, item => editProjectCredential(host, projectID, item, redraw));
   } catch (error) {
     if (stamp !== projectCredentialsRequest) return;
     host.innerHTML = pcNoticeHTML({
@@ -239,7 +253,7 @@ function pcSyncFieldValidity(el) {
 }
 
 function editProjectCredential(host, projectID, item, onClose) {
-  $('#newProjectCredential').hidden = true;
+  closeProjectCredentialsPage();
   const uid = ++projectCredentialFieldUid;
   const nameId = `pc-name-${uid}`;
   const kindId = `pc-kind-${uid}`;
@@ -251,7 +265,7 @@ function editProjectCredential(host, projectID, item, onClose) {
           <nav class="project-credential-crumbs" aria-label="位置">
             <button type="button" class="project-credential-crumb-link" data-back-credential>${pcIcon('key', 14)}<span>凭据管理</span></button>
             ${pcIcon('chevron-right', 13)}
-            <h2 class="project-credential-crumb-current">${item ? `<span>编辑</span> · <span data-i18n-skip>${escapeHTML(item.name)}</span>` : '<span>新增凭据</span>'}</h2>
+            <h2 class="project-credential-crumb-current">${item ? `<span>编辑</span> · <span data-i18n-skip>${escapeHTML(item.name)}</span>` : '<span>新增项目凭据</span>'}</h2>
           </nav>
         </div>
         <div class="project-credential-editor-body">
