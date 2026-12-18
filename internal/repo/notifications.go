@@ -708,6 +708,14 @@ func (r *NotificationsRepo) enqueueOriginNotification(tx *gorm.DB, run domain.Ru
 		item.OriginUserID = origin.UserID
 	}
 	template, question := lang.Text(originTemplates[kind], englishOriginTemplates[kind]), ""
+	if !bot.ShowsNotificationDetails() {
+		switch kind {
+		case "failed":
+			template = lang.Text("### 节点失败\n需求：{{issue.title}}\nLOOP：{{workflow}}\n节点：{{node}}\n查看详情：{{url}}", "### Node failed\nRequirement: {{issue.title}}\nLOOP: {{workflow}}\nNode: {{node}}\nView details: {{url}}")
+		case "run.failed":
+			template = lang.Text("### LOOP 失败\n需求：{{issue.title}}\nLOOP：{{workflow}}\n查看详情：{{url}}", "### LOOP failed\nRequirement: {{issue.title}}\nLOOP: {{workflow}}\nView details: {{url}}")
+		}
+	}
 	if event.NodeID != "" {
 		item.NodeID, item.SourceName = event.NodeID, node.Name
 		if nr := run.Nodes[event.NodeID]; nr != nil {
@@ -841,6 +849,9 @@ func (r *NotificationsRepo) enqueueNotification(tx *gorm.DB, key string, binding
 	item.TargetID = bot.Target.ID
 	item.TargetName = bot.Target.Name
 	item.TargetType = bot.Target.Type
+	if item.SourceType == "run" && (item.EventType == "waiting" || item.EventType == "failed") && !bot.ShowsNotificationDetails() {
+		binding.Template = domain.NodeReminderTemplate(binding.Scope, false, context.Language)
+	}
 	content, source, renderErr := domain.RenderNotification(binding, context)
 	item.WaitingPolicy = binding.WaitingPolicy
 	if item.WaitingPolicy == "" {

@@ -43,6 +43,11 @@ type NotificationBot struct {
 	// CardTemplateID is the DingTalk interactive card template used for
 	// action cards of waiting or failed nodes. Empty sends plain text.
 	CardTemplateID string `json:"cardTemplateId,omitempty"`
+	// IncludeNotificationDetails controls whether waiting/failed node
+	// notifications include full error/gate details (and WeCom companion detail
+	// messages). Nil defaults to true for backward compatibility; false sends a
+	// concise notice with a link to the LOOP run while keeping action buttons.
+	IncludeNotificationDetails *bool `json:"includeNotificationDetails,omitempty"`
 	// ConfigVersion increments on every saved change; CredentialVersion only
 	// when the secret changes. Both mirror physical columns.
 	ConfigVersion     int64 `json:"configVersion"`
@@ -132,6 +137,13 @@ func (b NotificationBot) ChannelKind() string {
 // IsWebhook reports a send-only WeCom group webhook configuration.
 func (b NotificationBot) IsWebhook() bool {
 	return b.ChannelKind() == BotChannelWeComWebhook
+}
+
+// ShowsNotificationDetails reports whether waiting/failed node notifications
+// include detailed error/gate output. Unset (nil) defaults to true so existing
+// bots preserve their historical behavior.
+func (b NotificationBot) ShowsNotificationDetails() bool {
+	return b.IncludeNotificationDetails == nil || *b.IncludeNotificationDetails
 }
 
 // IdentityScope namespaces platform identities (bindings, message

@@ -5524,6 +5524,7 @@ components:
         secret: {type: string, description: "Empty keeps the stored secret", maxLength: 512}
         enabled: {type: boolean}
         interactionEnabled: {type: boolean}
+        includeNotificationDetails: {type: boolean, description: "Include node errors, gate findings, and WeCom companion detail messages in waiting/failed notifications (default true)"}
         model: {type: string}
         writeApproval: {type: string, enum: [readonly, auto], description: "auto is WeCom only"}
         targetId: {type: string, description: "WeCom notification target"}

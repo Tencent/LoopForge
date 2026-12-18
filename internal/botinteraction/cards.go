@@ -116,15 +116,22 @@ func (s *Service) QueueNotificationCard(ctx context.Context, bot domain.Notifica
 	if !ok {
 		return ErrCardExpired
 	}
-	card := notificationCard(run, item, actions, content)
-	if detail := notificationCardDetails(run, item, content, detailsURL...); detail != "" {
-		_, err := s.Store.EnqueueBotInteraction(domain.BotInteraction{ID: notificationInteractionID(bot.ID, "notification_details", item), BotID: bot.ID, Action: "notification_details", DeliveryID: item.ID, Content: detail}, item.TargetType, item.TargetID)
-		if err != nil {
-			return err
+	link := ""
+	if len(detailsURL) > 0 {
+		link = validDetailsURL(detailsURL[0])
+	}
+	includeDetails := bot.ShowsNotificationDetails()
+	card := buildNotificationCard(run, item, actions, content, includeDetails, link)
+	if includeDetails {
+		if detail := notificationCardDetails(run, item, content, detailsURL...); detail != "" {
+			_, err := s.Store.EnqueueBotInteraction(domain.BotInteraction{ID: notificationInteractionID(bot.ID, "notification_details", item), BotID: bot.ID, Action: "notification_details", DeliveryID: item.ID, Content: detail}, item.TargetType, item.TargetID)
+			if err != nil {
+				return err
+			}
 		}
 	}
-	if len(detailsURL) > 0 && detailsURL[0] != "" {
-		card["jump_list"] = []map[string]any{{"type": 1, "title": "查看详情", "url": detailsURL[0]}}
+	if link != "" {
+		card["jump_list"] = []map[string]any{{"type": 1, "title": "查看详情", "url": link}}
 	}
 	data, _ := json.Marshal(card)
 	id := notificationInteractionID(bot.ID, "notification", item)
@@ -200,13 +207,44 @@ func actionLabel(action string) string {
 	return map[string]string{"approve": "通过并继续", "retry": "重试节点", "pass": "手动通过"}[strings.TrimSpace(action)]
 }
 
+// validDetailsURL returns a safe http(s) URL suitable for IM card links, or "".
+func validDetailsURL(raw string) string {
+	link, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil || (link.Scheme != "http" && link.Scheme != "https") || link.Host == "" {
+		return ""
+	}
+	return link.String()
+}
+
+// compactNotificationSummary is the concise body shown on action cards when
+// IncludeNotificationDetails is disabled.
+func compactNotificationSummary(eventType string, hasURL bool) string {
+	if eventType == "failed" {
+		if hasURL {
+			return "节点执行失败，请进入 LOOP 查看详情或点击下方按钮操作。"
+		}
+		return "节点执行失败，请在平台查看详情或点击下方按钮操作。"
+	}
+	if hasURL {
+		return "节点等待人工处理，请进入 LOOP 查看详情或点击下方按钮操作。"
+	}
+	return "节点等待人工处理，请在平台查看详情或点击下方按钮操作。"
+}
+
 // Card text fields are plain text. Keep the reason visible above context rows,
 // instead of embedding a long Markdown notification in the clipped subtitle.
 func notificationCard(run domain.Run, item domain.NotificationDelivery, actions []map[string]any, content string) map[string]any {
-	reason, required := cardReason(run, item, content)
-	body := "原因：" + cardText(reason, 76)
-	if required != "" {
-		body += "\n待处理：" + cardText(required, 27)
+	return buildNotificationCard(run, item, actions, content, true, "")
+}
+
+func buildNotificationCard(run domain.Run, item domain.NotificationDelivery, actions []map[string]any, content string, includeDetails bool, detailsURL string) map[string]any {
+	body := compactNotificationSummary(item.EventType, detailsURL != "")
+	if includeDetails {
+		reason, required := cardReason(run, item, content)
+		body = "原因：" + cardText(reason, 76)
+		if required != "" {
+			body += "\n待处理：" + cardText(required, 27)
+		}
 	}
 	issue := notificationCardIssue(content)
 	title := issue
@@ -226,11 +264,20 @@ func notificationCard(run domain.Run, item domain.NotificationDelivery, actions 
 			break
 		}
 	}
+	var horizontal any = rows
+	if detailsURL != "" {
+		items := make([]map[string]any, 0, len(rows)+1)
+		for _, row := range rows {
+			items = append(items, map[string]any{"keyname": row["keyname"], "value": row["value"]})
+		}
+		items = append(items, map[string]any{"type": 1, "keyname": "详情", "value": "进入 LOOP 查看", "url": detailsURL})
+		horizontal = items
+	}
 	buttons, menu := notificationCardActions(actions)
 	card := map[string]any{"card_type": "button_interaction", "task_id": item.ID,
 		"source":         map[string]any{"desc": map[string]string{"waiting": "待人工确认", "failed": "执行失败"}[item.EventType], "desc_color": 2},
 		"main_title":     map[string]string{"title": cardText(title, 26), "desc": "节点：" + cardText(item.SourceName, 26)},
-		"sub_title_text": body, "horizontal_content_list": rows, "button_list": buttons}
+		"sub_title_text": body, "horizontal_content_list": horizontal, "button_list": buttons}
 	if menu != nil {
 		card["action_menu"] = menu
 	}
