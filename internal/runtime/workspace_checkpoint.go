@@ -675,3 +675,22 @@ func (w *checkpointBoundedWriter) Write(p []byte) (int, error) {
 	w.left -= int64(n)
 	return n, err
 }
+
+// IsPermanentWorkspaceCheckpointError reports whether a checkpoint capture
+// failure comes from a workspace limit or unsupported filesystem metadata that
+// retrying unchanged files cannot resolve on its own.
+func IsPermanentWorkspaceCheckpointError(message string) bool {
+	for _, needle := range []string{
+		"workspace checkpoint exceeds size limit",
+		"workspace checkpoint exceeds expanded size limit",
+		"workspace checkpoint exceeds file count limit",
+		"external Git worktree metadata cannot be checkpointed",
+		"unsupported checkpoint file",
+		"git output exceeds limit",
+	} {
+		if strings.Contains(message, needle) {
+			return true
+		}
+	}
+	return false
+}
