@@ -4,6 +4,7 @@ import (
 	"agentflow/internal/domain"
 	"agentflow/internal/gitwork"
 	"agentflow/internal/repo"
+	"agentflow/internal/runtime"
 	"context"
 	"errors"
 	"fmt"
@@ -232,9 +233,11 @@ func (e *Engine) cleanupWorkspace(run domain.Run, now time.Time) {
 	}
 	if checkpointErr != nil {
 		log.Printf("preserve workspace %s: %v", run.ID, checkpointErr)
+		e.releaseFailedCheckpointRunAdmission(run, now)
 		return
 	}
 	if managed && !checkpointClaimed {
+		e.releaseFailedCheckpointRunAdmission(run, now)
 		return
 	}
 	claimed, err := checkpointClaimed, error(nil)
@@ -395,6 +398,72 @@ func (e *Engine) releaseCleanedRunAdmission(run domain.Run, message string) {
 	released, err := e.repo.ReleaseCleanedRunAdmission(run.ID, message)
 	if err != nil {
 		log.Printf("release cleaned run admission %s: %v", run.ID, err)
+	} else if released {
+		e.publish(run.ID)
+		e.wakeRunClaimLoop()
+	}
+}
+
+// failedCheckpointAdmissionReleaseFailures bounds how many consecutive
+// transient checkpoint save failures a stopped top-level LOOP can hold its
+// concurrency slot across (5m + 10m backoff before the third failure).
+const failedCheckpointAdmissionReleaseFailures = 3
+
+func isActiveWorkspaceCheckpointError(message string) bool {
+	return strings.Contains(message, repo.ErrWorkspaceInUse.Error()) ||
+		strings.Contains(message, errWorkspaceTerminalActive.Error()) ||
+		strings.Contains(message, legacyCheckpointTerminalActive)
+}
+
+func shouldReleaseFailedCheckpointAdmission(meta repo.WorkspaceCheckpoint) bool {
+	if meta.Error == "" || isActiveWorkspaceCheckpointError(meta.Error) {
+		return false
+	}
+	return runtime.IsPermanentWorkspaceCheckpointError(meta.Error) ||
+		meta.SaveFailures >= failedCheckpointAdmissionReleaseFailures
+}
+
+// releaseFailedCheckpointRunAdmission decouples concurrency slot release from
+// uncheckpointable or persistently failing workspace saves. Unsaved files stay
+// protected on disk (workspace_cleaned_at remains zero) while queued runs can
+// proceed and a later retry still re-enters admission.
+func (e *Engine) releaseFailedCheckpointRunAdmission(run domain.Run, now time.Time) {
+	if sharesWorkspace(run) || run.IsWorkspace() || run.WorkflowID == domain.FreeCollaborationWorkflowID ||
+		run.ExecutionContext.ParentRunID != "" ||
+		(run.Status != "cancelled" && run.Status != "failed" && run.Status != "waiting") ||
+		run.AdmissionState == "released" || run.AdmissionState == "unstarted" ||
+		!run.WorkspaceCleanedAt.IsZero() || now.Before(run.WorkspaceCleanupNotBefore) {
+		return
+	}
+	meta, exists := e.repo.WorkspaceCheckpoint(run.ID)
+	if !exists || !shouldReleaseFailedCheckpointAdmission(meta) {
+		return
+	}
+	if meta.LeaseUntil != nil && meta.LeaseUntil.After(now) {
+		return
+	}
+	idleTimeout := ConversationWorkspaceIdleTimeout()
+	if idleSOPStatus(run) {
+		idleSince := run.UpdatedAt
+		if meta.LastUsedAt.After(idleSince) {
+			idleSince = meta.LastUsedAt
+		}
+		if idleSince.IsZero() || now.Before(idleSince.Add(idleTimeout)) {
+			return
+		}
+	}
+	if !e.conversationWorkspaceIdle(run) || e.conversationGenerationRunning(run) {
+		return
+	}
+	message := ""
+	if idleSOPStatus(run) {
+		message = "工作区已达到空闲时限但快照暂无法保存，已保留原工作区并释放运行名额"
+	} else if run.Status == "cancelled" {
+		message = "运行已取消，工作区快照暂无法保存，已保留原工作区并释放运行名额"
+	}
+	released, err := e.repo.ReleaseFailedCheckpointRunAdmission(run.ID, run.Revision, now, idleTimeout, message)
+	if err != nil {
+		log.Printf("release failed-checkpoint run admission %s: %v", run.ID, err)
 	} else if released {
 		e.publish(run.ID)
 		e.wakeRunClaimLoop()
