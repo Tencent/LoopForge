@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"agentflow/internal/domain"
+	"agentflow/internal/gitwork"
 
 	"github.com/gin-gonic/gin"
 )
@@ -37,6 +38,38 @@ func cvBWrite(t *testing.T, path string, body []byte) {
 	}
 	if err := os.WriteFile(path, body, 0o644); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestConversationCloneChangesAndDiffUseWorkspaceGit(t *testing.T) {
+	root := t.TempDir()
+	dir := filepath.Join(root, "ledger")
+	file := filepath.Join(dir, "README.md")
+	cvBWrite(t, file, []byte("old\n"))
+	cvBGit(t, dir, "init")
+	cvBGit(t, dir, "add", "README.md")
+	cvBGit(t, dir, "-c", "user.name=qa", "-c", "user.email=qa@example.test", "commit", "-m", "handoff")
+	cvBWrite(t, file, []byte("old\nnew receipt\n"))
+	run := domain.Run{Repositories: gitwork.UnboundWorkspaceRepositories(root)}
+	calls := 0
+	ctx := gitwork.WithWorkspaceExecutor(context.Background(), func(ctx context.Context, checkout string, cmd gitwork.WorkspaceCommand) (string, error) {
+		if checkout != dir || !cmd.StdoutOnly {
+			t.Fatalf("unexpected Git request at %q: %+v", checkout, cmd)
+		}
+		calls++
+		return gitwork.RunWorkspaceCommand(context.Background(), checkout, cmd)
+	})
+	changes, warning := collectWorkspaceChanges(ctx, root, run)
+	if warning != "" || len(changes) != 1 || changes[0].Path != "ledger/README.md" {
+		t.Fatalf("changes = %+v, warning = %q", changes, warning)
+	}
+	diff, _, err := readWorkspaceDiff(ctx, root, run, changes[0].Path)
+	if err != nil || !strings.Contains(diff, "+new receipt") {
+		t.Fatalf("diff = %q, err = %v", diff, err)
+	}
+	base, _, err := readWorkspaceBaseFile(ctx, root, run, changes[0].Path)
+	if err != nil || base != "old\n" || calls < 3 {
+		t.Fatalf("base = %q, err = %v, calls = %d", base, err, calls)
 	}
 }
 
@@ -197,21 +230,25 @@ func TestWorkspaceMoreRemoteProxyMatrix(t *testing.T) {
 		for message := range conn.send {
 			request := message.WorkspaceRequest
 			switch request.Query {
+			case "shared-child":
+				if request.RunID != "shared-runner-owner" || request.WorkspaceLayout != domain.RunnerWorkspaceLayoutShared {
+					t.Errorf("shared child request was not addressed to the owner: %+v", request)
+				}
 			case "error404":
-				hub.resolveWorkspace(message.RequestID, domain.RunnerWorkspaceResponse{Status: http.StatusNotFound, Error: "missing"})
+				hub.resolveWorkspace(conn, message.RequestID, domain.RunnerWorkspaceResponse{Status: http.StatusNotFound, Error: "missing"})
 				continue
 			case "badstatus":
-				hub.resolveWorkspace(message.RequestID, domain.RunnerWorkspaceResponse{Status: http.StatusOK, Error: "bad"})
+				hub.resolveWorkspace(conn, message.RequestID, domain.RunnerWorkspaceResponse{Status: http.StatusOK, Error: "bad"})
 				continue
 			case "empty":
-				hub.resolveWorkspace(message.RequestID, domain.RunnerWorkspaceResponse{})
+				hub.resolveWorkspace(conn, message.RequestID, domain.RunnerWorkspaceResponse{})
 				continue
 			case "invalidjson":
-				hub.resolveWorkspace(message.RequestID, domain.RunnerWorkspaceResponse{Payload: []byte("{")})
+				hub.resolveWorkspace(conn, message.RequestID, domain.RunnerWorkspaceResponse{Payload: []byte("{")})
 				continue
 			}
 			payload, _ := json.Marshal(gin.H{"available": true, "operation": request.Operation})
-			hub.resolveWorkspace(message.RequestID, domain.RunnerWorkspaceResponse{Payload: payload})
+			hub.resolveWorkspace(conn, message.RequestID, domain.RunnerWorkspaceResponse{Payload: payload})
 		}
 	}()
 	t.Cleanup(func() {
@@ -257,6 +294,31 @@ func TestWorkspaceMoreRemoteProxyMatrix(t *testing.T) {
 		}
 	}
 
+	owner := run
+	owner.ID = "shared-runner-owner"
+	owner.ExecutionContext.RunnerWorkspaceLayout = domain.RunnerWorkspaceLayoutShared
+	if err := f.s.PutRun(owner); err != nil {
+		t.Fatal(err)
+	}
+	child := owner
+	child.ID = "shared-runner-child"
+	child.Status = "succeeded"
+	child.WorkspaceCleanedAt = time.Now().UTC()
+	child.ExecutionContext.ParentRunID = owner.ID
+	child.ExecutionContext.WorkspaceRunID = owner.ID
+	child.ExecutionContext.ExecutionRunnerID = "old-runner"
+	if err := f.s.PutRun(child); err != nil {
+		t.Fatal(err)
+	}
+	sharedRouter := gin.New()
+	sharedRouter.GET(paths[0], h.runWorkspace)
+	childPath := "/api/runs/" + child.ID + "/workspace?q=shared-child"
+	sharedResponse := httptest.NewRecorder()
+	sharedRouter.ServeHTTP(sharedResponse, httptest.NewRequest(http.MethodGet, childPath, nil))
+	if sharedResponse.Code != http.StatusOK || !strings.Contains(sharedResponse.Body.String(), "\"available\":true") {
+		t.Fatalf("completed child should reach the owner's runner: %d %s", sharedResponse.Code, sharedResponse.Body)
+	}
+
 	unavailable := &runsHandlers{deps: h.deps, runnerControls: newRunnerControlHub()}
 	for _, fullPath := range []string{paths[0], paths[2]} {
 		rec := httptest.NewRecorder()
@@ -274,14 +336,14 @@ func TestWorkspaceMoreRemoteProxyMatrix(t *testing.T) {
 
 	rec := httptest.NewRecorder()
 	router := gin.New()
-	router.GET("/unexpected", func(c *gin.Context) { h.proxyRunnerWorkspace(c, run, "cvb-runner") })
+	router.GET("/unexpected", func(c *gin.Context) { h.proxyRunnerWorkspace(c, run, run, "cvb-runner") })
 	router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/unexpected", nil))
 	if rec.Code != http.StatusNotFound {
 		t.Fatalf("unexpected operation = %d", rec.Code)
 	}
 	rec = httptest.NewRecorder()
 	router = gin.New()
-	router.GET(paths[0], func(c *gin.Context) { (&runsHandlers{deps: h.deps}).proxyRunnerWorkspace(c, run, "cvb-runner") })
+	router.GET(paths[0], func(c *gin.Context) { (&runsHandlers{deps: h.deps}).proxyRunnerWorkspace(c, run, run, "cvb-runner") })
 	router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, strings.Replace(paths[0], ":id", run.ID, 1), nil))
 	if rec.Code != http.StatusServiceUnavailable {
 		t.Fatalf("nil remote channel = %d", rec.Code)
@@ -299,6 +361,86 @@ func TestWorkspaceMoreRemoteProxyMatrix(t *testing.T) {
 		if rec.Code != tc.want {
 			t.Errorf("missing local workspace %s = %d want %d", tc.path, rec.Code, tc.want)
 		}
+	}
+}
+
+func TestNativeSharedRunnerWorkspaceLocationUsesMachineOwner(t *testing.T) {
+	f := cvBNewHTTPFixture(t)
+	const runnerID = "location-runner"
+	const machineName = "Build Mac"
+	const hostPath = "/Volumes/LoopForge Data/runs/location-parent/workspace"
+	if err := f.s.PutRunner(domain.Runner{
+		ID: runnerID, Name: machineName, OwnerUserID: f.user.ID, Status: domain.RunnerStatusOnline,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	parent := domain.Run{
+		ID: "location-parent", Status: "running",
+		ExecutionContext: domain.TelemetryContext{
+			ExecutionMode: domain.ExecutionModeRunner, ExecutionRunnerID: runnerID, RunnerWorkspaceLayout: domain.RunnerWorkspaceLayoutShared,
+		},
+		WorkflowSnapshot: domain.WorkflowDefinition{
+			SandboxSnapshot: domain.RunnerSandbox(domain.SandboxProfile{Driver: domain.SandboxDriverNative}),
+		},
+	}
+	child := parent
+	child.ID = "location-child"
+	child.ExecutionContext.ExecutionRunnerID = "different-runner"
+	child.ExecutionContext.WorkspaceRunID = parent.ID
+	if err := f.s.PutRun(parent); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.s.PutRun(child); err != nil {
+		t.Fatal(err)
+	}
+
+	hub := newRunnerControlHub()
+	conn := &runnerControlConn{runnerID: runnerID, send: make(chan runnerControlMessage, 1), done: make(chan struct{})}
+	hub.conns[runnerID] = conn
+	h := &runsHandlers{deps: &deps{repo: f.s, engine: f.e}, runnerControls: hub}
+	requests := make(chan domain.RunnerWorkspaceRequest, 1)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for message := range conn.send {
+			requests <- *message.WorkspaceRequest
+			hub.resolveWorkspace(conn, message.RequestID, domain.RunnerWorkspaceResponse{
+				Status: http.StatusOK, HostPath: hostPath, Payload: json.RawMessage(`{"available":true}`),
+			})
+		}
+	}()
+	t.Cleanup(func() { close(conn.send); <-done })
+	router := gin.New()
+	router.GET("/api/runs/:id/workspace", h.runWorkspace)
+	for _, tc := range []struct {
+		name     string
+		user     domain.User
+		wantPath string
+	}{
+		{"machine owner", f.user, hostPath},
+		{"other user", domain.User{ID: f.user.ID + 1, LoginName: "workspace-member"}, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			request := httptest.NewRequest(http.MethodGet, "/api/runs/"+child.ID+"/workspace", nil)
+			rec := httptest.NewRecorder()
+			router.ServeHTTP(rec, authedRequest(t, request, tc.user))
+			if rec.Code != http.StatusOK {
+				t.Fatalf("workspace status %d: %s", rec.Code, rec.Body)
+			}
+			var info struct {
+				Location workspaceLocation `json:"location"`
+			}
+			if err := json.Unmarshal(rec.Body.Bytes(), &info); err != nil {
+				t.Fatal(err)
+			}
+			got := <-requests
+			if got.RunID != parent.ID || got.IncludeHostPath != (tc.wantPath != "") {
+				t.Fatalf("unexpected workspace request: %+v", got)
+			}
+			if info.Location.MachineName != machineName || info.Location.HostPath != tc.wantPath {
+				t.Fatalf("unexpected workspace location: %+v", info.Location)
+			}
+		})
 	}
 }
 
@@ -502,7 +644,7 @@ func TestConversationWorkspaceIDEEditsWithoutPausing(t *testing.T) {
 	}
 }
 
-// Like an AI IDE, people edit a running SOP's workspace without pausing it.
+// Like an AI IDE, people edit a running LOOP's workspace without pausing it.
 func TestRunningSOPWorkspaceEditableWithoutPausing(t *testing.T) {
 	f := cvBNewHTTPFixture(t)
 	run := domain.Run{ID: "cvb-sop-live", Status: "running", ExecutionContext: domain.TelemetryContext{ProjectID: "platform"}, Nodes: map[string]*domain.NodeRun{"build": {Status: "running"}}}
@@ -522,7 +664,7 @@ func TestRunningSOPWorkspaceEditableWithoutPausing(t *testing.T) {
 		t.Fatalf("stale write = %d: %s", rec.Code, rec.Body.String())
 	}
 	if got, _ := f.s.RunState(run.ID); got.PauseRequested || got.Status != "running" {
-		t.Fatalf("editing paused the SOP: status=%s pause=%v", got.Status, got.PauseRequested)
+		t.Fatalf("editing paused the LOOP: status=%s pause=%v", got.Status, got.PauseRequested)
 	}
 	queued := run
 	queued.ID, queued.Status, queued.Nodes = "cvb-sop-queued", "queued", map[string]*domain.NodeRun{}

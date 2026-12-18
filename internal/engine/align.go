@@ -4,22 +4,45 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 	"time"
 
 	"agentflow/internal/domain"
+	"agentflow/internal/locale"
+	"agentflow/internal/repo"
 	"agentflow/internal/runtime"
 )
 
-// BaselineAlignWorkflowID is the built-in SOP that resolves default→integrate
-// conflicts before scheduled issue SOPs are dispatched.
-const BaselineAlignWorkflowID = "scheduled-baseline-align"
+// BaselineAlignWorkflowID is the built-in LOOP that resolves default→integrate
+// conflicts before scheduled issue LOOPs are dispatched.
+const BaselineAlignWorkflowID = domain.BaselineAlignWorkflowID
 
-// BaselineAlignAgentID is the platform-shared resolve role for that SOP.
+// BaselineAlignAgentID is the platform-shared resolve role for that LOOP.
 const BaselineAlignAgentID = domain.BaselineAlignAgentID
 
+func configureBaselineAlignCLI(wf domain.WorkflowDefinition) (domain.WorkflowDefinition, error) {
+	if wf.ID != BaselineAlignWorkflowID {
+		return wf, nil
+	}
+	executorID := strings.TrimSpace(os.Getenv("AGENTFLOW_BASELINE_ALIGN_EXECUTOR"))
+	if executorID == "" {
+		return wf, nil
+	}
+	if _, ok := repo.BuiltInExecutor(executorID); !ok {
+		return wf, fmt.Errorf("AGENTFLOW_BASELINE_ALIGN_EXECUTOR: unsupported executor %q", executorID)
+	}
+	wf.Nodes = slices.Clone(wf.Nodes)
+	for i, node := range wf.Nodes {
+		if node.Type == "agent" && node.AgentID == BaselineAlignAgentID {
+			wf.Nodes[i].ExecutorID = executorID
+		}
+	}
+	return wf, nil
+}
+
 // AlignConflictError means the shared integrate branch and the repository
-// default branch diverged. Scheduled issue SOPs for that repository must wait.
+// default branch diverged. Scheduled issue LOOPs for that repository must wait.
 type AlignConflictError struct {
 	Integrate string
 	Default   string
@@ -91,13 +114,14 @@ func autoSucceedAlignApprovals(r *domain.Run, now time.Time) bool {
 // RenderBlocks renders the conflicted hunks as a labeled markdown fragment
 // for the alignment agent prompt and the platform UI. Empty when no blocks
 // were extracted (e.g. binary files only).
-func (e *AlignConflictError) RenderBlocks() string {
+func (e *AlignConflictError) RenderBlocks(lang locale.Language) string {
 	if len(e.Blocks) == 0 {
 		return ""
 	}
 	var b strings.Builder
 	for _, blk := range e.Blocks {
-		fmt.Fprintf(&b, "\n### 冲突文件 %s\n```text\n<<<<<<< ours（集成分支 %s）\n%s\n=======\n%s\n>>>>>>> theirs（默认分支 %s）\n```\n",
+		fmt.Fprintf(&b, lang.Text("\n### 冲突文件 %s\n```text\n<<<<<<< ours（集成分支 %s）\n%s\n=======\n%s\n>>>>>>> theirs（默认分支 %s）\n```\n",
+			"\n### Conflicting file %s\n```text\n<<<<<<< ours (integration branch %s)\n%s\n=======\n%s\n>>>>>>> theirs (default branch %s)\n```\n"),
 			blk.File, e.Integrate, blk.Ours, blk.Theirs, e.Default)
 	}
 	return b.String()

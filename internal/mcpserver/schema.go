@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"github.com/goccy/go-yaml"
 	"math"
+	"strconv"
 	"strings"
 	"sync"
 )
@@ -140,6 +141,182 @@ func normalizeContractPath(path string) string {
 		}
 	}
 	return strings.Join(parts, "/")
+}
+
+// NormalizeToolArguments returns args with path and query parameters passed at
+// the top level moved into the path and query objects, and query values
+// rendered as strings. Tools without a request body treat every other
+// top-level scalar as a query parameter; tools with one move only documented
+// query parameters, so misplaced body fields still fail validation.
+func NormalizeToolArguments(op application.Operation, args map[string]any) map[string]any {
+	contractOnce.Do(func() { _ = yaml.Unmarshal(apidocs.OpenAPI, &contract) })
+	out := make(map[string]any, len(args))
+	for key, value := range args {
+		out[key] = value
+	}
+	path, pathOK := copyArgumentObject(out["path"])
+	query, queryOK := copyArgumentObject(out["query"])
+	pathNames := pathParameterNames(op.Path)
+	route, method := contractOperation(op)
+	queryFields, _ := queryParameterSchema(route, method)
+	hasBody := op.Method == "POST" || op.Method == "PUT"
+	for key, value := range args {
+		switch key {
+		case "path", "query", "body":
+			continue
+		}
+		if pathOK && containsString(pathNames, key) {
+			if argumentBlank(path[key]) {
+				path[key] = value
+			}
+			delete(out, key)
+			continue
+		}
+		_, documented := queryFields[key]
+		if !queryOK || (hasBody && !documented) {
+			continue
+		}
+		if s, ok := queryArgumentString(value); ok {
+			if argumentBlank(query[key]) {
+				query[key] = s
+			}
+			delete(out, key)
+		}
+	}
+	for key, value := range query {
+		if s, ok := queryArgumentString(value); ok {
+			query[key] = s
+		}
+	}
+	if pathOK && len(path) > 0 {
+		out["path"] = path
+	}
+	if queryOK && len(query) > 0 {
+		out["query"] = query
+	}
+	return out
+}
+
+// copyArgumentObject copies a path or query wrapper; ok is false when the
+// caller sent something other than an object, which validation then reports.
+func copyArgumentObject(v any) (map[string]any, bool) {
+	if v == nil {
+		return map[string]any{}, true
+	}
+	object, ok := v.(map[string]any)
+	if !ok {
+		return nil, false
+	}
+	out := make(map[string]any, len(object))
+	for key, value := range object {
+		out[key] = value
+	}
+	return out, true
+}
+
+// argumentBlank reports whether a nested path or query value is missing or
+// empty, so a top-level value can still fill it.
+func argumentBlank(v any) bool {
+	if v == nil {
+		return true
+	}
+	s, ok := v.(string)
+	return ok && strings.TrimSpace(s) == ""
+}
+
+// integerNumberString renders an integral JSON number such as 20.0 or 2e1 as
+// a plain decimal integer; other numbers keep their literal form so the API
+// still rejects non-integer values. The check works on the literal's digits:
+// ParseFloat rounds, which would let 20.000000000000001 pass as 20 and
+// 1e-400 as 0.
+func integerNumberString(n json.Number) string {
+	literal := n.String()
+	if _, err := strconv.ParseInt(literal, 10, 64); err == nil {
+		return literal
+	}
+	sign, body := "", literal
+	if strings.HasPrefix(body, "-") {
+		sign, body = "-", body[1:]
+	}
+	mantissa, exponent := body, 0
+	if i := strings.IndexAny(body, "eE"); i >= 0 {
+		e, err := strconv.Atoi(body[i+1:])
+		if err != nil || e > 1<<20 || e < -(1<<20) {
+			return literal
+		}
+		mantissa, exponent = body[:i], e
+	}
+	intPart, fracPart, _ := strings.Cut(mantissa, ".")
+	if intPart == "" || !decimalDigits(intPart) || !decimalDigits(fracPart) {
+		return literal
+	}
+	// The value is digits × 10^scale; trailing zeros only raise the scale.
+	digits := intPart + fracPart
+	scale := exponent - len(fracPart)
+	trimmed := strings.TrimRight(digits, "0")
+	scale += len(digits) - len(trimmed)
+	trimmed = strings.TrimLeft(trimmed, "0")
+	if trimmed == "" {
+		return "0"
+	}
+	if scale < 0 || len(trimmed)+scale > 19 {
+		return literal
+	}
+	value := sign + trimmed + strings.Repeat("0", scale)
+	if _, err := strconv.ParseInt(value, 10, 64); err != nil {
+		return literal
+	}
+	return value
+}
+
+func decimalDigits(s string) bool {
+	for _, r := range s {
+		if r < '0' || r > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+// queryArgumentString renders a scalar, or a list of scalars as a
+// comma-separated value, the way the HTTP query string carries it.
+func queryArgumentString(v any) (string, bool) {
+	switch value := v.(type) {
+	case string:
+		return value, true
+	case bool:
+		return strconv.FormatBool(value), true
+	case json.Number:
+		return integerNumberString(value), true
+	case float64:
+		return strconv.FormatFloat(value, 'f', -1, 64), true
+	case int:
+		return strconv.Itoa(value), true
+	case int64:
+		return strconv.FormatInt(value, 10), true
+	case []any:
+		parts := make([]string, 0, len(value))
+		for _, item := range value {
+			s, ok := queryArgumentString(item)
+			if !ok {
+				return "", false
+			}
+			parts = append(parts, s)
+		}
+		return strings.Join(parts, ","), true
+	case []string:
+		return strings.Join(value, ","), true
+	}
+	return "", false
+}
+
+func containsString(values []string, target string) bool {
+	for _, value := range values {
+		if value == target {
+			return true
+		}
+	}
+	return false
 }
 
 // ValidateToolInput rejects missing contract fields before a draft is accepted.

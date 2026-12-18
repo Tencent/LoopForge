@@ -117,7 +117,7 @@ func sandboxTerminalCommandBound(ctx context.Context, sandbox Sandbox, command C
 			return nil, err
 		}
 		credentials.GitHTTPHosts = runGitHosts(credentials)
-		command, err = bindCommand(sandbox, sandbox.Workspace(), prepared, credentials)
+		command, err = bindCommand(ctx, sandbox, sandbox.Workspace(), prepared, credentials)
 		if err != nil {
 			closeGit()
 			return nil, err
@@ -138,6 +138,9 @@ func sandboxTerminalCommandBound(ctx context.Context, sandbox Sandbox, command C
 		if err := s.ensureStarted(ctx); err != nil {
 			return nil, err
 		}
+		if err := s.prepareCommandGitTools(ctx, command.environment); err != nil {
+			return nil, err
+		}
 		return s.terminalCommand(command), nil
 	default:
 		return nil, fmt.Errorf("工作区沙箱不支持交互终端；不能降级为宿主机终端")
@@ -146,7 +149,7 @@ func sandboxTerminalCommandBound(ctx context.Context, sandbox Sandbox, command C
 
 func (s *dockerSandbox) terminalCommand(command CommandSpec) *exec.Cmd {
 	args := []string{"exec", "-it"}
-	for _, value := range appendEnvironment(nil, s.profile.Environment, command.environment) {
+	for _, value := range appendEnvironment(nil, s.dependencyCacheEnvironment(), s.profile.Environment, command.environment) {
 		args = append(args, "-e", value)
 	}
 	args = append(args, s.name)

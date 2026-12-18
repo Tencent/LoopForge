@@ -9,7 +9,7 @@ import vm from 'node:vm';
 import { fileURLToPath } from 'node:url';
 
 const web = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..', 'web', 'app');
-const files = ['flow-history.js', 'flow-viewport.js', 'flow-palette.js', 'flows.js'];
+const files = ['issue-model.js', 'flow-history.js', 'flow-viewport.js', 'flow-palette.js', 'flows.js'];
 
 const fakeEl = (extra = {}) => ({
   value: '', innerHTML: '', textContent: '', hidden: false, dataset: {},
@@ -35,6 +35,10 @@ function load({ workflows = [], projectId = 'p1', elements = {}, groups = [], ag
     state: { workflow: null, data: { workflows, agents: [], executors: [], projects: [], sandboxes: [] }, projectFilter: projectId },
     $: () => null, $$: () => [],
     toast: m => toasts.push(m),
+    // flow-palette.js renders its empty state through the page's lfT i18n
+    // helper (window.lfT in the browser); stub it with the default Chinese
+    // text the assertions below expect.
+    window: { lfT: zh => zh },
     uid: p => `${p}-${Math.random().toString(36).slice(2, 8)}`,
     clone: v => JSON.parse(JSON.stringify(v)),
     escapeHTML: v => String(v ?? ''),
@@ -43,13 +47,21 @@ function load({ workflows = [], projectId = 'p1', elements = {}, groups = [], ag
     catalogGeneric: wf => !!wf?.generic,
     catalogVisible: () => true,
     isPlatformAdmin: () => false,
+    projectMemberRole: role => String(role || 'member').trim().toLowerCase(),
     catalogWorkflows: () => workflows.filter(w => !w.generic),
     workflowAgents: () => agents,
+    normalizeRoleName: name => String(name || "").trim().toLowerCase(),
+    agentOwnerLabels: () => new Map(),
+    agentReferenceWorkflows: () => new Map(),
     workflowAgent: id => agents.find(a => a.id === id) || null,
     workflowStages: wf => [wf.nodes],
+    // Mirrors sops.js, which the LOOP switcher calls since #1320.
+    workflowVersionLabel: w => (w.publishedRevision || w.status === 'published' ? `v${w.version || 1}` : ''),
     rememberOpenWorkflow: () => {},
     renderAll: () => {},
   };
+  ctx.window = ctx;
+  ctx.lfT = zh => zh;
   vm.createContext(ctx);
   for (const f of files) vm.runInContext(fs.readFileSync(path.join(web, f), 'utf8'), ctx, { filename: f });
   const run = code => vm.runInContext(code, ctx);
@@ -72,12 +84,20 @@ function withWorkflow(wf = graph(), opts) {
 }
 
 test('setRejectTo sets one reject route with onFailure=reject and clears back to fail', () => {
-  const { ctx, run } = withWorkflow();
+  const { ctx, run, toasts } = withWorkflow();
   const b = ctx.state.workflow.nodes[1];
+  const c = ctx.state.workflow.nodes[2];
   assert.equal(run("setRejectTo('b','a')"), true);
   assert.deepEqual([b.rejectTo, b.onFailure], ['a', 'reject']);
-  assert.equal(run("setRejectTo('b','c')"), true);
-  assert.deepEqual([b.rejectTo, b.onFailure], ['c', 'reject'], 'a second drag replaces the single reject target');
+  // The failure route only accepts strict ancestors (#1613): a downstream
+  // target is refused with a toast instead of being wired up.
+  assert.equal(run("setRejectTo('b','c')"), false, 'a downstream target is refused');
+  assert.deepEqual([b.rejectTo, b.onFailure], ['a', 'reject']);
+  assert.equal(toasts.includes('失败只能打回到上游节点'), true);
+  assert.equal(run("setRejectTo('c','b')"), true);
+  assert.deepEqual([c.rejectTo, c.onFailure], ['b', 'reject']);
+  assert.equal(run("setRejectTo('c','a')"), true, 'a second drag replaces the single reject target');
+  assert.deepEqual([c.rejectTo, c.onFailure], ['a', 'reject']);
   assert.equal(run("setRejectTo('b','b')"), false, 'cannot reject to itself');
   assert.equal(run("setRejectTo('b','missing')"), false);
   assert.equal(run("setRejectTo('b','')"), true);
@@ -140,6 +160,25 @@ test('read-only workflows reject graph edits', () => {
   assert.ok(toasts.some(t => t.includes('共享')));
 });
 
+test('a viewer of the current project can read a LOOP but cannot edit or save it', async () => {
+  const wf = { ...graph(), projectId: 'p1', revision: 1, version: 1, status: 'draft' };
+  const { ctx, run, toasts } = withWorkflow(wf);
+  ctx.state.authRequired = true;
+  ctx.state.currentUser = { id: 11 };
+  const member = { userId: 11, role: 'viewer' };
+  ctx.state.data.projects = [{ id: 'p1', ownerId: 10, members: [member] }];
+
+  assert.equal(run('flowReadOnly()'), true);
+  assert.equal(run('flowStatusPill(state.workflow).label'), '只读');
+  assert.equal(run("removeNode('a')"), false);
+  await assert.rejects(run('saveWorkflow()'), /此项目仅可查看/);
+  await run('publishWorkflow()');
+  assert.ok(toasts.includes('此项目仅可查看'));
+
+  member.role = 'member';
+  assert.equal(run('flowReadOnly()'), false);
+});
+
 test('flowHistory caps at 50, merges bursts by key and resets per workflow', () => {
   const { ctx, run } = withWorkflow();
   assert.equal(run('flowHistory.limit'), 50);
@@ -172,7 +211,7 @@ test('toWorld converts client points through pan and zoom', () => {
   assert.deepEqual(json('flowViewport.toWorld(150,100)'), { x: 100, y: 100 });
 });
 
-test('the SOP switcher groups own, shared and generic workflows and keeps an unsaved draft', () => {
+test('the LOOP switcher groups own, shared and generic workflows and keeps an unsaved draft', () => {
   const workflows = [
     { id: 'own', name: '本项目流程', projectId: 'p1', nodes: [] },
     { id: 'shared', name: '共享流程', projectId: 'p2', nodes: [] },
@@ -186,7 +225,7 @@ test('the SOP switcher groups own, shared and generic workflows and keeps an uns
 
 test('the node library search filters roles and built-in items and shows an empty state', () => {
   const item = text => fakeEl({ textContent: text });
-  const control = [item('脚本 Shell / Python 命令'), item('子 SOP 跑完另一条流程再继续'), item('预览构建 构建静态站点并归档')];
+  const control = [item('脚本 Shell / Python 命令'), item('子 LOOP 跑完另一条流程再继续'), item('预览构建 构建静态站点并归档')];
   const collab = [item('人工门禁 停下等待人工确认')];
   const groups = [
     fakeEl({ dataset: { palGroup: 'role' } }),
@@ -228,7 +267,7 @@ test('the node library search filters roles and built-in items and shows an empt
   assert.deepEqual([...control, ...collab].map(i => i.hidden), [false, false, false, false]);
 });
 
-test('the SOP switcher query filters by name or id and reports no match', () => {
+test('the LOOP switcher query filters by name or id and reports no match', () => {
   const workflows = [
     { id: 'wf-build', name: '构建发布', projectId: 'p1', nodes: [] },
     { id: 'wf-review', name: '代码评审', projectId: 'p2', nodes: [] },
@@ -251,7 +290,7 @@ test('the SOP switcher query filters by name or id and reports no match', () => 
   q.value = 'zzz';
   run('flowPalette.renderSwitcher()');
   assert.deepEqual(ids(), []);
-  assert.match(list.innerHTML, /没有匹配的 SOP/);
+  assert.match(list.innerHTML, /没有匹配的 LOOP/);
 });
 
 test('flowHistory.current changes on every later edit so a stale toast undo is refused', () => {
@@ -274,7 +313,7 @@ test('crowded legacy rows are widened so nodes stop overlapping; normal layouts 
   assert.deepEqual(ctx.state.workflow.nodes.map(n => n.position.x), [80, 360, 640]);
   assert.equal(ctx.state.workflow.nodes[1].position.y, 200);
   assert.equal(run('spreadCrowdedNodes(state.workflow)'), false, 'idempotent');
-  assert.equal(ctx.state.workflowDirty, undefined, 'a display fix does not mark the SOP unsaved');
+  assert.equal(ctx.state.workflowDirty, undefined, 'a display fix does not mark the LOOP unsaved');
 
   ctx.state.workflow = { ...graph(), nodes: row(180) };
   assert.equal(run('spreadCrowdedNodes(state.workflow)'), true);
@@ -290,4 +329,34 @@ test('crowded legacy rows are widened so nodes stop overlapping; normal layouts 
   ctx.state.workflow = { ...graph(), nodes: ['a', 'b'].map((id, i) => node(id, { position: { x: 80, y: 80 + i * 110 } })) };
   assert.equal(run('spreadCrowdedNodes(state.workflow)'), true);
   assert.equal(ctx.state.workflow.nodes[1].position.y - ctx.state.workflow.nodes[0].position.y, 160);
+});
+
+test('arrangeWorkflowNodes is idempotent and arrangeBeforeCommit organizes messy layouts without recording no-ops', () => {
+  const { ctx, run, json } = withWorkflow({
+    ...graph(),
+    nodes: [
+      node('a', { position: { x: 500, y: 300 } }),
+      node('b', { position: { x: 40, y: 20 } }),
+      node('c', { position: { x: 120, y: 400 } }),
+    ],
+  });
+  ctx.workflowStages = wf => [[wf.nodes[0]], [wf.nodes[1], wf.nodes[2]]];
+  run('flowHistory.clear()');
+
+  assert.equal(run('arrangeBeforeCommit()'), true);
+  assert.deepEqual(json('state.workflow.nodes.map(n => n.position)'), [
+    { x: 80, y: 80 },
+    { x: 400, y: 80 },
+    { x: 400, y: 270 },
+  ]);
+  assert.equal(run('flowHistory.canUndo()'), true, 'moving nodes records an undo entry');
+
+  assert.equal(run('arrangeBeforeCommit()'), false, 'already-arranged layout is a no-op');
+  assert.equal(run('flowHistory.undo()'), true);
+  assert.deepEqual(json('state.workflow.nodes.map(n => n.position)'), [
+    { x: 500, y: 300 },
+    { x: 40, y: 20 },
+    { x: 120, y: 400 },
+  ]);
+  assert.equal(run('flowHistory.canUndo()'), false, 'the second no-op call did not push an extra undo entry');
 });

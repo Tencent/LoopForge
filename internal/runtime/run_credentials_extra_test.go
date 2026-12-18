@@ -50,7 +50,7 @@ func TestBindExtraCredentialEnv(t *testing.T) {
 	}
 	credentials := RunCredentials{Extra: map[string]string{"gateway": "tok-1"}}
 
-	bound, err := bindCommand(sb, sb.workspace, command, credentials)
+	bound, err := bindCommand(t.Context(), sb, sb.workspace, command, credentials)
 	if err != nil {
 		t.Fatalf("bindCommand: %v", err)
 	}
@@ -66,7 +66,7 @@ func TestBindExtraCredentialEnv(t *testing.T) {
 	// Without the binding the mapping is inert.
 	plain := command
 	plain.CredentialBindings = nil
-	bound, err = bindCommand(sb, sb.workspace, plain, credentials)
+	bound, err = bindCommand(t.Context(), sb, sb.workspace, plain, credentials)
 	if err != nil {
 		t.Fatalf("bindCommand without binding: %v", err)
 	}
@@ -103,6 +103,22 @@ func TestCompactCommandRedactsCredentialEnvKeysByOrigin(t *testing.T) {
 	}
 }
 
+func TestDockerExecPassesCredentialEnvironmentByName(t *testing.T) {
+	useFakeCommands(t, map[string]string{"docker": `#!/bin/sh
+test "$BOUND_HEADER" = "fixture-header-value" || exit 1
+printf '%s\n' "$@"
+`})
+	sb := &dockerSandbox{name: "fixture", workspace: t.TempDir()}
+	command := CommandSpec{
+		Argv: []string{"true"}, environment: map[string]string{"BOUND_HEADER": "fixture-header-value"},
+		credentialEnvKeys: []string{"BOUND_HEADER"},
+	}
+	args, err := sb.execOnce(t.Context(), command, nil)
+	if err != nil || !strings.Contains(args, "-e\nBOUND_HEADER\n") || strings.Contains(args, "fixture-header-value") {
+		t.Fatalf("Docker must receive the bound value through its environment and only the name on argv: %v", err)
+	}
+}
+
 func TestBindExtraMarksCredentialEnvKeysForRedaction(t *testing.T) {
 	sb := &localSandbox{id: "extra-cred-redact", workspace: t.TempDir()}
 	command := CommandSpec{
@@ -110,7 +126,7 @@ func TestBindExtraMarksCredentialEnvKeysForRedaction(t *testing.T) {
 		CredentialBindings: []CredentialBinding{BindExtra},
 		ExtraCredentialEnv: map[string]string{"AWS_SECRET_ACCESS_KEY": "gateway"},
 	}
-	bound, err := bindCommand(sb, sb.workspace, command, RunCredentials{Extra: map[string]string{"gateway": "tok-1"}})
+	bound, err := bindCommand(t.Context(), sb, sb.workspace, command, RunCredentials{Extra: map[string]string{"gateway": "tok-1"}})
 	if err != nil {
 		t.Fatalf("bindCommand: %v", err)
 	}
@@ -152,7 +168,7 @@ func TestConversationPathBindsExtraCredentialEnv(t *testing.T) {
 		CredentialBindings: wire.Bindings,
 		ExtraCredentialEnv: wire.ExtraCredentialEnv,
 	}
-	bound, err := bindCommand(sb, sb.workspace, rebuilt, wire.Credentials)
+	bound, err := bindCommand(t.Context(), sb, sb.workspace, rebuilt, wire.Credentials)
 	if err != nil {
 		t.Fatalf("bindCommand: %v", err)
 	}

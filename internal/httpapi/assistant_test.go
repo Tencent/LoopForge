@@ -22,11 +22,37 @@ func TestDecodeAssistantCLIResult(t *testing.T) {
 	if err != nil || !strings.Contains(out, `"message":"ok"`) {
 		t.Fatalf("is_error with body should still return result: out=%q err=%v", out, err)
 	}
-	if _, err := decodeAssistantCLIResult("", false, nil, []string{"boom"}); err == nil || !strings.Contains(err.Error(), "did not emit type=result") {
+	if _, err := decodeAssistantCLIResult("", false, nil, []string{"boom"}); !errors.Is(err, errAssistantMissingResult) {
 		t.Fatalf("empty result should fail: %v", err)
 	}
 	if _, err := decodeAssistantCLIResult("ok", false, errors.New("signal: killed"), []string{"x"}); err == nil || !strings.Contains(err.Error(), "signal: killed") {
 		t.Fatalf("process error should fail: %v", err)
+	}
+	// A non-zero exit keeps the error result that names the cause.
+	_, err = decodeAssistantCLIResult("Prompt is too long", true, errors.New("exit status 1"), nil)
+	if err == nil || !strings.Contains(err.Error(), "exit status 1") || !assistantContextLimitExceeded(context.Background(), err) {
+		t.Fatalf("error result lost on non-zero exit: %v", err)
+	}
+	if _, err := decodeAssistantCLIResult("partial reply", false, errors.New("exit status 1"), nil); err == nil || strings.Contains(err.Error(), "partial reply") {
+		t.Fatalf("non-error result leaked into the process error: %v", err)
+	}
+}
+
+func TestSynthesizedCLIErrorIsNotReplyOrProgress(t *testing.T) {
+	for _, line := range []string{
+		`{"type":"assistant","message":{"model":"<synthetic>","content":[{"type":"text","text":"Prompt is too long"}]},"error":"invalid_request"}`,
+		`{"type":"assistant","message":{"model":"<synthetic>","content":[{"type":"text","text":"Prompt is too long"}]}}`,
+		`{"type":"assistant","message":{"model":"claude-sonnet-4-5","content":[{"type":"text","text":"API Error: 400 prompt is too long"}]},"error":"invalid_request"}`,
+	} {
+		for _, ev := range assistantStreamEvents(line) {
+			if assistantPhaseProgress(ev) {
+				t.Fatalf("CLI error message counted as progress: %s -> %+v", line, ev)
+			}
+		}
+	}
+	reply := assistantStreamEvents(`{"type":"assistant","message":{"model":"claude-sonnet-4-5","content":[{"type":"text","text":"正常回复"}]},"error":null}`)
+	if len(reply) != 1 || reply[0].Kind != "answer" {
+		t.Fatalf("model reply dropped: %+v", reply)
 	}
 }
 
@@ -58,8 +84,7 @@ func TestAssistantDraftBoundary(t *testing.T) {
 		{"assistant task", `{"message":"草稿","drafts":[{"tool":"assistant_tasks_save","body":{"name":"每小时检查待办","prompt":"列出当前项目未完成事项","intervalSec":3600,"enabled":true,"projectId":"p"}}]}`, "p", true},
 		{"assistant task cron", `{"message":"草稿","drafts":[{"tool":"assistant_tasks_save","body":{"name":"工作日巡检","prompt":"列出当前项目未完成事项","cron":"0 9 * * 1-5","model":"default","enabled":true,"projectId":"p"}}]}`, "p", true},
 		{"schedule job", `{"message":"草稿","drafts":[{"tool":"schedule_jobs_save","body":{"id":"job-1","name":"TAPD 自动开发","projectId":"p","source":"tapd","workflowId":"wf","intervalSec":300,"tapdWorkspaceId":"ws","tapdIterationId":"it","enabled":true}}]}`, "p", true},
-		{"sandbox", `{"message":"草稿","drafts":[{"tool":"sandboxes_save","body":{"id":"p-box","name":"Docker 沙箱","projectId":"p","driver":"docker","dockerfileId":"p-df"}}]}`, "p", true},
-		{"dockerfile", `{"message":"草稿","drafts":[{"tool":"dockerfiles_save","body":{"id":"p-df","name":"构建镜像","projectId":"p","content":"FROM debian:12"}}]}`, "p", true},
+		{"sandbox", `{"message":"草稿","drafts":[{"tool":"sandboxes_save","body":{"id":"p-box","name":"Docker 沙箱","projectId":"p","driver":"docker","dockerfile":{"content":"FROM debian:12"}}}]}`, "p", true},
 		{"script node", `{"message":"草稿","drafts":[{"tool":"workflows_save","body":{"id":"a","name":"A","projectId":"p","status":"draft","sandboxProfileId":"s","edges":[],"nodes":[{"id":"script","name":"脚本","type":"script","scriptLanguage":"shell","script":"printf ok"}]}}]}`, "p", true},
 		{"hook allowed", `{"message":"草稿","drafts":[{"tool":"agents_save","body":{"id":"a","name":"A","projectId":"p","hooks":[{"id":"h1","name":"start","event":"SessionStart","language":"shell","script":"echo hi"}]}}]}`, "p", true},
 		{"publish", `{"message":"草稿","drafts":[{"tool":"workflows_publish","path":{"id":"a"}}]}`, "p", true},
@@ -272,7 +297,7 @@ func TestAssistantPromptDoesNotInjectProjectCatalog(t *testing.T) {
 		ID: "p-dev-review-test", Name: "开发-评审-测试流程", ProjectID: "p", Status: "draft", Revision: 1,
 		Nodes: []domain.WorkflowNode{{ID: "dev", Name: "开发实现", Type: "agent", Script: strings.Repeat("HUGE_SOP", 2000)}},
 	})
-	if err := st.PutDockerfile(domain.DockerfileDefinition{ID: "p-df", Name: "构建镜像", ProjectID: "p", Content: "FROM debian:12"}); err != nil {
+	if err := st.PutSandbox(domain.SandboxProfile{ID: "p-box", Name: "构建镜像", ProjectID: "p", Driver: "docker", Dockerfile: &domain.SandboxDockerfile{Content: "FROM debian:12"}}); err != nil {
 		t.Fatal(err)
 	}
 	h := &assistantHandlers{deps: &deps{repo: st}}

@@ -13,7 +13,7 @@ func TestAssistantEngineModelsKeepPersonalCatalogOnOfficialKey(t *testing.T) {
 	previous := assistantEngineDiscover
 	t.Cleanup(func() { assistantEngineDiscover = previous })
 	var discovered []string
-	assistantEngineDiscover = func(_ context.Context, _ bool, _, baseURL string) ([]assistantDiscoveredModel, error) {
+	assistantEngineDiscover = func(_ context.Context, _ string, _ bool, _, baseURL string) ([]assistantDiscoveredModel, error) {
 		discovered = append(discovered, baseURL)
 		return []assistantDiscoveredModel{{ID: "remote-model", Name: "Remote"}}, nil
 	}

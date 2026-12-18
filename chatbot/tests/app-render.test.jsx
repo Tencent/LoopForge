@@ -1,7 +1,8 @@
 import React from "react";
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, test, vi } from "vitest";
+import { modelProviderFor } from "../src/ModelProviderIcon";
 
 const chat = {
   user: { id: "u1", loginName: "tester", chineseName: "测试用户" },
@@ -29,6 +30,8 @@ const chat = {
   ],
   setExecutor: vi.fn(),
   sponsoredModel: "m1",
+  sponsored: false,
+  modelCredentialSource: "",
   generation: null,
   live: { answer: "", thinking: "", tools: [], activity: [] },
   error: "",
@@ -70,6 +73,150 @@ vi.mock("mermaid", () => ({
 import App from "../src/App.jsx";
 
 describe("App", () => {
+  test("continues the conversation with its linked requirement unavailable", async () => {
+    const original = { activeId: chat.activeId, session: chat.session, projectId: chat.projectId, issueId: chat.issueId, busy: chat.busy };
+    const user = userEvent.setup();
+    try {
+      Object.assign(chat, {
+        activeId: "linked-chat",
+        projectId: "p1",
+        issueId: "deleted-issue",
+        session: {
+          id: "linked-chat", projectId: "p1", issueId: "deleted-issue", issueUnavailable: true,
+          messages: [{ role: "user", content: "看看这个需求" }],
+        },
+      });
+      chat.send.mockClear();
+      chat.linkIssue.mockClear();
+      chat.linkIssue.mockResolvedValue(true);
+      const { rerender } = render(<App />);
+      const notice = screen.getByText("原关联需求不可用，可以直接继续对话。").closest(".linked-issue-notice");
+      expect(notice).toBeInTheDocument();
+      expect(notice.closest(".composer-stack")).toBeNull();
+      await user.type(screen.getByRole("textbox", { name: "消息" }), "继续");
+      await user.click(within(notice).getByRole("button", { name: "重新关联" }));
+      const picker = screen.getByRole("dialog", { name: "会话主需求" });
+      expect(within(picker).getByRole("button", { name: "解除关联" })).toBeInTheDocument();
+      expect(within(picker).queryByRole("link")).not.toBeInTheDocument();
+      await user.click(within(picker).getByRole("button", { name: "关闭" }));
+      expect(screen.getByRole("textbox", { name: "消息" })).toHaveValue("继续");
+      await user.click(within(notice).getByRole("button", { name: "解除关联" }));
+      expect(chat.linkIssue).toHaveBeenCalledWith("");
+      await user.click(screen.getByRole("button", { name: "发送消息" }));
+      expect(chat.send).toHaveBeenCalledWith(expect.objectContaining({ text: "继续" }));
+
+      chat.busy = true;
+      rerender(<App />);
+      expect(within(notice).getByRole("button", { name: "解除关联" })).toBeDisabled();
+      expect(within(notice).getByRole("button", { name: "重新关联" })).toBeDisabled();
+    } finally {
+      Object.assign(chat, original);
+    }
+  });
+
+  test("an empty Pi model directory explains the block and links to its own credential", async () => {
+    const original = { executor: chat.executor, executors: chat.executors, models: chat.models, model: chat.model, canEnterCustomModel: chat.canEnterCustomModel };
+    const parent = { postMessage: vi.fn() };
+    const descriptor = Object.getOwnPropertyDescriptor(window, "parent");
+    Object.defineProperty(window, "parent", { configurable: true, get: () => parent });
+    try {
+      Object.assign(chat, { executor: "pi", executors: [{ id: "pi", icon: "terminal", label: "Pi" }], models: [], model: "", canEnterCustomModel: false });
+      render(<App />);
+      await userEvent.setup().click(screen.getByRole("button", { name: "选择模型" }));
+      const menu = await screen.findByRole("menu", { name: "模型" });
+      expect(within(menu).getByText(/尚未提供具体模型/)).toBeInTheDocument();
+      fireEvent.click(within(menu).getByRole("menuitem", { name: "去添加模型" }));
+      expect(parent.postMessage).toHaveBeenCalledWith({ type: "agentflow-chat-open-view", view: "settings", credential: "agentCli.pi" }, location.origin);
+    } finally {
+      Object.assign(chat, original);
+      if (descriptor) Object.defineProperty(window, "parent", descriptor);
+    }
+  });
+
+  test("a model ID typed by hand shows without its CLI prefix", () => {
+    const original = { executor: chat.executor, executors: chat.executors, models: chat.models, model: chat.model, canEnterCustomModel: chat.canEnterCustomModel };
+    try {
+      Object.assign(chat, {
+        executor: "opencode", executors: [{ id: "opencode", icon: "terminal", label: "OpenCode", detail: "OpenCode" }],
+        models: [], model: "opencode:glm-5.3-flash", canEnterCustomModel: true,
+      });
+      const view = render(<App />);
+      expect([...view.container.querySelectorAll(".model-picker-label")].map((el) => el.textContent)).toContain("glm-5.3-flash");
+      expect(view.container.textContent).not.toContain("opencode:glm-5.3-flash");
+      view.unmount();
+    } finally {
+      Object.assign(chat, original);
+    }
+  });
+
+  test("tells the workbench whether the composer is centred (home) or at the bottom (conversation)", () => {
+    const parent = { postMessage: vi.fn() };
+    const descriptor = Object.getOwnPropertyDescriptor(window, "parent");
+    const original = { activeId: chat.activeId, session: chat.session };
+    Object.defineProperty(window, "parent", { configurable: true, get: () => parent });
+    const layouts = () => parent.postMessage.mock.calls.filter(([m]) => m?.type === "agentflow-chat-layout").map(([m, origin]) => [m.layout, origin]);
+    try {
+      Object.assign(chat, { activeId: null, session: null });
+      const view = render(<App />);
+      expect(layouts()).toEqual([["home", location.origin]]);
+      Object.assign(chat, { activeId: "s1", session: { id: "s1", messages: [{ role: "user", content: "hi" }] } });
+      view.rerender(<App />);
+      expect(layouts()).toEqual([["home", location.origin], ["conversation", location.origin]]);
+      Object.assign(chat, { activeId: "s2", session: { id: "s2", messages: [{ role: "user", content: "hi" }] } });
+      view.rerender(<App />);
+      expect(layouts()).toHaveLength(2);
+      Object.assign(chat, { activeId: null, session: null });
+      view.rerender(<App />);
+      expect(layouts().at(-1)).toEqual(["home", location.origin]);
+      view.unmount();
+    } finally {
+      Object.assign(chat, original);
+      if (descriptor) Object.defineProperty(window, "parent", descriptor);
+      else delete window.parent;
+    }
+  });
+
+  test("pages the transcript without losing the reading position or original message indexes", () => {
+    const original = { activeId: chat.activeId, session: chat.session };
+    const messages = Array.from({ length: 85 }, (_, index) => ({
+      role: "user", content: "Message " + index,
+    }));
+    const open = (id, rows) => Object.assign(chat, { activeId: id, session: { id, messages: rows } });
+    const more = () => screen.queryByRole("button", { name: "显示更早的消息" });
+    open("long", messages.slice(0, 39));
+    try {
+      const view = render(<App />);
+      const rows = () => [...view.container.querySelectorAll("[data-message-index]")];
+      expect(rows()).toHaveLength(39);
+      expect(more()).toBeNull();
+      open("long", messages);
+      view.rerender(<App />);
+      expect(rows()).toHaveLength(40);
+      expect(rows()[0].dataset.messageIndex).toBe("45");
+      const scroller = view.container.querySelector(".message-scroll");
+      Object.defineProperty(scroller, "scrollHeight", { value: 2000 });
+      fireEvent.scroll(scroller, { target: { scrollTop: 100 } });
+      open("long", [...messages, { role: "assistant", content: "New reply" }]);
+      view.rerender(<App />);
+      expect(rows()[0].dataset.messageIndex).toBe("45");
+      expect(rows().at(-1)).toHaveTextContent("New reply");
+      fireEvent.click(more());
+      expect(rows()[0].dataset.messageIndex).toBe("5");
+      fireEvent.click(within(rows()[0]).getByRole("button", { name: "编辑消息" }));
+      expect(within(screen.getByRole("dialog")).getByRole("textbox")).toHaveValue("Message 5");
+      fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "关闭" }));
+      fireEvent.click(more());
+      expect(rows()).toHaveLength(86);
+      expect(more()).toBeNull();
+      open("other", messages);
+      view.rerender(<App />);
+      expect(rows()).toHaveLength(40);
+      expect(rows()[0].dataset.messageIndex).toBe("45");
+    } finally {
+      Object.assign(chat, original);
+    }
+  });
+
   test("pauses without showing an intermediate stopping state", () => {
     const previous = { ...chat };
     Object.assign(chat, { activeId: "stopping-chat", busy: true, stopping: true,
@@ -91,34 +238,156 @@ describe("App", () => {
       Object.assign(chat, previous);
     }
   });
-  test("keeps the picked approval mode after a reload", async () => {
+  test("keeps draft approval across a reload and moves it to the saved conversation", async () => {
+    const original = { activeId: chat.activeId, session: chat.session };
     const user = userEvent.setup();
     const first = render(<App />);
     await user.click(screen.getByRole("button", { name: "操作确认方式" }));
     await user.click(screen.getByRole("menuitemradio", { name: "帮我批准" }));
     expect(screen.getByRole("button", { name: "操作确认方式" })).toHaveTextContent("帮我批准");
     first.unmount();
-    render(<App />);
-    expect(screen.getByRole("button", { name: "操作确认方式" })).toHaveTextContent("帮我批准");
-    await user.type(screen.getByRole("textbox", { name: /消息|输入/ }), "你好");
-    await user.click(screen.getByRole("button", { name: "发送消息" }));
-    expect(chat.send).toHaveBeenLastCalledWith(expect.objectContaining({ approvalMode: "assisted" }));
-  });
-  test("restores full permission after a reload and resets it for another account", async () => {
-    const user = userEvent.setup();
-    const first = render(<App />);
-    await user.click(screen.getByRole("button", { name: "操作确认方式" }));
-    await user.click(screen.getByRole("menuitemradio", { name: "完全权限" }));
-    first.unmount();
     const reloaded = render(<App />);
-    fireEvent.keyDown(window, { key: "O", ctrlKey: true, shiftKey: true });
-    expect(chat.newChat).toHaveBeenCalled();
-    expect(screen.getByRole("button", { name: "操作确认方式" })).toHaveTextContent("完全权限");
-    await user.type(screen.getByRole("textbox", { name: /消息|输入/ }), "你好");
-    await user.click(screen.getByRole("button", { name: "发送消息" }));
-    expect(chat.send).toHaveBeenLastCalledWith(expect.objectContaining({ approvalMode: "auto" }));
-    const originalUser = chat.user;
     try {
+      expect(screen.getByRole("button", { name: "操作确认方式" })).toHaveTextContent("帮我批准");
+      chat.send.mockImplementationOnce(async ({ onSessionCreated }) => {
+        onSessionCreated({ id: "new-session" });
+        return true;
+      });
+      await user.type(screen.getByRole("textbox", { name: /消息|输入/ }), "你好");
+      await user.click(screen.getByRole("button", { name: "发送消息" }));
+      expect(chat.send).toHaveBeenLastCalledWith(expect.objectContaining({ approvalMode: "assisted" }));
+      expect(screen.getByRole("button", { name: "操作确认方式" })).toHaveTextContent("请求批准");
+      Object.assign(chat, { activeId: "new-session", session: { id: "new-session", messages: [] } });
+      reloaded.rerender(<App />);
+      expect(screen.getByRole("button", { name: "操作确认方式" })).toHaveTextContent("帮我批准");
+    } finally {
+      Object.assign(chat, original);
+    }
+  });
+  test.each([
+    { name: "moves a downgrade", submitted: "auto", changed: "请求批准", saved: "请求批准" },
+    { name: "moves an upgrade", submitted: "confirm", changed: "完全权限", saved: "完全权限" },
+    { name: "keeps the current tab's approval", submitted: "confirm", otherTab: true, changed: "完全权限", saved: "请求批准" },
+  ])("$name while the first session saves", async ({ submitted, changed, saved, otherTab }) => {
+    const original = { activeId: chat.activeId, session: chat.session };
+    const user = userEvent.setup();
+    const view = render(<App />);
+    const select = async (name) => {
+      await user.click(screen.getByRole("button", { name: "操作确认方式" }));
+      await user.click(screen.getByRole("menuitemradio", { name }));
+    };
+    try {
+      if (submitted === "auto") await select("完全权限");
+      let finish;
+      chat.send.mockImplementationOnce(({ onSessionCreated }) => new Promise((resolve) => {
+        finish = () => {
+          onSessionCreated?.({ id: "new-session" });
+          resolve(true);
+        };
+      }));
+      await user.type(screen.getByRole("textbox", { name: "消息" }), "你好");
+      await user.click(screen.getByRole("button", { name: "发送消息" }));
+      expect(chat.send).toHaveBeenLastCalledWith(expect.objectContaining({ approvalMode: submitted }));
+      if (otherTab)
+        localStorage.setItem("loopforge.assistant.conversation.u1.approval.new:", JSON.stringify({ mode: "auto" }));
+      else
+        await select(changed);
+      await act(async () => finish());
+      expect(screen.getByRole("button", { name: "操作确认方式" })).toHaveTextContent(otherTab ? changed : "请求批准");
+      Object.assign(chat, { activeId: "new-session", session: { id: "new-session", messages: [] } });
+      view.rerender(<App />);
+      expect(screen.getByRole("button", { name: "操作确认方式" })).toHaveTextContent(saved);
+    } finally {
+      Object.assign(chat, original);
+    }
+  });
+  test("keeps the open conversation's draft when another draft finishes sending", async () => {
+    const original = { activeId: chat.activeId, session: chat.session };
+    const user = userEvent.setup();
+    const view = render(<App />);
+    let finish;
+    chat.send.mockImplementationOnce(({ onSessionCreated }) => new Promise((resolve) => {
+      finish = () => {
+        onSessionCreated({ id: "new-session" });
+        resolve(true);
+      };
+    }));
+    const input = () => screen.getByRole("textbox", { name: "消息" });
+    try {
+      await user.type(input(), "原草稿");
+      await user.click(screen.getByRole("button", { name: "发送消息" }));
+      Object.assign(chat, { activeId: "s1", session: { id: "s1", messages: [] } });
+      view.rerender(<App />);
+      await user.type(input(), "另一个会话的草稿");
+      await act(async () => finish());
+      expect(input()).toHaveValue("另一个会话的草稿");
+    } finally {
+      Object.assign(chat, original);
+    }
+  });
+  test.each([false, true])("keeps a newer draft and its approval distinct from the first send (before save: %s)", async (beforeSave) => {
+    const original = { activeId: chat.activeId, session: chat.session, projectId: chat.projectId };
+    const user = userEvent.setup();
+    const saved = { id: "new-session", projectId: "p1", messages: [] };
+    let create, accept, wasSubmittedDraft;
+    chat.send.mockImplementationOnce(({ onSessionCreated, isDraftActive }) => new Promise((resolve) => {
+      create = () => onSessionCreated(saved);
+      accept = () => resolve(true);
+      wasSubmittedDraft = isDraftActive;
+    }));
+    const input = () => screen.getByRole("textbox", { name: "消息" });
+    try {
+      chat.projectId = "p1";
+      const view = render(<App />);
+      await user.type(input(), "原草稿");
+      await user.click(screen.getByRole("button", { name: "发送消息" }));
+      if (!beforeSave) {
+        await act(async () => create());
+        Object.assign(chat, { activeId: saved.id, session: saved });
+        view.rerender(<App />);
+        Object.assign(chat, { activeId: null, session: null });
+        view.rerender(<App />);
+      }
+      await user.clear(input());
+      await user.type(input(), "另一份新草稿");
+      expect(wasSubmittedDraft()).toBe(false);
+      await user.click(screen.getByRole("button", { name: "操作确认方式" }));
+      await user.click(screen.getByRole("menuitemradio", { name: "完全权限" }));
+      if (beforeSave) await act(async () => create());
+      await act(async () => accept());
+      expect(input()).toHaveValue("另一份新草稿");
+      expect(JSON.parse(localStorage.getItem("agentflow.native-chat.draft.u1.new:p1")).text).toBe("另一份新草稿");
+      expect(screen.getByRole("button", { name: "操作确认方式" })).toHaveTextContent("完全权限");
+      Object.assign(chat, { activeId: saved.id, session: saved });
+      view.rerender(<App />);
+      expect(screen.getByRole("button", { name: "操作确认方式" })).toHaveTextContent("请求批准");
+    } finally {
+      Object.assign(chat, original);
+    }
+  });
+  test("restores full permission only for the conversation and account that picked it", async () => {
+    const original = { activeId: chat.activeId, session: chat.session, user: chat.user };
+    const user = userEvent.setup();
+    const open = (id) => Object.assign(chat, { activeId: id, session: id && { id, messages: [] } });
+    try {
+      open("s1");
+      const first = render(<App />);
+      await user.click(screen.getByRole("button", { name: "操作确认方式" }));
+      await user.click(screen.getByRole("menuitemradio", { name: "完全权限" }));
+      open("s2");
+      first.rerender(<App />);
+      expect(screen.getByRole("button", { name: "操作确认方式" })).toHaveTextContent("请求批准");
+      open(null);
+      first.rerender(<App />);
+      expect(screen.getByRole("button", { name: "操作确认方式" })).toHaveTextContent("请求批准");
+      first.unmount();
+
+      open("s1");
+      const reloaded = render(<App />);
+      expect(screen.getByRole("button", { name: "操作确认方式" })).toHaveTextContent("完全权限");
+      await user.type(screen.getByRole("textbox", { name: "消息" }), "你好");
+      await user.click(screen.getByRole("button", { name: "发送消息" }));
+      expect(chat.send).toHaveBeenLastCalledWith(expect.objectContaining({ approvalMode: "auto" }));
       chat.user = { id: "u2", loginName: "another-user" };
       reloaded.rerender(<App />);
       expect(screen.getByRole("button", { name: "操作确认方式" })).toHaveTextContent("请求批准");
@@ -126,7 +395,154 @@ describe("App", () => {
       await user.click(screen.getByRole("button", { name: "发送消息" }));
       expect(chat.send).toHaveBeenLastCalledWith(expect.objectContaining({ approvalMode: "confirm" }));
     } finally {
-      chat.user = originalUser;
+      Object.assign(chat, original);
+    }
+  });
+  test("starts at request approval when the same conversation is bound to a project", async () => {
+    const original = { activeId: chat.activeId, session: chat.session, projectId: chat.projectId };
+    const user = userEvent.setup();
+    const session = { id: "personal-chat", messages: [] };
+    try {
+      Object.assign(chat, { activeId: session.id, session });
+      const view = render(<App />);
+      await user.click(screen.getByRole("button", { name: "操作确认方式" }));
+      await user.click(screen.getByRole("menuitemradio", { name: "完全权限" }));
+      chat.session = { ...session, projectId: "p1" };
+      chat.projectId = "p1";
+      view.rerender(<App />);
+      expect(screen.getByRole("button", { name: "操作确认方式" })).toHaveTextContent("请求批准");
+      await user.type(screen.getByRole("textbox", { name: "消息" }), "项目内继续");
+      await user.click(screen.getByRole("button", { name: "发送消息" }));
+      expect(chat.send).toHaveBeenLastCalledWith(expect.objectContaining({ approvalMode: "confirm" }));
+    } finally {
+      Object.assign(chat, original);
+    }
+  });
+
+  test.each([
+    { phase: "navigation", away: true },
+    { phase: "in-session retry after reload" },
+    { phase: "independently edited original", edited: true },
+    { phase: "return to the original during retry", returnDuringRetry: true },
+    { phase: "a different prompt in the saved session", differentPrompt: true },
+    { phase: "replacing the restored copy", replacesCopy: true },
+  ])("retains the first draft on failure and reconciles it after $phase", async ({ away, edited, returnDuringRetry, differentPrompt, replacesCopy }) => {
+    const original = { activeId: chat.activeId, session: chat.session, projectId: chat.projectId };
+    const user = userEvent.setup();
+    const saved = { id: "new-session", messages: [], projectId: "p1" };
+    const failedDraft = {
+      text: "@订单导出 请继续",
+      attachments: [{ id: "upload-1", name: "说明.txt", mimeType: "text/plain" }],
+      references: [{ type: "issue", id: "i1", name: "订单导出", projectId: "p1" }],
+    };
+    const originKey = "agentflow.native-chat.draft.u1.new:p1";
+    localStorage.setItem(originKey, JSON.stringify(failedDraft));
+    let create, rejectGeneration;
+    chat.send.mockImplementationOnce(({ onSessionCreated }) => new Promise((resolve) => {
+      create = () => onSessionCreated(saved);
+      rejectGeneration = () => resolve(false);
+    }));
+    try {
+      chat.projectId = "p1";
+      let view = render(<App />);
+      await user.click(screen.getByRole("button", { name: "操作确认方式" }));
+      await user.click(screen.getByRole("menuitemradio", { name: "帮我批准" }));
+      await user.click(screen.getByRole("button", { name: "发送消息" }));
+      await act(async () => create());
+      chat.session = away ? { id: "other-session", messages: [], projectId: "p1" } : saved;
+      chat.activeId = chat.session.id;
+      view.rerender(<App />);
+      const nextPrompt = "会话里另写的一条消息";
+      if (differentPrompt) await user.type(screen.getByRole("textbox", { name: "消息" }), nextPrompt);
+      await act(async () => rejectGeneration());
+      if (away) {
+        Object.assign(chat, { activeId: null, session: null });
+        view.rerender(<App />);
+      } else {
+        view.unmount();
+        if (edited) localStorage.setItem(originKey, JSON.stringify({ ...failedDraft, text: "另一份草稿" }));
+        view = render(<App />);
+      }
+      expect(screen.getByRole("button", { name: "操作确认方式" })).toHaveTextContent("帮我批准");
+      expect(screen.getByRole("textbox", { name: "消息" })).toHaveValue(differentPrompt ? nextPrompt : failedDraft.text);
+      if (replacesCopy) {
+        const input = screen.getByRole("textbox", { name: "消息" });
+        await user.clear(input);
+        await user.type(input, nextPrompt);
+      }
+      let acceptRetry;
+      if (returnDuringRetry) chat.send.mockImplementationOnce(() => new Promise((resolve) => {
+        acceptRetry = () => resolve(true);
+      }));
+      await user.click(screen.getByRole("button", { name: "发送消息" }));
+      const submitted = differentPrompt ? { text: nextPrompt, attachments: [], references: [] }
+        : replacesCopy ? { text: nextPrompt, attachments: failedDraft.attachments } : failedDraft;
+      expect(chat.send).toHaveBeenLastCalledWith(expect.objectContaining({ ...submitted, approvalMode: "assisted" }));
+      if (!away) {
+        Object.assign(chat, { activeId: null, session: null });
+        view.rerender(<App />);
+        if (acceptRetry) {
+          expect(screen.getByRole("textbox", { name: "消息" })).toHaveValue(failedDraft.text);
+          await act(async () => acceptRetry());
+        }
+        const remaining = edited ? "另一份草稿" : (differentPrompt || replacesCopy) ? failedDraft.text : "";
+        expect(screen.getByRole("textbox", { name: "消息" })).toHaveValue(remaining);
+        expect(screen.getByRole("button", { name: "操作确认方式" })).toHaveTextContent(remaining ? "帮我批准" : "请求批准");
+      }
+    } finally {
+      Object.assign(chat, original);
+    }
+  });
+
+  test("labels a historical model by its ID when it has no catalog entry", () => {
+    const original = chat.model;
+    try {
+      chat.model = "codex:retired-model";
+      render(<App />);
+      expect(screen.getByRole("button", { name: "选择模型" })).toHaveTextContent("codex:retired-model");
+    } finally {
+      chat.model = original;
+    }
+  });
+  test("waits for the selected conversation before allowing model settings to change", () => {
+    const original = { activeId: chat.activeId, session: chat.session };
+    const settings = ["CLI", "选择模型", "思考强度"];
+    try {
+      Object.assign(chat, { activeId: "s1", session: null });
+      const view = render(<App />);
+      for (const name of settings) expect(screen.getByRole("button", { name })).toBeDisabled();
+      chat.session = { id: "s1", messages: [] };
+      view.rerender(<App />);
+      for (const name of settings) expect(screen.getByRole("button", { name })).toBeEnabled();
+    } finally {
+      Object.assign(chat, original);
+    }
+  });
+  test("regenerates an edited shared branch with the returned main conversation's approval mode", async () => {
+    const original = { activeId: chat.activeId, session: chat.session };
+    const user = userEvent.setup();
+    const main = { id: "sop-main", shared: true, messages: [{ role: "user", content: "原消息" }] };
+    const branch = { ...main, id: "sop-branch", parentSessionId: main.id, rootSessionId: main.id };
+    const select = async (name) => {
+      await user.click(screen.getByRole("button", { name: "操作确认方式" }));
+      await user.click(screen.getByRole("menuitemradio", { name }));
+    };
+    try {
+      Object.assign(chat, { activeId: main.id, session: main });
+      const view = render(<App />);
+      await select("帮我批准");
+      Object.assign(chat, { activeId: branch.id, session: branch });
+      view.rerender(<App />);
+      await select("完全权限");
+      await user.click(screen.getByLabelText("编辑消息"));
+      const edit = within(screen.getByRole("dialog")).getByRole("textbox");
+      await user.clear(edit);
+      await user.type(edit, "修改后的消息");
+      chat.edit.mockResolvedValueOnce(main);
+      await user.click(screen.getByText("保存并重新生成"));
+      expect(chat.regenerate).toHaveBeenLastCalledWith(main, "assisted");
+    } finally {
+      Object.assign(chat, original);
     }
   });
   test("does not ask for per-command native approval in a working conversation", () => {
@@ -244,6 +660,51 @@ describe("App", () => {
     }
   });
 
+  test.each([
+    ["zh", "帮我澄清这个需求"],
+    ["en", "Help me clarify this requirement."],
+  ])("create-and-clarify uses the %s prompt and preserves the requirement title", async (lang, prompt) => {
+    const previous = { ...chat };
+    const originalFetch = globalThis.fetch;
+    const originalTranslate = window.lfTranslate;
+    if (lang === "en") {
+      window.lfTranslate = (text) => text === "帮我澄清这个需求" ? prompt : text;
+    }
+    const issues = {
+      i1: { id: "i1", title: "导出 CSV", projectId: "p1" },
+      i2: { id: "i2", title: "筛选条件", projectId: "p1" },
+    };
+    globalThis.fetch = vi.fn(async (path) => ({
+      ok: true,
+      status: 200,
+      json: async () => ({ issue: issues[decodeURIComponent(String(path).split("/").pop())] }),
+    }));
+    Object.assign(chat, { projectId: "p1", startProjectDraft: vi.fn() });
+    history.replaceState({}, "", "/?projectId=p1&mentionIssue=i1&mentionIntent=clarify");
+    let view;
+    try {
+      view = render(<App />);
+      const box = screen.getByRole("textbox");
+      await waitFor(() => expect(box.value).toBe(`@导出 CSV ${prompt}`));
+      expect(new URLSearchParams(location.search).has("mentionIssue")).toBe(false);
+      expect(new URLSearchParams(location.search).has("mentionIntent")).toBe(false);
+
+      window.dispatchEvent(new MessageEvent("message", {
+        data: { type: "agentflow-chat-mention-issue", issueId: "i2", projectId: "p1", intent: "clarify" },
+        origin: location.origin,
+        source: window.parent,
+      }));
+      await waitFor(() => expect(box.value).toBe(`@筛选条件 ${prompt}`));
+    } finally {
+      view?.unmount();
+      globalThis.fetch = originalFetch;
+      window.lfTranslate = originalTranslate;
+      Object.assign(chat, previous);
+      delete chat.startProjectDraft;
+      localStorage.clear();
+    }
+  });
+
   test("a requirement handoff keeps the project's unsent new-conversation draft", async () => {
     const previous = { ...chat };
     const originalFetch = globalThis.fetch;
@@ -293,6 +754,43 @@ describe("App", () => {
     }
   });
 
+  test("a requirement moved to another project starts with request approval", async () => {
+    const original = { projectId: chat.projectId, projects: chat.projects };
+    const fetchBefore = globalThis.fetch;
+    const user = userEvent.setup();
+    vi.useFakeTimers({ toFake: ["requestAnimationFrame", "cancelAnimationFrame"] });
+    globalThis.fetch = vi.fn(async () => ({
+      ok: true,
+      status: 200,
+      json: async () => ({ issue: { id: "moved-issue", title: "迁移需求", projectId: chat.projectId } }),
+    }));
+    try {
+      chat.projects = original.projects.map((project) => ({ ...project, members: ["u1"] }));
+      chat.projectId = "p1";
+      history.replaceState({}, "", "/?projectId=p1&mentionIssue=moved-issue");
+      const first = render(<App />);
+      await waitFor(() => expect(screen.getByRole("textbox", { name: "消息" })).toHaveValue("@迁移需求 "));
+      await user.click(screen.getByRole("button", { name: "操作确认方式" }));
+      // The handoff's focus request can run after the user opens the menu.
+      act(() => { vi.advanceTimersToNextFrame(); });
+      await user.click(screen.getByRole("menuitemradio", { name: "完全权限" }));
+      first.unmount();
+
+      chat.projectId = "p2";
+      history.replaceState({}, "", "/?projectId=p2&mentionIssue=moved-issue");
+      render(<App />);
+      await waitFor(() => expect(screen.getByRole("textbox", { name: "消息" })).toHaveValue("@迁移需求 "));
+      expect(screen.getByRole("button", { name: "操作确认方式" })).toHaveTextContent("请求批准");
+      await user.click(screen.getByRole("button", { name: "发送消息" }));
+      expect(chat.send).toHaveBeenLastCalledWith(expect.objectContaining({ approvalMode: "confirm" }));
+    } finally {
+      vi.useRealTimers();
+      globalThis.fetch = fetchBefore;
+      Object.assign(chat, original);
+      history.replaceState({}, "", "/");
+    }
+  });
+
   test("leaving a requirement handoff before its details load cancels the mention", async () => {
     const previous = { ...chat };
     const originalFetch = globalThis.fetch;
@@ -334,9 +832,11 @@ describe("App", () => {
 
   test("renders the ready empty state and opens primary controls", async () => {
     const user = userEvent.setup();
-    render(<App />);
+    const view = render(<App />);
 
-    expect(screen.getByText("快速接入")).toBeInTheDocument();
+    expect(screen.getByText("项目快速接入")).toBeInTheDocument();
+    // The home delivery example entry point is gone, so the starter grid is the only hint row.
+    expect(screen.queryByRole("button", { name: "查看交付示例" })).not.toBeInTheDocument();
     const settings = screen.queryByLabelText("设置");
     if (settings) await user.click(settings);
     fireEvent.keyDown(document, { key: "k", ctrlKey: true });
@@ -347,10 +847,156 @@ describe("App", () => {
     fireEvent.keyDown(document, { key: "Escape" });
     // With no project the picker is highlighted so newcomers notice it.
     expect(screen.getByLabelText("选择项目")).toHaveClass("is-unset");
-    await user.click(screen.getByText("接入测试环境"));
-    expect(screen.getByRole("textbox").value).toMatch(/^带我一步步接入测试环境/);
-    await user.click(screen.getByText("选用 SOP 与角色"));
-    expect(screen.getByRole("textbox").value).toMatch(/产品、前端、后端交付 SOP/);
+    expect(screen.queryByText(/要检查代码仓库与交付流程，先选择项目/)).not.toBeInTheDocument();
+    await user.click(screen.getByText("检查运行环境"));
+    expect(screen.getByRole("listbox", { name: "项目" })).toBeInTheDocument();
+    expect(screen.getByRole("textbox").value).toBe("");
+    expect(screen.queryByText("接入测试环境")).not.toBeInTheDocument();
+    fireEvent.keyDown(document, { key: "Escape" });
+    const previousProject = chat.projectId;
+    try {
+      chat.projectId = "p1";
+      view.rerender(<App />);
+      await user.click(screen.getByText("检查运行环境"));
+      expect(screen.getByRole("textbox").value).toMatch(/^帮我检查当前项目的执行机器/);
+      expect(screen.queryByText(/补充要运行的仓库和命令，再发送给助手/)).not.toBeInTheDocument();
+      await user.click(screen.getByText("选用交付流程（LOOP）"));
+      expect(screen.getByRole("textbox").value).toMatch(/产品、前端和后端交付流程/);
+      expect(chat.send).not.toHaveBeenCalled();
+    } finally {
+      chat.projectId = previousProject;
+    }
+  });
+
+  test("the CodeBuddy model menu displays the current credential source and personal settings action", async () => {
+    const saved = { ...chat };
+    const user = userEvent.setup();
+    Object.assign(chat, { sponsored: true, modelCredentialSource: "平台共享模型" });
+    try {
+      const view = render(<App />);
+      await user.click(screen.getByRole("button", { name: "选择模型" }));
+      const menu = screen.getByRole("menu", { name: "模型" });
+      expect(within(menu).getAllByText("平台共享模型")).toHaveLength(2);
+      expect(within(menu).getByRole("menuitem", { name: "配置个人 CodeBuddy Key" })).toBeInTheDocument();
+      Object.assign(chat, { user: { ...chat.user, codeBuddyApiKeyConfigured: true }, sponsored: false, modelCredentialSource: "个人 API Key" });
+      view.rerender(<App />);
+      expect(within(menu).getAllByText("个人 API Key")).toHaveLength(2);
+      expect(within(menu).getByRole("menuitem", { name: "管理个人 CodeBuddy Key" })).toBeInTheDocument();
+    } finally {
+      Object.assign(chat, saved);
+    }
+  });
+
+  test("upload skips a partial download and keeps the complete file", async () => {
+    const previous = { ...chat };
+    const originalFetch = globalThis.fetch;
+    const upload = vi.fn(async (url, options) => {
+      if (String(url).endsWith("/api/assistant/attachments")) {
+        const name = options.body.get("file").name;
+        return { ok: true, json: async () => ({ id: "complete-file", name, mimeType: "text/plain", size: 9 }) };
+      }
+      return { ok: true, json: async () => [] };
+    });
+    globalThis.fetch = upload;
+    Object.assign(chat, { activeId: null, session: null, local: false });
+    try {
+      const { container } = render(<App />);
+      fireEvent.change(container.querySelector('input[type="file"]'), {
+        target: { files: [
+          new File(["partial content"], "meeting.CRDOWNLOAD"),
+          new File(["normal content"], "meeting.crdownload.md", { type: "text/markdown" }),
+        ] },
+      });
+      expect(await screen.findByText("meeting.crdownload.md")).toBeInTheDocument();
+      const uploads = upload.mock.calls.filter(([url]) => String(url).endsWith("/api/assistant/attachments"));
+      expect(uploads).toHaveLength(1);
+      expect(uploads[0][1].body.get("file").name).toBe("meeting.crdownload.md");
+      expect(chat.setError).toHaveBeenCalledWith(expect.stringContaining("尚未下载完成"));
+    } finally {
+      globalThis.fetch = originalFetch;
+      Object.assign(chat, previous);
+    }
+  });
+
+  test("a published SOP document can be submitted for a reviewable project LOOP draft", async () => {
+    const previous = { ...chat };
+    const user = userEvent.setup();
+    const file = { id: "24cfc5281ed6b06f61a545a1758aa66c", name: "发布方案.md", mimeType: "text/markdown", size: 120 };
+    const session = { id: "sop-conversion", title: "宣发流程", projectId: "p1", messages: [
+      { role: "assistant", content: "已发布文件", attachments: [file] },
+    ] };
+    const preference = `loopforge.assistant.conversation.u1.approval.session:${JSON.stringify([session.id, session.projectId])}`;
+    localStorage.setItem(preference, JSON.stringify({ mode: "auto" }));
+    Object.assign(chat, { session, activeId: session.id, projectId: "p1", local: false, readOnly: false, busy: false });
+    try {
+      render(<App />);
+      await user.click(screen.getByRole("button", { name: "存为流程草稿 发布方案.md" }));
+      expect(screen.getByRole("textbox", { name: "消息" }).value).toContain("保留步骤、人工门禁及交付产物");
+      expect(screen.getByText(/本条消息将生成待确认的 LOOP 草稿/)).toBeInTheDocument();
+      expect(chat.send).not.toHaveBeenCalled();
+      await user.click(screen.getByRole("button", { name: "发送消息" }));
+      expect(chat.send).toHaveBeenCalledWith(expect.objectContaining({
+        approvalMode: "confirm", attachments: [], text: expect.stringContaining(file.id),
+      }));
+      expect(JSON.parse(localStorage.getItem(preference)).mode).toBe("auto");
+    } finally {
+      localStorage.removeItem(preference);
+      localStorage.removeItem(`agentflow.native-chat.draft.u1.${session.id}`);
+      Object.assign(chat, previous);
+    }
+  });
+
+  test("conversation search finds an unloaded conversation by message text", async () => {
+    const originalFetch = globalThis.fetch;
+    const user = userEvent.setup();
+    const query = "上线顺序";
+    globalThis.fetch = vi.fn(async url => {
+      const path = new URL(url, location.origin);
+      const hit = path.pathname === "/api/assistant/sessions" && path.searchParams.get("messageQuery") === query;
+      return {
+        ok: true,
+        json: async () => hit ? [{
+          id: "from-history", title: "交付讨论", projectId: "p1", updatedAt: "2026-10-21T10:00:00Z",
+        }] : [],
+      };
+    });
+    try {
+      render(<App />);
+      fireEvent.keyDown(document, { key: "k", ctrlKey: true });
+      await user.type(screen.getByLabelText("搜索会话标题、项目或消息"), query);
+      expect(await within(screen.getByRole("dialog")).findByText("交付讨论")).toBeInTheDocument();
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+
+  test("the shell can open the existing conversation search from another view", () => {
+    render(<App />);
+    const openSearch = (origin) => fireEvent(window, new MessageEvent("message", {
+      source: window.parent, origin, data: { type: "agentflow-chat-open-search" },
+    }));
+    openSearch("https://unrelated.test");
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    openSearch(location.origin);
+    expect(screen.getByRole("dialog", { name: "搜索会话" })).toBeInTheDocument();
+  });
+
+  test("ordinary project conversations explain who can read sent files and link access", () => {
+    const previous = { ...chat };
+    const session = { id: "visibility", title: "交付跟进", projectId: "p1", messages: [] };
+    Object.assign(chat, { session, activeId: session.id, projectId: "p1", local: false });
+    try {
+      const view = render(<App />);
+      const badge = screen.getByText("项目可见");
+      expect(badge).toHaveAttribute("title", expect.stringContaining("附件"));
+      expect(badge).toHaveAttribute("title", expect.stringContaining("持链接可只读查看"));
+      expect(badge.querySelector(".sr-only")).toHaveTextContent("持链接可只读查看");
+      chat.session = { ...session, knowledgeRestricted: true };
+      view.rerender(<App />);
+      expect(screen.getByText("项目可见").getAttribute("title")).not.toContain("持链接");
+    } finally {
+      Object.assign(chat, previous);
+    }
   });
 
   test("questions and replies show when they were sent, and the header switches project", async () => {
@@ -434,7 +1080,7 @@ describe("App", () => {
     expect(screen.getAllByText("已有会话").length).toBeGreaterThan(0);
     const textbox = screen.getByRole("textbox");
     await user.type(textbox, "继续");
-    const send = screen.queryByLabelText(/发送/);
+    const send = screen.queryByRole("button", { name: "发送消息" });
     if (send) await user.click(send);
     expect(chat.send).toHaveBeenCalled();
 
@@ -447,11 +1093,21 @@ describe("App", () => {
     expect(chat.edit).toHaveBeenCalled();
 
     await user.click(screen.getByLabelText("重命名会话"));
-    const rename = screen.getByRole("dialog").querySelector("input");
+    const renameDialog = screen.getByRole("dialog", { name: "重命名会话" });
+    const rename = within(renameDialog).getByRole("textbox", { name: "会话名称" });
     await user.clear(rename);
     await user.type(rename, "新会话名");
+    let failRename;
+    chat.rename.mockReturnValueOnce(new Promise((_, reject) => { failRename = reject; }));
+    await user.keyboard("{Enter}");
+    expect(within(renameDialog).getByRole("button", { name: "保存中…" })).toBeDisabled();
+    expect(chat.rename).toHaveBeenCalledTimes(1);
+    await act(async () => failRename(new Error("保存会话名称失败")));
+    expect(within(renameDialog).getByRole("alert")).toHaveTextContent("保存会话名称失败");
+    expect(rename).toHaveValue("新会话名");
     chat.rename.mockResolvedValueOnce(true);
-    await user.click(screen.getByText("保存"));
+    await user.click(within(renameDialog).getByRole("button", { name: "保存" }));
+    expect(renameDialog).not.toBeInTheDocument();
 
     const showSidebar = screen.queryByLabelText("显示会话侧边栏");
     if (showSidebar) await user.click(showSidebar);
@@ -473,7 +1129,10 @@ describe("App", () => {
     await user.click(await screen.findByLabelText("筛选会话"));
     await user.click(screen.getByText("已归档"));
     await user.click(screen.getByLabelText("搜索会话"));
-    await user.type(screen.getByLabelText("搜索会话名称"), "已有");
+    await user.type(screen.getByLabelText("搜索会话标题、项目或消息"), "已有");
+    fireEvent.keyDown(document, { key: "Escape" });
+    await user.click(screen.getByLabelText("搜索会话"));
+    expect(screen.getByLabelText("搜索会话标题、项目或消息")).toHaveValue("已有");
     fireEvent.keyDown(document, { key: "Escape" });
     fireEvent.keyDown(document, { key: ",", ctrlKey: true });
     expect(screen.getByText("个人配置与模型凭据")).toBeInTheDocument();
@@ -499,7 +1158,7 @@ describe("App", () => {
             role: "assistant",
             content: JSON.stringify({
               message: "生成了产物",
-              drafts: [{ tool: "workflows_save", body: { name: "交付 SOP", projectId: "p1" } }],
+              drafts: [{ tool: "workflows_save", body: { name: "交付 LOOP", projectId: "p1" } }],
             }),
             attachments: [{ id: "img1", name: "result.png", mimeType: "image/png" }],
             createdAt: new Date().toISOString(),
@@ -539,11 +1198,26 @@ describe("App", () => {
     chat.executors = [
       ...previous.executors,
       { id: "pi", icon: "terminal", label: "Pi", detail: "Pi" },
+      { id: "agy", icon: "sparkles", label: "Antigravity", detail: "Antigravity" },
+      { id: "kimi", icon: "terminal", label: "Kimi Code", detail: "Kimi Code" },
     ];
     const view = render(<App />);
     await user.click(screen.getByRole("button", { name: "CLI" }));
     const pi = await screen.findByRole("menuitemradio", { name: "Pi" });
     expect(pi.querySelector('[data-model-provider="pi"] svg')).not.toBeNull();
+    const agy = screen.getByRole("menuitemradio", { name: "Antigravity" });
+    expect(agy.querySelector('[data-model-provider="antigravity"] svg')).not.toBeNull();
+    const kimi = screen.getByRole("menuitemradio", { name: "Kimi Code" });
+    expect(kimi.querySelector('[data-model-provider="kimi-code"] img')).not.toBeNull();
+    expect(modelProviderFor({ id: "agy:gemini-4-neon-high" })).toBe("gemini");
+    expect(modelProviderFor({ id: "agy:claude-opus-5-5-high" })).toBe("claude");
+    expect(modelProviderFor({ id: "claude-code:opus" })).toBe("claude");
+    expect(modelProviderFor({ id: "cursor:composer-2.5" })).toBe("cursor");
+    expect(modelProviderFor({ id: "cursor:cursor-grok-4.6" })).toBe("xai");
+    expect(modelProviderFor({ id: "cursor:muse-wonder-1.0" })).toBe("meta");
+    expect(modelProviderFor({ id: "auto", engine: "cursor" })).toBe("cursor");
+    expect(modelProviderFor({ id: "kimi:k3.1-pro-highspeed" })).toBe("kimi");
+    expect(modelProviderFor({ id: "kimi:deepseek-v4-pro" })).toBe("deepseek");
     await user.click(await screen.findByRole("menuitemradio", { name: "Codex" }));
     expect(chat.setExecutor).toHaveBeenCalledWith("codex");
     expect(screen.getByRole("button", { name: "思考强度" })).toBeInTheDocument();
@@ -575,10 +1249,13 @@ describe("App", () => {
     Object.assign(chat, previous);
   });
 
-  test("covers credential, local upload, read-only, and interrupted states", async () => {
+  test("offers executor setup before the first chat, along with local upload and read-only states", async () => {
     const previous = { ...chat };
     Object.assign(chat, {
-      user: { id: "u1", loginName: "tester", codexApiKeyConfigured: true },
+      user: { id: "u1", loginName: "tester" },
+      executor: "",
+      executors: [],
+      machinesReady: true,
       activeId: null,
       session: null,
       sessions: [],
@@ -591,11 +1268,14 @@ describe("App", () => {
       error: "",
     });
     const view = render(<App />);
-    expect(screen.getByText(/当前执行器 CodeBuddy 需要先配置 CodeBuddy API Key/)).toBeInTheDocument();
-    expect(screen.getByText(/也可以在输入框下方把执行器切换过去/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "新增执行器" })).toBeInTheDocument();
+    expect(screen.queryByText(/CodeBuddy API Key/)).toBeNull();
+    expect(screen.getByRole("button", { name: "选择模型" })).toBeDisabled();
     chat.executor = "codex";
+    chat.executors = previous.executors.filter(item => item.id === "codex");
     view.rerender(<App />);
-    expect(screen.queryByText(/当前执行器 CodeBuddy/)).toBeNull();
+    expect(screen.queryByRole("button", { name: "新增执行器" })).toBeNull();
+    expect(screen.getByRole("button", { name: "CLI" })).toHaveTextContent("Codex");
     chat.executor = "codebuddy";
     chat.local = true;
     view.rerender(<App />);
@@ -623,16 +1303,18 @@ describe("App", () => {
       activeId: "readonly",
       session: {
         id: "readonly", title: "共享会话", projectId: "p2", readOnly: true,
-        shared: true, messages: [{ role: "assistant", content: "只读内容", createdAt: new Date().toISOString() }],
+        messages: [{ role: "assistant", content: "只读内容", createdAt: new Date().toISOString() }],
       },
       projectId: "p2",
       readOnly: true,
     });
     view.rerender(<App />);
     expect(document.querySelector(".readonly-notice")?.textContent).toContain("只能查看这个会话");
+    expect(screen.queryByLabelText("重命名会话")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "共享会话" })).toBeDisabled();
 
     Object.assign(chat, {
-      session: { ...chat.session, readOnly: false },
+      session: { ...chat.session, readOnly: false, shared: true },
       readOnly: false,
       generation: { id: "g2", status: "failed", error: "中断原因" },
       live: {
@@ -644,49 +1326,66 @@ describe("App", () => {
     });
     view.rerender(<App />);
     expect(screen.getByText("中断原因")).toBeInTheDocument();
+    expect(screen.queryByLabelText("重命名会话")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "共享会话" })).toBeDisabled();
     Object.assign(chat, previous);
   });
 
-  test("previews a pasted screenshot in the composer instead of only a filename", async () => {
+  test("keeps a pasted screenshot visible through sending and transcript refresh", async () => {
+    const previous = { ...chat };
     const originalFetch = globalThis.fetch;
-    const originalCreate = globalThis.URL.createObjectURL;
-    const originalRevoke = globalThis.URL.revokeObjectURL;
-    globalThis.URL.createObjectURL = vi.fn(() => "blob:composer-preview");
-    globalThis.URL.revokeObjectURL = vi.fn();
+    const originalCreate = URL.createObjectURL;
+    const originalRevoke = URL.revokeObjectURL;
+    URL.createObjectURL = vi.fn(() => "blob:composer-preview");
+    URL.revokeObjectURL = vi.fn();
+    const attachment = { id: "shot-1", name: "shot.png", mimeType: "image/png", size: 2048 };
     globalThis.fetch = vi.fn(async () => ({
-      ok: true,
-      status: 200,
-      json: async () => ({ id: "shot-1", name: "shot.png", mimeType: "image/png", size: 2048 }),
+      ok: true, status: 200, json: async () => attachment,
     }));
-    Object.assign(chat, {
-      local: false,
-      activeId: null,
-      session: null,
-      projectId: "p1",
-      readOnly: false,
-    });
+    const session = { id: "sent-screenshot", projectId: "p1", messages: [] };
+    Object.assign(chat, { local: false, activeId: session.id, session, projectId: "p1", readOnly: false });
     const view = render(<App />);
-    fireEvent.paste(screen.getByLabelText("消息"), {
-      clipboardData: {
-        items: [
-          {
-            kind: "file",
-            getAsFile: () => new File(["png"], "shot.png", { type: "image/png" }),
-          },
-        ],
-      },
-    });
-    const thumb = await screen.findByAltText("shot.png");
-    expect(thumb.getAttribute("src")).toBe("blob:composer-preview");
-    expect(thumb.closest(".composer-attachment-thumb")).toBeTruthy();
-    fireEvent.click(screen.getByLabelText("查看图片 shot.png"));
-    expect(screen.getByLabelText("查看大图 shot.png")).toBeInTheDocument();
-    view.unmount();
-    globalThis.fetch = originalFetch;
-    if (originalCreate) globalThis.URL.createObjectURL = originalCreate;
-    else delete globalThis.URL.createObjectURL;
-    if (originalRevoke) globalThis.URL.revokeObjectURL = originalRevoke;
-    else delete globalThis.URL.revokeObjectURL;
+    let acknowledge;
+    try {
+      fireEvent.paste(screen.getByLabelText("消息"), {
+        clipboardData: {
+          items: [{ kind: "file", getAsFile: () => new File(["png"], "shot.png", { type: "image/png" }) }],
+        },
+      });
+      const composerImage = await screen.findByLabelText("查看图片 shot.png");
+      expect(within(composerImage).getByAltText("shot.png")).toHaveAttribute("src", "blob:composer-preview");
+      fireEvent.click(composerImage);
+      const lightbox = screen.getByLabelText("查看大图 shot.png");
+      fireEvent.click(within(lightbox).getByRole("button", { name: "关闭大图" }));
+
+      chat.send.mockImplementationOnce(({ attachments }) => {
+        expect(attachments).toEqual([attachment]);
+        chat.session = { ...session, messages: [{ role: "user", content: "截图", attachments }] };
+        return new Promise((resolve) => { acknowledge = resolve; });
+      });
+      fireEvent.click(screen.getByRole("button", { name: "发送消息" }));
+      view.rerender(<App />);
+      const messageImage = () => view.container.querySelector(".message-attachments img");
+      expect(messageImage()).toHaveAttribute("src", "blob:composer-preview");
+      await act(async () => acknowledge(true));
+      expect(screen.queryByLabelText("查看图片 shot.png")).toBeNull();
+      chat.session = JSON.parse(JSON.stringify(chat.session));
+      view.rerender(<App />);
+      expect(messageImage()).toHaveAttribute("src", "blob:composer-preview");
+      expect(URL.revokeObjectURL).not.toHaveBeenCalledWith("blob:composer-preview");
+    } finally {
+      view.unmount();
+      Object.assign(chat, previous);
+      globalThis.fetch = originalFetch;
+      try {
+        expect(URL.revokeObjectURL).toHaveBeenCalledWith("blob:composer-preview");
+      } finally {
+        if (originalCreate) URL.createObjectURL = originalCreate;
+        else delete URL.createObjectURL;
+        if (originalRevoke) URL.revokeObjectURL = originalRevoke;
+        else delete URL.revokeObjectURL;
+      }
+    }
   });
 
   test("uploads a pasted screenshot over plain HTTP, where crypto.randomUUID is missing", async () => {
@@ -813,6 +1512,93 @@ describe("App", () => {
     expect(screen.getByLabelText("查看会话产物")).toBeInTheDocument();
     await new Promise((resolve) => setTimeout(resolve, 320));
     expect(document.getElementById("conversation-artifacts")).toBeNull();
+    view.unmount();
+    Object.assign(chat, previous);
+  });
+
+  // 46 turns with pending drafts in MSG-039 and MSG-045; the recent view holds
+  // the last 40 (offset 6) until the full transcript arrives.
+  const longDraftSession = () => {
+    const messages = Array.from({ length: 46 }, (_, index) => {
+      const label = `MSG-${String(index).padStart(3, "0")}`;
+      if (index !== 39 && index !== 45)
+        return { id: label, role: index % 2 ? "assistant" : "user", content: label };
+      const title = `DRAFT-${String(index).padStart(3, "0")}`;
+      return {
+        id: label,
+        role: "assistant",
+        content: JSON.stringify({
+          message: `${label} 草稿`,
+          drafts: [{ tool: "issues_save", body: { projectId: "p1", title } }],
+        }),
+      };
+    });
+    const full = { id: "long-draft", title: "长会话", projectId: "p1", messages };
+    const tail = { ...full, messagesPartial: true, messagesOffset: 6, messages: messages.slice(6) };
+    return { full, tail };
+  };
+  const openLongDraft = (session) => Object.assign(chat, {
+    local: false,
+    projectId: "p1",
+    activeId: "long-draft",
+    readOnly: false,
+    sessions: [],
+    busy: false,
+    generation: null,
+    live: { answer: "", thinking: "", tools: [], activity: [] },
+    session,
+  });
+
+  test("keeps the drawer closed when the full transcript replaces the recent tail", async () => {
+    const previous = { ...chat };
+    const { full, tail } = longDraftSession();
+    openLongDraft(tail);
+    const view = render(<App />);
+    await new Promise((resolve) => setTimeout(resolve, 320));
+    expect(document.getElementById("conversation-artifacts")).toBeNull();
+    // The earlier turns arrive; their artifacts are restored, not generated.
+    openLongDraft(full);
+    view.rerender(<App />);
+    await new Promise((resolve) => setTimeout(resolve, 320));
+    expect(document.getElementById("conversation-artifacts")).toBeNull();
+    expect(document.getElementById("artifact-unread-description")).toBeNull();
+    view.unmount();
+    Object.assign(chat, previous);
+  });
+
+  test("a draft selected on the recent tail stays selected when the full transcript arrives", async () => {
+    const previous = { ...chat };
+    const { full, tail } = longDraftSession();
+    openLongDraft(tail);
+    const applyDraft = vi.fn(async () => {});
+    chat.applyDraft = applyDraft;
+    const view = render(<App />);
+    await userEvent.click(screen.getByLabelText("查看会话产物"));
+    const drawer = await waitFor(() => {
+      const panel = document.getElementById("conversation-artifacts");
+      expect(panel).toBeTruthy();
+      return panel;
+    });
+    await userEvent.click(within(drawer).getByText("DRAFT-045"));
+    await waitFor(() => expect(within(drawer).getAllByText(/DRAFT-045/).length).toBeGreaterThan(0));
+    // Each transcript turn still shows its own draft card.
+    const cards = [...document.querySelectorAll(".message-drafts .draft-card")].map((card) => card.textContent);
+    expect(cards).toHaveLength(2);
+    expect(cards[0]).toContain("DRAFT-039");
+    expect(cards[1]).toContain("DRAFT-045");
+
+    openLongDraft(full);
+    view.rerender(<App />);
+    const panel = document.getElementById("conversation-artifacts");
+    expect(within(panel).queryByText(/DRAFT-039/)).toBeNull();
+    const confirm = within(panel)
+      .getAllByRole("button")
+      .find((button) => button.className.includes("primary-button") && /^确认/.test(button.textContent));
+    expect(confirm).toBeTruthy();
+    await userEvent.click(confirm);
+    await waitFor(() => expect(applyDraft).toHaveBeenCalled());
+    expect(applyDraft.mock.calls[0].slice(0, 2)).toEqual([45, 0]);
+    expect(applyDraft.mock.calls[0][2].expected.body.title).toBe("DRAFT-045");
     view.unmount();
     Object.assign(chat, previous);
   });

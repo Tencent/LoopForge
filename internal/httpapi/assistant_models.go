@@ -4,9 +4,11 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"os"
 	"os/exec"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -37,6 +39,7 @@ type assistantModel struct {
 
 type assistantModelCatalog struct {
 	Default        string           `json:"default"`
+	CustomModel    bool             `json:"customModel,omitempty"`
 	DefaultEfforts []string         `json:"defaultEfforts,omitempty"`
 	Models         []assistantModel `json:"models"`
 	// SponsoredModels is set when users without their own CodeBuddy API Key
@@ -45,8 +48,11 @@ type assistantModelCatalog struct {
 	SponsoredModel  string   `json:"sponsoredModel,omitempty"`
 	SponsoredModels []string `json:"sponsoredModels,omitempty"`
 	// Engines lists the CLIs a signed-in user can switch between.
-	Engines             []assistantEngineOption `json:"engines,omitempty"`
-	CursorModelsPending bool                    `json:"cursorModelsPending,omitempty"`
+	Engines             []assistantEngineOption   `json:"engines,omitempty"`
+	Preferences         *domain.AssistantDefaults `json:"preferences,omitempty"`
+	CursorModelsPending bool                      `json:"cursorModelsPending,omitempty"`
+	// An explicit model can reach the CLI during a temporary enterprise catalog outage.
+	codeBuddyDiscoveryUnavailable bool
 }
 
 func prefetchAssistantModels() {}
@@ -54,18 +60,27 @@ func prefetchAssistantModels() {}
 // CodeBuddy publishes the models available in each network environment in its
 // --help output; the list differs between international, internal and iOA.
 var (
-	cliModelPattern   = regexp.MustCompile(`Currently supported: \(([^)]*)\)`)
-	cliModelMu        sync.Mutex
-	cliModelCache     = map[string]cliModelEntry{}
-	discoverCLIModels = discoverCodeBuddyModels
+	cliModelPattern    = regexp.MustCompile(`Currently supported: \(([^)]*)\)`)
+	cliModelMu         sync.Mutex
+	cliModelCache      = map[string]cliModelEntry{}
+	cliModelGeneration uint64
+	discoverCLIModels  = discoverCodeBuddyModels
 )
 
-const cliModelTTL = time.Hour
+const (
+	cliModelTTL = time.Hour
+	// cliModelRetryTTL bounds how long a failed discovery is remembered. The
+	// CLI may be installed a moment later, or the network may recover, and the
+	// pickers must not stay empty for a whole cliModelTTL.
+	cliModelRetryTTL = time.Minute
+)
 
 type cliModelEntry struct {
 	environment string
 	models      []string
-	at          time.Time
+	// expires is when the next read runs discovery again: cliModelTTL after a
+	// successful discovery, cliModelRetryTTL after a failed one.
+	expires time.Time
 }
 
 // cliModelCacheKey separates accounts within one environment: without a key
@@ -105,6 +120,16 @@ func discoverCodeBuddyModels(ctx context.Context, environment, apiKey string) []
 	return parseCodeBuddyModels(string(out))
 }
 
+func codeBuddyDiscoveredModels(ids []string) []assistantDiscoveredModel {
+	var models []assistantDiscoveredModel
+	for _, id := range ids {
+		if !codeBuddyIsDefaultModel(id) && assistantValidEngineModel(id) {
+			models = append(models, assistantDiscoveredModel{ID: id})
+		}
+	}
+	return models
+}
+
 func parseCodeBuddyModels(help string) []string {
 	m := cliModelPattern.FindStringSubmatch(help)
 	if m == nil {
@@ -122,25 +147,57 @@ func parseCodeBuddyModels(help string) []string {
 }
 
 // refreshCLIModels runs discovery when the cached list is missing or stale.
+// A failed discovery keeps the last good list and is retried after
+// cliModelRetryTTL, so neither a CLI installed later nor a transient failure
+// hides the catalog for a full cliModelTTL.
 func refreshCLIModels(ctx context.Context, environment, apiKey string) {
 	environment = strings.TrimSpace(environment)
 	cacheKey := cliModelCacheKey(environment, apiKey)
 	cliModelMu.Lock()
 	entry, ok := cliModelCache[cacheKey]
+	generation := cliModelGeneration
 	cliModelMu.Unlock()
-	if ok && time.Since(entry.at) < cliModelTTL {
+	if ok && time.Now().Before(entry.expires) {
 		return
 	}
 	models := discoverCLIModels(ctx, environment, apiKey)
 	cliModelMu.Lock()
-	if models != nil || !ok {
-		cliModelCache[cacheKey] = cliModelEntry{environment: environment, models: models, at: time.Now()}
+	defer cliModelMu.Unlock()
+	if generation != cliModelGeneration {
+		return
 	}
+	entry = cliModelCache[cacheKey]
+	now := time.Now()
+	entry.environment = environment
+	if models != nil {
+		entry.models = models
+		entry.expires = now.Add(cliModelTTL)
+	} else if now.Before(entry.expires) {
+		return
+	} else {
+		entry.expires = now.Add(cliModelRetryTTL)
+	}
+	cliModelCache[cacheKey] = entry
+}
+
+// forgetCLIModels drops every discovered CodeBuddy catalog so the next read
+// asks the CLI again, e.g. right after the CLI was installed on this server.
+func forgetCLIModels() {
+	cliModelMu.Lock()
+	// An in-flight discovery from before installation must not refill the cache.
+	cliModelGeneration++
+	clear(cliModelCache)
 	cliModelMu.Unlock()
 }
 
+func refreshOfficialCodeBuddyModels(ctx context.Context, user domain.User) {
+	if user.CodeBuddyBaseURL == "" && strings.TrimSpace(user.CodeBuddyAPIKey) != "" && !domain.CodeBuddyUsesEnterpriseEndpoint(user.CodeBuddyInternetEnvironment) {
+		refreshCLIModels(ctx, user.CodeBuddyInternetEnvironment, user.CodeBuddyAPIKey)
+	}
+}
+
 // assistantKnownCatalog validates settings that are not tied to one user's
-// environment, such as SOP roles and notification bots.
+// environment, such as LOOP roles and notification bots.
 func assistantKnownCatalog() assistantModelCatalog {
 	catalog := assistantFixedCatalog()
 	seen := map[string]bool{}
@@ -160,58 +217,50 @@ func assistantKnownCatalog() assistantModelCatalog {
 	return catalog
 }
 
-func cachedCLIModels(environment string) []string {
+func cachedCLIModels(environment, apiKey string) []string {
+	cacheKey := cliModelCacheKey(strings.TrimSpace(environment), apiKey)
 	cliModelMu.Lock()
 	defer cliModelMu.Unlock()
-	environment = strings.TrimSpace(environment)
-	var models []string
-	seen := map[string]bool{}
-	for _, entry := range cliModelCache {
-		if entry.environment != environment {
-			continue
-		}
-		for _, id := range entry.models {
-			if !seen[id] {
-				models = append(models, id)
-				seen[id] = true
-			}
-		}
-	}
-	return models
+	return cliModelCache[cacheKey].models
 }
 
-// models returns the chat model catalog for the caller's CodeBuddy
-// environment. Guests get the configured models only; actually chatting still
-// requires login plus a configured or sponsored CodeBuddy key.
+// models returns the available CLIs and the caller's models. Public catalog
+// reads require no credential. Running a model requires a configured identity.
 func (h *assistantHandlers) models(c *gin.Context) {
+	designer := c.Query("surface") == assistantSurfaceSOPDesigner
+	projectID := strings.TrimSpace(c.Query("projectId"))
+	if designer {
+		current, ok := h.requestUser(c.Request, true)
+		if !ok {
+			c.JSON(401, gin.H{"error": "请先登录后使用编排助手"})
+			return
+		}
+		if projectID == "" || !h.workbenchProjectAllowed(c, projectID, current.ID) {
+			c.JSON(403, gin.H{"error": "请选择可访问的项目后使用编排助手"})
+			return
+		}
+	}
 	if raw := strings.TrimSpace(c.Query("executor")); raw != "" && assistantExecutor(raw) != "codebuddy" {
 		engine := assistantExecutor(raw)
-		id := engine
-		if engine == assistantEngineClaude {
-			id = "claude"
-		} else if id == "claude" {
+		if engine == "claude" {
 			engine = assistantEngineClaude
 		}
-		var kimiBaseURL string
-		if engine == runtime.AgentCLIKimi {
-			if current, signedIn := h.requestUser(c.Request, true); signedIn {
-				if stored, found := h.repo.User(current.ID); found {
-					_, kimiBaseURL = assistantEngineCredential(stored, engine)
-				}
-			}
-		}
-		catalog, ok := executorModelCatalogs(kimiBaseURL)[id]
-		if !ok {
+		if !slices.Contains(assistantCLIEngines(), engine) {
 			c.JSON(400, gin.H{"error": "不支持的执行器"})
 			return
 		}
-		result := assistantModelCatalog{Default: "default", Models: []assistantModel{{ID: "default", Name: "CLI default", Family: map[string]string{"codex": "gpt", "claude": "claude"}[id], Efforts: assistantModelEffortsIn(engine+":default", nil)}}}
-		for _, item := range catalog.Models {
-			levels := make([]string, 0, len(item.Efforts))
-			for _, option := range item.Efforts {
-				levels = append(levels, option.Value)
+		c.Header("Cache-Control", "private, no-store")
+		var user domain.User
+		if h.repo != nil && c.Query("builtin") != "1" {
+			if current, signedIn := h.requestUser(c.Request, true); signedIn {
+				user, _ = h.repo.User(current.ID)
 			}
-			result.Models = append(result.Models, assistantModel{ID: item.ID, Name: item.Name, Family: map[string]string{"codex": "gpt", "claude": "claude"}[id], Efforts: levels})
+		}
+		models, pending := assistantModelsForEngine(c.Request.Context(), user, engine, false)
+		key, baseURL := assistantEngineCredential(user, engine)
+		result := assistantModelCatalog{Models: models, CustomModel: key != "" && baseURL != "", CursorModelsPending: pending}
+		if len(models) > 0 {
+			result.Default = models[0].ID
 		}
 		c.JSON(200, result)
 		return
@@ -224,24 +273,23 @@ func (h *assistantHandlers) models(c *gin.Context) {
 		user, signedIn = h.repo.User(current.ID)
 	}
 	usingSharedKey := signedIn && shared && strings.TrimSpace(user.CodeBuddyAPIKey) == ""
+	if designer && key.SponsorID == user.ID {
+		usingSharedKey = false
+	}
 	switch {
 	case usingSharedKey:
 		// Chat runs on the shared key, so list what that key's environment offers.
 		refreshCLIModels(c.Request.Context(), key.InternetEnvironment, key.APIKey)
-		catalog = restrictAssistantCatalog(assistantChatCatalog(c.Request.Context(), key.InternetEnvironment, key.Models), key.Models)
-	case signedIn:
+		catalog = restrictAssistantCatalog(assistantChatCatalog(key.InternetEnvironment, key.APIKey, key.Models), key.Models)
+	case signedIn && strings.TrimSpace(user.CodeBuddyAPIKey) != "":
 		// A user's own key keeps their environment's models and default: the
 		// shared key's default may not exist in that environment.
-		refreshCLIModels(c.Request.Context(), user.CodeBuddyInternetEnvironment, user.CodeBuddyAPIKey)
-		catalog = assistantChatCatalog(c.Request.Context(), user.CodeBuddyInternetEnvironment, nil)
-		if saved := codeBuddyPersonalModels(user); len(saved) > 0 {
-			catalog.Default = saved[0].ID
-			if listed := selectableCodeBuddyModels(saved); len(listed) > 0 {
-				catalog.Models = listed
-			}
-		}
+		catalog = personalCodeBuddyCatalog(c.Request.Context(), user)
+	case signedIn:
+		// Do not probe a CLI the user has not configured.
+		catalog.Default = assistantDefaultModel
 	default:
-		catalog = assistantChatCatalog(c.Request.Context(), "", nil)
+		catalog = assistantChatCatalog("", "", nil)
 	}
 	if catalog.Default == assistantDefaultModel {
 		models := user.CodeBuddyModels
@@ -256,13 +304,33 @@ func (h *assistantHandlers) models(c *gin.Context) {
 	}
 	if signedIn {
 		c.Header("Cache-Control", "private, no-store")
+		if user.AssistantDefaults != (domain.AssistantDefaults{}) {
+			catalog.Preferences = &user.AssistantDefaults
+		}
+		if strings.TrimSpace(c.Query("refresh")) == "1" {
+			invalidateAssistantEngineDiscoveryCache(user)
+		}
 		catalog.Engines = assistantEngineOptions(user, usingSharedKey)
+		cloudPool := false
+		if h.engine != nil {
+			cloudPool, _ = h.engine.CloudPoolStatus()
+		}
+		if !cloudPool {
+			for i := range catalog.Engines {
+				option := &catalog.Engines[i]
+				if _, err := resolveAssistantEngineBin(option.ID); errors.Is(err, errAssistantCLIMissing) {
+					option.ServerMissing = true
+					option.ServerInstallable = runtime.OnDemandInstallable(option.ID)
+				}
+			}
+		}
 		var runnerLogin map[string]bool
-		if c.Query("schedule") == "1" {
+		if !designer && c.Query("schedule") == "1" {
+			projectID := strings.TrimSpace(c.Query("projectId"))
 			runnerLogin = make(map[string]bool)
 			for i := range catalog.Engines {
 				engine := catalog.Engines[i].ID
-				if scheduleLoginRunner(h.repo, user.ID, engine).ID != "" {
+				if scheduleLoginRunner(h.repo, user.ID, projectID, engine).ID != "" {
 					runnerLogin[engine] = true
 					catalog.Engines[i].Configured = true
 				}
@@ -271,9 +339,27 @@ func (h *assistantHandlers) models(c *gin.Context) {
 		models, pending := assistantEngineModels(c.Request.Context(), user, runnerLogin)
 		catalog.Models = append(catalog.Models, models...)
 		catalog.CursorModelsPending = pending
+		if designer {
+			h.addSOPDesignerRunnerModels(c.Request.Context(), user, projectID, &catalog)
+		}
 		h.saveCursorCatalog(user)
 	}
 	c.JSON(200, catalog)
+}
+
+func personalCodeBuddyCatalog(ctx context.Context, user domain.User) assistantModelCatalog {
+	if strings.TrimSpace(user.CodeBuddyAPIKey) == "" {
+		return assistantModelCatalog{Default: assistantDefaultModel}
+	}
+	refreshOfficialCodeBuddyModels(ctx, user)
+	catalog := assistantChatCatalog(user.CodeBuddyInternetEnvironment, user.CodeBuddyAPIKey, nil)
+	if personal, _ := codeBuddyPersonalModels(ctx, user); len(personal) > 0 {
+		catalog.Default = personal[0].ID
+		if listed := selectableCodeBuddyModels(personal); len(listed) > 0 {
+			catalog.Models = listed
+		}
+	}
+	return catalog
 }
 
 // Keep the CLI default as an execution fallback and for older saved records.
@@ -281,32 +367,38 @@ func (h *assistantHandlers) models(c *gin.Context) {
 func selectableCodeBuddyModels(models []assistantModel) []assistantModel {
 	listed := make([]assistantModel, 0, len(models))
 	for _, model := range models {
-		if model.ID != assistantDefaultModel {
+		if !codeBuddyIsDefaultModel(model.ID) {
 			listed = append(listed, model)
 		}
 	}
 	return listed
 }
 
-// withCodeBuddyPersonalModels accepts the user's saved CodeBuddy models and
+func codeBuddyIsDefaultModel(id string) bool {
+	return id == assistantDefaultModel || id == "default-model"
+}
+
+// withCodeBuddyPersonalModels accepts the user's own CodeBuddy catalog and
 // defaults requests without a model to the first of them. The environment's
 // models stay accepted.
-func withCodeBuddyPersonalModels(catalog assistantModelCatalog, user domain.User) assistantModelCatalog {
-	saved := codeBuddyPersonalModels(user)
-	if len(saved) == 0 {
+func withCodeBuddyPersonalModels(ctx context.Context, catalog assistantModelCatalog, user domain.User) assistantModelCatalog {
+	personal, unavailable := codeBuddyPersonalModels(ctx, user)
+	catalog.codeBuddyDiscoveryUnavailable = unavailable
+	if len(personal) == 0 {
 		return catalog
 	}
-	catalog.Models = append(catalog.Models, saved...)
-	catalog.Default = saved[0].ID
+	catalog.Models = append(catalog.Models, personal...)
+	catalog.Default = personal[0].ID
 	return catalog
 }
 
-func codeBuddyPersonalModels(user domain.User) []assistantModel {
+func codeBuddyPersonalModels(ctx context.Context, user domain.User) ([]assistantModel, bool) {
 	if strings.TrimSpace(user.CodeBuddyAPIKey) == "" {
-		return nil
+		return nil, false
 	}
 	var models []assistantModel
-	for _, item := range assistantSavedModels(user, assistantEngineCodeBuddy) {
+	discovery := assistantDiscoveredModelsFor(ctx, user, assistantEngineCodeBuddy)
+	for _, item := range discovery.models {
 		name := item.Name
 		if name == "" {
 			name = item.ID
@@ -315,14 +407,14 @@ func codeBuddyPersonalModels(user domain.User) []assistantModel {
 		model.Efforts = assistantModelEffortsIn(item.ID, user.CodeBuddyModels)
 		models = append(models, model)
 	}
-	return models
+	return models, discovery.enterpriseUnavailable
 }
 
 // assistantChatCatalog is the catalog used by chat conversations: the same
 // models, with the shared key's models listed and its default preselected.
 // Pass shared only for turns that run on the shared key (see chatCatalog).
-func assistantChatCatalog(ctx context.Context, env string, shared []string) assistantModelCatalog {
-	catalog := loadAssistantModels(ctx, env)
+func assistantChatCatalog(environment, apiKey string, shared []string) assistantModelCatalog {
+	catalog := loadAssistantModels(environment, apiKey)
 	if len(shared) == 0 {
 		return catalog
 	}
@@ -346,17 +438,32 @@ func assistantChatCatalog(ctx context.Context, env string, shared []string) assi
 
 // loadAssistantModels never blocks on discovery; validation accepts models the
 // caller's environment has advertised.
-func loadAssistantModels(_ context.Context, environment string) assistantModelCatalog {
+func loadAssistantModels(environment, apiKey string) assistantModelCatalog {
+	if domain.CodeBuddyUsesEnterpriseEndpoint(environment) {
+		return assistantModelCatalog{Default: assistantDefaultModel}
+	}
 	catalog := assistantFixedCatalog()
 	seen := map[string]bool{}
 	for _, model := range catalog.Models {
 		seen[model.ID] = true
 	}
-	for _, id := range cachedCLIModels(environment) {
+	for _, id := range cachedCLIModels(environment, apiKey) {
 		if !seen[id] {
 			catalog.Models = append(catalog.Models, assistantListedModel(id, id, ""))
 			seen[id] = true
 		}
+	}
+	return catalog
+}
+
+// assistantModelsForRequest looks up a concrete model with the execution
+// account's credentials, including after the local discovery cache expired.
+func assistantModelsForRequest(ctx context.Context, user domain.User, model string) assistantModelCatalog {
+	environment, key := user.CodeBuddyInternetEnvironment, user.CodeBuddyAPIKey
+	catalog := withCodeBuddyPersonalModels(ctx, loadAssistantModels(environment, key), user)
+	if model != "" && !assistantCatalogLists(catalog, model) {
+		refreshOfficialCodeBuddyModels(ctx, user)
+		catalog = withCodeBuddyPersonalModels(ctx, loadAssistantModels(environment, key), user)
 	}
 	return catalog
 }
@@ -388,11 +495,18 @@ func assistantFixedCatalog() assistantModelCatalog {
 }
 
 func assistantListedModel(id, name, credits string) assistantModel {
-	return assistantModel{ID: id, Name: name, Family: assistantModelFamily(id), Credits: credits, Efforts: assistantModelEffortsIn(id, nil)}
+	return assistantModel{ID: id, Name: name, Family: assistantModelFamily(id, assistantEngineCodeBuddy), Credits: credits, Efforts: assistantModelEffortsIn(id, nil)}
 }
 
-func assistantModelFamily(id string) string {
-	id = strings.ToLower(id)
+func assistantModelFamily(id, engine string) string {
+	id = strings.ToLower(strings.TrimSpace(id))
+	if engine == assistantEngineCodeBuddy {
+		switch id {
+		case "fast-model", "balanced-model", "primary-model", "deep-model":
+			return "codebuddy"
+		}
+	}
+	id = id[strings.LastIndexByte(id, '/')+1:]
 	switch {
 	case strings.HasPrefix(id, "claude"):
 		return "claude"
@@ -402,8 +516,22 @@ func assistantModelFamily(id string) string {
 		return "glm"
 	case strings.HasPrefix(id, "gemini"):
 		return "gemini"
-	case strings.HasPrefix(id, "kimi"):
+	case id == "grok" || strings.HasPrefix(id, "grok-") || strings.HasPrefix(id, "cursor-grok-"):
+		return "grok"
+	case id == "muse" || strings.HasPrefix(id, "muse-"):
+		return "muse"
+	case id == "composer" || strings.HasPrefix(id, "composer-") || (engine == runtime.AgentCLICursor && (id == "auto" || id == "auto-smart")):
+		return "cursor"
+	case strings.HasPrefix(id, "kimi") || id == "k3" || strings.HasPrefix(id, "k3-") || strings.HasPrefix(id, "k3."):
 		return "kimi"
+	case strings.HasPrefix(id, "moonshot"):
+		return "moonshot"
+	case strings.HasPrefix(id, "qwen") || strings.HasPrefix(id, "qvq"):
+		return "qwen"
+	case strings.HasPrefix(id, "doubao") || strings.HasPrefix(id, "seed-") || strings.HasPrefix(id, "seedream"):
+		return "doubao"
+	case strings.HasPrefix(id, "ernie") || strings.HasPrefix(id, "wenxin") || strings.HasPrefix(id, "qianfan"):
+		return "qianfan"
 	case strings.HasPrefix(id, "deepseek"):
 		return "deepseek"
 	case strings.HasPrefix(id, "minimax"):

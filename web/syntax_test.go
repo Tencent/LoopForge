@@ -39,9 +39,10 @@ func TestClarifyModelPickerAndMCPPrompt(t *testing.T) {
 	}
 	for _, want := range []string{
 		"agentflow.clarifyModel",
-		"selectedClarifyModel",
 		"data-clarify-model",
-		"model:selectedClarifyModel()",
+		"/clarify-models",
+		"picker.querySelector('[data-feature-model]')?.value",
+		"JSON.stringify({message:msg,history,model})",
 	} {
 		if !strings.Contains(string(app), want) {
 			t.Fatalf("clarify model picker is missing %q", want)
@@ -85,6 +86,9 @@ const clarificationNeedsConfirm = () => false;
 const conversationWorkspaceIssue = () => false;
 const isScriptWorkflowNode = node => node?.type==='script'||node?.type==='command';
 const cachedRun = () => null;
+let projectWritable = true;
+const issueProjectWritable = () => projectWritable;
+eval(code.slice(code.indexOf('function normalizeRunStatus('), code.indexOf('function runStatus(')));
 eval(code.slice(code.indexOf('function canRerunFromNode('), code.indexOf('function afRerunFromNode(')));
 eval(code.slice(code.indexOf('function issueActionButtons('), code.indexOf('function setIssueRunFilter(')));
 eval(code.slice(code.indexOf('function refreshRunSOPButtonHTML('), code.indexOf('function pausedRunPanelHTML(')));
@@ -107,6 +111,10 @@ assert.deepEqual(runNodeChoices({...chained,status:'waiting',nodes:{first:{statu
 assert.equal(canRerunFromHere({...chained,status:'waiting',nodes:{first:{status:'waiting_approval'},second:{status:'pending'}}},'second'),false);
 assert.deepEqual(runNodeChoices({...chained,nodes:{first:{status:'succeeded'},second:{status:'failed'}}}).map(n=>n.id),['first','second']);
 assert.equal(canRerunFromHere({...chained,nodes:{first:{status:'succeeded'},second:{status:'failed'}}},'second'),true);
+const branched={...run,workflowSnapshot:{id:'wf',nodes:[{id:'first'},{id:'yes'},{id:'no'}],edges:[{id:'no-edge',source:'first',target:'no',condition:{}},{id:'yes-edge',source:'first',target:'yes',condition:{}}]},nodes:{first:{status:'succeeded',routeDecision:{edgeKeyVersion:1,selectedEdges:{'id:yes-edge':true,'id:no-edge':false}}},yes:{status:'failed'},no:{status:'skipped'}}};
+assert.deepEqual(runNodeChoices(branched).map(n=>n.id),['first','yes']);
+branched.nodes.first.routeDecision={selectedEdges:{'0':false,'1':true}};
+assert.deepEqual(runNodeChoices(branched).map(n=>n.id),['first','yes']);
 const failed = issueActionButtons({id:'issue-1',run,stage:'failed'});
 assert.equal((failed.match(/class="issue-act /g)||[]).length, 1);
 assert.ok(failed.includes('处理失败'));
@@ -114,9 +122,16 @@ assert.ok(!failed.includes('data-resume-run') && !failed.includes('data-pass-nod
 const waiting = issueActionButtons({id:'issue-1',run:{...run,status:'waiting'},stage:'waiting'});
 assert.ok(waiting.includes('去确认'));
 assert.equal((waiting.match(/class="issue-act /g)||[]).length, 1);
+projectWritable = false;
+const readonly = issueActionButtons({id:'issue-1',run,stage:'failed'});
+assert.ok(readonly.includes('data-open-issue="issue-1"'));
+assert.equal((readonly.match(/<button/g)||[]).length, 1);
+assert.ok(!readonly.includes('issue-act-more'));
+assert.ok(!readonly.includes('data-rerun-from-here') && !readonly.includes('data-retrigger-issue') && !readonly.includes('data-trigger-issue'));
+projectWritable = true;
 state.data.workflows = [{id:'wf',version:2,revision:1}];
 assert.equal(refreshRunSOPButtonHTML({...run,workflowSnapshot:{}}), '');
-assert.ok(refreshRunSOPButtonHTML({...run,workflowSnapshot:{id:'wf',version:1,revision:1}}).includes('更新为最新 SOP'));
+assert.ok(refreshRunSOPButtonHTML({...run,workflowSnapshot:{id:'wf',version:1,revision:1}}).includes('更新为最新 LOOP'));
 assert.equal(refreshRunSOPButtonHTML({...run,workflowSnapshot:{id:'wf',version:2,revision:1}}), '');
 assert.ok(!code.includes('function issueMoreActionsHTML('));
 assert.ok(code.includes('data-rerun-from-here'));
@@ -168,7 +183,7 @@ func TestRuleGlobalSOPPicker(t *testing.T) {
 		"ruleGlobalFields",
 		"bindRuleGlobalPicker",
 		"selectedRuleWorkflowIds",
-		"该 SOP 的每个节点执行时都会带上这条规则",
+		"该 LOOP 的每个节点执行时都会带上这条规则",
 		"workflowIds:global?selectedRuleWorkflowIds():[]",
 		`class="rule-global-input" role="switch"`,
 	} {
@@ -347,15 +362,18 @@ func TestAccessGuideIsTheSingleOnboardingEntry(t *testing.T) {
 	}
 }
 
-func TestRunnerBindCommandBootstrapsWithProtocolFallback(t *testing.T) {
+func TestRunnerCommandsDownloadInstallerOnce(t *testing.T) {
 	html, err := os.ReadFile("index.html")
 	if err != nil {
 		t.Fatal(err)
 	}
 	page := string(html)
-	for _, want := range []string{"https://", "http://", "bindHttpsOrigin", "bindHttpOrigin", "--server", "bindServerHost"} {
+	for _, want := range []string{
+		`<pre id="bindCliCommand" class="mono">curl -fsSL '<span id="bindInstallURL"></span>' | bash -s -- --server '<span id="bindServerURL"></span>' --token`,
+		`<pre id="uninstallCliCommand" class="mono">curl -fsSL '<span id="uninstallInstallURL"></span>' | bash -s -- --uninstall</pre>`,
+	} {
 		if !strings.Contains(page, want) {
-			t.Fatalf("runner bind command is missing %q", want)
+			t.Fatalf("runner installer command is missing %q", want)
 		}
 	}
 }
@@ -422,6 +440,7 @@ const start = appCode.indexOf("function isLoopbackHost(");
 const end = appCode.indexOf("async function boot()");
 if (start < 0 || end < 0) process.exit(2);
 eval(appCode.slice(start, end));
+global.window = { __AGENTFLOW_APP_DOMAIN__: "oa.example.com" };
 const loginUrl = "https://sso.example.com/signin";
 const cases = [
   [{isGuest:true, hostname:"localhost", loginUrl}, false],
@@ -431,6 +450,8 @@ const cases = [
   [{isGuest:true, hostname:"loopforge.example.com", loginUrl}, false],
   [{isGuest:true, hostname:"loopforge.example.com", loginUrl, bypassAutoAuth:true}, false],
   [{isGuest:true, hostname:"loopforge.example.com", loginUrl, authErr:"exchange_failed"}, false],
+  [{isGuest:true, hostname:"oa.example.com", loginUrl}, true],
+  [{isGuest:true, hostname:"oa.example.com", loginUrl, accountDisabled:true}, false],
   [{isGuest:false, hostname:"loopforge.example.com", loginUrl}, false],
 ];
 for (const [input, want] of cases) {
@@ -485,6 +506,7 @@ func TestCredentialListAndWizard(t *testing.T) {
 const assert = require('node:assert/strict');
 const code = require('node:fs').readFileSync('` + appBundlePath(t) + `', 'utf8');
 const user = {id: 1, gitHubCredentialConfigured: true, codexApiKeyConfigured: true, codexBaseUrl: 'https://proxy.example.com/v1'};
+const lfT = zh => zh;
 const state = {currentUser: {id: 1}, data: {users: [user]}};
 const userById = id => state.data.users.find(u => u.id === id);
 const escapeHTML = v => String(v), toast = () => {};
@@ -504,29 +526,20 @@ assert.deepEqual(cred.CREDENTIAL_GROUPS.map(g => g.id), ['platform', 'model']);
 assert.deepEqual(cred.CREDENTIAL_KINDS.filter(k => k.group === 'platform').map(k => k.key), ['gitToken', 'gitSshKey', 'gitHttpCredentials']);
 assert.deepEqual(cred.CREDENTIAL_KINDS.filter(k => k.group === 'model').map(k => k.key), ['codeBuddyApiKey', 'codexApiKey', 'claudeCodeApiKey', 'agentCli.opencode', 'agentCli.cursor', 'agentCli.agy', 'agentCli.kimi', 'agentCli.pi', 'agentCli.dsh', 'agentCli.zcode']);
 
-// Progress, next-step hint, filter counts and per-group counts.
+// Existing credentials are rows. The add controls own the available types.
 const html = credentialPanelHTML(user);
-assert.ok(html.includes('<b>2</b> / 13 已配置'));
-assert.ok(html.includes('data-credential-setup="codeBuddyApiKey"'), 'next step follows Git → CodeBuddy');
-assert.ok(html.includes('1 / 3') && html.includes('1 / 10'));
-assert.ok(html.includes('已配置<span>2</span>') && html.includes('未配置<span>11</span>'));
-assert.equal(count(html, 'data-credential-row='), 13);
-assert.ok(!html.includes('credential-grid') && !html.includes('credential-savebar') && !html.includes('userCredentialForm'));
-// Unconfigured rows only offer 去配置; configured rows carry an inline editor with delete.
-assert.equal(count(html, 'data-credential-act="setup"'), 11);
+assert.equal(count(html, 'data-credential-row='), 2);
+assert.equal(count(html, 'data-credential-add-menu='), 2);
+assert.match(html, /新增 Git 配置.*<option value="gitToken"[^>]*>GitHub<\/option>/s);
+assert.match(html, /新增执行器.*<option value="claudeCodeApiKey"[^>]*>Claude Code<\/option>/s);
+assert.ok(!html.includes('<option value="codexApiKey"'));
+assert.ok(html.includes('data-credential-row="codexApiKey"'));
 assert.equal(count(html, 'credential-editor-form'), 2);
 assert.equal(count(html, 'data-credential-act="delete"'), 2);
-for (const key of ['codeBuddyApiKey', 'claudeCodeApiKey']) {
-  const row = credentialRowHTML(cred.kind(key), user);
-  assert.ok(row.includes('去配置') && !row.includes('credential-editor-form') && !row.includes('is-configured'), key);
-  // The whole row is a hoverable button that opens the wizard; it has nothing to expand.
-  assert.ok(row.includes('class="credential-row-main credential-ink" role="button" tabindex="0">'), key);
-}
-assert.ok(credentialRowHTML(cred.kind('gitToken'), user).includes('class="credential-row-main credential-ink" role="button" tabindex="0" aria-expanded="false"'));
-assert.ok(!html.includes('点击任意行配置或编辑') && !html.includes('点击已配置的行展开编辑'));
+assert.equal(count(credentialPanelHTML({}), 'data-credential-row='), 0);
+assert.ok(!credentialPanelHTML({}).includes('data-credential-defaults'));
+assert.ok(html.includes('data-credential-defaults'));
 assert.ok(credentialRowHTML(cred.kind('gitToken'), user).includes('git-token-verify'), 'Git row keeps 重新校验');
-assert.ok(credentialPanelHTML({...user, codeBuddyApiKeyConfigured: true}).includes('推荐凭证已全部就绪'));
-assert.equal(credentialNextKind({}).key, 'gitToken');
 
 // Each kind saves and deletes only its own fields.
 assert.deepEqual(credentialSavePayload(cred.kind('gitToken'), {secret: ' ghp_1 '}), {gitToken: 'ghp_1'});
@@ -563,8 +576,13 @@ const officialCatalog = credentialCatalogHTML(cred.kind('codexApiKey'), {codexMo
 assert.ok(officialCatalog.includes('value="hy4"') && officialCatalog.includes('data-catalog-act="probe"') && officialCatalog.includes('改回使用自带的模型') && !officialCatalog.includes('data-catalog-body hidden'), 'an official key keeps its custom catalog editable');
 const officialEmpty = credentialCatalogHTML(cred.kind('codexApiKey'), {});
 assert.ok(officialEmpty.includes('使用 Codex 自带的模型') && officialEmpty.includes('data-catalog-act="add"') && !officialEmpty.includes('data-catalog-body hidden'));
-const geminiCatalog = credentialCatalogHTML(cred.kind('agentCli.agy'), {agentCliCredentials: {agy: {baseUrl: 'https://gw.example/v1', protocol: 'gemini'}}});
-assert.ok(geminiCatalog.includes('使用 Antigravity 自带的模型') && geminiCatalog.includes('data-catalog-act="probe"') && !geminiCatalog.includes('data-catalog-body hidden'), 'Gemini official API can still keep a custom catalog');
+const agyKind = cred.kind('agentCli.agy');
+const geminiOfficial = credentialCatalogHTML(agyKind, {agentCliCredentials: {agy: {protocol: 'gemini', models: [{id: 'gemini-4-neon-high'}]}}});
+assert.match(geminiOfficial, /data-catalog-mode="official"/);
+assert.ok(geminiOfficial.includes('value="gemini-4-neon-high"') && geminiOfficial.includes('使用 Antigravity 自带的模型') && !geminiOfficial.includes('data-catalog-body hidden'), 'a saved catalog stays editable on the official endpoint');
+const geminiGateway = credentialCatalogHTML(agyKind, {agentCliCredentials: {agy: {baseUrl: 'https://gw.example/v1', protocol: 'gemini'}}});
+assert.match(geminiGateway, /data-catalog-mode="remote"/);
+assert.ok(geminiGateway.includes('跟随服务发布的模型') && geminiGateway.includes('data-catalog-endpoint>/v1beta/models') && geminiGateway.includes('data-catalog-act="probe"'), 'a Gemini gateway uses its own model listing');
 assert.ok(credentialEditorHTML(cred.kind('codexApiKey'), catalogUser).includes('data-credential-catalog') && credentialEditorHTML(cred.kind('codexApiKey'), catalogUser).includes('has-catalog'));
 assert.ok(credentialEditorHTML(cred.kind('agentCli.cursor'), {agentCliCredentials: {cursor: {apiKeyConfigured: true}}}).includes('data-credential-catalog'), 'Cursor can fetch the models of its account');
 assert.equal(credentialCatalogKey([{id: 'a', name: 'a'}, {id: '', name: ''}]), credentialCatalogKey([{id: 'a'}]));
@@ -646,14 +664,32 @@ assert.equal(calls.length, 0);
   assert.equal(cred.wizard.secret, 'sk-KEEP', 're-selecting the same kind keeps the input');
   assert.ok(!credentialFieldHTML({label: 'k', name: 'secret', value: 'sk-LEAK'}).includes('sk-LEAK'), 'secrets are never written into markup');
   assert.ok(credentialFieldHTML({label: 'u', name: 'extra', type: 'url', value: 'https://p.example'}).includes('value="https://p.example"'));
-  // 去配置 jumps straight to step 2 with no back button.
+  // Choosing a provider opens its own form with a direct save action.
   cred.wizard = {step: 2, kind: 'codeBuddyApiKey', direct: true, secret: '', extra: 'ioa', guide: {}, error: ''};
   const cbStepTwo = credentialWizardStepTwoHTML(cred.kind('codeBuddyApiKey'));
   assert.ok(cbStepTwo.indexOf('<select name="extra">') < cbStepTwo.indexOf('name="secret"'), 'the network environment is picked before the key');
   assert.ok(cbStepTwo.includes('href="https://tencent.sso.copilot.tencent.com/profile/keys" target="_blank" rel="noopener noreferrer" data-wizard-link="1" data-environment-link>前往iOA获取 API Key'));
   assert.ok(!cbStepTwo.includes('https://www.codebuddy.ai/"'));
+  const enterpriseURL = 'https://enterprise.example.test';
+  assert.ok(cbStepTwo.includes('value="cloudhosted"') && cbStepTwo.includes('value="selfhosted"'));
+  for (const edition of ['cloudhosted', 'selfhosted']) {
+    cred.wizard.extra = edition;
+    cred.wizard.secret = 'ck_fixture';
+    cred.wizard.baseUrl = '';
+    assert.match(credentialWizardStepTwoHTML(cbKind), /name="baseUrl" type="url" required/);
+    assert.equal(codeBuddyKeyURL(edition), '');
+    assert.equal(credentialWizardValid().ok, false);
+    cred.wizard.baseUrl = enterpriseURL;
+    assert.equal(credentialWizardValid().ok, true);
+    assert.deepEqual(credentialSavePayload(cbKind, cred.wizard), {
+      codeBuddyApiKey: 'ck_fixture', codeBuddyInternetEnvironment: edition, codeBuddyBaseUrl: enterpriseURL,
+    });
+  }
+  cred.wizard.secret = '';
+  cred.wizard.baseUrl = '';
   cred.wizard.extra = '';
-  assert.ok(credentialWizardStepTwoHTML(cred.kind('codeBuddyApiKey')).includes('credential-description'));
+  assert.ok(credentialWizardStepTwoHTML(cred.kind('codeBuddyApiKey')).includes('新增 CodeBuddy'));
+  assert.ok(credentialWizardFootHTML().includes('保存执行器'));
   assert.ok(!credentialWizardFootHTML().includes('data-wizard-back'));
   assert.ok(credentialWizardFootHTML().includes('data-wizard-next disabled'), 'an empty key blocks next');
   cred.wizard.direct = false;
@@ -783,6 +819,7 @@ func TestGenericTemplateRequirementPreflight(t *testing.T) {
 const assert = require('node:assert/strict');
 const code = require('node:fs').readFileSync('` + appBundlePath(t) + `', 'utf8');
 global.escapeHTML = value => String(value);
+global.lfT = chinese => chinese;
 global.state = {
   currentUser: {id: 7}, projectFilter: 'alpha',
   mcpMarket: [{id: '61', aliases: ['gongfeng'], url: 'https://mcp-gateway.example.com/gongfeng'}],
@@ -800,6 +837,8 @@ assert.deepEqual(rows.map(r => r.ok), [true, false, false]);
 assert.equal(rows[0].fix, 'settings');
 assert.equal(rows[2].fix, 'mcp');
 assert.equal(rows[2].nodeId, 'mr');
+assert.match(rows[1].effect, /可继续运行/);
+assert.match(rows[2].effect, /无法通过工蜂 MCP 创建 MR/);
 state.data.mcpServers = [{scope: 'project', projectId: 'alpha', marketId: '61'}];
 rows = genericRequirementRows(workflow);
 assert.deepEqual(rows.map(r => r.ok), [true, false, true]);
@@ -842,11 +881,15 @@ global.state = {data: {executors: [
   {id: 'zcode', name: 'ZCode'},
   {id: 'mock', name: '演示执行器'}
 ]}};
+global.window = {AgentFlowExecutorModels: Object.fromEntries(
+  state.data.executors.slice(1, -1).map(({id}) => [id, {configured: true}])
+)};
 eval(code.slice(code.indexOf('function executorOptions('), code.indexOf('function selectAgent(')));
 for (const id of ['opencode', 'cursor', 'agy', 'kimi', 'pi', 'dsh', 'zcode']) {
   assert.ok(executorOptions(id).includes('value="' + id + '" selected'), id);
 }
 assert.ok(!executorOptions('codex').includes('value="mock"'));
+assert.ok(!executorOptions('codex').includes('value="codebuddy"'));
 const legacy = executorOptions('legacy-codex');
 assert.ok(legacy.includes('历史执行器 legacy-codex'));
 assert.ok(legacy.includes('value="legacy-codex" selected disabled'));
@@ -965,7 +1008,7 @@ func TestRepositoryFormUsesSingleURL(t *testing.T) {
 	for _, want := range []string{
 		`name="repoUrl"`,
 		`集成分支（可选）`,
-		`检查多个 SOP 执行后工作分支之间是否存在合并冲突`,
+		`检查多个 LOOP 执行后工作分支之间是否存在合并冲突`,
 	} {
 		if !strings.Contains(string(html), want) {
 			t.Fatalf("repository form missing %q", want)
@@ -986,23 +1029,32 @@ func TestRepositoryFormUsesSingleURL(t *testing.T) {
 	script := `
 const assert = require('node:assert/strict');
 const code = require('node:fs').readFileSync('` + appBundlePath(t) + `', 'utf8');
+const state = { data: {} };
+eval(require('node:fs').readFileSync('app/git-ssh.js', 'utf8'));
+assert.equal(globalThis.LoopForgeGongfengRepository('Tencent/LoopForge', 'git.review.test'), null);
 eval(code.slice(code.indexOf('function parseGongfengRepoURL(raw){'), code.indexOf('function fillRepositoryFromLink(')));
 const web = parseGongfengRepoURL('https://git.example.com/example/agent-flow');
 assert.equal(web.project, 'example/agent-flow');
 assert.equal(web.cloneUrl, 'https://git.example.com/example/agent-flow.git');
 const ssh = parseGongfengRepoURL('git@git.example.com:example/agent-flow.git');
-assert.equal(ssh.project, 'example/agent-flow');
+assert.equal(ssh.provider, 'ssh');
 assert.equal(ssh.cloneUrl, 'git@git.example.com:example/agent-flow.git');
 const cloned = parseGongfengRepoURL('git clone git@git.example.com:example/agent-flow.git');
-assert.equal(cloned.project, 'example/agent-flow');
+assert.equal(cloned.provider, 'ssh');
 assert.equal(cloned.cloneUrl, 'git@git.example.com:example/agent-flow.git');
 assert.equal(web.name, 'agent-flow');
 const http = parseGongfengRepoURL('http://git.example.com/example/agent-flow.git');
+assert.equal(http.provider, 'gongfeng');
 assert.equal(http.project, 'example/agent-flow');
+assert.equal(http.cloneUrl, 'https://git.example.com/example/agent-flow.git');
 assert.equal(http.name, 'agent-flow');
+const plain = parseGongfengRepoURL('git clone http://git.example.com/example/agent-flow.git');
+assert.equal(plain.provider, 'http');
+assert.equal(plain.cloneUrl, 'http://git.example.com/example/agent-flow.git');
+assert.equal(parseGongfengRepoURL(globalThis.LoopForgeGitRepositoryReference(plain)).provider, 'http');
 assert.equal(ssh.name, 'agent-flow');
 const html = require('node:fs').readFileSync('index.html', 'utf8');
-assert.ok(html.includes('集成分支用于检查多个 SOP 执行后工作分支之间是否存在合并冲突'));
+assert.ok(html.includes('集成分支用于检查多个 LOOP 执行后工作分支之间是否存在合并冲突'));
 assert.ok(/<input[^>]*name="integrateBranch"[^>]*>/.test(html));
 assert.ok(!/<input[^>]*name="integrateBranch"[^>]*value="agentflow\/integration"/.test(html));
 assert.ok(!code.includes("integrateBranch:'agentflow/integration'"));
@@ -1037,7 +1089,7 @@ func TestRequirementDirectCreateUI(t *testing.T) {
 		t.Fatal("index.html must load the requirement composer script")
 	}
 	if !strings.Contains(page, `data-add="sop"`) {
-		t.Fatal("flow designer must offer SOP as a node type")
+		t.Fatal("flow designer must offer LOOP as a node type")
 	}
 	if !strings.Contains(page, `href="/app/requirement-wizard.css`) {
 		t.Fatal("index.html must load the requirement wizard stylesheet")
@@ -1050,9 +1102,9 @@ func TestRequirementDirectCreateUI(t *testing.T) {
 	composer := page[reqStart:reqEnd]
 	for _, want := range []string{
 		`id="reqStepDescribe"`, `id="reqFooter"`,
-		`id="chatInput"`, `placeholder="要做什么？例如：`, `id="reqRepoChip"`, `id="reqRepoPopover"`, `id="reqRepository"`, `id="reqBaseBranch"`,
-		`id="reqWorkflow"`, `SOP 流程`, `id="reqTarget"`, `data-req-target="local"`, `data-req-target="tapd"`,
-		`id="reqCreate"`, `创建需求`, `id="reqCreateChat"`, `创建并去对话澄清`, `先写一句需求`,
+		`id="reqTitle"`, `id="chatInput"`, `placeholder="要做什么？例如：`, `id="reqRepoChip"`, `id="reqRepoPopover"`, `id="reqRepository"`, `id="reqBaseBranch"`,
+		`id="reqWorkflow"`, `LOOP 流程`, `id="reqTarget"`, `data-req-target="local"`, `data-req-target="tapd"`,
+		`id="reqCreate"`, `创建需求`, `id="reqCreateChat"`, `创建并去对话澄清`, `请填写标题或描述`,
 	} {
 		if !strings.Contains(composer, want) {
 			t.Fatalf("requirement composer UI is missing %q", want)
@@ -1091,15 +1143,24 @@ func TestRequirementDirectCreateUI(t *testing.T) {
 	}
 	for _, want := range []string{
 		`function renderReqFooter(`, `function renderReqRepoChip(`, `persistRequirementComposer`, `agentflow.requirementComposer`, `未配置`, `if(modal.id==='requirementModal')return`,
-		`assigneeUserId:Number(state.currentUser?.id)||0`, `fillReqWorkflow`, `selectedReqWorkflowId`, `可在详情里触发 SOP`,
-		`createIssueFromChat(undefined,'chat')`, `if(toChat)openIssueInChat(issue)`, `function openIssueInChat(`, `type:'agentflow-chat-mention-issue'`, `&mentionIssue=`,
+		`assigneeUserId:Number(state.currentUser?.id)||0`, `fillReqWorkflow`, `selectedReqWorkflowId`, `可在详情里触发 LOOP`,
+		`createIssueFromChat(undefined,'chat')`, `if(toChat)openIssueInChat(issue,{intent:'clarify'})`, `function openIssueInChat(`, `type:'agentflow-chat-mention-issue'`, `&mentionIssue=`, `&mentionIntent=`,
 	} {
 		if !strings.Contains(code, want) {
 			t.Fatalf("requirement composer behavior is missing %q", want)
 		}
 	}
+	composerJS, err := os.ReadFile("app/composer.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, gone := range []string{`查看完整度详情`, `准入线`, `没有固定轮数`} {
+		if strings.Contains(composer, gone) || strings.Contains(string(composerJS), gone) {
+			t.Fatalf("requirement composer must not keep %q", gone)
+		}
+	}
 	for _, gone := range []string{
-		`查看完整度详情`, `准入线`, `composerAssessmentView`, `invalidateRequirementAnalysis`, `没有固定轮数`, `composerCreateReady`, `setComposerRetryMode`, `composerClarifyRetry`, `state.reqCreateMode`, `createIssueDirect`, `setChatCreateEnabled`, `syncReqComposerLayout`,
+		`composerAssessmentView`, `invalidateRequirementAnalysis`, `composerCreateReady`, `setComposerRetryMode`, `composerClarifyRetry`, `state.reqCreateMode`, `createIssueDirect`, `setChatCreateEnabled`, `syncReqComposerLayout`,
 		`function goReqStep(`, `function startReqClarify(`, `function sendChatClarify(`, `function pickReqOption(`, `function submitReqAnswers(`, `function reclarifyRequirement(`, `'/api/chat-clarify'`,
 	} {
 		if strings.Contains(code, gone) {
@@ -1165,10 +1226,9 @@ func TestTAPDImportUI(t *testing.T) {
 	projectGroup := strings.Index(page, `<p>项目</p>`)
 	flowGroup := strings.Index(page, `<p>流程与任务</p>`)
 	agentGroup := strings.Index(page, `<p>Agent 能力</p>`)
-	runsNav := strings.Index(page, `data-view="runs"`)
 	projectsNav := strings.Index(page, `data-view="projects"`)
-	if flowGroup < 0 || agentGroup < 0 || !(flowGroup < runsNav && runsNav < agentGroup) {
-		t.Fatal("运行记录 must sit under 流程与任务")
+	if flowGroup < 0 || agentGroup <= flowGroup || !strings.Contains(page[flowGroup:agentGroup], `data-view="runs"`) {
+		t.Fatal("运行记录 also needs an entry under 流程与任务 in settings navigation")
 	}
 	if projectGroup < 0 || !(projectGroup < projectsNav && projectsNav < flowGroup) {
 		t.Fatal("项目配置 must sit under 项目, before 流程与任务")
@@ -1196,10 +1256,10 @@ func TestTAPDImportUI(t *testing.T) {
 		t.Fatal("执行进展 must not configure or switch playbooks")
 	}
 	if strings.Contains(code, `交接产物`) {
-		t.Fatal("SOP pane must not ask users to type 交接产物")
+		t.Fatal("LOOP pane must not ask users to type 交接产物")
 	}
 	if strings.Contains(code, `并指定每一步的责任人`) {
-		t.Fatal("SOP pane must not ask users to configure an owner for every step")
+		t.Fatal("LOOP pane must not ask users to configure an owner for every step")
 	}
 	if strings.Contains(code, `从节点重跑`) {
 		t.Fatal("run header must not keep 从节点重跑; use node-local 从这里重跑")
@@ -1280,7 +1340,7 @@ func TestUsageAnalysisUI(t *testing.T) {
 		t.Fatal(err)
 	}
 	page := string(html)
-	for _, want := range []string{`data-obs-tab="overview"><svg class="agent-icon harness-icon" data-icon="token" width="14" height="14" aria-hidden="true"></svg>用量`, `data-obs-tab="delivery"><svg class="agent-icon harness-icon" data-icon="flag" width="14" height="14" aria-hidden="true"></svg>交付`, `id="exportObsReport"`} {
+	for _, want := range []string{`data-obs-tab="overview"><svg class="agent-icon harness-icon" data-icon="token" width="14" height="14" aria-hidden="true"></svg>总览`, `data-obs-tab="delivery"><svg class="agent-icon harness-icon" data-icon="flag" width="14" height="14" aria-hidden="true"></svg>交付`, `id="exportObsReport"`} {
 		if !strings.Contains(page, want) {
 			t.Fatalf("usage analysis UI missing %q", want)
 		}
@@ -1295,7 +1355,7 @@ func TestUsageAnalysisUI(t *testing.T) {
 		t.Fatal(err)
 	}
 	code := string(js)
-	for _, want := range []string{"ensureObsUserFilter", "obsRunMatchesUser", "exportObsReport", "buildObsReportHTML", "userDisplay(user)", "assigneeUserId", "各模型用量", "每人每日用量", "成员汇总", "data-obs-scope", "setObsScope", "需求类型分布", "SOP 版本对比", "节点质量明细", "setObsTrendGrain", "obsTrendChart", "该责任人在各项目", "data-obs-grain", "grain=", "全部", "obsApiGrain", "obsRangeCaption", "obsPeriodPicker", "setObsPeriod", "obsScopedView", "data-obs-period", "不含暂停/恢复", "Loop 指标", "workflow_task_id", "averageTokensPerRun", "toolSuccessRate", "runTraces", "obs-traces", "isPreviewHost", "showDirectRunButton"} {
+	for _, want := range []string{"ensureObsUserFilter", "obsRunMatchesUser", "exportObsReport", "buildObsReportHTML", "userDisplay(user)", "assigneeUserId", "各模型用量", "每人每日用量", "成员汇总", "data-obs-scope", "setObsScope", "需求类型分布", "LOOP 版本对比", "节点质量明细", "setObsTrendGrain", "obsTrendChart", "该责任人在各项目", "data-obs-grain", "grain=", "全部", "obsApiGrain", "obsRangeCaption", "obsPeriodPicker", "setObsPeriod", "obsScopedView", "data-obs-period", "不含暂停/恢复", "obsSummaryCard", "workflow_task_id", "averageTokensPerRun", "toolSuccessRate", "runTraces", "obs-traces", "isPreviewHost", "showDirectRunButton"} {
 		if !strings.Contains(code, want) {
 			t.Fatalf("app.js is missing %q", want)
 		}
@@ -1339,6 +1399,7 @@ assert.ok(!code.includes('function obsQuality('));
 eval(code.slice(code.indexOf('function obsTrendGrain(){'), code.indexOf('function ensureObsUserFilter')));
 function formatTokens(n){return String(n)}
 function escapeHTML(s){return String(s)}
+function lfT(zh){return zh}
 assert.equal(obsWeekLabel('2026-W37'), '9/7–9/13');
 assert.equal(obsTrendLabel({date:'2026-09-16'}), '09/16');
 assert.equal(obsTrendValue({tokens:10,runs:2,issues:3,costUsd:1.5},'issues'), 3);
@@ -1499,7 +1560,8 @@ assert.ok(code.includes('info.available'), 'standalone vscode must refuse to boo
 assert.ok(code.includes("'git.enabled': false"), 'vscode-web has no git CLI; keep builtin git off against the virtual folder');
 assert.ok(code.includes("params.set('changes'"), 'vscode-web must pass workspace git changes into the workspace folder query');
 assert.ok(code.includes('info.repositories'), 'vscode-web must use backend git roots instead of treating every top-level path as a repo');
-assert.ok(!code.includes("entry.type === 'directory'"), 'vscode-web must not treat workspace folders as nested git repositories');
+const repoKeys = code.slice(code.indexOf('info.repositories'), code.indexOf("params.set('changes'"));
+assert.ok(!repoKeys.includes("entry.type === 'directory'"), 'vscode-web must not treat workspace folders as nested git repositories');
 const extension = require('node:fs').readFileSync('extensions/agentflow-workspace/extension.js', 'utf8');
 const pkg = require('node:fs').readFileSync('extensions/agentflow-workspace/package.json', 'utf8');
 assert.ok(code.includes("'scm.defaultViewMode': 'list'"), 'vscode-web must keep native SCM list/tree toggle defaults');
@@ -1520,7 +1582,7 @@ assert.ok(pkg.includes('scmHistoryProvider'), 'workspace extension must enable t
 assert.ok(pkg.includes('view == workbench.scm'), 'refresh must sit on the SCM view title once, not per repository');
 assert.ok(pkg.includes('"scm/title"'), 'refresh must use scm/title because the SCM pane does not use view/title');
 assert.ok(pkg.includes('$(refresh)'), 'workspace extension must contribute a refresh icon on the SCM title');
-assert.ok(!extension.includes('SOP 更改'), 'workspace must not invent a custom SOP source control');
+assert.ok(!extension.includes('LOOP 更改'), 'workspace must not invent a custom LOOP source control');
 assert.ok(!extension.includes('mountGitChanges'), 'workspace must not paint a custom git HTML overlay');
 assert.ok(extension.includes('agentflow-base'), 'workspace extension must open diffs against HEAD');
 assert.ok(extension.includes("command: 'agentflow.openChange'"), 'SCM resources must open a file preview on click');
@@ -1651,6 +1713,7 @@ const mockEl = () => ({
   dataset: {},
   innerHTML: '',
   appendChild: () => {},
+  setAttribute: () => {},
   addEventListener: () => {},
   querySelector: () => mockEl(),
   querySelectorAll: () => []
@@ -1658,6 +1721,7 @@ const mockEl = () => ({
 global.window = global;
 global.addEventListener = () => {};
 global.removeEventListener = () => {};
+global.lfT = zh => zh;
 global.matchMedia = () => ({ matches: false, addEventListener() {}, removeEventListener() {} });
 global.location = { origin: 'http://localhost', hash: '', href: 'http://localhost/', search: '' };
 global.document = {
@@ -1675,6 +1739,7 @@ global.localStorage = { getItem: () => null, setItem: () => {}, removeItem: () =
 global.fetch = () => Promise.resolve({ ok: true, json: () => Promise.resolve({}) });
 eval(code + '; global.state = state; global.renderIssues = renderIssues; global.issueMatchesStatusFilter = issueMatchesStatusFilter; global.issueFinished = issueFinished; global.issueRunHealth = issueRunHealth; global.issueStatusBucket = issueStatusBucket; global.deliveryLockedLabel = deliveryLockedLabel; global.reopenDeliveredButton = reopenDeliveredButton; global.canRetriggerIssue = canRetriggerIssue; global.issueOutcome = issueOutcome; global.issueCurrentStage = issueCurrentStage; global.issueListProgress = issueListProgress;');
 state.data = { issues: [], projects: [], repositories: [], workflows: [], runs: [], tasks: [] };
+state.issueSnapshotReady = true;
 state.listPages = {};
 renderIssues();
 state.data.issues = [{ id: 'iss-1', projectId: 'p1', number: 1, title: 'test', status: 'backlog' }];
@@ -1704,7 +1769,7 @@ if (issueRunHealth(trackerClosed) !== 'closed' || issueStatusBucket(trackerClose
   throw new Error('closed external work item without delivery must use the closed filter');
 }
 if (issueCurrentStage(trackerClosed).label !== '已关闭' || issueListProgress(trackerClosed, null, null).pct !== 0) {
-  throw new Error('externally closed item without a run must display closed with zero SOP progress');
+  throw new Error('externally closed item without a run must display closed with zero LOOP progress');
 }
 const gongfengClosed = { id: 'gf-closed', source: 'gongfeng', status: 'closed', closeSource: 'external', externalRef: { externalState: 'closed' } };
 if (issueStatusBucket(gongfengClosed) !== 'closed' || issueCurrentStage(gongfengClosed).label !== '工蜂已关闭') {
@@ -1842,6 +1907,7 @@ global.window = {
   innerWidth: 1200,
   innerHeight: 800
 };
+global.lfT = zh => zh;
 global.matchMedia = () => ({ matches: false, addEventListener() {}, removeEventListener() {} });
 global.document = {
   hidden: false,
@@ -1899,6 +1965,15 @@ if (!readyPaneHtml.includes('data-dispatch-issue="iss-test-2"')) {
 if (!readyPaneHtml.includes('触发需求')) {
   console.error('clarifyPane ready does not contain 触发需求:', readyPaneHtml);
   process.exit(1);
+}
+const chatIssue = {...succeededIssue, sopMode: 'none'};
+const chatPaneHtml = clarifyPane(chatIssue, null);
+if (!chatPaneHtml.includes('data-chat-issue="iss-test-2"') || chatPaneHtml.includes('data-dispatch-issue') || chatPaneHtml.includes('触发需求执行 LOOP')) {
+  throw new Error('Clarification must continue in the linked chat for an issue without a LOOP');
+}
+const pendingChatHtml = clarifyPane({...pendingIssue, sopMode: 'none'}, null);
+if (!pendingChatHtml.includes('data-retry-clarify') || pendingChatHtml.includes('data-chat-issue') || pendingChatHtml.includes('触发需求执行 LOOP')) {
+  throw new Error('Write-back confirmation must precede the chat handoff');
 }
 // 4. Dispatched task active state handling
 const dispatchedIssue = {
@@ -1959,10 +2034,15 @@ func TestGenericTemplateEditorUsesBundledRoles(t *testing.T) {
 	if strings.Contains(app, "const foreign=catalogForeign((state.data.agents.find(x=>x.id===state.selectedAgent)||state.agentDraft||{}).projectId)") {
 		t.Fatal("agent wizard still treats a same-id project clone as a foreign generic role")
 	}
-	for _, want := range []string{"renderPlatformAdminPanel", "platformAdminPanel", "谁可以改通用模板"} {
+	for _, want := range []string{"renderPlatformAdminPanel", "platformAdminPanel", "谁可以改通用模板", "platformPublicURLHTML", "loadPlatformPublicURL", "外部访问地址"} {
 		if !strings.Contains(app, want) {
 			t.Fatalf("app.js is missing platform admin panel wiring %q", want)
 		}
+	}
+	// The suggested value must come from the admin's own browser, never from a
+	// Host header the platform received: it is pasted into binding links.
+	if !strings.Contains(app, "field.value = location.origin") {
+		t.Fatal("the public address page no longer suggests location.origin")
 	}
 	if strings.Contains(app, `id="platformAdminCard"`) {
 		t.Fatal("platform admin management is still embedded in personal settings")
@@ -1990,9 +2070,9 @@ func TestAgentPageListAndTabbedModal(t *testing.T) {
 		"function setAgentCreateStep(",
 		"function syncTabIndicator(",
 		"function persistAgent(",
-		"function openAgentWizard(agent=null,initialStep=1)",
+		"function openAgentWizard(",
 		"state.genericTemplateAgents",
-		"openAgentWizard(agent,2)",
+		"function applyAgentRoute(",
 	} {
 		if !strings.Contains(app, want) {
 			t.Fatalf("app bundle is missing agent page wiring %q", want)
@@ -2067,7 +2147,7 @@ func TestPlatformAdminLivesOnItsOwnView(t *testing.T) {
 		}
 	}
 	if strings.Contains(markup, `<div id="platformAdminPanel" class="platform-admin-panel" hidden></div>`) {
-		t.Fatal("platform admin panel is still embedded in the SOP catalog page")
+		t.Fatal("platform admin panel is still embedded in the LOOP catalog page")
 	}
 	for _, want := range []string{
 		"platform:'平台管理'",
@@ -2087,7 +2167,7 @@ func TestPlatformAdminLivesOnItsOwnView(t *testing.T) {
 		t.Fatal("a hand-typed #/platform is not blocked for non-admins")
 	}
 	if strings.Contains(source, "state.sopScope==='generic'&&isPlatformAdmin()") {
-		t.Fatal("platform admin visibility is still tied to the generic SOP tab")
+		t.Fatal("platform admin visibility is still tied to the generic LOOP tab")
 	}
 }
 
@@ -2145,7 +2225,7 @@ func TestRunRetryContextSkipsScriptNodes(t *testing.T) {
 const assert = require('node:assert/strict');
 const code = require('node:fs').readFileSync('` + appBundlePath(t) + `', 'utf8');
 const start = code.indexOf('function failedNodeId(run){');
-const end = code.indexOf('function canManuallyPassFailedNode(');
+const end = code.indexOf('function nodeHasRoutingEdges(');
 assert.ok(start >= 0 && end > start);
 eval(code.slice(start, end));
 global.state = {data:{runs:[],workflows:[{id:'script-wf',nodes:[{id:'script',type:'command'}]}]}};
@@ -2156,7 +2236,7 @@ assert.equal(runRetryNeedsContext(scriptFail), false);
 assert.equal(runRetryNeedsContext(agentFail), true);
 assert.equal(runRetryNeedsContext(cancelled), false);
 assert.ok(code.includes("if(!context && !fromEl?.closest?.('[data-human-context-root]') && runRetryNeedsContext(run))"));
-assert.ok(code.includes("r.status==='failed'&&!gongfengIssueClosed(ctx.issue)"));
+assert.ok(code.includes("r.status==='failed'&&!runRecoveryKind(r.nodes?.[failedNodeId(r)])&&!gongfengIssueClosed(ctx.issue)"));
 `
 	out, err := exec.Command(node, "-e", script).CombinedOutput()
 	if err != nil {
@@ -2317,6 +2397,7 @@ func TestRunElapsedShowsExecutionTimeNotWallClock(t *testing.T) {
 const assert = require('node:assert/strict');
 const code = require('node:fs').readFileSync('` + appBundlePath(t) + `', 'utf8');
 eval(code.slice(code.indexOf('function duration('), code.indexOf('function metricsIssueSource(')));
+eval(code.slice(code.indexOf('function normalizeRunStatus('), code.indexOf('function runStatus(')));
 eval(code.slice(code.indexOf('function runFinishedAt('), code.indexOf('function relativeTime(')));
 const hour = 3600000, created = new Date(Date.now() - 45 * hour).toISOString();
 const settled = {status:'succeeded', createdAt:created, timing:{executionMs:5*hour, wallMs:45*hour, waitingMs:40*hour, asOf:new Date(Date.now()-hour).toISOString()}};
@@ -2348,8 +2429,11 @@ const assert = require('node:assert/strict');
 const code = require('node:fs').readFileSync('` + appBundlePath(t) + `', 'utf8');
 const escapeHTML = value => String(value??'').replace(/[&<>'"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;',"'":'&#39;','"':'&quot;'}[c]));
 const isScriptWorkflowNode = node => node?.type==='script'||node?.type==='command';
+const lfT = zh => zh;
 const cachedRun = () => null;
+const state = {authRequired:false, currentUser:null, data:{projects:[], issues:[]}};
 eval(code.slice(code.indexOf('function turnsExhausted('), code.indexOf('function failedNodeId(')));
+eval(code.slice(code.indexOf('function runAcceptsApproval('), code.indexOf('function runRecoveryGuidance(')));
 eval(code.slice(code.indexOf('function approvalCalloutHTML('), code.indexOf('async function retryWaitingNode(')));
 const node = {id:'summary', name:'交付汇总', type:'agent'};
 const nr = {status:'waiting_approval', activity:'等待人工确认', gateResult:{
@@ -2360,24 +2444,66 @@ const nr = {status:'waiting_approval', activity:'等待人工确认', gateResult
   findings:[{title:'合流检查失败', evidence:'build 241981168'}]
 }};
 const html = humanDecisionPanelHTML('run-1','summary',nr,node,[node]);
-assert.match(html, /human-gate-brief/);
-assert.match(html, /需要确认/);
+assert.match(html, /approval-question/);
+assert.match(html, /需要你确认/);
+assert.match(html, /你的答复（可选）/);
+assert.match(html, /<details class="approval-evidence">/);
+assert.ok(html.indexOf('data-approve') < html.indexOf('class="approval-evidence"'), 'questions and actions precede collapsed evidence');
 assert.match(html, /请打开流水线 &lt;build&gt; 判断失败原因/);
 assert.match(html, /Agent 判断依据/);
 assert.match(html, /合流检查 block=true/);
 assert.match(html, /摘要/);
 assert.match(html, /MR 559 未合并/);
-assert.match(html, /待确认项与证据/);
+assert.match(html, /待答事项/);
+assert.match(html, /逐项证据/);
+assert.ok(html.indexOf('MR 559 未合并') < html.indexOf('class="approval-evidence"'));
+assert.ok(html.indexOf('合流检查失败') < html.indexOf('class="approval-evidence"'));
 assert.match(html, /合流检查失败/);
 assert.match(html, /build 241981168/);
 assert.match(html, /确认通过，继续下游/);
 const callout = approvalCalloutHTML(node, nr, [node]);
-assert.match(callout, /需要确认/);
+assert.match(callout, /需要你确认/);
 assert.match(callout, /请打开流水线 &lt;build&gt; 判断失败原因/);
 assert.match(callout, /等待人工确认/);
 const bare = humanDecisionPanelHTML('run-1','summary',{status:'waiting_approval'},node,[node]);
-assert.match(bare, /判断依据/);
-assert.match(bare, /门禁未通过。请看产物和日志后决定。/);
+assert.doesNotMatch(bare, /class="approval-evidence"/);
+assert.match(bare, /请核对交付物和依据，再决定下一步。/);
+// Decision controls follow the server's run write guard (projectMemberWrites).
+state.authRequired = true;
+state.currentUser = {id:7, isPlatformAdmin:false};
+state.data.projects = [
+  {id:'mine', ownerId:7, members:[]},
+  {id:'team', ownerId:1, members:[{userId:7, role:'member'}]},
+  {id:'watch', ownerId:1, members:[{userId:7, role:'Viewer '}]},
+  {id:'other', ownerId:1, members:[{userId:2, role:'member'}]},
+  {id:'open', ownerId:0, members:[]},
+];
+state.data.issues = [{id:'iss-watch', projectId:'watch'}, {id:'iss-team', projectId:'team'}];
+const runIn = (projectId, issueId) => ({id:'run-x', status:'waiting', executionContext:{projectId, issueId}});
+const decide = run => humanDecisionPanelHTML('run-x','summary',nr,node,[node],run);
+for (const [label, run] of [
+  ['owner', runIn('mine')],
+  ['member', runIn('team')],
+  ['project without owner or members', runIn('open')],
+  ['project this client cannot see', runIn('hidden')],
+  ['run without a project', runIn('')],
+  ['requirement project fallback', runIn('', 'iss-team')],
+]) {
+  assert.equal(canDecideRun(run), true, label);
+  assert.match(decide(run), /确认通过，继续下游/, label);
+}
+assert.equal(canDecideRun(runIn('watch')), false);
+assert.match(decide(runIn('watch')), /你是该项目的只读成员/);
+assert.doesNotMatch(decide(runIn('watch')), /确认通过/);
+assert.equal(canDecideRun(runIn('', 'iss-watch')), false, 'requirement project fallback applies to viewers');
+assert.equal(canDecideRun(runIn('other')), false);
+assert.match(decide(runIn('other')), /你不是该项目的成员/);
+state.currentUser = {id:7, isPlatformAdmin:true};
+assert.equal(canDecideRun(runIn('watch')), true, 'platform admin');
+state.currentUser = {id:0, isGuest:true};
+assert.match(decide(runIn('open')), /登录后才能审批/);
+state.authRequired = false;
+assert.equal(canDecideRun(runIn('watch')), true, 'auth disabled');
 `
 	out, err := exec.Command(node, "-e", script).CombinedOutput()
 	if err != nil {
@@ -2396,13 +2522,17 @@ const code = require('node:fs').readFileSync('` + appBundlePath(t) + `', 'utf8')
 const escapeHTML = value => String(value??'').replace(/[&<>'"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;',"'":'&#39;','"':'&quot;'}[c]));
 const isScriptWorkflowNode = node => node?.type==='script'||node?.type==='command';
 const relativeTime = () => '8 小时';
+const lfT = zh => zh;
 const runs = {};
 const cachedRun = id => runs[id]||null;
 const state = {data:{tasks:[{runId:'run-1',issueId:'iss-1'}], issues:[{id:'iss-1',title:'移除多余分组标题',projectId:'p1',number:31}], projects:[{id:'p1',key:'AF'}], workflows:[]}};
 eval(code.slice(code.indexOf('function huiIcon('), code.indexOf('// stage.key alone is not enough')));
+eval(code.slice(code.indexOf('function workflowDisplayName('), code.indexOf('function projectDefaultSOPField(')));
 eval(code.slice(code.indexOf('function waitingNodeId('), code.indexOf('function failedNodeId(')));
+eval(code.slice(code.indexOf('function runAcceptsApproval('), code.indexOf('function runRecoveryGuidance(')));
 eval(code.slice(code.indexOf('function restoredSOPResumeNode('), code.indexOf('function approvalCalloutHTML(')));
 eval(code.slice(code.indexOf('function approvalStatusBadgeHTML('), code.indexOf('function closeApprovalMoreMenus(')));
+eval(code.slice(code.indexOf('function issueKeyFor('), code.indexOf('function issueMatchesQuery(')));
 const between = (html, from, to) => html.slice(html.indexOf(from), html.indexOf(to, html.indexOf(from)));
 const node = {id:'gate', name:'confirm-brief', type:'agent'};
 const waiting = {id:'run-1', status:'waiting', workflowSnapshot:{nodes:[node]}, nodes:{gate:{status:'waiting_approval'}}};
@@ -2496,13 +2626,15 @@ func TestNotificationEditorsSeparateNodeRemindersAndSOPReports(t *testing.T) {
  const assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm');
  vm.runInThisContext(fs.readFileSync('app/notification-editor.js','utf8'));
  global.escapeHTML=x=>String(x);
+ global.lfT=(zh)=>zh;
  nodeBotCache.set('p',{bots:[{id:'b',name:'研发群',enabled:true,target:{name:'研发群',type:'group'}}]});
  const binding={botId:'b',scope:'node',events:['waiting','failed']};
  const wf={nodes:[{notifications:[{...binding,scope:'run',events:['succeeded'],contentMode:'ai'}]}]};
  normalizeWorkflowNotifications(wf);
  assert.equal(wf.nodes[0].notifications,undefined);assert.equal(wf.notifications.length,1);
  const sop=sopNotificationHTML(wf.notifications,{sourceType:'run',kind:'sop',projectId:'p'});
- assert.match(sop,/汇总所有节点/);assert.ok(!sop.includes("data-sop-report-model"));assert.match(sop,/本次 SOP 执行身份/);assert.match(sop,/data-sop-notification-bot/);assert.match(sop,/自定义完成汇报/);assert.ok(!sop.includes('data-notification-mode'));assert.ok(!sop.includes('<details open'));
+ assert.match(sop,/待确认满 1 小时/);
+ assert.match(sop,/汇总所有节点/);assert.ok(!sop.includes("data-sop-report-model"));assert.match(sop,/本次 LOOP 执行身份/);assert.match(sop,/data-sop-notification-bot/);assert.match(sop,/自定义完成汇报/);assert.ok(!sop.includes('data-notification-mode'));assert.ok(!sop.includes('<details open'));
  assert.match(sop,/接收者看到的消息示例/);assert.match(sop,/＋ 需求名称/);assert.match(sop,/用推荐格式/);
  assert.equal(recommendedSOPNotificationTemplate,'需求「{{issue.title}}」已完成\n\n{{ai.body}}\n\n{{url}}');
  const saved=sopNotificationHTML([{botId:'b',scope:'run',template:recommendedSOPNotificationTemplate}],{projectId:'p'});
@@ -2536,7 +2668,7 @@ func TestCodexStyleLeftMiniRailLayout(t *testing.T) {
 		t.Fatal("#platformRail must sit before .platform-sidebar in DOM")
 	}
 
-	// 2. 左侧小栏只留 4 个日常入口和设置；流程模板、运行记录、定时任务收进设置导航。
+	// 2. 日常页面从左侧小栏直达；流程模板、运行记录和定时任务只在设置导航里。
 	for _, view := range []string{"collaboration", "observability", "issues", "approvals", "settings"} {
 		needle := `data-view="` + view + `"`
 		sub := page[railIdx:sidebarIdx]
@@ -2546,11 +2678,8 @@ func TestCodexStyleLeftMiniRailLayout(t *testing.T) {
 	}
 	for _, view := range []string{"sops", "runs", "aiSchedules"} {
 		needle := `data-view="` + view + `"`
-		if strings.Contains(page[railIdx:sidebarIdx], needle) {
-			t.Fatalf("#platformRail must not contain %s; it lives in the settings navigation", needle)
-		}
-		if !strings.Contains(page[sidebarIdx:], needle) {
-			t.Fatalf("settings navigation must contain %s", needle)
+		if strings.Contains(page[railIdx:sidebarIdx], needle) || !strings.Contains(page[sidebarIdx:], needle) {
+			t.Fatalf("%s must be reachable from the settings navigation only", needle)
 		}
 	}
 	// 图标栏第 2 位仍是统计；需求列表紧跟其后，两者都是日常工作入口。
@@ -2682,12 +2811,17 @@ func TestApprovalBadgeRefreshesOutsideApprovals(t *testing.T) {
 	if !strings.Contains(read("app/approvals.js"), "async function preloadApprovalBadge(){try{const runs=await api('/api/runs',{silent:true});") {
 		t.Fatal("preloadApprovalBadge must fetch /api/runs silently")
 	}
+	issues := strings.Join(strings.Fields(read("app/issues.js")), "")
+	for _, want := range []string{"if(!applyIssueSnapshot(ticket,{issues,tasks,runs}))return;updateApprovalBadge();", "refreshIssuesPending=null;renderIssues()"} {
+		if !strings.Contains(issues, want) {
+			t.Fatalf("app/issues.js must refresh the approval badge and requirements after loading runs: missing %q", want)
+		}
+	}
 	for file, want := range map[string]string{
-		"app/issues.js": "state.data.runs=runs;updateApprovalBadge();renderIssues();",
-		"app/runs.js":   "state.data.runs=list;updateApprovalBadge();renderRuns();",
-		"app/sops.js":   "state.data.runs=runs;updateApprovalBadge();renderSOPCatalog()",
+		"app/runs.js": "state.data.runs=list;updateApprovalBadge();renderRuns();",
+		"app/sops.js": "state.data.runs=runs;updateApprovalBadge();renderSOPCatalog()",
 	} {
-		if !strings.Contains(read(file), want) {
+		if !strings.Contains(strings.Join(strings.Fields(read(file)), ""), want) {
 			t.Fatalf("%s must refresh the approval badge after loading runs: missing %q", file, want)
 		}
 	}

@@ -42,6 +42,7 @@ const assert=require('node:assert/strict');
 const code=require('node:fs').readFileSync('` + appBundlePath(t) + `','utf8');
 const state={currentUser:{id:1},data:{users:[{id:1,gitHubCredentialConfigured:true}]}};
 const userById=id=>state.data.users.find(u=>u.id===id);
+const lfT=zh=>zh;
 const escapeHTML=v=>String(v),userAvatarHTML=()=>'',userDisplay=()=>'Alice';
 const toasts=[];const toast=(message,kind)=>toasts.push({message,kind});
 let result={valid:false,error:'当前配置的是工蜂「私人令牌」，只能用于 API，不能克隆或推送仓库。请创建「个人访问令牌」'};
@@ -54,7 +55,7 @@ const api=async(path,options={})=>{
 };
 const verifyCalls=()=>calls.filter(c=>c.path.endsWith('/git-token/verify'));
 const putCalls=()=>calls.filter(c=>c.method==='PUT');
-const panel={innerHTML:'',classList:{remove(){}},querySelectorAll:()=>[]};
+const panel={innerHTML:'',classList:{remove(){}},querySelector:()=>null,querySelectorAll:()=>[]};
 const host={innerHTML:'',querySelector(selector){return {'#credentialPanel':panel}[selector]??null},querySelectorAll:()=>[]};
 const posted=[];
 const $=selector=>({'#personalSettingsContent':host,'#credentialPanel':panel,'#chatNextFrame':{contentWindow:{postMessage:m=>posted.push(m)}}}[selector]??null);

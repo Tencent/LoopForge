@@ -4,13 +4,13 @@ export function sessionProjectName(projectId, projects) {
     : "个人对话";
 }
 
-// What a history search matches: the names shown for the row, the SOP a run
+// What a history search matches: the names shown for the row, the LOOP a run
 // conversation belongs to and its project.
 export function sessionSearchText(session, projectName) {
   return `${session.title || ""} ${session.displayTitle || ""} ${session.sopName || ""} ${projectName}`.toLocaleLowerCase();
 }
 
-// An untouched SOP run conversation: the platform created it with the run and
+// An untouched LOOP run conversation: the platform created it with the run and
 // nobody has written to it since.
 export function emptyRunConversation(session) {
   return Boolean(
@@ -52,7 +52,7 @@ function compareProjectGroups(a, b, rank) {
 export function groupSessionHistory(
   sessions,
   projects,
-  { archived = null, query = "", pinned = [] } = {},
+  { archived = null, query = "", pinned = [], messageMatches = null } = {},
 ) {
   const groups = new Map();
   const needle = query.trim().toLocaleLowerCase();
@@ -67,7 +67,7 @@ export function groupSessionHistory(
     if (archived !== null && !!session.archived !== archived) continue;
     const projectId = session.projectId || "";
     const name = sessionProjectName(projectId, projects);
-    if (needle && !sessionSearchText(session, name).includes(needle))
+    if (needle && !messageMatches?.has(session.id) && !sessionSearchText(session, name).includes(needle))
       continue;
     if (!groups.has(projectId))
       groups.set(projectId, {

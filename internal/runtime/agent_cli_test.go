@@ -2,6 +2,7 @@ package runtime
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -61,7 +62,7 @@ func TestAgentCLICommandChatRestrictions(t *testing.T) {
 		t.Errorf("resumed kimi argv: %q", argv)
 	}
 	if argv := AgentCLICommand(AgentCLIDeepSeek, AgentCLICommandOptions{Prompt: "x"}).Argv; !slices.Contains(argv, "danger-full-access") {
-		t.Errorf("SOP dsh argv: %q", argv)
+		t.Errorf("LOOP dsh argv: %q", argv)
 	}
 	for _, resume := range []string{"", "native-session"} {
 		command := chat(AgentCLIPi, AgentCLICommandOptions{Workspace: true, Resume: resume})
@@ -102,14 +103,24 @@ func TestKimiThinkingConfiguration(t *testing.T) {
 }
 
 func TestAgentCLICommandAgyEffortSuffix(t *testing.T) {
-	for _, tc := range []struct{ model, effort, want string }{
-		{"gemini-3.8-flash-medium", "low", "gemini-3.8-flash-low"},
-		{"gemini-3.8-flash-medium", "", "gemini-3.8-flash-medium"},
-		{"gemini-3.8-flash", "low", "gemini-3.8-flash"},
-		{"gemini-4-argon-xhigh", "max", "gemini-4-argon-max"},
-		{"gateway-model", "low", "gateway-model"},
+	for _, tc := range []struct {
+		model, effort, want string
+		runnerLogin         bool
+	}{
+		{"gemini-3.8-flash-medium", "low", "gemini-3.8-flash-low", false},
+		{"gemini-3.8-flash-medium", "", "gemini-3.8-flash-medium", false},
+		{"gemini-3.8-flash", "low", "gemini-3.8-flash", false},
+		{"gemini-4-argon-xhigh", "max", "gemini-4-argon-max", false},
+		{"gateway-model", "low", "gateway-model", false},
+		{"claude-opus-5-5-medium", "high", "claude-opus-5-5-high", true},
+		{"claude-sonnet-5-5-medium", "low", "claude-sonnet-5-5-low", true},
+		{"claude-sonnet-5-5-medium", "", "claude-sonnet-5-5-medium", true},
+		{"claude-opus-5-5-high", "", "claude-opus-5-5-high", true},
+		{"claude-opus-5-5-medium", "high", "claude-opus-5-5-medium", false},
 	} {
-		argv := AgentCLICommand(AgentCLIAntigravity, AgentCLICommandOptions{Model: tc.model, Effort: tc.effort, Prompt: "p"}).Argv
+		argv := AgentCLICommand(AgentCLIAntigravity, AgentCLICommandOptions{
+			Model: tc.model, Effort: tc.effort, Prompt: "p", RunnerLogin: tc.runnerLogin,
+		}).Argv
 		if i := slices.Index(argv, "--model"); i < 0 || argv[i+1] != tc.want {
 			t.Errorf("%s at %q: %q", tc.model, tc.effort, argv)
 		}
@@ -139,6 +150,9 @@ func TestApplyAgentCLICredential(t *testing.T) {
 	if env[agentCLIKeyEnv] != "secret-key" || strings.Contains(env["OPENCODE_CONFIG_CONTENT"], "secret-key") || !strings.Contains(env["OPENCODE_CONFIG_CONTENT"], `"baseURL":"https://gw.example/v1"`) || !strings.Contains(env["OPENCODE_CONFIG_CONTENT"], "@ai-sdk/anthropic") {
 		t.Fatalf("opencode env: %v", env)
 	}
+	if env["OPENCODE_DISABLE_AUTOUPDATE"] != "1" {
+		t.Fatal("OpenCode auto-updater is enabled")
+	}
 
 	_, env, err = ApplyAgentCLICredential(AgentCLIKimi, ProviderCredential{APIKey: "secret-key", BaseURL: "https://api.example/v1", Protocol: "responses"}, AgentCLIOptions{Model: "m"}, HostAgentCLIHome(home), "/w/home", nil)
 	if err != nil {
@@ -147,6 +161,9 @@ func TestApplyAgentCLICredential(t *testing.T) {
 	toml, _ := os.ReadFile(filepath.Join(home, ".kimi-code", "config.toml"))
 	if env["KIMI_CODE_HOME"] != "/w/home/.kimi-code" || !strings.Contains(string(toml), `type = "openai_responses"`) || strings.Contains(string(toml), "secret-key") {
 		t.Fatalf("kimi config: %v\n%s", env, toml)
+	}
+	if env["KIMI_CODE_NO_AUTO_UPDATE"] != "1" {
+		t.Fatal("Kimi auto-updater is enabled")
 	}
 
 	// Chat on Antigravity adds deny rules inline, repeating the provider.
@@ -168,7 +185,7 @@ func TestApplyAgentCLICredential(t *testing.T) {
 		t.Fatalf("agy inline settings: %s (%v)", argv[i+1], err)
 	}
 	if argv, _, _ := ApplyAgentCLICredential(AgentCLIAntigravity, ProviderCredential{APIKey: "g"}, AgentCLIOptions{}, HostAgentCLIHome(home), home, []string{"agy", "-p", "hi"}); slices.Contains(argv, "--settings") {
-		t.Fatalf("SOP agy argv carries chat settings: %q", argv)
+		t.Fatalf("LOOP agy argv carries chat settings: %q", argv)
 	}
 
 	argv, _, err = ApplyAgentCLICredential(AgentCLIDeepSeek, ProviderCredential{APIKey: "d"}, AgentCLIOptions{Model: "deepseek-v4-flash"}, HostAgentCLIHome(home), "/h", []string{"dsh", "--profile", "headless", "--json", "x"})
@@ -177,6 +194,143 @@ func TestApplyAgentCLICredential(t *testing.T) {
 	}
 	if !slices.Equal(argv[:5], []string{"dsh", "--profile", "headless", "--patch", "/h/.dsh/agentflow-model.json"}) {
 		t.Fatalf("dsh argv: %q", argv)
+	}
+}
+
+func TestAntigravityGeminiRuntimeBaseURL(t *testing.T) {
+	for _, tc := range []struct {
+		name, baseURL, want string
+		invalid             bool
+	}{
+		{name: "default endpoint"},
+		{name: "saved Gemini version", baseURL: domain.GeminiAPIBaseURL + "/v1beta/", want: domain.GeminiAPIBaseURL},
+		{name: "proxy prefix", baseURL: "https://gw.example/custom%20prefix/v1beta", want: "https://gw.example/custom%20prefix"},
+		{name: "hostname is a version", baseURL: "https://v1beta/", want: "https://v1beta"},
+		{name: "Gemini endpoint", baseURL: "https://gw.example/v1beta/interactions", invalid: true},
+		{name: "official v1 path", baseURL: domain.GeminiAPIBaseURL + "/v1", invalid: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			home := t.TempDir()
+			cred := ProviderCredential{APIKey: "fixture-key", BaseURL: tc.baseURL}
+			_, env, err := ApplyAgentCLICredential(AgentCLIAntigravity, cred, AgentCLIOptions{Model: "gemini-fixture"}, HostAgentCLIHome(home), home, nil)
+			if tc.invalid {
+				if !errors.Is(err, domain.ErrInvalidAntigravityGeminiBaseURL) {
+					t.Fatalf("invalid Gemini Base URL returned %v", err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, name := range []string{"GOOGLE_GEMINI_BASE_URL", "GEMINI_BASE_URL"} {
+				if got, set := env[name]; got != tc.want || set != (tc.want != "") {
+					t.Errorf("%s = %q (set=%t), want %q", name, got, set, tc.want)
+				}
+			}
+		})
+	}
+	t.Run("OpenAI-compatible gateway", func(t *testing.T) {
+		home := t.TempDir()
+		cred := ProviderCredential{APIKey: "fixture-key", BaseURL: "https://gw.example/v1", Protocol: AgentCLIProtocolChat}
+		_, env, err := ApplyAgentCLICredential(AgentCLIAntigravity, cred, AgentCLIOptions{Model: "gateway-fixture"}, HostAgentCLIHome(home), home, nil)
+		if err != nil || env["AGY_LLM_GATEWAY_URL"] != cred.BaseURL {
+			t.Fatalf("gateway URL = %q, error = %v", env["AGY_LLM_GATEWAY_URL"], err)
+		}
+	})
+}
+
+func TestDeepSeekShellToolsFollowConversationMode(t *testing.T) {
+	home := t.TempDir()
+	for _, tc := range []struct {
+		name         string
+		options      AgentCLICommandOptions
+		wantDisabled bool
+	}{
+		{"platform", AgentCLICommandOptions{Chat: true}, true},
+		{"workspace", AgentCLICommandOptions{Chat: true, Workspace: true, Resume: "session-1"}, false},
+		{"return to platform", AgentCLICommandOptions{Chat: true, Resume: "session-1"}, true},
+		{"loop role", AgentCLICommandOptions{}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			command := AgentCLICommand(AgentCLIDeepSeek, tc.options)
+			_, _, err := ApplyAgentCLICredential(AgentCLIDeepSeek, ProviderCredential{APIKey: "fixture"}, command.AgentCLI, HostAgentCLIHome(home), home, command.Argv)
+			if err != nil {
+				t.Fatal(err)
+			}
+			data, err := os.ReadFile(filepath.Join(home, ".dsh", "agentflow-model.json"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			var patch []struct {
+				ID       string `json:"id"`
+				Disabled bool   `json:"disabled"`
+			}
+			if err := json.Unmarshal(data, &patch); err != nil {
+				t.Fatal(err)
+			}
+			disabled := map[string]bool{}
+			for _, item := range patch {
+				disabled[item.ID] = item.Disabled
+			}
+			for _, id := range []string{"tool-bash", "tool-pwsh"} {
+				if got := disabled[id]; got != tc.wantDisabled {
+					t.Errorf("%s disabled = %v, want %v", id, got, tc.wantDisabled)
+				}
+			}
+		})
+	}
+}
+
+// OpenCode defaults to 32000 max output tokens. The official Zhipu endpoint
+// rejects a request above the model's own limit with a gateway 400, so the
+// generated config must carry the per-Flash-model limit DeepSeek Harness
+// already knows.
+func TestOpenCodeZhipuFlashOutputLimit(t *testing.T) {
+	for _, tc := range []struct {
+		name, baseURL, model, protocol string
+		output                         int
+	}{
+		{"Zhipu Flash", "https://open.bigmodel.cn/api/paas/v4/", "glm-4-flash-250414", AgentCLIProtocolChat, 16384},
+		{"Zhipu 4.5 Flash", "https://open.bigmodel.cn/api/paas/v4", "glm-4.5-flash", AgentCLIProtocolChat, 98304},
+		{"Zhipu 4.5 Flash typed in mixed case", "https://open.bigmodel.cn/api/paas/v4", "GLM-4.5-Flash", AgentCLIProtocolChat, 98304},
+		{"Zhipu Z1 Flash", "https://open.bigmodel.cn/api/paas/v4", "glm-z1-flash", AgentCLIProtocolChat, 32768},
+		{"4.5 via custom gateway", "https://example.com/v1", "glm-4.5-flash", AgentCLIProtocolChat, 0},
+		{"4.5 via messages protocol", "https://open.bigmodel.cn/api/anthropic", "glm-4.5-flash", AgentCLIProtocolMessages, 0},
+		{"another model", "https://open.bigmodel.cn/api/paas/v4", "glm-4.7-flash", AgentCLIProtocolChat, 0},
+		{"custom gateway", "https://open.bigmodel.cn.example.com/v1", "glm-4-flash-250414", AgentCLIProtocolChat, 0},
+		{"different protocol", "https://open.bigmodel.cn/api/anthropic", "glm-4-flash-250414", AgentCLIProtocolMessages, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			home := t.TempDir()
+			_, env, err := ApplyAgentCLICredential(AgentCLIOpenCode, ProviderCredential{
+				APIKey: "fixture", BaseURL: tc.baseURL, Protocol: tc.protocol,
+			}, AgentCLIOptions{Model: tc.model}, HostAgentCLIHome(home), home, []string{"opencode", "run", "fixture"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			var config struct {
+				Provider map[string]struct {
+					Models map[string]struct {
+						Limit struct {
+							Context int `json:"context"`
+							Output  int `json:"output"`
+						} `json:"limit"`
+					} `json:"models"`
+				} `json:"provider"`
+			}
+			if err := json.Unmarshal([]byte(env["OPENCODE_CONFIG_CONTENT"]), &config); err != nil {
+				t.Fatal(err)
+			}
+			limit := config.Provider["agentflow"].Models[tc.model].Limit
+			if limit.Output != tc.output {
+				t.Errorf("output limit = %d, want %d", limit.Output, tc.output)
+			}
+			// OpenCode requires the context alongside the output limit; the
+			// documented 128K window matches the endpoint's Flash models.
+			if tc.output != 0 && limit.Context != 131072 {
+				t.Errorf("context = %d, want %d", limit.Context, 131072)
+			}
+		})
 	}
 }
 
@@ -204,12 +358,12 @@ func TestWriteAgentCLIMCPConfigChat(t *testing.T) {
 	if server := read(home, ".cursor/mcp.json")["mcpServers"].(map[string]any)["gw"].(map[string]any); server["url"] != "http://127.0.0.1:1/mcp" {
 		t.Fatalf("cursor mcp: %v", server)
 	}
-	// An SOP invocation in the same home lifts the chat rules again.
+	// A LOOP invocation in the same home lifts the chat rules again.
 	if err := WriteAgentCLIMCPConfig(AgentCLICursor, HostAgentCLIHome(home), entries, AgentCLIMCPOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	if deny := read(home, ".cursor/cli-config.json")["permissions"].(map[string]any)["deny"].([]any); len(deny) != 0 {
-		t.Fatalf("cursor SOP deny: %v", deny)
+		t.Fatalf("cursor LOOP deny: %v", deny)
 	}
 	if err := WriteAgentCLIMCPConfig(AgentCLIOpenCode, HostAgentCLIHome(home), entries, AgentCLIMCPOptions{ReadOnly: true}); err != nil {
 		t.Fatal(err)
@@ -235,7 +389,7 @@ func TestWriteKimiChatAgent(t *testing.T) {
 		t.Fatal(err)
 	}
 	data, _ := os.ReadFile(path)
-	if text := string(data); !strings.HasPrefix(text, "---\nname: agentflow-chat\n") || !strings.Contains(text, "disallowedTools: [Bash, Edit, Write") || !strings.HasSuffix(text, "---\nBe terse.\n") {
+	if text := string(data); !strings.HasPrefix(text, "---\nname: agentflow-chat\n") || !strings.Contains(text, "disallowedTools: [Bash, Edit, Write") || !strings.Contains(text, `subagents: ["*"]`) || !strings.HasSuffix(text, "---\nBe terse.\n") {
 		t.Fatalf("kimi agent:\n%s", text)
 	}
 }
@@ -386,7 +540,7 @@ func TestBindCommandRejectsSymlinkedParentsBeforeWritingCredentials(t *testing.T
 				credentials := RunCredentials{AgentCLI: map[string]ProviderCredential{
 					kind: {APIKey: "fake-test-key", BaseURL: "https://example.test"},
 				}}
-				if _, err := bindCommand(sb, workspace, command, credentials); err == nil {
+				if _, err := bindCommand(t.Context(), sb, workspace, command, credentials); err == nil {
 					t.Fatal("symlinked private-home component was accepted")
 				}
 				entries, err := os.ReadDir(outside)
@@ -418,7 +572,7 @@ func TestBindAgentCLICommandRejectsSymlinkedPrivateHome(t *testing.T) {
 			if _, _, err := BindAgentCLICommand(sb, workspace, command, ProviderCredential{APIKey: "secret-key", BaseURL: "https://example.test"}, command.Argv); err == nil {
 				t.Fatal("symlinked private home was accepted")
 			}
-			if _, err := bindCommand(sb, workspace, command, RunCredentials{}); err == nil {
+			if _, err := bindCommand(t.Context(), sb, workspace, command, RunCredentials{}); err == nil {
 				t.Fatal("bindCommand accepted a symlinked private home")
 			}
 			if entries, _ := os.ReadDir(outside); len(entries) != 0 {

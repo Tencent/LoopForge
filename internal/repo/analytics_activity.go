@@ -18,12 +18,17 @@ func (r *AnalyticsRepo) analyticsActivity(filter domain.AnalyticsFilter, issues 
 		return nil
 	}
 	points := map[string]*domain.AnalyticsActivityPoint{}
+	activeMembers := map[int64]bool{}
 	add := func(at time.Time, count func(*domain.AnalyticsActivity)) {
 		if !analyticsActivityInWindow(at, filter) {
 			return
 		}
 		count(&out.Activity)
-		key := analyticsTrendBucket(at.UTC(), filter.Grain)
+		bucketAt := at.UTC()
+		if filter.Scope == "dashboard" {
+			bucketAt = at.In(analyticsWeekHourLocation(filter.TimeZone))
+		}
+		key := analyticsTrendBucket(bucketAt, filter.Grain)
 		if points[key] == nil {
 			points[key] = &domain.AnalyticsActivityPoint{Date: key}
 		}
@@ -66,13 +71,19 @@ func (r *AnalyticsRepo) analyticsActivity(filter domain.AnalyticsFilter, issues 
 	q := r.DB.Table("assistant_sessions").Select(assistantSessionMetadataColumns)
 	if filter.ProjectID != "" {
 		q = q.Where("project_id = ?", filter.ProjectID)
-	}
-	if filter.ProjectIDs != nil {
-		if len(filter.ProjectIDs) == 0 {
+	} else if filter.ProjectIDs != nil {
+		switch {
+		case len(filter.ProjectIDs) == 0 && filter.PersonalOwnerID > 0:
+			q = q.Where("project_id = '' AND user_id = ?", filter.PersonalOwnerID)
+		case len(filter.ProjectIDs) == 0:
 			q = q.Where("1 = 0")
-		} else {
+		case filter.PersonalOwnerID > 0:
+			q = q.Where("project_id IN ? OR (project_id = '' AND user_id = ?)", filter.ProjectIDs, filter.PersonalOwnerID)
+		default:
 			q = q.Where("project_id IN ?", filter.ProjectIDs)
 		}
+	} else if filter.PersonalOwnerID < 0 {
+		q = q.Where("project_id <> ''")
 	}
 	var rows []assistantSessionRow
 	if err := q.Find(&rows).Error; err != nil {
@@ -93,7 +104,7 @@ func (r *AnalyticsRepo) analyticsActivity(filter domain.AnalyticsFilter, issues 
 			session.CreatedAt = row.Created.UTC()
 		}
 		if session.Shared || session.RunID != "" || strings.HasPrefix(session.ID, "sop-") ||
-			!filter.MatchesProject(session.ProjectID) {
+			!filter.MatchesPersonalSession(session.ProjectID, session.UserID) {
 			continue
 		}
 		if filter.WorkflowID != "" || filter.IssueSource != "" || filter.RequirementsOnly {
@@ -148,6 +159,11 @@ func (r *AnalyticsRepo) analyticsActivity(filter domain.AnalyticsFilter, issues 
 				a.CollaborativeSessions++
 			}
 		})
+		if out.Dashboard != nil && analyticsActivityInWindow(session.CreatedAt, filter) {
+			for id := range participants {
+				activeMembers[id] = true
+			}
+		}
 		usageIDs = append(usageIDs, session.ID)
 		usageSessions[session.ID] = session
 		collaborative[session.ID] = len(participants) >= 2
@@ -182,6 +198,9 @@ func (r *AnalyticsRepo) analyticsActivity(filter domain.AnalyticsFilter, issues 
 		out.ActivityTrend = append(out.ActivityTrend, *point)
 	}
 	sort.Slice(out.ActivityTrend, func(i, j int) bool { return out.ActivityTrend[i].Date < out.ActivityTrend[j].Date })
+	if out.Dashboard != nil {
+		out.Dashboard.ActiveMembers = len(activeMembers)
+	}
 	return nil
 }
 

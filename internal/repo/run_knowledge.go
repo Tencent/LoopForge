@@ -7,6 +7,10 @@ import (
 	"agentflow/internal/domain"
 )
 
+// TODO(knowledge-legacy-compat): 兼容旧版 GET /api/knowledge/candidates 扫描
+// 运行产物 knowledge.md 的查询逻辑（自动过滤个人工作区运行，防止私密产物泄露）。
+// 待旧知识沉淀审核队列下线后随 internal/repo/knowledge_legacy.go 一并移除。
+
 // KnowledgeArtifacts returns the newest run artifacts named knowledge.md
 // (metadata only) with the owning run's project/issue/workflow. An empty
 // projectID lists every project.

@@ -30,7 +30,20 @@ case "${0##*/}" in
   codex)
     test -z "${CODEX_API_KEY:-}${OPENAI_API_KEY:-}"
     grep -q '"fixture":"codex-login"' "$CODEX_HOME/auth.json"
-    printf '%s\n' '{"type":"item.completed","item":{"type":"agent_message","text":"fixture-authenticated"}}'
+    if [ "${1:-}" = app-server ]; then
+      IFS= read -r request
+      case "$request" in *'"method":"initialize"'*) ;; *) exit 1 ;; esac
+      printf '%s\n' '{"id":1,"result":{}}'
+      IFS= read -r initialized
+      IFS= read -r request
+      case "$request" in *'"method":"thread/start"'*) ;; *) exit 1 ;; esac
+      printf '%s\n' '{"id":2,"result":{"thread":{"id":"fixture-thread"},"approvalsReviewer":"user","approvalPolicy":{"granular":{}}}}'
+      IFS= read -r request
+      case "$request" in *'"method":"turn/start"'*) ;; *) exit 1 ;; esac
+      printf '%s\n' '{"method":"item/completed","params":{"threadId":"fixture-thread","item":{"type":"agentMessage","text":"fixture-authenticated"}}}'
+    else
+      printf '%s\n' '{"type":"item.completed","item":{"type":"agent_message","text":"fixture-authenticated"}}'
+    fi
     ;;
   claude)
     test -z "${ANTHROPIC_API_KEY:-}"
@@ -53,6 +66,9 @@ if [ -d .agentflow/config ]; then
   test -n "$gate"
   mkdir -p "$(dirname "$gate")"
   printf '%s\n' '{"decision":"pass","reason":"fixture-authenticated"}' > "$gate"
+fi
+if [ "${0##*/}" = codex ] && [ "${1:-}" = app-server ]; then
+  printf '%s\n' '{"method":"turn/completed","params":{"threadId":"fixture-thread","turn":{"status":"completed"}}}'
 fi
 `
 
@@ -217,12 +233,9 @@ func TestRunnerSOPCLIAuthentication(t *testing.T) {
 			}}); err != nil {
 				t.Fatal(err)
 			}
-			if err := st.PutDockerfile(image); err != nil {
-				t.Fatal(err)
-			}
 			profile := domain.SandboxProfile{ID: "runner-cli-auth-sandbox", Name: "CLI auth sandbox", Driver: driver}
 			if driver == domain.SandboxDriverDocker {
-				profile.DockerfileID = image.ID
+				profile.Dockerfile = &domain.SandboxDockerfile{Content: image.Content, Files: image.Files}
 			}
 			if err := st.PutSandbox(profile); err != nil {
 				t.Fatal(err)
@@ -253,7 +266,7 @@ func TestRunnerSOPCLIAuthentication(t *testing.T) {
 						t.Fatal(err)
 					}
 					var result domain.Run
-					waitFor(t, 20*time.Second, "SOP completion", func() bool {
+					waitFor(t, 20*time.Second, "LOOP completion", func() bool {
 						result, _ = st.RunState(run.ID)
 						return domain.TerminalRunStatus(result.Status) || result.Status == "waiting"
 					})
@@ -268,13 +281,13 @@ func TestRunnerSOPCLIAuthentication(t *testing.T) {
 								}
 							}
 						}
-						t.Fatalf("SOP %s, node %s, error = %q, output = %q", result.Status, node.Status, node.Error, node.Output)
+						t.Fatalf("LOOP %s, node %s, error = %q, output = %q", result.Status, node.Status, node.Error, node.Output)
 					}
 					home := filepath.Join(workspaceRoot, "runs", run.ID, "workspace", ".agentflow", "private-home")
 					for _, pattern := range []string{"codex-login-*/.codex/auth.json", "claude-code-login-*/.claude/.credentials.json"} {
 						files, err := filepath.Glob(filepath.Join(home, filepath.FromSlash(pattern)))
 						if err != nil || len(files) != 0 {
-							t.Fatalf("SOP retained a temporary login file: %v, %v", files, err)
+							t.Fatalf("LOOP retained a temporary login file: %v, %v", files, err)
 						}
 					}
 				})

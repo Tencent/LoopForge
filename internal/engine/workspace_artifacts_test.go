@@ -48,7 +48,7 @@ func TestLegacyConversationRefillsOnlyMissingLatestArtifacts(t *testing.T) {
 	}
 	got, _ := s.RunState(r.ID)
 	if got.Status != "waiting" || !got.PauseRequested {
-		t.Fatal("reconstruction changed SOP state")
+		t.Fatal("reconstruction changed LOOP state")
 	}
 	if _, err := e.PrepareConversationWorkspace(context.Background(), r.ID, token); err != nil {
 		t.Fatal(err)
@@ -68,6 +68,26 @@ func TestArchivedReplayDoesNotResurrectCurrentOrDownstreamOutputs(t *testing.T) 
 	for _, f := range files {
 		if f.Path == "shared-report.md" || f.Path == "current.md" {
 			t.Fatal("group current output restored")
+		}
+	}
+}
+
+func TestConditionalArchivedFilesExcludeStaleBranchesAndAttempts(t *testing.T) {
+	now := time.Now()
+	r := domain.Run{WorkflowSnapshot: domain.WorkflowDefinition{Edges: []domain.WorkflowEdge{{Condition: &domain.WorkflowCondition{Type: "route"}}}}, Nodes: map[string]*domain.NodeRun{
+		"active": {Status: "succeeded", Attempt: 2}, "skipped": {Status: "skipped", Attempt: 1},
+	}}
+	old := archivedTestFile("active", "old.txt", "old", now)
+	old.Attempt = 1
+	current := archivedTestFile("active", "current.txt", "current", now)
+	current.Attempt = 2
+	skipped := archivedTestFile("skipped", "skipped.txt", "skipped", now)
+	skipped.Attempt = 1
+	r.Artifacts = []domain.Artifact{old, current, skipped}
+	for _, executing := range []string{"", "other"} {
+		files := archivedWorkspaceFiles(r, executing)
+		if len(files) != 1 || files[0].Path != "current.txt" {
+			t.Fatalf("executing %q: %+v", executing, files)
 		}
 	}
 }
@@ -179,7 +199,7 @@ func TestLegacyArchivedFilesRefillOnOwningWorker(t *testing.T) {
 func TestLegacyNodeReplayCanReadOriginalReportPaths(t *testing.T) {
 	t.Parallel()
 	e, s := newRecoveryEngine(t)
-	wf := domain.WorkflowDefinition{ID: "legacy-original-paths", Name: "legacy original paths", SandboxProfileID: "local", Nodes: []domain.WorkflowNode{
+	wf := domain.WorkflowDefinition{ID: "legacy-original-paths", Name: "legacy original paths", SandboxProfileID: "test-native", Nodes: []domain.WorkflowNode{
 		{ID: "design", Type: "command", Command: "printf archived-design > design.md", ArtifactOutputs: []domain.ArtifactContract{{Name: "design", Path: "design.md", Required: true}}, MaxAttempts: 1},
 		{ID: "implement", Type: "command", Command: "test \"$(cat design.md)\" = archived-design && test ! -e current.md && printf fresh > current.md", ArtifactOutputs: []domain.ArtifactContract{{Name: "current", Path: "current.md", Required: true}}, MaxAttempts: 1},
 	}, Edges: []domain.WorkflowEdge{{Source: "design", Target: "implement", When: "success"}}}

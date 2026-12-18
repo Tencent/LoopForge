@@ -40,12 +40,20 @@ const (
 
 type CodeBuddyCredential struct {
 	APIKey              string
+	BaseURL             string `json:",omitempty"`
 	InternetEnvironment string
 	// Sponsored is set when the responsible user has no key of their own and
 	// the platform's shared key is used; such runs are limited to
 	// SponsoredModels (the default first).
 	Sponsored       bool
 	SponsoredModels []string
+}
+
+func CodeBuddyUserCredential(user domain.User) CodeBuddyCredential {
+	return CodeBuddyCredential{
+		APIKey: user.CodeBuddyAPIKey, BaseURL: user.CodeBuddyBaseURL,
+		InternetEnvironment: user.CodeBuddyInternetEnvironment,
+	}
 }
 
 // RunCredentials lives only on the in-memory run sandbox handle. It is never
@@ -60,11 +68,11 @@ type RunCredentials struct {
 	// conversation workspace. It travels to the execution machine on the
 	// authenticated control connection only, in the start request of the CLI.
 	GitSSHHostKeys map[string]string `json:",omitempty"`
-	// GitHTTPHosts maps each HTTPS host the requester exposes to a workspace
+	// GitHTTPHosts maps each HTTP(S) endpoint the requester exposes to a workspace
 	// to its platform. It holds no tokens; the helper asks for them per host.
 	GitHTTPHosts map[string]string `json:",omitempty"`
 	// GitHTTPCredentials travels only on authenticated execution dispatches.
-	// SOP commands fetch a matching, exposed credential from an ephemeral relay.
+	// LOOP commands fetch a matching, exposed credential from an ephemeral relay.
 	GitHTTPCredentials map[string]domain.GitHTTPExecutionCredential `json:",omitempty"`
 	GitUserName        string
 	GitUserEmail       string
@@ -80,19 +88,25 @@ type ProviderCredential struct {
 	APIKey   string
 	BaseURL  string
 	Protocol string
-	// Models is the user's saved model catalog for an agent CLI; Cursor
-	// resolves folded families from it (CursorModelID).
+	// Models is the user's saved model catalog, including the metadata used
+	// to resolve Cursor model families and Codex context window overrides.
 	Models []domain.CLIModel
 }
 
 type InvocationOptions struct {
-	RunID           string
-	NodeID          string
-	ResumeSessionID string
-	GateResultPath  string
-	Repositories    []domain.RepositoryContext
+	Language              string
+	LocalizeBuiltinAssets bool
+	RunID                 string
+	NodeID                string
+	ResumeSessionID       string
+	GateResultPath        string
+	Repositories          []domain.RepositoryContext
+	RunnerLogin           bool
+	CodexContextWindow    int64
 	// BrowserMCP is resolved on the executing host, never sent to a runner.
 	BrowserMCP *domain.MCPServerDefinition `json:"-"`
+	// DisableBrowser skips automatic browser provisioning for this invocation.
+	DisableBrowser bool
 }
 
 // CommandSpec is the closed process-launch contract between providers/engine
@@ -101,8 +115,12 @@ type InvocationOptions struct {
 type CommandSpec struct {
 	// WorkingDir and OwnProcessGroup are used by durable conversation processes.
 	// The cwd is mounted at the same absolute path in host and Docker modes.
-	WorkingDir         string
-	OwnProcessGroup    bool
+	WorkingDir      string
+	OwnProcessGroup bool
+	// NetworkIsolated runs this single command in an ephemeral `--network none`
+	// Docker container mounted to the run workspace (no outbound network).
+	// Non-Docker and privileged sandboxes fail closed.
+	NetworkIsolated    bool
 	Argv               []string
 	Provider           string
 	CredentialBindings []CredentialBinding
@@ -120,16 +138,28 @@ type CommandSpec struct {
 	// credential binding. Empty or missing credentials export as empty
 	// strings, clearing any value inherited from the host process.
 	ExtraCredentialEnv map[string]string
-	// credentialEnvKeys records the environment variable names populated from
-	// Extra credentials (set by bindCommand) so process telemetry can redact
-	// them by origin instead of relying on naming conventions.
+	// credentialEnvKeys identifies sensitive values in environment for
+	// name-only Docker forwarding and process telemetry redaction.
 	credentialEnvKeys []string
+	// Project values are set just before launching a sandbox command.
+	projectCredentialEnv map[string]string
 	// Stdin is forwarded by local, Docker and remote conversation execution.
 	Stdin       io.Reader
 	environment map[string]string
+	// codeBuddySOPInput is the first frame of a CodeBuddy SOP's stdin stream.
+	// The protocol observer opens and owns the pipe on the executing machine.
+	codeBuddySOPInput []byte
+	// codexSOP describes the noninteractive app-server turn for Seatbelt.
+	codexSOP *codexSOP
+	// observeOutput receives raw bytes before process telemetry splits lines.
+	observeOutput func(stream string, data []byte)
 	// privateBinds are host directories bwrap binds into this one process
 	// only (for example a terminal's own SSH agent).
 	privateBinds []string
+	// gitSSHRelay keeps the signing endpoint on the executing host.
+	gitSSHRelay *dockerGitSSHRelay
+	// Only the selected managed installation is exposed beneath bwrap's /tmp.
+	managedCLIInstall string
 	// Conversation preparation binds credentials before acknowledging start.
 	bindingsPrepared bool
 	// Runner-owned authentication state never enters serialized invocations.

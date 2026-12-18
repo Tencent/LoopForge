@@ -96,7 +96,7 @@ func TestIssueRoutesCoverRegisteredPaths(t *testing.T) {
 			t.Fatalf("%s: incomplete route", path)
 		}
 	}
-	if len(issueRoutes) != 12 {
-		t.Fatalf("expected 12 issue sub-routes, got %d", len(issueRoutes))
+	if len(issueRoutes) != 17 {
+		t.Fatalf("expected 17 issue sub-routes, got %d", len(issueRoutes))
 	}
 }

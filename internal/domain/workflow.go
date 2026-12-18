@@ -24,7 +24,7 @@ type Position struct {
 	Y float64 `json:"y"`
 }
 
-// WorkflowRequirement declares an external capability a SOP needs before it can
+// WorkflowRequirement declares an external capability a LOOP needs before it can
 // deliver end to end. Studio renders the list as a preflight checklist when a
 // project adopts a template, so a missing Git Token or tracker MCP config
 // surfaces before the first run instead of failing in the middle of a pipeline.
@@ -37,10 +37,16 @@ type WorkflowRequirement struct {
 }
 
 type WorkflowNode struct {
+	KnowledgeRefs []KnowledgeRef `json:"knowledgeRefs,omitempty"`
 	// TaskPrompt is what an approval node asks its approver to check
 	// (「需要确认什么」). Role nodes take their whole brief from the role's
 	// prompt; the field is not read for them.
-	TaskPrompt   string   `json:"taskPrompt,omitempty"`
+	TaskPrompt string `json:"taskPrompt,omitempty"`
+	// Approvers restricts who may decide an approval node.
+	Approvers *NodeApprovers `json:"approvers,omitempty"`
+	// NodePrompt adds execution-specific instructions after the bound role
+	// prompt. Approval nodes keep using TaskPrompt for their human question.
+	NodePrompt   string   `json:"nodePrompt,omitempty"`
 	RequestedBy  string   `json:"requestedBy,omitempty"`
 	RequestID    string   `json:"requestId,omitempty"`
 	ClaimedFiles []string `json:"claimedFiles,omitempty"`
@@ -53,30 +59,52 @@ type WorkflowNode struct {
 	MetricStage string `json:"metricStage,omitempty"` // clarification, development, testing, none
 	AgentID     string `json:"agentId,omitempty"`
 	ExecutorID  string `json:"executorId,omitempty"`
+	// ExecutionRunnerID binds this step to a project-shared machine and
+	// overrides its role's binding.
+	ExecutionRunnerID string `json:"executionRunnerId,omitempty"`
 	// SOPWorkflowID is the referenced workflow when Type is "sop".
 	SOPWorkflowID string `json:"sopWorkflowId,omitempty"`
 	// RunOnWorkspaceRebuild replays this script when restoring an already-used environment.
-	RunOnWorkspaceRebuild bool               `json:"runOnWorkspaceRebuild,omitempty"`
-	ScriptLanguage        string             `json:"scriptLanguage,omitempty"` // shell, python
-	Script                string             `json:"script,omitempty"`
+	RunOnWorkspaceRebuild bool   `json:"runOnWorkspaceRebuild,omitempty"`
+	ScriptLanguage        string `json:"scriptLanguage,omitempty"` // shell, python
+	Script                string `json:"script,omitempty"`
 	// CredentialEnv requests platform-managed credentials as environment
-	// variables for script and verification commands: each entry maps an
-	// environment variable name to a credential kind (a RunCredentials.Extra
-	// key registered by the deployment). A declared credential the
-	// responsible user has not saved fails the node up front; the secret
-	// itself never appears in workflow definitions, node configs or logs.
-	CredentialEnv  map[string]string `json:"credentialEnv,omitempty"`
-	ExecutionScope string            `json:"executionScope,omitempty"` // run, repositories; empty = run
-	Command               string             `json:"command,omitempty"`        // legacy command-node payload
-	ArtifactOutputs       []ArtifactContract `json:"artifactOutputs,omitempty"`
-	RejectTo              string             `json:"rejectTo,omitempty"`
-	OnFailure             string             `json:"onFailure,omitempty"`     // fail, reject
-	RetryStrategy         string             `json:"retryStrategy,omitempty"` // targeted_fix, full_redo
-	CarryOver             []string           `json:"carryOver,omitempty"`
-	MaxAttempts           int                `json:"maxAttempts"`
-	MaxReworks            int                `json:"maxReworks"`
-	Notifications         []NodeNotification `json:"notifications,omitempty"`
-	Position              Position           `json:"position"`
+	// variables for script and verification commands.
+	CredentialEnv   map[string]string  `json:"credentialEnv,omitempty"`
+	ExecutionScope  string             `json:"executionScope,omitempty"` // run, repositories; empty = run
+	Command         string             `json:"command,omitempty"`        // legacy command-node payload
+	ArtifactOutputs []ArtifactContract `json:"artifactOutputs,omitempty"`
+	JoinRule        string             `json:"joinRule,omitempty"`
+	DefaultTarget   string             `json:"defaultTarget,omitempty"`
+	RejectTo        string             `json:"rejectTo,omitempty"`
+	OnFailure       string             `json:"onFailure,omitempty"`     // fail, reject
+	RetryStrategy   string             `json:"retryStrategy,omitempty"` // targeted_fix, full_redo
+	CarryOver       []string           `json:"carryOver,omitempty"`
+	MaxAttempts     int                `json:"maxAttempts"`
+	MaxReworks      int                `json:"maxReworks"`
+	Notifications   []NodeNotification `json:"notifications,omitempty"`
+	// NotificationMentions are who this node's failure and waiting reminders
+	// @ through a WeCom group webhook; nil keeps the LOOP notification's members.
+	NotificationMentions *BotMentions `json:"notificationMentions,omitempty"`
+	Position             Position     `json:"position"`
+}
+
+// ValidateWorkflowRunnerBindings limits machine bindings to executable project nodes.
+func ValidateWorkflowRunnerBindings(wf WorkflowDefinition) error {
+	for _, node := range wf.Nodes {
+		if strings.TrimSpace(node.ExecutionRunnerID) == "" {
+			continue
+		}
+		if wf.Generic || strings.TrimSpace(wf.ProjectID) == "" {
+			return fmt.Errorf("请在项目 LOOP 中绑定执行机器")
+		}
+		switch node.Type {
+		case "agent", "script", "command", "sop":
+		default:
+			return fmt.Errorf("步骤「%s」不能绑定执行机器", node.Name)
+		}
+	}
+	return nil
 }
 
 // ValidateWorkflowMetricStages prevents silently dropping a mistyped stage.
@@ -101,10 +129,20 @@ type ArtifactContract struct {
 }
 
 type WorkflowEdge struct {
-	ID     string `json:"id"`
-	Source string `json:"source"`
-	Target string `json:"target"`
-	When   string `json:"when"` // success
+	ID        string             `json:"id"`
+	Source    string             `json:"source"`
+	Target    string             `json:"target"`
+	When      string             `json:"when"` // success
+	Condition *WorkflowCondition `json:"condition,omitempty"`
+}
+
+// WorkflowCondition is intentionally declarative; it is not an expression language.
+type WorkflowCondition struct {
+	Type     string          `json:"type"` // route, artifact
+	Values   []string        `json:"values,omitempty"`
+	Artifact string          `json:"artifact,omitempty"` // declared artifact name
+	Pointer  string          `json:"pointer,omitempty"`  // JSON Pointer
+	Equals   json.RawMessage `json:"equals,omitempty"`
 }
 
 // DefinitionRevision is an immutable snapshot of a workflow or agent so
@@ -131,7 +169,7 @@ type GroupTaskHistory struct {
 	State NodeRun      `json:"state"`
 }
 
-// GroupSOPHandoff points at immutable, archived context for resumed SOP nodes.
+// GroupSOPHandoff points at immutable, archived context for resumed LOOP nodes.
 // It belongs to a run snapshot, never to the catalog template.
 type GroupSOPHandoff struct {
 	ID                   string    `json:"id"`
@@ -143,6 +181,11 @@ type GroupSOPHandoff struct {
 	CreatedAt            time.Time `json:"createdAt"`
 }
 
+type WorkflowSharing struct {
+	By string    `json:"by,omitempty"`
+	At time.Time `json:"at"`
+}
+
 type WorkflowDefinition struct {
 	GroupSOPHandoff   *GroupSOPHandoff      `json:"groupSopHandoff,omitempty"`
 	GroupCompletion   *GroupCompletion      `json:"groupCompletion,omitempty"`
@@ -152,7 +195,7 @@ type WorkflowDefinition struct {
 	GroupPlan         []GroupPlanItem       `json:"groupPlan,omitempty"`
 	CollaborationMode string                `json:"collaborationMode,omitempty"`
 	TaskTitle         string                `json:"taskTitle,omitempty"`
-	Notifications     []NotificationBinding `json:"notifications,omitempty"` // SOP completion reports
+	Notifications     []NotificationBinding `json:"notifications,omitempty"` // LOOP completion reports
 	ID                string                `json:"id"`
 	Name              string                `json:"name"`
 	Version           int                   `json:"version"`
@@ -161,29 +204,46 @@ type WorkflowDefinition struct {
 	Status            string                `json:"status"` // draft, published, archived
 	ProjectID         string                `json:"projectId,omitempty"`
 	Shared            bool                  `json:"shared,omitempty"`
+	Sharing           *WorkflowSharing      `json:"sharing,omitempty"`
 	Owner             string                `json:"owner,omitempty"`
 	Tags              []string              `json:"tags,omitempty"`
 	Description       string                `json:"description"`
 	SandboxProfileID  string                `json:"sandboxProfileId"`
+	// AutoSelectSandbox resolves a sandbox for each new run in its target project.
+	AutoSelectSandbox bool `json:"autoSelectSandbox,omitempty"`
+	// BrowserVerification opts LOOP agents into preparing the built-in browser.
+	BrowserVerification bool `json:"browserVerification,omitempty"`
+
+	ProjectCredentialIDs []string `json:"projectCredentialIds,omitempty"`
 	// MetricCategory 是受控的统计标签（需求开发/Bug 修复/…），用于交付指标归类。
 	// Run 创建时随 WorkflowSnapshot 冻结，历史执行不受后续编辑影响。
 	MetricCategory string `json:"metricCategory,omitempty"`
 	// SOPLane 是受控的角色链标签（产品/前端/后端/修复），一条需求上可并列多条。
 	// 和 MetricCategory 正交：category 回答「需求还是 Bug」，lane 回答「哪条角色链」。
-	SOPLane      string                `json:"sopLane,omitempty"`
-	Generic      bool                  `json:"generic,omitempty"`
-	Requirements []WorkflowRequirement `json:"requirements,omitempty"`
+	SOPLane string `json:"sopLane,omitempty"`
+	Generic bool   `json:"generic,omitempty"`
+	// SourceTemplateVersion records the platform version at copy time. Older
+	// copies only have the generic-source tag and leave the version unset.
+	SourceTemplateVersion int                   `json:"sourceTemplateVersion,omitempty"`
+	Requirements          []WorkflowRequirement `json:"requirements,omitempty"`
 	// SandboxSnapshot is populated only on Run.WorkflowSnapshot. It freezes
 	// the resolved profile plus Dockerfile/environment payload so retries can
 	// reconstruct the original environment after catalog definitions change.
 	SandboxSnapshot *RunnerSandboxSpec `json:"sandboxSnapshot,omitempty"`
 	// Preview is the optional frontend delivery contract. It is frozen into
-	// the run snapshot so later SOP edits cannot change an in-flight archive.
+	// the run snapshot so later LOOP edits cannot change an in-flight archive.
 	Preview   *PreviewContract `json:"preview,omitempty"`
 	Nodes     []WorkflowNode   `json:"nodes"`
 	Edges     []WorkflowEdge   `json:"edges"`
 	CreatedAt time.Time        `json:"createdAt"`
 	UpdatedAt time.Time        `json:"updatedAt"`
+	// ExecutorDefaults is populated on a run snapshot for roles
+	// that inherit the responsible user's executor. An empty entry defers
+	// selection until the role starts on the bound machine.
+	ExecutorDefaults map[string]AssistantDefaults `json:"executorDefaults,omitempty"`
+	// RoutingRoleFingerprints records the role definitions of artifact-routing
+	// nodes when a Run starts or explicitly refreshes its SOP.
+	RoutingRoleFingerprints map[string]string `json:"routingRoleFingerprints,omitempty"`
 }
 
 // UnmarshalJSON migrates the pre-workflow-sandbox shape while the legacy node
