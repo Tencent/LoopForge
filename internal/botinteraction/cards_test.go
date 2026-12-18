@@ -164,3 +164,147 @@ func TestCardIdentifiesReworkDestination(t *testing.T) {
 		t.Fatal(rows)
 	}
 }
+
+func TestQueueNotificationCardCompactModeSkipsCompanionDetailsAndShowsURLEntry(t *testing.T) {
+	store, err := repo.OpenTest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	includeDetails := false
+	bot := domain.NotificationBot{ID: "bot-compact", BotID: "wecom-compact", ProjectID: "p", OwnerID: 1, Enabled: true, InteractionEnabled: true, IncludeNotificationDetails: &includeDetails}
+	if err := store.SaveNotificationBot(bot, "secret"); err != nil {
+		t.Fatal(err)
+	}
+	longReason := strings.Repeat("完整的运行输出与门禁检查详情。", 20)
+	run := domain.Run{
+		ID:               "run-compact",
+		Status:           "waiting",
+		ExecutionContext: domain.TelemetryContext{ProjectID: "p"},
+		WorkflowSnapshot: domain.WorkflowDefinition{Name: "研发交付 LOOP", Nodes: []domain.WorkflowNode{{ID: "prepare", Name: "方案准备"}, {ID: "review", Name: "人工验收", RejectTo: "prepare"}}},
+		Nodes: map[string]*domain.NodeRun{
+			"review": {
+				NodeID:  "review",
+				Status:  "waiting_approval",
+				Attempt: 1,
+				GateResult: &domain.GateResult{
+					Summary:        "门禁摘要",
+					Reason:         longReason,
+					ActionRequired: "请核对全部证据并确认",
+					Findings:       []domain.GateFinding{{Title: "敏感详细产物", Evidence: "FULL_RUN_EVIDENCE_TEXT"}},
+				},
+			},
+		},
+	}
+	if err := store.PutRun(run); err != nil {
+		t.Fatal(err)
+	}
+	delivery := domain.NotificationDelivery{ID: "del-compact", ProjectID: "p", BotID: bot.ID, RunID: run.ID, NodeID: "review", Attempt: 1, SourceName: "人工验收", EventType: "waiting", TargetID: "wr_group", TargetType: "group"}
+	svc := New(store)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel() // stop waiting immediately after enqueuing interactions
+	const runURL = "https://loopforge.example/#/runs/run-compact"
+	_ = svc.QueueNotificationCard(ctx, bot, delivery, "需求：企微精简通知", runURL)
+
+	// No companion notification_details message is enqueued when IncludeNotificationDetails is false.
+	if _, err := store.BotInteraction(notificationInteractionID(bot.ID, "notification_details", delivery)); err == nil {
+		t.Fatal("compact mode must not enqueue companion notification_details message")
+	}
+	record, err := store.BotInteraction(notificationInteractionID(bot.ID, "notification", delivery))
+	if err != nil {
+		t.Fatalf("notification card not enqueued: %v", err)
+	}
+	var card map[string]any
+	if err := json.Unmarshal([]byte(record.Quote), &card); err != nil {
+		t.Fatalf("invalid card JSON: %v", err)
+	}
+	sub, _ := card["sub_title_text"].(string)
+	if strings.Contains(sub, "门禁摘要") || strings.Contains(sub, "FULL_RUN_EVIDENCE_TEXT") || strings.Contains(sub, "原因：") {
+		t.Fatalf("compact card leaked node details: %q", sub)
+	}
+	if !strings.Contains(sub, "进入 LOOP 查看详情") {
+		t.Fatalf("compact card missing concise summary: %q", sub)
+	}
+	// Quick action buttons stay intact.
+	buttons, _ := card["button_list"].([]any)
+	if len(buttons) != 3 {
+		t.Fatalf("expected 3 quick action buttons (approve, retry, reject), got %v", buttons)
+	}
+	// LOOP URL is exposed in both horizontal_content_list (type=1) and jump_list.
+	rows, _ := card["horizontal_content_list"].([]any)
+	foundRowURL := false
+	for _, raw := range rows {
+		row, _ := raw.(map[string]any)
+		if row["keyname"] == "详情" && row["url"] == runURL && row["type"] == float64(1) {
+			foundRowURL = true
+		}
+	}
+	if !foundRowURL {
+		t.Fatalf("missing clickable LOOP URL row in horizontal_content_list: %v", rows)
+	}
+	jumps, _ := card["jump_list"].([]any)
+	if len(jumps) != 1 || jumps[0].(map[string]any)["url"] != runURL {
+		t.Fatalf("missing LOOP URL in jump_list: %v", jumps)
+	}
+
+	// Unsafe URLs must never be added to card links.
+	unsafeCard := buildNotificationCard(run, delivery, nil, "需求：测试", false, validDetailsURL("javascript:alert(1)"))
+	if _, ok := unsafeCard["jump_list"]; ok {
+		t.Fatalf("unsafe URL leaked into jump_list: %v", unsafeCard)
+	}
+	if strings.Contains(unsafeCard["sub_title_text"].(string), "进入 LOOP") {
+		t.Fatalf("card without valid URL should not claim LOOP link: %v", unsafeCard["sub_title_text"])
+	}
+}
+
+func TestQueueNotificationCardDetailedModeKeepsCompanionDetailsAndAddsURLRow(t *testing.T) {
+	store, err := repo.OpenTest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	// Nil IncludeNotificationDetails defaults to true (detailed mode).
+	bot := domain.NotificationBot{ID: "bot-detailed", BotID: "wecom-detailed", ProjectID: "p", OwnerID: 1, Enabled: true, InteractionEnabled: true}
+	if err := store.SaveNotificationBot(bot, "secret"); err != nil {
+		t.Fatal(err)
+	}
+	run := domain.Run{
+		ID:               "run-detailed",
+		Status:           "waiting",
+		ExecutionContext: domain.TelemetryContext{ProjectID: "p"},
+		WorkflowSnapshot: domain.WorkflowDefinition{Name: "研发交付 LOOP", Nodes: []domain.WorkflowNode{{ID: "review", Name: "人工验收"}}},
+		Nodes: map[string]*domain.NodeRun{
+			"review": {
+				NodeID:  "review",
+				Status:  "waiting_approval",
+				Attempt: 1,
+				GateResult: &domain.GateResult{
+					Summary:  "缺少回滚验证",
+					Reason:   strings.Repeat("详细原因。", 40),
+					Findings: []domain.GateFinding{{Title: "回滚缺失", Evidence: "missing rollback.log"}},
+				},
+			},
+		},
+	}
+	if err := store.PutRun(run); err != nil {
+		t.Fatal(err)
+	}
+	delivery := domain.NotificationDelivery{ID: "del-detailed", ProjectID: "p", BotID: bot.ID, RunID: run.ID, NodeID: "review", Attempt: 1, SourceName: "人工验收", EventType: "waiting", TargetID: "wr_group", TargetType: "group"}
+	svc := New(store)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	const runURL = "https://loopforge.example/#/runs/run-detailed"
+	_ = svc.QueueNotificationCard(ctx, bot, delivery, "需求：默认详细模式", runURL)
+
+	detailRecord, err := store.BotInteraction(notificationInteractionID(bot.ID, "notification_details", delivery))
+	if err != nil || !strings.Contains(detailRecord.Content, "missing rollback.log") {
+		t.Fatalf("detailed mode should keep companion details, got err=%v record=%+v", err, detailRecord)
+	}
+	cardRecord, err := store.BotInteraction(notificationInteractionID(bot.ID, "notification", delivery))
+	if err != nil {
+		t.Fatalf("notification card missing: %v", err)
+	}
+	if !strings.Contains(cardRecord.Quote, `"url":"`+runURL+`"`) || !strings.Contains(cardRecord.Quote, "缺少回滚验证") {
+		t.Fatalf("detailed card missing reason or URL: %s", cardRecord.Quote)
+	}
+}

@@ -119,17 +119,24 @@ func (s *Service) PushCardFor(item domain.NotificationDelivery, content, details
 	if !ok {
 		return nil
 	}
-	reason, required := cardReason(run, item, content)
+	bot, botErr := s.Store.NotificationBot(item.BotID)
+	includeDetails := botErr != nil || bot.ShowsNotificationDetails()
 	issue := notificationCardIssue(content)
 	title := issue
 	if title == "未关联需求" {
 		title = run.WorkflowSnapshot.Name
 	}
-	card := &PushCard{DeliveryID: item.ID, Title: cardText(title, 60), Tag: map[string]string{"waiting": "待人工确认", "failed": "执行失败"}[item.EventType], Reason: cardText(reason, 300), Required: cardText(required, 120), DetailsURL: detailsURL}
+	card := &PushCard{DeliveryID: item.ID, Title: cardText(title, 60), Tag: map[string]string{"waiting": "待人工确认", "failed": "执行失败"}[item.EventType], DetailsURL: detailsURL}
+	if includeDetails {
+		reason, required := cardReason(run, item, content)
+		card.Reason, card.Required = cardText(reason, 300), cardText(required, 120)
+	} else {
+		card.Body = compactNotificationSummary(item.EventType, validDetailsURL(detailsURL) != "")
+	}
 	card.Rows = [][2]string{{"需求", cardText(issue, 60)}, {"节点", cardText(item.SourceName, 60)}, {"LOOP", cardText(run.WorkflowSnapshot.Name, 60)}}
 	if question := run.Nodes[item.NodeID].Question(); question != "" && item.EventType == "waiting" {
 		card.Tag, card.Required, card.RequiredLabel = "需要补充信息", cardText(question, 300), "问题"
-		if bot, err := s.Store.NotificationBot(item.BotID); err == nil {
+		if botErr == nil {
 			card.Hint = domain.NodeAnswerHint(bot.ChannelKind(), item.TargetType)
 			if bot.ChannelKind() == domain.BotChannelFeishu {
 				card.Hint = "在下方填写答案并提交，答案会提交给这个节点，节点按流程继续。"
@@ -173,7 +180,13 @@ func (c *PushCard) requiredLabel() string {
 
 // PlainText is the card as plain text, used where cards are unavailable.
 func (c *PushCard) PlainText() string {
-	lines := []string{c.Tag + "：" + c.Title, "原因：" + c.Reason}
+	lines := []string{c.Tag + "：" + c.Title}
+	if c.Body != "" {
+		lines = append(lines, c.Body)
+	}
+	if c.Reason != "" {
+		lines = append(lines, "原因："+c.Reason)
+	}
 	if c.Required != "" {
 		lines = append(lines, c.requiredLabel()+"："+c.Required)
 	}
@@ -285,7 +298,13 @@ func feishuCardJSON(c *PushCard) []byte {
 // template (see docs/im-channels.md): title, content (Markdown), detail_url,
 // status and one show_<action> switch per button.
 func dingtalkCardParams(c *PushCard) map[string]string {
-	lines := []string{"**原因**：" + dingtalkMarkdownText(c.Reason)}
+	lines := []string{}
+	if c.Body != "" {
+		lines = append(lines, dingtalkMarkdownText(c.Body))
+	}
+	if c.Reason != "" {
+		lines = append(lines, "**原因**："+dingtalkMarkdownText(c.Reason))
+	}
 	if c.Required != "" {
 		lines = append(lines, "**"+c.requiredLabel()+"**："+dingtalkMarkdownText(c.Required))
 	}

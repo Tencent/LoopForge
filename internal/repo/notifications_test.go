@@ -348,3 +348,33 @@ func TestRunHasNodeFailureEvent(t *testing.T) {
 		}
 	}
 }
+
+func TestNotificationCompactModeOmitsErrorDetailsAndKeepsURL(t *testing.T) {
+	s, err := OpenTest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	bot, run := notificationFixture(t, s, "compact")
+	includeDetails := false
+	bot.IncludeNotificationDetails = &includeDetails
+	if err := s.SaveNotificationBot(bot, ""); err != nil {
+		t.Fatal(err)
+	}
+	run.Events[0].Type = "node.failed"
+	run.Events[0].Message = "SENSITIVE_STACK_TRACE_LINE"
+	run.Nodes["agent"].Error = "SENSITIVE_STACK_TRACE_LINE"
+	if err := s.PutRun(run); err != nil {
+		t.Fatal(err)
+	}
+	items, err := s.NotificationDeliveries(bot.ProjectID)
+	if err != nil || len(items) != 1 {
+		t.Fatalf("deliveries = %+v err=%v", items, err)
+	}
+	if strings.Contains(items[0].Content, "SENSITIVE_STACK_TRACE_LINE") {
+		t.Fatalf("compact delivery leaked error details: %q", items[0].Content)
+	}
+	if !strings.Contains(items[0].Content, domain.NotificationURLMarker) {
+		t.Fatalf("compact delivery missing URL marker: %q", items[0].Content)
+	}
+}
