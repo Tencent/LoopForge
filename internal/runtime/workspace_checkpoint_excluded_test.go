@@ -1,6 +1,11 @@
 package runtime
 
-import "testing"
+import (
+	"os"
+	"os/exec"
+	"path/filepath"
+	"testing"
+)
 
 func TestCheckpointExclusionNames(t *testing.T) {
 	cases := []struct {
@@ -23,6 +28,12 @@ func TestCheckpointExclusionNames(t *testing.T) {
 		{".turbo/cache/abc.tar.zst", true, false},
 		{"web/.vite/deps/react.js", true, false},
 		{"web/.parcel-cache/data", true, false},
+		{"build/app.bin", true, false},
+		{"web/dist/assets/app.js", true, false},
+		{"rust/target/debug/app", true, false},
+		{"builder/main.go", false, false},
+		{"web/distribution/app.js", false, false},
+		{"rust/target.txt", false, false},
 		{".cache2/file", false, false},
 		{"my_node_modules/a", false, false},
 		{"docs/.agentflow.md", false, false},
@@ -38,7 +49,51 @@ func TestCheckpointExclusionNames(t *testing.T) {
 }
 
 func TestCheckpointExcludedNamesDoNotAliasRestoreNames(t *testing.T) {
-	if len(checkpointRestoreExcludedNames) != 1 || len(checkpointExcludedNames) != 13 {
+	if len(checkpointRestoreExcludedNames) != 1 || len(checkpointExcludedNames) != 16 {
 		t.Fatalf("unexpected exclusion lists: restore=%v capture=%v", checkpointRestoreExcludedNames, checkpointExcludedNames)
+	}
+}
+
+func TestCheckpointBuildOutputsPreserveTrackedFiles(t *testing.T) {
+	for _, dir := range []string{"build", "web/dist", "rust/target"} {
+		t.Run(dir, func(t *testing.T) {
+			root := t.TempDir()
+			git := func(args ...string) {
+				t.Helper()
+				cmd := exec.Command("git", append([]string{"-C", root}, args...)...)
+				if out, err := cmd.CombinedOutput(); err != nil {
+					t.Fatalf("git %v: %s (%v)", args, out, err)
+				}
+			}
+			git("init", "-q")
+			if err := os.MkdirAll(filepath.Join(root, dir), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			tracked := filepath.Join(dir, "tracked.txt")
+			untracked := filepath.Join(dir, "generated.txt")
+			for _, rel := range []string{tracked, untracked} {
+				if err := os.WriteFile(filepath.Join(root, rel), []byte("original"), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			git("add", "-f", "--", tracked)
+			if err := os.WriteFile(filepath.Join(root, tracked), []byte("edited"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			archive, err := CreateWorkspaceCheckpoint(root)
+			if err != nil {
+				t.Fatal(err)
+			}
+			dest := filepath.Join(t.TempDir(), "restored")
+			if err := RestoreWorkspaceCheckpoint(dest, archive); err != nil {
+				t.Fatal(err)
+			}
+			if got, err := os.ReadFile(filepath.Join(dest, tracked)); err != nil || string(got) != "edited" {
+				t.Fatalf("tracked build output = %q (%v), want edited", got, err)
+			}
+			if _, err := os.Stat(filepath.Join(dest, untracked)); !os.IsNotExist(err) {
+				t.Fatalf("untracked build output should not be restored: %v", err)
+			}
+		})
 	}
 }

@@ -42,6 +42,7 @@ var checkpointExcludedNames = append(
 	slices.Clone(checkpointRestoreExcludedNames),
 	"node_modules", ".cache", "__pycache__", ".zvec-grep", ".next",
 	".umi", ".umi-production", ".mfsu", ".nuxt", ".turbo", ".vite", ".parcel-cache",
+	"build", "dist", "target",
 )
 
 // WorkspaceDirHasContent reports whether root already holds user or repository
