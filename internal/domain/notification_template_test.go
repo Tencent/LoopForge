@@ -58,6 +58,32 @@ func TestNotificationValidationAndUTF8(t *testing.T) {
 	}
 }
 
+func TestNotificationTextRedactionCoverage(t *testing.T) {
+	redactedCases := []struct {
+		input  string
+		secret string
+	}{
+		{"password=hunter2", "hunter2"},
+		{"passwd=hunter2", "hunter2"},
+		{"client_secret=abc", "abc"},
+		{"access_token=abc", "abc"},
+		{"refresh_token=abc", "abc"},
+		{`{"password": "hunter2"}`, "hunter2"},
+		{"Authorization: Bearer abc123", "abc123"},
+		{"header Bearer abc123 leaked", "abc123"},
+	}
+	for _, tc := range redactedCases {
+		got := NotificationText(tc.input, 200)
+		if strings.Contains(got, tc.secret) {
+			t.Fatalf("expected %q to be redacted in %q, got %q", tc.secret, tc.input, got)
+		}
+	}
+
+	if got := NotificationText("token_count=42", 200); got != "token_count=42" {
+		t.Fatalf("expected non-secret token_count=42 to remain intact, got %q", got)
+	}
+}
+
 func TestWaitingNotificationPolicyValidation(t *testing.T) {
 	binding := NotificationBinding{Events: []string{"waiting"}, WaitingPolicy: "event", ContentMode: "ai"}
 	if err := ValidateNotificationBinding(binding); err != nil {
