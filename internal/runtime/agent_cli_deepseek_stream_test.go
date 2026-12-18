@@ -220,3 +220,44 @@ func TestAgentCLITranslatorDeepSeekFlushesHeldTruncatedText(t *testing.T) {
 		})
 	}
 }
+
+func TestDSHStepUsageSnapshotAndAliases(t *testing.T) {
+	translate := NewAgentCLITranslator(AgentCLIDeepSeek)
+	translate(`{"type":"session","sessionId":"dsh-sess-1"}`)
+
+	parseDelta := func(lines []string) map[string]int64 {
+		t.Helper()
+		if len(lines) != 1 {
+			t.Fatalf("expected 1 stream_event line, got %d: %q", len(lines), lines)
+		}
+		var ev struct {
+			Type  string `json:"type"`
+			Event struct {
+				Type  string           `json:"type"`
+				Usage map[string]int64 `json:"usage"`
+			} `json:"event"`
+		}
+		if err := json.Unmarshal([]byte(lines[0]), &ev); err != nil {
+			t.Fatalf("unmarshal %q: %v", lines[0], err)
+		}
+		if ev.Type != "stream_event" || ev.Event.Type != "message_delta" {
+			t.Fatalf("unexpected event: %+v", ev)
+		}
+		return ev.Event.Usage
+	}
+
+	u1 := parseDelta(translate(`{"type":"status","phase":"step_end","usage":{"inputTokens":100,"outputTokens":20,"cachedInputTokens":500,"cacheCreationTokens":40,"reasoningTokens":10}}`))
+	if u1["input_tokens"] != 100 || u1["output_tokens"] != 20 || u1["cache_read_input_tokens"] != 500 || u1["cache_creation_input_tokens"] != 40 || u1["reasoning_tokens"] != 10 {
+		t.Fatalf("step 1 usage = %+v", u1)
+	}
+
+	u2 := parseDelta(translate(`{"type":"status","phase":"step_end","usage":{"prompt_tokens":150,"completion_tokens":30,"prompt_tokens_details":{"cached_tokens":700},"completion_tokens_details":{"reasoning_tokens":15}}}`))
+	if u2["input_tokens"] != 250 || u2["output_tokens"] != 50 || u2["cache_read_input_tokens"] != 1200 || u2["cache_creation_input_tokens"] != 40 || u2["reasoning_tokens"] != 25 {
+		t.Fatalf("step 2 cumulative usage = %+v", u2)
+	}
+
+	u3 := parseDelta(translate(`{"type":"status","phase":"step_end","usage":{"input_tokens":50,"output_tokens":5,"cachedTokens":300}}`))
+	if u3["input_tokens"] != 300 || u3["output_tokens"] != 55 || u3["cache_read_input_tokens"] != 1500 {
+		t.Fatalf("step 3 cumulative usage = %+v", u3)
+	}
+}

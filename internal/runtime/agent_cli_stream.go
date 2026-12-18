@@ -166,6 +166,26 @@ func (s *ClaudeStream) SetUsage(input, output, cacheRead, cacheWrite, reasoning 
 	s.AddUsage(input, output, cacheRead, cacheWrite, reasoning)
 }
 
+// UsageSnapshot emits a cumulative message_delta usage update without closing
+// active content blocks, so mid-run progress and cancelled turns retain usage.
+func (s *ClaudeStream) UsageSnapshot() []string {
+	if s.usage == nil {
+		return nil
+	}
+	total := s.usage["input_tokens"] + s.usage["output_tokens"] + s.usage["cache_read_input_tokens"] + s.usage["cache_creation_input_tokens"] + s.usage["reasoning_tokens"]
+	if total <= 0 {
+		return nil
+	}
+	snapshot := make(map[string]int64, len(s.usage))
+	for k, v := range s.usage {
+		snapshot[k] = v
+	}
+	return []string{s.line(map[string]any{
+		"type":  "stream_event",
+		"event": map[string]any{"type": "message_delta", "usage": snapshot},
+	})}
+}
+
 // Result ends the turn once; an empty text falls back to LastText.
 func (s *ClaudeStream) Result(text string, failed bool) []string {
 	if s.done {
@@ -1107,7 +1127,9 @@ func (d *dshStream) translate(s *ClaudeStream, raw map[string]any) []string {
 	case "status":
 		if stringValue(raw["phase"]) == "step_end" {
 			usage, _ := raw["usage"].(map[string]any)
-			s.AddUsage(int64Value(usage["inputTokens"]), int64Value(usage["outputTokens"]), int64Value(usage["cacheReadTokens"]), int64Value(usage["cacheWriteTokens"]), int64Value(usage["reasoningTokens"]))
+			in, outTok, cacheRead, cacheWrite, reasoning := dshStepUsage(usage)
+			s.AddUsage(in, outTok, cacheRead, cacheWrite, reasoning)
+			return append(out, s.UsageSnapshot()...)
 		}
 	case "error":
 		d.failure = errorText(raw)
@@ -1133,6 +1155,46 @@ func (d *dshStream) translate(s *ClaudeStream, raw map[string]any) []string {
 		return append(out, s.Result(text, failed)...)
 	}
 	return out
+}
+
+func dshStepUsage(usage map[string]any) (input, output, cacheRead, cacheWrite, reasoning int64) {
+	if usage == nil {
+		return 0, 0, 0, 0, 0
+	}
+	firstInt := func(m map[string]any, keys ...string) int64 {
+		for _, k := range keys {
+			if v := int64Value(m[k]); v != 0 {
+				return v
+			}
+		}
+		return 0
+	}
+	input = firstInt(usage, "inputTokens", "input_tokens", "prompt_tokens")
+	output = firstInt(usage, "outputTokens", "output_tokens", "completion_tokens")
+	cacheRead = firstInt(usage, "cacheReadTokens", "cachedInputTokens", "cachedTokens", "cache_read_input_tokens", "cache_read_tokens")
+	if cacheRead == 0 {
+		for _, detailsKey := range []string{"prompt_tokens_details", "input_tokens_details"} {
+			if details, ok := usage[detailsKey].(map[string]any); ok {
+				if v := int64Value(details["cached_tokens"]); v != 0 {
+					cacheRead = v
+					break
+				}
+			}
+		}
+	}
+	cacheWrite = firstInt(usage, "cacheWriteTokens", "cacheCreationTokens", "cache_creation_input_tokens", "cache_write_tokens")
+	reasoning = firstInt(usage, "reasoningTokens", "reasoning_tokens", "thinking_tokens")
+	if reasoning == 0 {
+		for _, detailsKey := range []string{"completion_tokens_details", "output_tokens_details"} {
+			if details, ok := usage[detailsKey].(map[string]any); ok {
+				if v := int64Value(details["reasoning_tokens"]); v != 0 {
+					reasoning = v
+					break
+				}
+			}
+		}
+	}
+	return input, output, cacheRead, cacheWrite, reasoning
 }
 
 func (d *dshStream) subagentEvent(main *ClaudeStream, taskID string, frame map[string]any) []string {
