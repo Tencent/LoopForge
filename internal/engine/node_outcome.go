@@ -55,6 +55,7 @@ func shouldCommitNodeOutcome(r domain.Run, nr *domain.NodeRun, generation, attem
 
 func (e *Engine) nodeFailedAt(runID string, node domain.WorkflowNode, attempt, generation int, err error, allowReject bool) {
 	var rejectFrom NodeExpectation
+	var failedOutput string
 	configurationFailure := errors.Is(err, ErrWorkspaceControlConfiguration)
 	storeFailure := func(r *domain.Run) {
 		nr := r.Nodes[node.ID]
@@ -91,11 +92,13 @@ func (e *Engine) nodeFailedAt(runID string, node domain.WorkflowNode, attempt, g
 		if !configurationFailure && allowReject && nr.Status == "failed" && node.RejectTo != "" &&
 			r.Nodes[node.RejectTo] != nil && !reworkBudget {
 			rejectFrom = NodeExpectation{NodeID: node.ID, Status: previousStatus, Attempt: nr.Attempt, ReworkCount: nr.ReworkCount}
+			failedOutput = nr.Output
 		}
 	}
 	// Every attempt reloads the run and checks the lease, generation and attempt.
 	writeFailure := func() error {
 		rejectFrom = NodeExpectation{}
+		failedOutput = ""
 		return e.updateRunErr(runID, storeFailure)
 	}
 	writeErr := repo.RetryDeadlock(writeFailure)
@@ -114,11 +117,28 @@ func (e *Engine) nodeFailedAt(runID string, node domain.WorkflowNode, attempt, g
 		if writeErr == nil {
 			rejectFrom.Status = "failed"
 		}
-		req := domain.RejectRequest{NodeID: node.ID, TargetID: node.RejectTo, Reason: "节点失败自动打回：" + err.Error()}
+		reason := "节点失败自动打回：" + err.Error()
+		// Script gates print the actionable detail to stdout; without it the
+		// upstream node only sees "exit status 1" and cannot tell what to fix.
+		if tail := tailRunes(strings.TrimSpace(failedOutput), rejectOutputTailRunes); tail != "" {
+			reason += "\n\n节点输出（末尾）：\n" + tail
+		}
+		req := domain.RejectRequest{NodeID: node.ID, TargetID: node.RejectTo, Reason: reason}
 		if rejectErr := e.Reject(runID, req, rejectFrom); rejectErr != nil {
 			log.Printf("automatically reject run %s node %s: %v", runID, node.ID, rejectErr)
 		}
 	}
+}
+
+const rejectOutputTailRunes = 2000
+
+// tailRunes keeps the last n runes of s, trimmed; script errors sit at the end.
+func tailRunes(s string, n int) string {
+	r := []rune(s)
+	if len(r) > n {
+		r = r[len(r)-n:]
+	}
+	return strings.TrimSpace(string(r))
 }
 
 const (
