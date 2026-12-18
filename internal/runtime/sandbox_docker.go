@@ -31,6 +31,7 @@ type dockerSandbox struct {
 	gitToolsRoot         string
 	gitDistributionReady bool
 	mappedUserReady      bool
+	hostGatewayReady     bool
 	dependencyCacheReady bool
 	activeTerminals      int
 	cliSetupOnce         sync.Once
@@ -633,12 +634,14 @@ type dockerWorkspaceInspection struct {
 	imageID         string
 	privileged      bool
 	cgroupnsMode    string
+	extraHostsKnown bool
+	hasHostGateway  bool
 	limitsLabel     string
 	limits          dockerHostLimits
 }
 
 func inspectDockerWorkspace(ctx context.Context, name string) (*dockerWorkspaceInspection, error) {
-	const format = `{"mounts":{{json .Mounts}},"imageID":{{json .Image}},"user":{{json .Config.User}},"privileged":{{.HostConfig.Privileged}},"cgroupnsMode":{{json .HostConfig.CgroupnsMode}},"limitsLabel":{{json (index .Config.Labels "` + dockerSandboxLimitsLabel + `")}},"limits":{"NanoCpus":{{.HostConfig.NanoCpus}},"Memory":{{.HostConfig.Memory}},"PidsLimit":{{json .HostConfig.PidsLimit}},"StorageOpt":{{json (index .HostConfig "StorageOpt")}}}}`
+	const format = `{"mounts":{{json .Mounts}},"imageID":{{json .Image}},"user":{{json .Config.User}},"privileged":{{.HostConfig.Privileged}},"cgroupnsMode":{{json .HostConfig.CgroupnsMode}},"extraHosts":{{json .HostConfig.ExtraHosts}},"limitsLabel":{{json (index .Config.Labels "` + dockerSandboxLimitsLabel + `")}},"limits":{"NanoCpus":{{.HostConfig.NanoCpus}},"Memory":{{.HostConfig.Memory}},"PidsLimit":{{json .HostConfig.PidsLimit}},"StorageOpt":{{json (index .HostConfig "StorageOpt")}}}}`
 	out, err := exec.CommandContext(ctx, "docker", "inspect", "--type", "container", "--format", format, name).CombinedOutput()
 	if dockerObjectGone(string(out), err) {
 		return nil, nil
@@ -655,6 +658,7 @@ func inspectDockerWorkspace(ctx context.Context, name string) (*dockerWorkspaceI
 		ImageID      string
 		Privileged   bool
 		CgroupnsMode string
+		ExtraHosts   json.RawMessage
 		LimitsLabel  string
 		Limits       dockerHostLimits
 	}
@@ -662,6 +666,18 @@ func inspectDockerWorkspace(ctx context.Context, name string) (*dockerWorkspaceI
 		return nil, fmt.Errorf("decode Docker workspace for %s: %w", name, err)
 	}
 	workspace := &dockerWorkspaceInspection{user: config.User, imageID: config.ImageID, privileged: config.Privileged, cgroupnsMode: config.CgroupnsMode, limitsLabel: config.LimitsLabel, limits: config.Limits}
+	if len(config.ExtraHosts) > 0 {
+		workspace.extraHostsKnown = true
+		var hosts []string
+		if json.Unmarshal(config.ExtraHosts, &hosts) == nil {
+			for _, entry := range hosts {
+				if host, _, ok := strings.Cut(strings.TrimSpace(entry), ":"); ok && strings.EqualFold(strings.TrimSpace(host), "host.docker.internal") {
+					workspace.hasHostGateway = true
+					break
+				}
+			}
+		}
+	}
 	for _, mount := range config.Mounts {
 		switch mount.Destination {
 		case "/workspace":
@@ -919,7 +935,7 @@ const (
 func (s *dockerSandbox) start(ctx context.Context, mode dockerStartMode) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if mode == dockerStartRefreshGitTools && (s.activeTerminals > 0 || s.started && s.gitToolsRoot != "" && s.mappedUserReady) {
+	if mode == dockerStartRefreshGitTools && (s.activeTerminals > 0 || s.started && s.gitToolsRoot != "" && s.mappedUserReady && s.hostGatewayReady) {
 		return nil
 	}
 	if mode == dockerStartReuse && s.started {
@@ -947,6 +963,7 @@ func (s *dockerSandbox) start(ctx context.Context, mode dockerStartMode) error {
 	hasGitTools := false
 	mappedUser := macDockerMappedUser()
 	userReady := true
+	hostGatewayReady := p.NetworkDisabled
 	if container != nil {
 		if !dockerBindMatchesWorkspace(container.source, workspace) {
 			return fmt.Errorf("docker sandbox %s is bound to %s, not %s", name, container.source, workspace)
@@ -959,7 +976,8 @@ func (s *dockerSandbox) start(ctx context.Context, mode dockerStartMode) error {
 		hasGitTools = dockerBindMatchesWorkspace(container.gitTools, gitTools)
 		userReady = mappedUser == "" || container.user != mappedUser ||
 			dockerBindMatchesWorkspace(container.passwd, filepath.Join(gitTools, dockerMappedPasswd))
-		if mode == dockerStartRefreshGitTools && !hasGitTools {
+		hostGatewayReady = p.NetworkDisabled || !container.extraHostsKnown || container.hasHostGateway
+		if mode == dockerStartRefreshGitTools && (!hasGitTools || !hostGatewayReady) {
 			active, err := dockerWorkspaceHasActiveExecs(ctx, name)
 			if err != nil || active {
 				return err
@@ -971,12 +989,14 @@ func (s *dockerSandbox) start(ctx context.Context, mode dockerStartMode) error {
 	s.gitToolsRoot = ""
 	s.gitDistributionReady = false
 	s.mappedUserReady = false
+	s.hostGatewayReady = false
 	s.dependencyCacheReady = false
 	reuse := func() {
 		if hasGitTools {
 			s.gitToolsRoot = gitTools
 		}
 		s.mappedUserReady = userReady
+		s.hostGatewayReady = hostGatewayReady
 		s.dependencyCacheReady = s.matchesDependencyCacheMount(container.dependencyCache, container.imageID) && s.probeDependencyCache(ctx)
 		if s.dependencyCacheReady {
 			_ = touchDependencyCacheRoot(s.requirements.dependencyCacheRoot)
@@ -1061,14 +1081,18 @@ func (s *dockerSandbox) start(ctx context.Context, mode dockerStartMode) error {
 	network := strings.TrimSpace(os.Getenv("AGENTFLOW_DOCKER_NETWORK"))
 	if s.profile.NetworkDisabled {
 		network = "none"
-	} else if s.requirements.ConversationRoot != "" || s.requirements.RunnerLoginRelay {
-		_, relayNetwork, err := conversationDockerAccess(ctx)
-		if err != nil {
-			return err
+	} else {
+		if s.requirements.ConversationRoot != "" || s.requirements.RunnerLoginRelay {
+			_, relayNetwork, err := conversationDockerAccess(ctx)
+			if err != nil {
+				return err
+			}
+			if relayNetwork != "" {
+				network = relayNetwork
+			}
 		}
-		if relayNetwork != "" {
-			network = relayNetwork
-		}
+		// Non-isolated LOOP sandboxes also reach the host's ephemeral Git
+		// credential relay through host.docker.internal on Linux Docker.
 		args = append(args, "--add-host", "host.docker.internal:host-gateway")
 	}
 	if network != "" {
@@ -1164,6 +1188,7 @@ func (s *dockerSandbox) start(ctx context.Context, mode dockerStartMode) error {
 	s.started = true
 	s.gitToolsRoot = gitTools
 	s.mappedUserReady = true
+	s.hostGatewayReady = true
 	s.dependencyCacheReady = cachePath != "" && s.probeDependencyCache(ctx)
 	return nil
 }
