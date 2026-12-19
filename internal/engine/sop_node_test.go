@@ -673,3 +673,44 @@ func TestImportChildArtifactsTakesNewestAttempt(t *testing.T) {
 		t.Fatalf("imported %+v, want only the newest plan", got)
 	}
 }
+
+func TestSOPParentShowsApprovalWaitWithoutCompletingChild(t *testing.T) {
+	t.Parallel()
+	e, store := newRecoveryEngine(t)
+	parent := domain.Run{ID: "approval-parent", Status: "running", Nodes: map[string]*domain.NodeRun{"sub": {NodeID: "sub", Status: "running", ChildRunID: "approval-child"}}}
+	child := domain.Run{ID: "approval-child", WorkflowID: "child-workflow", Status: "waiting", Nodes: map[string]*domain.NodeRun{"gate": {NodeID: "gate", Status: "waiting_approval"}}}
+	for _, r := range []domain.Run{parent, child} {
+		if err := store.PutRun(r); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { _, err := e.waitChildRun(ctx, parent.ID, child.ID); done <- err }()
+	waitRun(t, store, parent.ID, 3*time.Second, func(r domain.Run) bool { return strings.Contains(r.Nodes["sub"].Activity, "等待人工审批") })
+	select {
+	case err := <-done:
+		t.Fatalf("approval was bypassed: %v", err)
+	default:
+	}
+	child.Status = "running"
+	child.Nodes["gate"].Status = "running"
+	if err := store.PutRun(child); err != nil {
+		t.Fatal(err)
+	}
+	waitRun(t, store, parent.ID, 3*time.Second, func(r domain.Run) bool { return strings.Contains(r.Nodes["sub"].Activity, "正在执行子 LOOP") })
+	child.Status = "succeeded"
+	child.Nodes["gate"].Status = "succeeded"
+	if err := store.PutRun(child); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("parent did not observe child completion")
+	}
+}

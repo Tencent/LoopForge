@@ -261,6 +261,7 @@ func (e *Engine) waitChildRun(ctx context.Context, parentID, childID string, lan
 	}
 	ticker := time.NewTicker(200 * time.Millisecond)
 	defer ticker.Stop()
+	lastApprovalWait := false
 	for {
 		select {
 		case <-ctx.Done():
@@ -279,6 +280,22 @@ func (e *Engine) waitChildRun(ctx context.Context, parentID, childID string, lan
 			child, ok := e.repo.RunProgress(childID)
 			if !ok {
 				return domain.Run{}, errors.New(lang.Text("子 LOOP 运行消失", "Child LOOP run was not found."))
+			}
+			approvalWait := child.Status == "waiting" && childHasApprovalGate(child)
+			if approvalWait != lastApprovalWait {
+				e.updateRun(parentID, func(parent *domain.Run) {
+					for _, node := range parent.Nodes {
+						if node.Status != "running" || node.ChildRunID != childID {
+							continue
+						}
+						if approvalWait {
+							node.Activity = lang.Text("子 LOOP 等待人工审批：", "Child LOOP awaits human approval: ") + childID
+						} else {
+							node.Activity = lang.Text("正在执行子 LOOP ", "Running child LOOP ") + child.WorkflowID
+						}
+					}
+				})
+				lastApprovalWait = approvalWait
 			}
 			if domain.TerminalRunStatus(child.Status) {
 				if child, ok = e.repo.RunState(childID); !ok {
@@ -345,4 +362,13 @@ func importChildArtifacts(parentID string, node domain.WorkflowNode, attempt int
 		}
 	}
 	return imported, nil
+}
+
+func childHasApprovalGate(child domain.Run) bool {
+	for _, node := range child.Nodes {
+		if node.Status == "waiting_approval" {
+			return true
+		}
+	}
+	return false
 }
