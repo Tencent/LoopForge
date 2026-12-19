@@ -111,6 +111,9 @@ func (p *CheckpointTransfers) handle(ctx context.Context, root string, req domai
 	info := req.CheckpointTransfer
 	if op == domain.RunnerWorkspaceOperationCheckpointExport || op == domain.RunnerWorkspaceOperationCheckpointUpload {
 		if op == domain.RunnerWorkspaceOperationCheckpointUpload {
+			if info != nil && info.Size > WorkspaceCheckpointArchiveMaxBytes {
+				return nil, checkpointLimit("compressed archive", WorkspaceCheckpointArchiveMaxBytes, info.Size, "bytes")
+			}
 			if info == nil || info.Size <= 0 || info.Size > WorkspaceCheckpointArchiveMaxBytes || len(info.SHA256) != 64 {
 				return nil, fmt.Errorf("invalid checkpoint upload manifest")
 			}
@@ -202,6 +205,9 @@ func (p *CheckpointTransfers) handle(ctx context.Context, root string, req domai
 		}
 		return domain.WorkspaceCheckpointTransfer{ID: info.ID, Offset: info.Offset, Data: data}, nil
 	case domain.RunnerWorkspaceOperationCheckpointAppend:
+		if len(info.Data) > WorkspaceCheckpointChunkBytes {
+			return nil, checkpointLimit("transfer chunk", WorkspaceCheckpointChunkBytes, int64(len(info.Data)), "bytes")
+		}
 		if item.mode != domain.RunnerWorkspaceOperationCheckpointUpload || len(info.Data) == 0 || len(info.Data) > WorkspaceCheckpointChunkBytes || info.Offset != item.offset || int64(len(info.Data)) > item.info.Size-item.offset {
 			return nil, fmt.Errorf("invalid checkpoint chunk offset or size")
 		}

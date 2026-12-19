@@ -475,3 +475,24 @@ are inactive, the expected directory is on the mounted volume, and uncommitted
 files have been backed up. Use a reviewed maintenance procedure to reconcile the
 binding; do not assign an old hostname to unrelated storage or mark an unsaved
 workspace as cleaned merely to stop retries.
+
+### Checkpoint limits and recoverable caches
+
+Capture errors identify the inline RPC (12 MiB), compressed archive (512 MiB),
+expanded tar stream (2 GiB), transfer chunk (4 MiB), or entry-count (100,000)
+budget. Capture diagnostics show at most five largest regular files observed
+before the failure, using relative quoted paths; they are not a complete disk
+usage report. Existing inline snapshots and chunked transfers keep their formats.
+
+A stopped run whose checkpoint cannot be saved can release its admission slot
+without setting `workspace_cleaned_at`: the files and checkpoint retry state must
+remain available. This is not permission to delete the checkout.
+
+Do not automatically remove `.git` or exclude Maven's `.m2`: a checkout may depend
+on Git objects for recovery or on locally installed, unavailable artifacts.
+Before pruning a reproducible cache, inventory its size, check whether any files
+are tracked or locally authored, verify that its dependencies can be downloaded
+again, and back up uncommitted source and irreplaceable artifacts. Prefer placing
+future dependency caches outside the checkpoint root. If project-specific capture
+exclusions are added later, they must preserve tracked files and pass an offline
+restore/rebuild test; directory names alone do not prove reproducibility.
