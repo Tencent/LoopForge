@@ -132,3 +132,30 @@ func TestWorkspaceControlFailureDoesNotRetryOrRejectUpstream(t *testing.T) {
 		t.Fatal("ordinary retry behavior changed")
 	}
 }
+
+// Combined API/worker installations must advertise the owner of persisted
+// workspaces just like a dedicated Worker, without rewriting old run bindings.
+func TestCombinedWorkspaceOwnerSurvivesContainerIdentityChange(t *testing.T) {
+	t.Parallel()
+	first, store := newRecoveryEngine(t)
+	first.ConfigureExecution("container-a", "persistent-owner", time.Minute, true)
+	first.ConfigureControl(ControlConfig{Role: "all", URL: "http://owner.internal:8080", Token: "test-only"})
+	first.heartbeatInstance()
+	if got := store.WorkspaceHostControlURL("persistent-owner"); got != "http://owner.internal:8080" {
+		t.Fatalf("combined owner not discoverable: %q", got)
+	}
+	second := New(store, runtime.NewManager(t.TempDir()))
+	second.ConfigureExecution("container-b", "persistent-owner", time.Minute, true)
+	second.ConfigureControl(ControlConfig{Role: "all", URL: "http://replacement.internal:8080", Token: "test-only"})
+	// Expire the previous process instead of relying on sub-millisecond ordering.
+	if err := store.DB.Table("engine_instances").Where("instance_id = ?", "container-a").Update("lease_until", time.Now().Add(-time.Hour)).Error; err != nil {
+		t.Fatal(err)
+	}
+	second.heartbeatInstance()
+	if got := store.WorkspaceHostControlURL("persistent-owner"); got != "http://replacement.internal:8080" {
+		t.Fatalf("replacement owner not discoverable: %q", got)
+	}
+	if got := store.WorkspaceHostControlURL("old-unverified-host"); got != "" {
+		t.Fatalf("unverified historical host was adopted: %q", got)
+	}
+}

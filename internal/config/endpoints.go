@@ -62,6 +62,9 @@ func LoadEndpoints(role, addrFlag string) (Endpoints, error) {
 	} else {
 		ep.ListenAddr = firstNonEmpty(addrFlag, ":"+httpPort)
 		ep.APIBase = firstNonEmpty(configuredAPI, LoopbackURL(ep.ListenAddr))
+		if role == "all" {
+			ep.ControlURL = firstNonEmpty(envURL("AGENTFLOW_CONTROL_URL"), LoopbackURL(ep.ListenAddr))
+		}
 		ep.PlatformBase = firstNonEmpty(envURL("AGENTFLOW_PLATFORM_MCP_URL"), ep.APIBase)
 	}
 	ep.AgentToolGateway = firstNonEmpty(envURL("AGENTFLOW_AGENT_TOOL_GATEWAY_URL"), ep.APIBase)
@@ -154,4 +157,11 @@ func firstNonEmpty(values ...string) string {
 		}
 	}
 	return ""
+}
+
+// WorkspaceHost identifies the persistent workspace owner, independently of a
+// container's ephemeral hostname. Operators must not share it across owners
+// with different storage. Existing bindings are never rewritten here.
+func WorkspaceHost(hostname string) string {
+	return firstNonEmpty(env("AGENTFLOW_WORKSPACE_HOST"), strings.TrimSpace(hostname))
 }

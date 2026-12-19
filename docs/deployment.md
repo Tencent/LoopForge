@@ -458,3 +458,20 @@ Asset evolution adds optional manual DDL and a separately applied product-templa
 Run `python3 scripts/test-install.py -v` for installer regression tests covering sudo selection, direct Docker access, unattended permission failures, repeated installation, image mode and access URLs. With a locally built platform image, `LOOPFORGE_INSTALL_TEST_IMAGE=your-image bash scripts/test-install-live.sh` verifies real root and UID 65534 installations, non-loopback HTTP access, first-account creation and repeated installation in isolated Compose projects on random ports. This live test requires a Linux root test runner to drop privileges; it removes its own containers and volumes afterwards. To also exercise real sudo inside a disposable UID 1000 installer container, build `scripts/testdata/install-sudo.Dockerfile` with `--build-arg LOOPFORGE_TEST_BASE=your-image`, then pass that test image as `LOOPFORGE_INSTALL_SUDO_TEST_IMAGE`. The production installer itself does not require root.
 
 From the repository root, run `bash scripts/test-container.sh` after installing `e2e/` dependencies and Chromium. It builds the production image, creates an isolated Compose project and database on ports 8093/33317, provisions test accounts, explicitly applies the observability baseline and public catalog, checks bundled CLIs and cross-platform runner/gate binaries, and runs the public browser suite. Its containers and volumes are removed afterwards. Override `LOOPFORGE_CONTAINER_TEST_PORT` and `LOOPFORGE_CONTAINER_MYSQL_PORT` when those ports are in use. Model calls are disabled for this clean-install check.
+
+### Persistent workspace ownership
+
+Combined (`all`) processes advertise their control endpoint just like Workers.
+Set `AGENTFLOW_CONTROL_URL` to a private address reachable by the other platform
+processes and use the same `AGENTFLOW_CONTROL_TOKEN`. The loopback default is
+only suitable for callers on the same network namespace.
+
+Set `AGENTFLOW_WORKSPACE_HOST` to a stable, unique identity for the owner of a
+persistent workspace volume. Keep that identity and the workspace root across
+container replacements; never share it between machines with different storage.
+Existing run bindings are not rewritten automatically. Before recovering an old
+binding, verify that its original owner is stopped, its run and workspace leases
+are inactive, the expected directory is on the mounted volume, and uncommitted
+files have been backed up. Use a reviewed maintenance procedure to reconcile the
+binding; do not assign an old hostname to unrelated storage or mark an unsaved
+workspace as cleaned merely to stop retries.
