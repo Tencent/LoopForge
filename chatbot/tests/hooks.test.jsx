@@ -2040,3 +2040,70 @@ describe("conversation hooks", () => {
     }
   });
 });
+
+
+describe("conversation polling terminal failures", () => {
+  test.each(["sessions", "generation"])("pauses %s and other chat polling after HTTP 401", async (target) => {
+    history.replaceState({}, "", "/?session=s1");
+    const original = apiMock.getMockImplementation();
+    let unauthorized = false;
+    const calls = [];
+    apiMock.mockImplementation(async (path, options) => {
+      calls.push(path);
+      if (unauthorized && (target === "sessions" ? path === "/api/assistant/sessions" : path.includes("/generation")))
+        throw Object.assign(new Error("sign in"), { status: 401 });
+      if (path.includes("/generation")) return { id: "poll-generation", status: "completed", events: [] };
+      if (path.startsWith("/api/assistant/sessions/s1")) return { id: "s1", model: "m1", titleGenerated: true, messages: [{ role: "user", content: "draft retained" }] };
+      if (path === "/api/assistant/sessions") return [{ id: "s1", titleGenerated: true }];
+      return original(path, options);
+    });
+    const view = renderHook(useChat);
+    try {
+      await waitFor(() => expect(view.result.current.ready).toBe(true));
+      await waitFor(() => expect(view.result.current.session?.id).toBe("s1"));
+      await waitFor(() => expect(view.result.current.generation?.id).toBe("poll-generation"));
+      vi.useFakeTimers();
+      unauthorized = true;
+      if (target === "sessions") await act(async () => { await view.result.current.refreshSessions().catch(() => {}); });
+      else {
+        await act(async () => { view.result.current.open(null); });
+        await act(async () => { view.result.current.open("s1"); });
+      }
+      expect(view.result.current.error).toContain("重新登录");
+      const before = calls.length;
+      await act(async () => { await vi.advanceTimersByTimeAsync(60000); });
+      expect(calls.length).toBe(before);
+      expect(view.result.current.session?.id).toBe("s1");
+    } finally {
+      view.unmount(); vi.useRealTimers(); apiMock.mockImplementation(original);
+    }
+  });
+
+  test("refreshes conversations once and stops polling a nonexistent generation", async () => {
+    history.replaceState({}, "", "/?session=s1");
+    const original = apiMock.getMockImplementation();
+    let generationCalls = 0, lists = 0, sessionReads = 0;
+    apiMock.mockImplementation(async (path, options) => {
+      if (path.includes("/generation")) { generationCalls++; throw Object.assign(new Error("generation missing"), { status: 404 }); }
+      if (path === "/api/assistant/sessions") { lists++; return []; }
+      if (path.startsWith("/api/assistant/sessions/s1")) {
+        if (++sessionReads > 1) throw Object.assign(new Error("session missing"), { status: 404 });
+        return { id: "s1", titleGenerated: true, messages: [{ role: "user", content: "draft retained" }] };
+      }
+      return original(path, options);
+    });
+    const view = renderHook(useChat);
+    try {
+      await waitFor(() => expect(view.result.current.session?.id).toBe("s1"));
+      await waitFor(() => expect(generationCalls).toBe(1));
+      await waitFor(() => expect(lists).toBeGreaterThanOrEqual(2));
+      const transcript = structuredClone(view.result.current.session.messages);
+      vi.useFakeTimers();
+      await act(async () => { await vi.advanceTimersByTimeAsync(60000); });
+      expect(generationCalls).toBe(1);
+      expect(view.result.current.session.messages).toEqual(transcript);
+    } finally {
+      view.unmount(); vi.useRealTimers(); apiMock.mockImplementation(original);
+    }
+  });
+});
