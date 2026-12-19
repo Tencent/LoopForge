@@ -227,8 +227,17 @@ func (s *dockerSandbox) ensureDockerCLI(ctx context.Context, provider, home stri
 			return "", fmt.Errorf("探测工作区 CLI %s 失败：%w: %s", binary, err, conversationSetupOutput(probe))
 		}
 		installMode = "install"
-		if provider == AgentCLICursor && goruntime.GOOS == "linux" {
-			shared, err := prepareSharedCursorCLI(ctx, false, nil)
+		if goruntime.GOOS == "linux" {
+			var shared string
+			var err error
+			if provider == AgentCLICursor {
+				shared, err = prepareSharedCursorCLI(ctx, false, nil)
+			} else if path, ok := OnDemandCLIPath(provider); ok {
+				// The platform's AGENTFLOW_RUNTIME_CLI_DIR is bind-mounted
+				// read-only at the same path in every Docker sandbox, so a CLI
+				// installed there needs no second npm install per container.
+				shared = path
+			}
 			// An unavailable shared directory must not block installation
 			// in the container. Probe any shared copy as the task user,
 			// since a different architecture or libc may need the installer.
