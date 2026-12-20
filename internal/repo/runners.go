@@ -730,7 +730,9 @@ func (r *RunnersRepo) ClaimRunnerTask(runnerID string, providers []string, now t
 func (r *RunnersRepo) StartRunnerTask(id, runnerID string, now time.Time) error {
 	return r.DB.Transaction(func(tx *gorm.DB) error {
 		row, ok := r.takeRunnerTaskForLease(tx, id, runnerID)
-		if !ok {
+		// Preparing the sandbox may take longer than a cancellation. Keep
+		// the lease for completion, but do not authorize a late launch.
+		if !ok || row.DesiredState == domain.RunnerTaskDesiredCancel {
 			return ErrRunnerTaskLeaseLost
 		}
 		task := runnerTaskFromRow(row)
@@ -884,11 +886,16 @@ func (r *RunnersRepo) ExpireRunnerTasks(now time.Time) ([]domain.RunnerTask, err
 		}
 		for _, row := range rows {
 			task := runnerTaskFromRow(row)
-			if task.Attempt < task.MaxAttempts {
+			stopping := task.DesiredState == domain.RunnerTaskDesiredCancel
+			if !stopping && task.Attempt < task.MaxAttempts {
 				task.Status = domain.RunnerTaskQueued
 			} else {
 				task.Status = domain.RunnerTaskFailed
 				task.Error = "lease expired"
+				// An expired lease is not proof that a running process exited.
+				if stopping && row.Status == domain.RunnerTaskLeased {
+					task.Status, task.Error = domain.RunnerTaskCanceled, ""
+				}
 				completed := now
 				task.CompletedAt = &completed
 				scrubRunnerTaskCredentials(&task)

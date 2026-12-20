@@ -242,27 +242,19 @@ func (e *Engine) ResumeInterruptedRuns() []string {
 			_ = e.repo.ReleaseRunLease(r.ID, e.instanceID, acquired.Generation)
 			continue
 		}
-		// A runner renews its own lease, independently of this scheduler.
-		// A clean shutdown can also leave a parked node with no previous
-		// owner while its remote process is still stopping.
-		if acquired.Generation > 1 || acquired.HasActiveNode() {
-			waiting, err := e.stopInterruptedRunnerTasks(acquired)
-			if err != nil {
-				log.Printf("stop interrupted runner tasks for %s: %v", r.ID, err)
-			}
-			if waiting || err != nil {
-				// Retry on the next claim pass without blocking other runs.
-				_ = e.repo.ReleaseRunLease(r.ID, e.instanceID, acquired.Generation)
-				continue
-			}
+		ctx, ok := e.claimResumption(acquired)
+		if !ok {
+			continue
 		}
 		e.updateRun(r.ID, func(current *domain.Run) {
+			if current.Generation != acquired.Generation || !e.ownsRun(*current) || current.Status != "running" {
+				return
+			}
 			resetInFlightNodesForResume(current, "执行实例退出，等待恢复")
-			current.Status = "running"
 			e.event(current, "", "run.resumed", fmt.Sprintf("服务恢复后继续执行（generation=%d, previousOwner=%s）", acquired.Generation, previousOwner))
 		})
 		e.observe(r.ID, "", domain.TelemetryEvent{Category: "orchestration", Name: "run.resumed", Phase: "start", Message: "过期执行租约已接管", Attributes: map[string]any{"generation": acquired.Generation, "previousOwner": previousOwner}})
-		e.resume(r.ID)
+		go e.execute(ctx, r.ID)
 		resumed = append(resumed, r.ID)
 	}
 	return resumed
@@ -278,6 +270,14 @@ func (e *Engine) stopInterruptedRunnerTasks(run domain.Run) (bool, error) {
 	}
 	if !e.ownsRun(run) {
 		return false, repo.ErrRunLeaseLost
+	}
+	if len(tasks) != 0 {
+		// The previous local scheduler may have released its lease between
+		// the control decision and our claim. Never cancel a newer owner's work.
+		current, ok := e.repo.RunProgress(run.ID)
+		if !ok || current.Generation != run.Generation || !e.ownsRun(current) {
+			return false, repo.ErrRunLeaseLost
+		}
 	}
 	waiting := false
 	for _, task := range tasks {
@@ -366,6 +366,16 @@ func (e *Engine) resume(runID string) {
 	if !ok || current.Status != "running" || !e.ownsRun(current) {
 		return
 	}
+	if ctx, ok := e.claimResumption(current); ok {
+		go e.execute(ctx, runID)
+	}
+}
+
+// Both recovery scans and control decisions (including approval of a
+// parallel gate) can start a scheduler. Claim its local slot first: tasks
+// belonging to a live sibling must not be mistaken for orphaned work.
+func (e *Engine) claimResumption(run domain.Run) (context.Context, bool) {
+	runID := run.ID
 	ctx, cancel := context.WithCancel(context.Background())
 	if !e.claimRunning(runID, cancel) {
 		cancel()
@@ -374,9 +384,23 @@ func (e *Engine) resume(runID string) {
 		// scheduler releases its slot so the persisted running state is not left
 		// without an owner.
 		go e.resumeAfterSchedulerRelease(runID)
-		return
+		return nil, false
 	}
-	go e.execute(ctx, runID)
+	// A runner renews its own lease. Even a parked node with no previous
+	// owner can still have a remote process stopping in its workspace.
+	waiting, err := e.stopInterruptedRunnerTasks(run)
+	if err != nil {
+		log.Printf("stop interrupted runner tasks for %s: %v", runID, err)
+	}
+	if waiting || err != nil {
+		// The control decision is already durable. The next recovery scan
+		// can continue once every old task has acknowledged cancellation.
+		cancel()
+		_ = e.repo.ReleaseRunLease(runID, e.instanceID, run.Generation)
+		e.clearRunning(runID)
+		return nil, false
+	}
+	return ctx, true
 }
 
 func (e *Engine) resumeAfterSchedulerRelease(runID string) {

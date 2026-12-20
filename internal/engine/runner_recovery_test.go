@@ -12,12 +12,15 @@ func TestRunnerTakeoverWaitsForRemoteExit(t *testing.T) {
 		name, provider string
 		leased, parked bool
 		sameInstance   bool
+		approveDuring  string
 	}{
 		{name: "script", provider: "terminal"},
 		{name: "agent", provider: "codex"},
 		{name: "claimed before start", provider: "terminal", leased: true},
 		{name: "parked while stopping", provider: "codex", parked: true},
 		{name: "restart before lease release", provider: "codex", parked: true, sameInstance: true},
+		{name: "parallel approval while stopping", provider: "codex", parked: true, approveDuring: "stop"},
+		{name: "parallel approval while live", provider: "codex", approveDuring: "execution"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -57,6 +60,10 @@ func TestRunnerTakeoverWaitsForRemoteExit(t *testing.T) {
 			}
 			if tc.parked {
 				resetInFlightNodesForResume(&run, "执行实例退出，等待恢复")
+			}
+			if tc.approveDuring != "" {
+				run.WorkflowSnapshot.Nodes = append(run.WorkflowSnapshot.Nodes, domain.WorkflowNode{ID: "gate", Name: "Gate", Type: "approval"})
+				run.Nodes["gate"] = &domain.NodeRun{NodeID: "gate", Status: "waiting_approval", Attempt: 1}
 			}
 			if err := s.PutRun(run); err != nil {
 				t.Fatal(err)
@@ -111,16 +118,31 @@ func TestRunnerTakeoverWaitsForRemoteExit(t *testing.T) {
 					controls++
 				}
 			})
-			for range 2 {
+			approve := func() {
+				t.Helper()
+				if err := e.Approve(run.ID, "gate", "approved"); err != nil {
+					t.Fatal(err)
+				}
+				if got, _ := s.RunState(run.ID); got.Nodes["gate"].Status != "succeeded" {
+					t.Fatal("lost approval of the parallel branch")
+				}
+			}
+			for scan := range 2 {
 				if resumed := e.ResumeInterruptedRuns(); len(resumed) != 0 {
 					t.Fatalf("resumed before runner acknowledged cancellation: %v", resumed)
+				}
+				if tc.approveDuring == "stop" && scan == 0 {
+					approve()
 				}
 				state, err := s.RenewRunnerTaskLease(old.ID, runner.ID, time.Minute, time.Now().UTC())
 				if err != nil || state != domain.RunnerTaskDesiredCancel {
 					t.Fatalf("runner did not receive durable stop: state=%q err=%v", state, err)
 				}
+				if tc.leased && s.StartRunnerTask(old.ID, runner.ID, time.Now().UTC()) == nil {
+					t.Fatal("a canceled task started after its preparation phase")
+				}
 				got, _ := s.RunState(run.ID)
-				if got.OwnerInstanceID != "" || got.Nodes[node.ID].Status != run.Nodes[node.ID].Status || len(s.RunnerTasks()) != 1 {
+				if got.OwnerInstanceID != "" || e.isRunSchedulerActive(run.ID) || got.Nodes[node.ID].Status != run.Nodes[node.ID].Status || len(s.RunnerTasks()) != 1 {
 					t.Fatalf("recovery changed the in-flight node or dispatched a duplicate: owner=%q node=%+v", got.OwnerInstanceID, got.Nodes[node.ID])
 				}
 			}
@@ -146,6 +168,12 @@ func TestRunnerTakeoverWaitsForRemoteExit(t *testing.T) {
 			if err := s.StartRunnerTask(next.ID, runner.ID, time.Now().UTC()); err != nil {
 				t.Fatal(err)
 			}
+			if tc.approveDuring == "execution" {
+				approve()
+				if task, ok := s.RunnerTaskControl(next.ID); !ok || task.DesiredState != "" || !e.isRunSchedulerActive(run.ID) {
+					t.Fatal("approval interrupted a live parallel branch")
+				}
+			}
 			var outputs *domain.RunnerTaskOutputs
 			if tc.provider == "codex" {
 				outputs = &domain.RunnerTaskOutputs{Files: map[string]string{
@@ -161,6 +189,32 @@ func TestRunnerTakeoverWaitsForRemoteExit(t *testing.T) {
 				t.Fatalf("unexpected recovery outcome: run=%s node=%+v", got.Status, nr)
 			}
 		})
+	}
+}
+
+func TestRunnerTakeoverStaleDecisionCannotStopANewerLease(t *testing.T) {
+	t.Parallel()
+	e, s := newRecoveryEngine(t)
+	old, err := e.acquireLease(leaseRun(t, s, "run", "running", "running"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.ReleaseRunLease(old.ID, old.OwnerInstanceID, old.Generation); err != nil {
+		t.Fatal(err)
+	}
+	next, err := e.acquireLease(old)
+	if err != nil {
+		t.Fatal(err)
+	}
+	task := domain.RunnerTask{ID: "new", RunID: next.ID, NodeID: "node", Provider: "terminal"}
+	if err := s.QueueRunnerTaskAtLease(task, next.OwnerInstanceID, next.Generation); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := e.claimResumption(old); ok {
+		t.Fatal("stale decision started a scheduler")
+	}
+	if got, ok := s.RunnerTaskControl(task.ID); !ok || got.Status != domain.RunnerTaskQueued {
+		t.Fatalf("stale decision stopped the new owner's task: %q", got.Status)
 	}
 }
 
