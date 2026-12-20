@@ -113,10 +113,12 @@ type InvocationOptions struct {
 // and a sandbox. Callers can request known credential bindings and runtime
 // features, but cannot supply arbitrary environment variables.
 type CommandSpec struct {
-	// WorkingDir and OwnProcessGroup are used by durable conversation processes.
+	// Conversations and remote Runner tasks own their process groups.
 	// The cwd is mounted at the same absolute path in host and Docker modes.
 	WorkingDir      string
 	OwnProcessGroup bool
+	// Only ExecRunnerCommand requests an in-container exit acknowledgement.
+	runnerDockerExit *string
 	// NetworkIsolated runs this single command in an ephemeral `--network none`
 	// Docker container mounted to the run workspace (no outbound network).
 	// Non-Docker and privileged sandboxes fail closed.

@@ -297,7 +297,37 @@ func (e *Engine) stopInterruptedRunnerTasks(run domain.Run) (bool, error) {
 			e.notifyRunnerControl(live.LeaseOwner, live.ID, live.DesiredState)
 		}
 	}
-	return waiting, nil
+	if waiting || run.CancelRequested || run.PauseRequested {
+		return waiting, nil
+	}
+	starts := make(map[string]time.Time)
+	for id, nr := range run.Nodes {
+		if nr != nil && (nr.Status == "running" || nr.Status == "pending_input" || nr.Status == "pending" && continuingInterruptedAttempt(nr)) {
+			starts[id] = nr.StartedAt
+		}
+	}
+	uncertain, err := e.repo.UnconfirmedRunnerExits(run.ID, starts)
+	if err != nil || len(uncertain) == 0 {
+		return false, err
+	}
+	// Preserve the workspace and the other branches. Only a human retry may
+	// reopen this run after checking for a writer on the execution machine.
+	// A control decision may already hold stateMu; guard the snapshot by
+	// revision and generation instead of taking that mutex again.
+	resetInFlightNodesForResume(&run, "执行实例退出，等待恢复")
+	for _, task := range uncertain {
+		nr := run.Nodes[task.NodeID]
+		nr.Status, nr.Activity, nr.FinishedAt = "failed", "", time.Now().UTC()
+		nr.Error = runnerExitError(task).Error()
+		e.event(&run, task.NodeID, "node.failed", nr.Error)
+	}
+	run.Status = "failed"
+	e.event(&run, "", "run.failed", run.Nodes[uncertain[0].NodeID].Error)
+	if err := e.repo.PutRunSettlement(run); err != nil {
+		return true, err
+	}
+	e.publish(run.ID)
+	return true, nil
 }
 
 // RecoverInterruptedRuns keeps the old name for callers/tests that still refer to it.

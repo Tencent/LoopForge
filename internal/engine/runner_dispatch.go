@@ -829,6 +829,15 @@ func (e *Engine) subscribeRunnerTask(taskID string) (<-chan struct{}, func()) {
 	}
 }
 
+var errRunnerExitUnconfirmed = errors.New("无法确认旧任务已退出，请在执行机器核对进程和写入结果后手动重试")
+
+func runnerExitError(task domain.RunnerTask) error {
+	if !task.ExitUnconfirmed() {
+		return nil
+	}
+	return fmt.Errorf("%w (runner=%s, task=%s)", errRunnerExitUnconfirmed, task.RunnerID, task.ID)
+}
+
 // awaitRunnerTask waits on in-process task notifications and polls the durable
 // task/event stream when API and worker run in separate processes. Run
 // cancellation also flags the remote task.
@@ -867,7 +876,7 @@ func (e *Engine) awaitRunnerTask(ctx context.Context, taskID string, sink runtim
 		switch current.Status {
 		case domain.RunnerTaskSuccess, domain.RunnerTaskFailed, domain.RunnerTaskCanceled:
 			e.flushAllObservations()
-			return current, nil
+			return current, runnerExitError(current)
 		}
 		changed, unsubscribe := e.subscribeRunnerTask(taskID)
 		// Re-read after subscribing to close the check/subscribe race.
@@ -882,7 +891,7 @@ func (e *Engine) awaitRunnerTask(ctx context.Context, taskID string, sink runtim
 		case domain.RunnerTaskSuccess, domain.RunnerTaskFailed, domain.RunnerTaskCanceled:
 			unsubscribe()
 			e.flushAllObservations()
-			return current, nil
+			return current, runnerExitError(current)
 		}
 		// Runner events and completion are written through the API process in
 		// production, while this await loop belongs to the worker process. Poll

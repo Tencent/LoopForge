@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -13,6 +14,9 @@ func TestRunnerTakeoverWaitsForRemoteExit(t *testing.T) {
 		leased, parked bool
 		sameInstance   bool
 		approveDuring  string
+		docker, expire bool
+		dockerExit     string
+		manualRetry    bool
 	}{
 		{name: "script", provider: "terminal"},
 		{name: "agent", provider: "codex"},
@@ -21,6 +25,11 @@ func TestRunnerTakeoverWaitsForRemoteExit(t *testing.T) {
 		{name: "restart before lease release", provider: "codex", parked: true, sameInstance: true},
 		{name: "parallel approval while stopping", provider: "codex", parked: true, approveDuring: "stop"},
 		{name: "parallel approval while live", provider: "codex", approveDuring: "execution"},
+		{name: "legacy docker cancellation", provider: "codex", parked: true, approveDuring: "stop", docker: true, manualRetry: true},
+		{name: "docker confirmed", provider: "codex", docker: true, dockerExit: domain.RunnerDockerExitConfirmed},
+		{name: "docker cleanup failed", provider: "terminal", docker: true, dockerExit: domain.RunnerDockerExitUnconfirmed, manualRetry: true},
+		{name: "docker stopped before start", provider: "terminal", docker: true, leased: true},
+		{name: "expired runner lease", provider: "terminal", expire: true, manualRetry: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -72,6 +81,9 @@ func TestRunnerTakeoverWaitsForRemoteExit(t *testing.T) {
 				ID: "previous", RunnerID: runner.ID, RunID: run.ID, NodeID: node.ID, Provider: tc.provider,
 				Workspace: runnerWorkspaceRel(run, node.ID), Command: node.Script,
 				Invocation: &domain.RunnerInvocation{RunID: run.ID, NodeID: node.ID, ResumeSessionID: session},
+			}
+			if tc.docker {
+				old.Sandbox = domain.RunnerSandbox(domain.SandboxProfile{Driver: "docker"})
 			}
 			if err := s.PutRunnerTask(old); err != nil {
 				t.Fatal(err)
@@ -149,10 +161,44 @@ func TestRunnerTakeoverWaitsForRemoteExit(t *testing.T) {
 			if (!tc.parked && controls != 1) || (tc.parked && controls != 0) {
 				t.Fatalf("unexpected stop notifications: %d", controls)
 			}
-			if err := s.CompleteRunnerTask(old.ID, runner.ID, domain.RunnerTaskCanceled, nil, "", "", nil, nil, time.Now().UTC()); err != nil {
-				t.Fatal(err)
+			if tc.expire {
+				if _, err := s.ExpireRunnerTasks(time.Now().UTC().Add(2 * time.Minute)); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				status := domain.RunnerTaskCanceled
+				var report *domain.RunnerTaskOutputs
+				if tc.dockerExit != "" {
+					report = &domain.RunnerTaskOutputs{DockerExit: tc.dockerExit}
+					if tc.dockerExit == domain.RunnerDockerExitUnconfirmed {
+						status = domain.RunnerTaskFailed
+					}
+				}
+				if err := s.CompleteRunnerTask(old.ID, runner.ID, status, nil, "", "", nil, report, time.Now().UTC()); err != nil {
+					t.Fatal(err)
+				}
 			}
-			if resumed := e.ResumeInterruptedRuns(); len(resumed) != 1 || resumed[0] != run.ID {
+			attempt := 1
+			if tc.manualRetry {
+				_, err := e.awaitRunnerTask(t.Context(), old.ID, nil)
+				if err == nil || shouldRetryFailedAttempt(domain.WorkflowNode{MaxAttempts: 3}, 1, err) {
+					t.Fatal("an active scheduler could automatically retry the same task")
+				}
+				for range 2 {
+					if resumed := e.ResumeInterruptedRuns(); len(resumed) != 0 {
+						t.Fatalf("resumed without proof of process exit: %v", resumed)
+					}
+				}
+				got, _ := s.RunState(run.ID)
+				if got.Status != "failed" || got.Nodes[node.ID].Status != "failed" || !strings.Contains(got.Nodes[node.ID].Error, old.ID) ||
+					got.OwnerInstanceID != "" || len(s.RunnerTasks()) != 1 || e.isRunSchedulerActive(run.ID) {
+					t.Fatalf("expected a retryable stop for %s, got status=%s node=%+v", old.ID, got.Status, got.Nodes[node.ID])
+				}
+				if err := e.Retry(run.ID, node.ID, "verified previous process exited", ""); err != nil {
+					t.Fatal(err)
+				}
+				attempt++
+			} else if resumed := e.ResumeInterruptedRuns(); len(resumed) != 1 || resumed[0] != run.ID {
 				t.Fatalf("not resumed after runner exit: %v", resumed)
 			}
 			select {
@@ -185,7 +231,7 @@ func TestRunnerTakeoverWaitsForRemoteExit(t *testing.T) {
 			}
 			e.NotifyRunnerTaskChanged(next.ID)
 			got := waitRun(t, s, run.ID, 5*time.Second, func(r domain.Run) bool { return domain.TerminalRunStatus(r.Status) })
-			if nr := got.Nodes[node.ID]; got.Status != "succeeded" || nr.Attempt != 1 || nr.Output != "finished" {
+			if nr := got.Nodes[node.ID]; got.Status != "succeeded" || nr.Attempt != attempt || nr.Output != "finished" {
 				t.Fatalf("unexpected recovery outcome: run=%s node=%+v", got.Status, nr)
 			}
 		})

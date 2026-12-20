@@ -759,10 +759,13 @@ func (d *Daemon) executeTask(ctx context.Context, task domain.RunnerTask) {
 	}
 
 	d.uploadTaskOutputs(ctx, task, result.outputs)
-	if task.Invocation != nil && result.status == domain.RunnerTaskFailed {
+	if result.dockerExit != "" || task.Invocation != nil && result.status == domain.RunnerTaskFailed {
 		if result.outputs == nil {
 			result.outputs = &domain.RunnerTaskOutputs{}
 		}
+		result.outputs.DockerExit = result.dockerExit
+	}
+	if task.Invocation != nil && result.status == domain.RunnerTaskFailed {
 		result.outputs.RecoveryState = result.recoveryState
 		if result.outputs.RecoveryState == "" {
 			result.outputs.RecoveryState = domain.RunRecoveryNone
@@ -782,6 +785,9 @@ func (d *Daemon) executeTask(ctx context.Context, task domain.RunnerTask) {
 			reportCtx, stop := context.WithTimeout(context.Background(), 10*time.Second)
 			defer stop()
 			report := CompleteRequest{Status: domain.RunnerTaskFailed, Error: fmt.Sprintf("%s：%.512s", domain.RunnerResultReportError, err.Error())}
+			if result.dockerExit != "" {
+				report.Outputs = &domain.RunnerTaskOutputs{DockerExit: result.dockerExit}
+			}
 			if reportErr := retryTaskTransfer(reportCtx, func() error { return d.client.Complete(reportCtx, task.ID, report) }); reportErr != nil && !errors.Is(reportErr, ErrTaskLeaseLost) {
 				log.Printf("task %s report completion failure: %v", task.ID, reportErr)
 			}
@@ -1720,7 +1726,7 @@ func (d *Daemon) defaultWorkspace(taskID string) string {
 }
 
 // runnerVersion is reported at registration; it matches the module build.
-var runnerVersion = domain.RunnerVersionRunLimitConcurrency
+var runnerVersion = domain.RunnerVersionDockerExit
 
 // Version returns the runner build version reported at registration.
 func Version() string { return runnerVersion }

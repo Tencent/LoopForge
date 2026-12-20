@@ -1455,6 +1455,11 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 				}
 			}
 		}
+		if errors.Is(err, errRunnerExitUnconfirmed) {
+			// Do not self-correct, reject upstream or start another writer.
+			failNode(err, false)
+			return
+		}
 		if err == nil || iteration == maxIterations || ctx.Err() != nil || isArtifactHandoffFailure(err) {
 			break
 		}
