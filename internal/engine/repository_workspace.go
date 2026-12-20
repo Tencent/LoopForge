@@ -5,6 +5,7 @@ import (
 	"agentflow/internal/gitwork"
 	"agentflow/internal/procwatch"
 	"agentflow/internal/runtime"
+	"agentflow/internal/workspaceprep"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
@@ -164,7 +165,12 @@ func prepareRepository(ctx context.Context, workspace string, repository domain.
 		return fmt.Errorf("create repository directory: %w", err)
 	}
 	if _, err := os.Stat(filepath.Join(workspace, ".git")); err == nil {
-		return resumeRepository(ctx, workspace, repository)
+		if _, valid := gitRevParse(ctx, workspace, "HEAD"); valid {
+			return workspaceprep.Do(ctx, "branch", "正在准备分支："+repository.Name, func(ctx context.Context) error { return resumeRepository(ctx, workspace, repository) })
+		}
+		if err := gitwork.RemoveIncompleteClone(ctx, workspace); err != nil {
+			return err
+		}
 	}
 	localPath := strings.TrimSpace(repository.LocalPath)
 	cloneURL := strings.TrimSpace(repository.CloneURL)
@@ -204,125 +210,146 @@ func prepareRepository(ctx context.Context, workspace string, repository domain.
 		SingleBranch: true,
 		Shallow:      shouldShallowClone(repository),
 	}
-	clone := func(branch string, useReference bool) error {
-		if useReference {
-			if cloned, err := cloneFromRepositoryCache(ctx, workspace, repository, branch, options); cloned || err != nil {
-				return err
-			}
-		}
-		args := []string{"--no-hardlinks", "--branch", branch}
-		watch := cloneWatch(repository)
-		if useReference && localIsGit && cloneURL != "" && localPath != cloneURL {
-			args = append(args, "--reference", localPath, "--dissociate")
-			// --dissociate repacks silently after the transfer; a large local
-			// cache can take minutes there without a byte of output.
-			watch.Stall = 0
-		}
-		// Clone into the existing directory (`.`) so git cannot unlink and
-		// recreate `workspace`. That inode is the Docker bind-mount source.
-		args = append(args, "--", cloneRemoteForGit(ctx, remote), ".")
-		if _, err := gitwork.WatchClone(ctx, workspace, watch, options, args...); err != nil {
-			return fmt.Errorf("git clone: %w", err)
-		}
-		return nil
-	}
-	// Docker bind-mounts this directory. Replacing it (RemoveAll + MkdirAll)
-	// changes the inode; runc then rejects `docker exec -w /workspace`.
-	reset := resetCloneDestination
-	if liveDockerSandbox(workspace) {
-		reset = func(string) error { return nil }
-	}
-	if err := reset(workspace); err != nil {
-		return err
-	}
-	if err := clone(baseBranch, true); err != nil {
-		// The retries below recover from a bad --reference cache or an empty
-		// remote. A clone that stalled, timed out or outlived the caller would
-		// only repeat the same wait on the same network.
-		if procwatch.Stopped(err) || ctx.Err() != nil {
-			return err
-		}
-		if gitwork.UsesSSH(ctx) && !localIsGit {
-			return err
-		}
-		if clearErr := reset(workspace); clearErr != nil {
-			return clearErr
-		}
-		if retryErr := clone(baseBranch, false); retryErr != nil {
-			if gitwork.UsesSSH(ctx) {
-				return retryErr // An SSH checkout never initializes a remote branch.
-			}
-			if seeded, seedErr := seedEmptyRepository(ctx, workspace, cloneRemoteForGit(ctx, remote), repository.DefaultBranch, baseBranch, reset); seeded {
-				if seedErr != nil {
-					return seedErr
-				}
-			} else if !shouldSeedIntegrateBranch(repository, baseBranch) {
-				return err
-			} else {
-				if mk := reset(workspace); mk != nil {
-					return mk
-				}
-				seed := strings.TrimSpace(repository.DefaultBranch)
-				if seed == "" {
-					seed = "master"
-				}
-				if seedErr := clone(seed, false); seedErr != nil {
+	if err := workspaceprep.Do(ctx, "clone", "正在克隆仓库："+repository.Name, func(ctx context.Context) error {
+		clone := func(branch string, useReference bool) error {
+			if useReference {
+				if cloned, err := cloneFromRepositoryCache(ctx, workspace, repository, branch, options); cloned || err != nil {
 					return err
 				}
-				if pub := publishIntegrateBranch(ctx, workspace, baseBranch); pub != nil {
-					if clearErr := reset(workspace); clearErr != nil {
-						return clearErr
+			}
+			args := []string{"--no-hardlinks", "--branch", branch}
+			watch := cloneWatch(repository)
+			if useReference && localIsGit && cloneURL != "" && localPath != cloneURL {
+				args = append(args, "--reference", localPath, "--dissociate")
+				// --dissociate repacks silently after the transfer; a large local
+				// cache can take minutes there without a byte of output.
+				watch.Stall = 0
+			}
+			// Clone into the existing directory (`.`) so git cannot unlink and
+			// recreate `workspace`. That inode is the Docker bind-mount source.
+			args = append(args, "--", cloneRemoteForGit(ctx, remote), ".")
+			if _, err := gitwork.WatchClone(ctx, workspace, watch, options, args...); err != nil {
+				return fmt.Errorf("git clone: %w", err)
+			}
+			return nil
+		}
+		// Docker bind-mounts this directory. Replacing it (RemoveAll + MkdirAll)
+		// changes the inode; runc then rejects `docker exec -w /workspace`.
+		reset := resetCloneDestination
+		if liveDockerSandbox(workspace) {
+			reset = func(string) error { return nil }
+		}
+		if err := reset(workspace); err != nil {
+			return err
+		}
+		if err := clone(baseBranch, true); err != nil {
+			if procwatch.Stopped(err) || ctx.Err() != nil {
+				return err
+			}
+			if gitwork.UsesSSH(ctx) && !localIsGit {
+				return err
+			}
+			if clearErr := reset(workspace); clearErr != nil {
+				return clearErr
+			}
+			retryErr := err
+			// Only retry without --reference when a cache was actually used.
+			// A network failure must not immediately repeat a full download.
+			if localIsGit && cloneURL != "" && localPath != cloneURL {
+				retryErr = clone(baseBranch, false)
+			}
+			if retryErr != nil {
+				if procwatch.Stopped(retryErr) || ctx.Err() != nil {
+					return retryErr
+				}
+				if gitwork.UsesSSH(ctx) {
+					return retryErr // An SSH checkout never initializes a remote branch.
+				}
+				if seeded, seedErr := seedEmptyRepository(ctx, workspace, cloneRemoteForGit(ctx, remote), repository.DefaultBranch, baseBranch, reset); seeded {
+					if seedErr != nil {
+						return seedErr
 					}
-					if retry := clone(baseBranch, false); retry != nil {
-						return fmt.Errorf("create integration branch %s: %w", baseBranch, pub)
+				} else if !shouldSeedIntegrateBranch(repository, baseBranch) {
+					return err
+				} else {
+					if mk := reset(workspace); mk != nil {
+						return mk
+					}
+					seed := strings.TrimSpace(repository.DefaultBranch)
+					if seed == "" {
+						seed = "master"
+					}
+					if seedErr := clone(seed, false); seedErr != nil {
+						if procwatch.Stopped(seedErr) || ctx.Err() != nil {
+							return seedErr
+						}
+						return err
+					}
+					if pub := publishIntegrateBranch(ctx, workspace, baseBranch); pub != nil {
+						if clearErr := reset(workspace); clearErr != nil {
+							return clearErr
+						}
+						if retry := clone(baseBranch, false); retry != nil {
+							if procwatch.Stopped(retry) || ctx.Err() != nil {
+								return retry
+							}
+							return fmt.Errorf("create integration branch %s: %w", baseBranch, pub)
+						}
 					}
 				}
 			}
 		}
-	}
-	if err := applyWorkspaceGitAuth(ctx, workspace); err != nil {
+		return nil
+	}); err != nil {
 		return err
 	}
-	if err := applyWorkspaceGitIdentity(ctx, workspace); err != nil {
-		return err
-	}
-	if origin := strings.TrimSpace(cloneURL); origin != "" {
-		if _, err := gitC(ctx, workspace, "remote", "set-url", "--", "origin", origin); err != nil {
-			return fmt.Errorf("set origin url: %w", err)
-		}
-	}
-	if err := gitwork.TrackRemoteBranches(ctx, workspace); err != nil {
-		return err
-	}
-	// Clone and the authorized object cache already fetched this branch. The
-	// seed/fallback path may have cloned a different branch, so fetch the exact
-	// baseline refspec when its tracking ref is missing.
-	if _, ok := gitRevParse(ctx, workspace, "refs/remotes/origin/"+baseBranch); !ok {
-		if err := gitwork.FetchBranch(ctx, workspace, baseBranch); err != nil {
-			return fmt.Errorf("refresh base branch %s: %w", baseBranch, err)
-		}
-	}
-	if _, err := gitC(ctx, workspace, "checkout", "--force", "-B", "agentflow-base", "origin/"+baseBranch); err != nil {
-		return fmt.Errorf("checkout base branch %s: %w", baseBranch, err)
-	}
-	if repository.WorkBranch != "" {
-		if err := fetchRepositoryWorkBranch(ctx, workspace, repository, options.Shallow); err != nil {
+
+	return workspaceprep.Do(ctx, "branch", "正在准备分支："+repository.Name, func(ctx context.Context) error {
+
+		if err := applyWorkspaceGitAuth(ctx, workspace); err != nil {
 			return err
 		}
-		checkout := func() error { return checkoutWorkBranch(ctx, workspace, repository.WorkBranch, baseBranch, true) }
-		if repository.RequireExistingWorkBranch {
-			checkout = func() error { return checkoutContinuedWorkBranch(ctx, workspace, repository.WorkBranch) }
-		}
-		if repository.CreateNewWorkBranch {
-			// A freshly cloned workspace is where a named branch is created, so this
-			// is the one place that must refuse an already existing remote branch.
-			checkout = func() error { return checkoutNewWorkBranch(ctx, workspace, repository.WorkBranch) }
-		}
-		if err := checkout(); err != nil {
+		if err := applyWorkspaceGitIdentity(ctx, workspace); err != nil {
 			return err
 		}
-	}
-	return gitwork.RecordBaselineContext(ctx, workspace, baseBranch)
+		if origin := strings.TrimSpace(cloneURL); origin != "" {
+			if _, err := gitC(ctx, workspace, "remote", "set-url", "--", "origin", origin); err != nil {
+				return fmt.Errorf("set origin url: %w", err)
+			}
+		}
+		if err := gitwork.TrackRemoteBranches(ctx, workspace); err != nil {
+			return err
+		}
+		// Clone and the authorized object cache already fetched this branch. The
+		// seed/fallback path may have cloned a different branch, so fetch the exact
+		// baseline refspec when its tracking ref is missing.
+		if _, ok := gitRevParse(ctx, workspace, "refs/remotes/origin/"+baseBranch); !ok {
+			if err := gitwork.FetchBranch(ctx, workspace, baseBranch); err != nil {
+				return fmt.Errorf("refresh base branch %s: %w", baseBranch, err)
+			}
+		}
+		if _, err := gitC(ctx, workspace, "checkout", "--force", "-B", "agentflow-base", "origin/"+baseBranch); err != nil {
+			return fmt.Errorf("checkout base branch %s: %w", baseBranch, err)
+		}
+		if repository.WorkBranch != "" {
+			if err := fetchRepositoryWorkBranch(ctx, workspace, repository, options.Shallow); err != nil {
+				return err
+			}
+			checkout := func() error { return checkoutWorkBranch(ctx, workspace, repository.WorkBranch, baseBranch, true) }
+			if repository.RequireExistingWorkBranch {
+				checkout = func() error { return checkoutContinuedWorkBranch(ctx, workspace, repository.WorkBranch) }
+			}
+			if repository.CreateNewWorkBranch {
+				// A freshly cloned workspace is where a named branch is created, so this
+				// is the one place that must refuse an already existing remote branch.
+				checkout = func() error { return checkoutNewWorkBranch(ctx, workspace, repository.WorkBranch) }
+			}
+			if err := checkout(); err != nil {
+				return err
+			}
+		}
+		return gitwork.RecordBaselineContext(ctx, workspace, baseBranch)
+	})
 }
 
 // prepareLocalSnapshotRepository copies a non-Git local source directory into
@@ -454,6 +481,16 @@ func resumeRepository(ctx context.Context, workspace string, repository domain.R
 		_, _ = gitC(ctx, workspace, "remote", "set-url", "--", "origin", origin)
 	}
 	baseBranch := repositoryBaseBranch(repository)
+	if repository.CreateNewWorkBranch {
+		if _, err := os.Stat(filepath.Join(workspace, ".git", "agentflow-baseline")); os.IsNotExist(err) {
+			if _, exists := gitRevParse(ctx, workspace, "refs/heads/"+repository.WorkBranch); !exists {
+				if err := checkoutNewWorkBranch(ctx, workspace, repository.WorkBranch); err != nil {
+					return err
+				}
+				return gitwork.RecordBaselineContext(ctx, workspace, baseBranch)
+			}
+		}
+	}
 	if repository.IntegrateBranch != "" && repository.WorkBranch != "" {
 		branch, _ := gitC(ctx, workspace, "branch", "--show-current")
 		if strings.TrimSpace(branch) == repository.WorkBranch {

@@ -24,6 +24,7 @@ import (
 	"agentflow/internal/preview"
 	"agentflow/internal/procwatch"
 	"agentflow/internal/runtime"
+	"agentflow/internal/workspaceprep"
 )
 
 // Daemon is the long-running runner process on a user machine or CVM. It
@@ -1503,50 +1504,57 @@ func cloneRepository(ctx context.Context, workspace string, repo *domain.RunnerR
 	if info, err := os.Stat(workspace); err != nil || !info.IsDir() {
 		return fmt.Errorf("clone workspace is not a directory: %s", workspace)
 	}
-	url := strings.TrimSpace(repo.CloneURL)
-	if err := gitwork.ValidateRemoteURL(url, true); err != nil {
-		return fmt.Errorf("git clone: %w", err)
-	}
-	// The clone's credential helper is scoped to the command. Origin keeps
-	// the clean URL and the token never lands in .git/config.
 	ref, workBranch := strings.TrimSpace(repo.Ref), strings.TrimSpace(repo.WorkBranch)
 	options := gitwork.CloneOptions{Shallow: repo.ShallowClone}
-	var args []string
-	if ref != "" {
-		args = append(args, "--branch", ref)
-	}
-	args = append(args, "--", url, ".")
 	watch := runnerCloneWatch(repo)
-	// The platform cannot see this host's output yet; the operator can.
-	ctx = procwatch.WithObserver(ctx, func(event procwatch.Event) { log.Printf("runner checkout: %s", event.Message) })
 	gitCtx := repositoryGitContext(ctx, *repo)
-	cached, err := cloneFromRepositoryCache(gitCtx, workspace, repo, options, watch)
-	if err != nil {
+	if err := workspaceprep.Do(gitCtx, "clone", "正在克隆仓库："+repo.Dir, func(ctx context.Context) error {
+		url := strings.TrimSpace(repo.CloneURL)
+		if err := gitwork.ValidateRemoteURL(url, true); err != nil {
+			return fmt.Errorf("git clone: %w", err)
+		}
+		// The clone's credential helper is scoped to this command. Origin keeps
+		// the clean URL and the token never lands in .git/config.
+		var args []string
+		if ref != "" {
+			args = append(args, "--branch", ref)
+		}
+		args = append(args, "--", url, ".")
+		// The platform cannot see this host's output yet; the operator can.
+		ctx = procwatch.WithAdditionalObserver(ctx, func(event procwatch.Event) { log.Printf("runner checkout: %s", event.Message) })
+		cached, err := cloneFromRepositoryCache(ctx, workspace, repo, options, watch)
+		if err != nil {
+			return err
+		}
+		if !cached {
+			tail, err := gitwork.WatchClone(ctx, workspace, watch, options, args...)
+			if err != nil {
+				return fmt.Errorf("git clone %s: %w (%s)", gitwork.Redact(repo.CloneURL, repo.GitToken), err, cloneOutput([]byte(tail), repo.GitToken))
+			}
+		}
+		return nil
+	}); err != nil {
 		return err
 	}
-	if !cached {
-		tail, err := gitwork.WatchClone(gitCtx, workspace, watch, options, args...)
-		if err != nil {
-			return fmt.Errorf("git clone %s: %w (%s)", domain.StripURLCredentials(repo.CloneURL), err, cloneOutput([]byte(tail), repo.GitToken))
-		}
-	}
-	// The branch steps below keep the bound they always had.
-	cloneCtx := gitCtx
-	if watch.Timeout > 0 {
+	// Ordinary task checkouts retain main's configurable branch-step bound.
+	// Workspace opening has a separate branch phase deadline.
+	if !workspaceprep.Enabled(gitCtx) && watch.Timeout > 0 {
 		var cancel context.CancelFunc
-		cloneCtx, cancel = context.WithTimeout(cloneCtx, watch.Timeout)
+		gitCtx, cancel = context.WithTimeout(gitCtx, watch.Timeout)
 		defer cancel()
 	}
-	if repo.RequireExistingWorkBranch {
-		return checkoutExistingRepositoryBranch(cloneCtx, workspace, repo)
-	}
-	if repo.CreateNewWorkBranch {
-		return createNewRepositoryBranch(cloneCtx, workspace, repo)
-	}
-	if workBranch != "" && workBranch != ref {
-		return checkoutGeneratedRepositoryBranch(cloneCtx, workspace, workBranch, options.Shallow)
-	}
-	return nil
+	return workspaceprep.Do(gitCtx, "branch", "正在准备分支："+repo.Dir, func(ctx context.Context) error {
+		if repo.RequireExistingWorkBranch {
+			return checkoutExistingRepositoryBranch(ctx, workspace, repo)
+		}
+		if repo.CreateNewWorkBranch {
+			return createNewRepositoryBranch(ctx, workspace, repo)
+		}
+		if workBranch != "" && workBranch != ref {
+			return checkoutGeneratedRepositoryBranch(ctx, workspace, workBranch, options.Shallow)
+		}
+		return nil
+	})
 }
 
 func checkoutGeneratedRepositoryBranch(ctx context.Context, workspace, branch string, checkRemote bool) error {
@@ -1667,11 +1675,8 @@ func checkoutCreatedRepositoryBranch(ctx context.Context, workspace string, repo
 	return nil
 }
 
-// cloneOutput keeps a git failure short and strips the token before the text
-// can be stored on the task or shown in the run timeline.
-// runnerCloneWatch bounds a clone on the execution machine. The total keeps
-// the runner's long-standing 10 minute default, because a task checkout has no
-// other bound here; the stall window ends a hung transfer well before that.
+// runnerCloneWatch keeps the runner's 10 minute default total limit and the
+// shared stall window, independently of workspace-opening phase deadlines.
 func runnerCloneWatch(repo *domain.RunnerRepository) procwatch.Options {
 	name := strings.TrimSpace(repo.Name)
 	if name == "" {
@@ -1681,10 +1686,12 @@ func runnerCloneWatch(repo *domain.RunnerRepository) procwatch.Options {
 		Stage: "clone", Label: "克隆仓库 " + name,
 		Stall: procwatch.DurationEnv(gitwork.CloneStallEnv, 5*time.Minute), StallEnv: gitwork.CloneStallEnv,
 		Timeout: procwatch.DurationEnv(gitwork.CloneTimeoutEnv, 10*time.Minute), TimeoutEnv: gitwork.CloneTimeoutEnv,
-		Redact: func(line string) string { return gitwork.Redact(line, repo.GitToken) },
+		Redact: func(line string) string { return workspaceprep.Sanitize(gitwork.Redact(line, repo.GitToken)) },
 	}
 }
 
+// cloneOutput keeps a git failure short and strips the token before the text
+// can be stored on the task or shown in the run timeline.
 func cloneOutput(out []byte, token string) string {
 	detail := gitwork.Redact(strings.TrimSpace(string(out)), token)
 	if len(detail) > 300 {

@@ -57,6 +57,7 @@ type runnerControlMessage struct {
 	RequestID          string                              `json:"requestId,omitempty"`
 	WorkspaceRequest   *domain.RunnerWorkspaceRequest      `json:"workspaceRequest,omitempty"`
 	WorkspaceResponse  *domain.RunnerWorkspaceResponse     `json:"workspaceResponse,omitempty"`
+	WorkspaceProgress  *domain.WorkspaceOpening            `json:"workspaceProgress,omitempty"`
 	ObserveImageBuild  bool                                `json:"observeImageBuild,omitempty"`
 	ImageBuildProgress *domain.WorkspaceImageBuildProgress `json:"imageBuildProgress,omitempty"`
 }
@@ -64,10 +65,12 @@ type runnerControlMessage struct {
 type runnerWorkspaceForwarder func(context.Context, string, domain.RunnerWorkspaceRequest) (domain.RunnerWorkspaceResponse, error)
 
 type runnerControlHub struct {
-	mu      sync.Mutex
-	conns   map[string]*runnerControlConn
-	pending map[string]runnerWorkspaceWaiter
-	nextID  uint64
+	mu                  sync.Mutex
+	conns               map[string]*runnerControlConn
+	pending             map[string]runnerWorkspaceWaiter
+	progress            map[string]runnerWorkspaceProgress
+	onWorkspaceProgress func(string, domain.WorkspaceOpening)
+	nextID              uint64
 	// registered is closed and replaced whenever a runner (re)connects.
 	registered chan struct{}
 	// dropped records when each runner's socket last went away.
@@ -91,6 +94,11 @@ type runnerWorkspaceWaiter struct {
 	imageProgress func(domain.WorkspaceImageBuildProgress)
 }
 
+type runnerWorkspaceProgress struct {
+	conn    *runnerControlConn
+	updates chan domain.WorkspaceOpening
+}
+
 type runnerControlConn struct {
 	runnerID                    string
 	ownerUserID                 int64
@@ -110,6 +118,7 @@ func newRunnerControlHub() *runnerControlHub {
 	return &runnerControlHub{
 		conns:          map[string]*runnerControlConn{},
 		pending:        map[string]runnerWorkspaceWaiter{},
+		progress:       map[string]runnerWorkspaceProgress{},
 		registered:     make(chan struct{}),
 		dropped:        map[string]time.Time{},
 		startedAt:      time.Now(),
@@ -317,10 +326,15 @@ func (h *runnerControlHub) send(ctx context.Context, conn *runnerControlConn, re
 	requestID := fmt.Sprintf("workspace-%d", h.nextID)
 	result := make(chan domain.RunnerWorkspaceResponse, 1)
 	h.pending[requestID] = runnerWorkspaceWaiter{conn: conn, result: result, imageProgress: observeImageBuild}
+	updates := make(chan domain.WorkspaceOpening, 1)
+	if request.Operation == domain.RunnerWorkspaceOperationPrepare && request.RunKind == domain.RunKindWorkspace {
+		h.progress[requestID] = runnerWorkspaceProgress{conn: conn, updates: updates}
+	}
 	h.mu.Unlock()
 	defer func() {
 		h.mu.Lock()
 		delete(h.pending, requestID)
+		delete(h.progress, requestID)
 		h.mu.Unlock()
 	}()
 
@@ -336,31 +350,63 @@ func (h *runnerControlHub) send(ctx context.Context, conn *runnerControlConn, re
 	case <-ctx.Done():
 		return domain.RunnerWorkspaceResponse{}, false, ctx.Err()
 	}
-	select {
-	case response := <-result:
-		return response, true, nil
-	case <-conn.done:
-		return domain.RunnerWorkspaceResponse{}, true, errRunnerWorkspaceUnavailable
-	case <-ctx.Done():
-		// Cancel queued file operations and release any workspace fences held by
-		// the request once the caller stops waiting.
-		if request.CancelWithCaller() {
-			message := runnerControlMessage{Type: "workspace.cancel", RequestID: requestID}
-			select {
-			case conn.send <- message:
-			case <-conn.done:
-			default:
-				// Keep the cancellation queued behind its request even when
-				// the socket is busy. Disconnect also cancels the runner work.
-				go func() {
-					select {
-					case conn.send <- message:
-					case <-conn.done:
-					}
-				}()
-			}
+	report := func(p domain.WorkspaceOpening) {
+		if h.onWorkspaceProgress != nil {
+			h.onWorkspaceProgress(request.RunID, p)
 		}
-		return domain.RunnerWorkspaceResponse{}, true, ctx.Err()
+	}
+	for {
+		select {
+		case progress := <-updates:
+			report(progress)
+		case response := <-result:
+			select {
+			case progress := <-updates:
+				report(progress)
+			default:
+			}
+			return response, true, nil
+		case <-conn.done:
+			return domain.RunnerWorkspaceResponse{}, true, errRunnerWorkspaceUnavailable
+		case <-ctx.Done():
+			// Cancel queued file operations and release any workspace fences held by
+			// the request once the caller stops waiting.
+			if request.CancelWithCaller() {
+				message := runnerControlMessage{Type: "workspace.cancel", RequestID: requestID}
+				select {
+				case conn.send <- message:
+				case <-conn.done:
+				default:
+					// Keep the cancellation queued behind its request even when
+					// the socket is busy. Disconnect also cancels the runner work.
+					go func() {
+						select {
+						case conn.send <- message:
+						case <-conn.done:
+						}
+					}()
+				}
+			}
+			return domain.RunnerWorkspaceResponse{}, true, ctx.Err()
+		}
+	}
+}
+
+func (h *runnerControlHub) resolveWorkspaceProgress(conn *runnerControlConn, requestID string, progress domain.WorkspaceOpening) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	pending, ok := h.progress[requestID]
+	if !ok || pending.conn != conn {
+		return
+	}
+	select {
+	case pending.updates <- progress:
+	default:
+		select {
+		case <-pending.updates:
+		default:
+		}
+		pending.updates <- progress
 	}
 }
 
@@ -730,6 +776,10 @@ func (h *runnersHandlers) runnerControlConnect(c *gin.Context) {
 			return
 		}
 		_ = ws.SetReadDeadline(time.Now().Add(runnerWSReadTimeout))
+		if input.Type == "workspace.progress" && input.WorkspaceProgress != nil {
+			h.runnerControls.resolveWorkspaceProgress(conn, input.RequestID, *input.WorkspaceProgress)
+			continue
+		}
 		if input.Type == "agent_tool.cancel" {
 			if stop, ok := toolCancels.Load(input.RequestID); ok {
 				stop.(context.CancelFunc)()

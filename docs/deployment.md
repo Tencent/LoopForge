@@ -221,7 +221,7 @@ Image builds and browser sidecars run separately from the workspace container.
 
 ### Slow networks: clone and image build limits
 
-Cloning a repository and building a custom sandbox image report progress while they work, and their errors keep the last lines of Git or Docker output. Conversations show the current Docker build step on the platform and on connected runners. A long, quiet Dockerfile step can continue until its caller or a configured limit stops the build. All settings take Go durations such as `90s` or `20m`. `0` turns a limit off. Set the variables on the platform process or execution machine that runs the command.
+Cloning a repository and building a custom sandbox image report progress while they work, and their errors keep a bounded tail of Git or Docker output (at most 20 lines / 16 KiB). On the platform host the progress is recorded on the run. Execution-machine clones also write progress to the runner's log. Conversations show the current Docker build step on the platform and on connected runners. Workspace-opening requests also forward live output to the platform and chat through the same command observer; upgrade both platform and runner for this protocol. Progress is emitted on the first line, at most every 10 seconds thereafter, and with the final output when the command exits. A step that prints nothing for a configured stall window is treated as hung and stopped. A long, quiet Dockerfile step can continue until its caller or a configured limit stops the build. All settings take Go durations such as `90s` or `20m`. `0` turns a limit off. Set the variables on the platform process or execution machine that runs the command.
 
 Runner conversation workspace preparation follows the conversation request's lifetime. Stopping the turn or losing the runner control connection cancels preparation.
 
@@ -342,6 +342,78 @@ Configure provider credentials in the platform UI, not the host's global CLI con
 ### Upgrading existing project conversations
 
 After upgrading, the machine owner can resume a conversation already bound to their machine in a project where they have write access. To let other writable members continue that conversation on the same machine, the owner can grant access to the project under **Shared projects** (共享项目). Those members run with their own credentials or an applicable platform credential.
+
+## Slow workspace opening and restricted networks
+
+Opening a chat workspace reports sandbox/image preparation and initialization
+in the chat. New conversation workspaces start empty: the agent manages Git
+through its native CLI after opening. Legacy workspaces with platform-managed
+repositories also report cloning and branch checkout, including Git's reported
+bytes and speed. The same bounded, redacted preparation output is retained in the
+run events and logs; preparation failures also appear in `runs_get.problems`,
+including workspaces with no LOOP nodes. The run stays `waiting` because it is an
+idle workspace, while its latest `workspace.opening.*` event records readiness
+or failure separately.
+
+Configure these Go-duration values on the process that executes the work (the
+local API/worker or the connected runner), then restart that process:
+
+| Variable | Default | Scope |
+| --- | --- | --- |
+| `AGENTFLOW_WORKSPACE_BUILD_TIMEOUT` | `15m` | Sandbox acquisition, including image build |
+| `AGENTFLOW_WORKSPACE_CLONE_TIMEOUT` | `10m` | Each platform-managed workspace clone, including reference-cache fallback |
+| `AGENTFLOW_WORKSPACE_BRANCH_TIMEOUT` | `2m` | Each platform-managed workspace repository's branch preparation |
+| `AGENTFLOW_WORKSPACE_PREPARE_TIMEOUT` | `5m` | Runner workspace initialization scripts |
+
+These phase deadlines apply in addition to the command limits above: the first
+deadline or stall window reached stops the command. Setting a command limit to
+`0` does not disable the opening phase deadline. For example, to allow a runner's
+platform-managed workspace clone up to 20 minutes, set both `AGENTFLOW_WORKSPACE_CLONE_TIMEOUT=20m` and
+`AGENTFLOW_GIT_CLONE_TIMEOUT=20m` on that runner. Ordinary task checkouts retain
+the configurable `AGENTFLOW_GIT_CLONE_TIMEOUT` limit (10 minutes by default).
+These Git limits do not apply to commands the agent runs through its native CLI.
+Invalid or nonpositive workspace phase values use the default. Canceling the opening request also
+cancels its runner request and active Git/build command. Upgrade both platform
+and runner to receive live runner progress and cancellation; older runners
+still return their final result and retain their previous preparation timeout.
+
+A failed open of the conversation's own workspace retains its binding and
+existing files. Retry with
+`workbench_workspace_open` and no arguments to reuse the current environment
+and run. Choosing another sandbox profile switches environments instead.
+Passing `workspaceRunId` can attach an existing same-project LOOP workspace on
+the same execution machine. If that first attachment fails, the conversation
+returns to its previous binding (or no binding if it had none). A LOOP already
+bound to the conversation stays bound after a failed retry. Its files and LOOP
+lifecycle remain intact.
+
+For platform-managed checkouts, Git cannot resume an interrupted pack download:
+an empty incomplete clone is retried, but local files, refs and indexes are
+preserved. For local execution, an administrator-configured repository `localPath` alongside
+`cloneUrl` supplies the existing `--reference --dissociate` cache. It must be
+readable on the execution host. Docker reuses completed image layers. This does
+not introduce a shared cache across users' credentials.
+
+For restricted networks:
+
+- Configure `HTTPS_PROXY`, `HTTP_PROXY` and `NO_PROXY`, or Git's `http.proxy`,
+  for the service account performing the clone. A proxy on the host loopback
+  address is not automatically reachable from a container or remote runner.
+- Configure registry access/proxies on the Docker daemon separately. Package
+  downloads inside a Dockerfile use that build's network and package sources;
+  the platform's Git proxy does not configure `apt`, npm or pip for it.
+- In the project Dockerfile, use your organization's approved apt mirror and
+  package indexes. For Debian images, update the appropriate `URIs` in
+  `/etc/apt/sources.list.d/debian.sources` (or entries in `/etc/apt/sources.list`
+  on older images) before `apt-get update`. Keep signature verification enabled.
+  Prebuild a reusable base image when dependencies are large.
+
+An existing workspace freezes its Dockerfile content and additional files.
+Opening it after the project Dockerfile changes shows a warning; retrying does
+not replace that environment. Save or push work first, then start a new
+conversation with the updated sandbox profile to use its new Dockerfile or
+mirror configuration. Reopening the same environment in the existing
+conversation reuses its frozen workspace.
 
 ## Observability schema
 

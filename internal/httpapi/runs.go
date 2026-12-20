@@ -654,7 +654,7 @@ func publicLiveRun(run domain.Run) domain.Run {
 	// events from it before the detail view's history cap is applied.
 	events := run.Events
 	run = publicRun(run, false)
-	if run.WorkflowSnapshot.CollaborationMode != "group" {
+	if run.WorkflowSnapshot.CollaborationMode != "group" && !run.IsWorkspace() {
 		run.Events = nil
 		for _, event := range events {
 			if event.Type == domain.RunEventSandboxSelected {
