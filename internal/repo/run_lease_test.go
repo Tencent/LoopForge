@@ -78,12 +78,24 @@ func TestRunnerDispatchRequiresOriginalLiveRunLease(t *testing.T) {
 		}
 	}
 	reject("a", 1)
-	if err := s.TryAcquireRunLease(run.ID, "b", 1, time.Minute); err != nil {
+	// An expired lease is a takeover even when a restarted process has
+	// the same instance ID. A live reacquire must keep the new generation.
+	if err := s.TryAcquireRunLease(run.ID, "a", 1, time.Minute); err != nil {
 		t.Fatal(err)
 	}
-	reject("a", 2)
-	reject("b", 1)
-	if err := s.QueueRunnerTaskAtLease(task, "b", 2); err != nil {
+	reject("a", 1)
+	if err := s.TryAcquireRunLease(run.ID, "a", 2, time.Minute); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.ReleaseRunLease(run.ID, "a", 2); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.TryAcquireRunLease(run.ID, "b", 2, time.Minute); err != nil {
+		t.Fatal(err)
+	}
+	reject("a", 3)
+	reject("b", 2)
+	if err := s.QueueRunnerTaskAtLease(task, "b", 3); err != nil {
 		t.Fatal(err)
 	}
 	if active, err := s.ActiveRunnerTasksForRun(run.ID); err != nil || len(active) != 1 || active[0].ID != task.ID {

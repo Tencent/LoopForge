@@ -11,16 +11,22 @@ func TestRunnerTakeoverWaitsForRemoteExit(t *testing.T) {
 	for _, tc := range []struct {
 		name, provider string
 		leased, parked bool
+		sameInstance   bool
 	}{
 		{name: "script", provider: "terminal"},
 		{name: "agent", provider: "codex"},
 		{name: "claimed before start", provider: "terminal", leased: true},
 		{name: "parked while stopping", provider: "codex", parked: true},
+		{name: "restart before lease release", provider: "codex", parked: true, sameInstance: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			e, s := newRecoveryEngine(t)
-			e.ConfigureExecution("replacement", "host", time.Minute, true)
+			instance := "replacement"
+			if tc.sameInstance {
+				instance = "previous"
+			}
+			e.ConfigureExecution(instance, "host", time.Minute, true)
 			now := time.Now().UTC()
 			runner := domain.Runner{
 				ID: "machine", OwnerUserID: 1, Name: "Machine", Status: domain.RunnerStatusOnline,
@@ -87,6 +93,10 @@ func TestRunnerTakeoverWaitsForRemoteExit(t *testing.T) {
 				if err := s.CancelRunnerTask(old.ID, now); err != nil {
 					t.Fatal(err)
 				}
+			}
+			// A restart may reuse the same host and PID after a crash between
+			// parking the node and releasing the scheduler lease.
+			if tc.parked && !tc.sameInstance {
 				if err := s.ReleaseRunLease(run.ID, "previous", owned.Generation); err != nil {
 					t.Fatal(err)
 				}
