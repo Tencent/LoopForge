@@ -348,6 +348,9 @@ func TestSessionPutRejectsStaleDraftReceipt(t *testing.T) {
 		if w.Code != want {
 			t.Fatalf("%s status %d, want %d: %s", method, w.Code, want, w.Body)
 		}
+		if want == 409 && !bytes.Contains(w.Body.Bytes(), []byte(`"code":"session_version_conflict"`)) {
+			t.Fatalf("not a retryable receipt conflict: %s", w.Body)
+		}
 		var session domain.AssistantSession
 		if want == 200 {
 			if err := json.Unmarshal(w.Body.Bytes(), &session); err != nil {
@@ -365,6 +368,8 @@ func TestSessionPutRejectsStaleDraftReceipt(t *testing.T) {
 	call("PUT", b, 200)
 	a.Messages[1].Content = `{"drafts":[{"tool":"issues_save","saved":true}]}`
 	call("PUT", a, 409)
+	// Older clients may omit updatedAt, but a receipt must never truncate history.
+	call("PUT", map[string]any{"messages": a.Messages}, 409)
 	latest := call("GET", nil, 200)
 	if len(latest.Messages) != 3 || latest.Messages[2].Content != "Keep this update" {
 		t.Fatal("concurrent append lost")

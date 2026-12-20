@@ -437,12 +437,14 @@ func (h *assistantHandlers) session(c *gin.Context) {
 			return
 		}
 		conv := body.assistantConversation
-		// A metadata-only PUT keeps the freshly read transcript. Full GET/PUT
-		// clients also carry the version they originally read.
-		expected := existing.UpdatedAt
-		if conv.Messages != nil && !conv.UpdatedAt.IsZero() && !conv.UpdatedAt.Equal(expected) {
-			c.JSON(409, gin.H{"error": repo.ErrAssistantSessionVersion.Error(), "code": "session_version_conflict"})
-			return
+		if conv.Messages != nil {
+			// Legacy clients may omit updatedAt, but cannot use a shorter
+			// snapshot to discard messages appended by another client.
+			stale := !conv.UpdatedAt.IsZero() && !conv.UpdatedAt.Equal(existing.UpdatedAt)
+			if stale || (conv.UpdatedAt.IsZero() && len(conv.Messages) < len(existing.Messages)) {
+				c.JSON(409, gin.H{"error": repo.ErrAssistantSessionVersion.Error(), "code": "session_version_conflict"})
+				return
+			}
 		}
 		if !restoreAssistantActivities(conv.Messages, existing.Messages) {
 			c.JSON(409, gin.H{"error": "会话执行记录已更新，请重新打开后保存"})
@@ -539,7 +541,6 @@ func (h *assistantHandlers) session(c *gin.Context) {
 			if existing.Shared {
 				conv.Title = existing.Title
 			}
-			conv.UpdatedAt = time.Time{}
 		}
 		conv.UpdatedAt = time.Time{}
 		if conv.Title == "" {

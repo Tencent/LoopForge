@@ -721,6 +721,9 @@ func (h *assistantHandlers) commitTurnTranscript(g domain.AssistantGeneration, s
 	if !changed {
 		return nil
 	}
+	// A stopped reply or a steer is a new transcript, not the snapshot
+	// we read above. Advance its version just like a completed reply.
+	session.UpdatedAt = time.Time{}
 	if session.Shared {
 		return h.repo.CommitAssistantTranscript(g.UserID, g.ID, session)
 	}

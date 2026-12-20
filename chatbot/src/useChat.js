@@ -1614,6 +1614,7 @@ export function useChat() {
         }, "PUT");
       };
       let saved;
+      let canContinue = true;
       try {
         saved = await saveReceipt(stored);
       } catch (error) {
@@ -1626,12 +1627,16 @@ export function useChat() {
             message.createdAt !== original.createdAt || latest.historyRevision !== stored.historyRevision)
           throw error;
         saved = await saveReceipt(latest);
-        // Don't start another generation over a concurrent conversation.
-        if (currentId.current === id) setSession(saved);
-        return draft;
+        // A background title update also advances the version. Continue the
+        // original goal only if nobody has changed the conversation itself.
+        canContinue = latest.projectId === stored.projectId &&
+          latest.messages.length === stored.messages.length &&
+          latest.messages.every((m, i) => m.role === stored.messages[i].role &&
+            m.createdAt === stored.messages[i].createdAt && m.content === stored.messages[i].content);
       }
       if (currentId.current === id) {
         setSession(saved);
+        if (!canContinue || saved.messages.length !== stored.messages.length) return draft;
         // Confirmation resumes the original goal, while subsequent writes still
         // require their own confirmation. A failed receipt must never be replayed.
         await send({
