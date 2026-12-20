@@ -783,7 +783,7 @@ func TestCronDropsOccurrencesDuringRun(t *testing.T) {
 			// Saving switches the jobs on now, so their runs sit after that.
 			start := time.Now().UTC().Truncate(time.Hour).Add(2 * time.Hour)
 			finish := start.Add(150 * time.Minute)
-			job := domain.ScheduleJob{ID: "job", Enabled: true, Cron: "0 * * * *", LastStatus: status, LastRunAt: start}
+			job := domain.ScheduleJob{ID: "job", Enabled: true, Cron: "0 * * * *", LastStatus: "running", LastRunAt: start}
 			// The other job is due by schedule (its last occurrence has passed),
 			// so claiming it must not be delayed by this job's finish time.
 			other := domain.ScheduleJob{ID: "other", Enabled: true, Cron: "0 * * * *", LastRunAt: start.Add(-2 * time.Hour)}
@@ -792,8 +792,17 @@ func TestCronDropsOccurrencesDuringRun(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
+			job.LastStatus = status
+			job.LastFinishedAt = finish
+			if err := st.SaveScheduleJobResult(job); err != nil {
+				t.Fatal(err)
+			}
+			// A fresh service must agree with the API after a restart.
 			svc := New(st, tracker.NewService(), nil)
-			svc.lastFinishedAt[job.ID] = finish
+			stored, _ := st.ScheduleJob(job.ID)
+			if next, ok := NextRunAt(stored); !ok || !next.Equal(start.Add(3*time.Hour)) {
+				t.Fatalf("next run = %v, want %v after finish %v", next, start.Add(3*time.Hour), finish)
+			}
 			for _, now := range []time.Time{finish, start.Add(179 * time.Minute)} {
 				if _, err := svc.claimJob(job.ID, now); !errors.Is(err, errNotDue) {
 					t.Fatalf("missed cron must not run: now=%s err=%v", now, err)

@@ -57,6 +57,7 @@ func (r *CatalogRepo) SaveScheduleJobResult(result domain.ScheduleJob) error {
 		}
 		priorStatus := current.LastStatus
 		current.LastStatus = result.LastStatus
+		current.LastFinishedAt = result.LastFinishedAt
 		current.LastError = result.LastError
 		current.LastPulled = result.LastPulled
 		current.LastDispatched = result.LastDispatched

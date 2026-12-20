@@ -58,6 +58,10 @@ func TestExecutionsRecordEachRunWithTrace(t *testing.T) {
 		t.Fatalf("executions = %+v", got)
 	}
 	failed, ok := got[0], got[1]
+	if failed.FinishedAt == nil || !second.LastFinishedAt.Equal(*failed.FinishedAt) ||
+		ok.FinishedAt == nil || !first.LastFinishedAt.Equal(*ok.FinishedAt) {
+		t.Fatal("job completion times must match their execution records")
+	}
 	if failed.TraceID != second.LastTraceID || failed.Status != "failed" || failed.Error != "engine down" || failed.TriggerOrigin != "timer" || failed.FinishedAt == nil || failed.JobKind != "trigger" {
 		t.Fatalf("failed execution = %+v", failed)
 	}

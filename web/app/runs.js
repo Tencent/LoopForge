@@ -959,9 +959,9 @@ function formatRunTextForCopy(text,summary,hasReads){
   });
   return `${formatted}\n\n${tr('参考来源','References')}:\n${lines.join('\n')}`;
 }
-function renderMarkdownWithKnowledgeCitations(content,summary,hasReads){
+function renderMarkdownWithKnowledgeCitations(content,summary,hasReads,options){
   const raw=hasReads?collapseRunAdjacentDuplicateCitations(content,summary):String(content||'');
-  if(!hasReads||!raw.includes('[[knowledge:'))return renderMarkdown(raw);
+  if(!hasReads||!raw.includes('[[knowledge:'))return renderMarkdown(raw,options);
   let prefix='LFKBCITETOKEN';
   while(raw.includes(prefix))prefix+='X';
   const tokens=[];
@@ -970,7 +970,7 @@ function renderMarkdownWithKnowledgeCitations(content,summary,hasReads){
     tokens.push({full,id});
     return `${prefix}${idx}END`;
   });
-  const html=renderMarkdown(masked);
+  const html=renderMarkdown(masked,options);
   const skipRe=/(<pre\b[^>]*>[\s\S]*?<\/pre>|<code\b[^>]*>[\s\S]*?<\/code>|<a\b[^>]*>[\s\S]*?<\/a>|<[^>]+>)/gi;
   const tokRe=new RegExp(`${prefix}(\\d+)END`,'g');
   let out='',last=0,seg;
@@ -4127,6 +4127,36 @@ function downloadArtifactFile(url,artifact){
   a.click();
   a.remove();
 }
+// Resolve only names in this run's artifact manifest. Never fetch workspace paths.
+function artifactLinkResolver(run,source){
+  const files=new Map();
+  const normalize=path=>{
+    const parts=[];
+    for(const part of path.replace(/\\/g,'/').split('/')){
+      if(!part||part==='.')continue;
+      if(part==='..'){
+        if(!parts.length)return null;
+        parts.pop();
+      }else parts.push(part);
+    }
+    return parts.join('/');
+  };
+  for(const file of run.artifacts||[]){
+    if(!file.id||!file.path||file.nodeId!==source.nodeId||
+      (file.attempt||0)!==(source.attempt||0)||(file.repositoryDir||'')!==(source.repositoryDir||''))continue;
+    const path=normalize(file.path);
+    if(path)files.set(path,files.has(path)?null:file.id);
+  }
+  const base=String(source.path||'').replace(/\\/g,'/').split('/').slice(0,-1).join('/');
+  return href=>{
+    if(/^(?:[a-z][a-z0-9+.-]*:|[/?#])/i.test(href))return href;
+    const [path]=href.split(/[?#]/,1);
+    let decoded;
+    try{decoded=decodeURIComponent(path.replace(/&amp;/g,'&'))}catch{return null}
+    const id=files.get(normalize(base+'/'+decoded));
+    return id?runArtifactURL(run.id,id)+(href.includes('#')?href.slice(href.indexOf('#')):''):null;
+  };
+}
 async function previewArtifact(run,artifactId,opener){
   const artifact=(run.artifacts||[]).find(a=>a.id===artifactId);
   if(!artifact)return;
@@ -4175,6 +4205,7 @@ async function previewArtifact(run,artifactId,opener){
     const isHtml=declaredHtml||isHTMLArtifact(artifact, content);
     const isMd=!isHtml&&isMarkdownArtifact(artifact, content);
     const canPreview=isHtml||isMd;
+    const mdOptions=isMd?{resolveLink:artifactLinkResolver(run,artifact)}:undefined;
     const artReads=isMd?artifactKnowledgeReads(run, artifact):[];
     const artSummary=artReads.length?summarizeRunKnowledgeReads(artReads,[],[{name:artifact.name,path:artifact.path,content}],{scopeToTexts:true}):null;
     const iconEl=$('#artifactPreviewHeading .artifact-preview-icon');
@@ -4186,7 +4217,7 @@ async function previewArtifact(run,artifactId,opener){
     let viewport='desktop';
 
     function renderModal(){
-      const previewHTML=isMd?(artReads.length?renderMarkdownWithKnowledgeCitations(content,artSummary,true):renderMarkdown(content)):'';
+      const previewHTML=isMd?(artReads.length?renderMarkdownWithKnowledgeCitations(content,artSummary,true,mdOptions):renderMarkdown(content,mdOptions)):'';
       const footerHTML=isMd&&artReads.length?artifactKnowledgeFooterHTML(artReads,artSummary):'';
       const modeSwitchHTML=canPreview?`
         <div class="artifact-view-mode">

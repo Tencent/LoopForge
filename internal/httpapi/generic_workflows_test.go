@@ -554,7 +554,9 @@ func TestGenericTemplatesAndCopiesRunWithoutRepository(t *testing.T) {
 				deadline := time.Now().Add(10 * time.Second)
 				for time.Now().Before(deadline) {
 					current, _ := s.Run(run.ID)
-					if current.Status == "succeeded" {
+					// Success is persisted before workspace cleanup. Wait for the
+					// scheduler to release its lease before t.TempDir removes the root.
+					if current.Status == "succeeded" && current.OwnerInstanceID == "" {
 						if len(current.Artifacts) == 0 {
 							t.Fatal("workspace delivery was not archived")
 						}
@@ -565,7 +567,7 @@ func TestGenericTemplatesAndCopiesRunWithoutRepository(t *testing.T) {
 					}
 					time.Sleep(20 * time.Millisecond)
 				}
-				t.Fatal("repository-free delivery did not finish")
+				t.Fatal("repository-free delivery or scheduler cleanup did not finish")
 			})
 		}
 	}

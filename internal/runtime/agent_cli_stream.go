@@ -988,7 +988,15 @@ func (p *piStream) translate(s *ClaudeStream, raw map[string]any) []string {
 			return nil
 		}
 		usage, _ := message["usage"].(map[string]any)
-		s.AddUsage(int64Value(usage["input"]), int64Value(usage["output"]), int64Value(usage["cacheRead"]), int64Value(usage["cacheWrite"]), int64Value(usage["reasoning"]))
+		input, output := int64Value(usage["input"]), int64Value(usage["output"])
+		read, write := int64Value(usage["cacheRead"]), int64Value(usage["cacheWrite"])
+		s.AddUsage(input, output, read, write, int64Value(usage["reasoning"]))
+		// Pi reports uncached input separately. Older messages may omit the total.
+		total := int64Value(usage["totalTokens"])
+		if total <= 0 {
+			total = input + output + read + write
+		}
+		s.usage["total_tokens"] += total
 		if stringValue(message["stopReason"]) == "error" {
 			p.failure = stringValue(message["errorMessage"])
 		}
