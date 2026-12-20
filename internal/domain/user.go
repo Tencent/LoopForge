@@ -316,6 +316,48 @@ func NormalizeAntigravityGeminiBaseURL(raw string) (string, error) {
 	return u.String(), nil
 }
 
+var ErrInvalidClaudeCodeBaseURL = errors.New("Claude Code Base URL 必须为 HTTP(S) 服务地址，不能包含账号密码、查询参数或片段")
+
+// deepseekAPIHost serves both DeepSeek's OpenAI-compatible API and its
+// Anthropic Messages endpoint.
+const deepseekAPIHost = "api.deepseek.com"
+
+// deepseekAnthropicPath is the base path of DeepSeek's Anthropic Messages
+// endpoint; Claude Code appends /v1/messages to it.
+const deepseekAnthropicPath = "/anthropic"
+
+// NormalizeClaudeCodeBaseURL validates and normalizes the Claude Code Base URL.
+// Claude Code only speaks the Anthropic Messages protocol, so it cannot talk to
+// OpenAI-compatible endpoints. DeepSeek publishes both an OpenAI-compatible API
+// (https://api.deepseek.com/v1) and an Anthropic Messages endpoint
+// (https://api.deepseek.com/anthropic). Pointing the Claude Code executor at
+// DeepSeek's OpenAI path fails at runtime with an opaque unrecognized_model
+// error, so that path is rewritten to the Anthropic endpoint here. Other hosts
+// are kept as-is: they are assumed to be Anthropic-compatible passthroughs
+// (LiteLLM, claude-code-router, self-hosted gateways, …).
+func NormalizeClaudeCodeBaseURL(raw string) (string, error) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return "", nil
+	}
+	u, valid := parseCLIBaseURL(raw)
+	if !valid {
+		return "", ErrInvalidClaudeCodeBaseURL
+	}
+	if !strings.EqualFold(strings.TrimSuffix(u.Hostname(), "."), deepseekAPIHost) {
+		return raw, nil
+	}
+	path := strings.TrimRight(u.EscapedPath(), "/")
+	// DeepSeek serves the OpenAI Chat Completions API at the root and under
+	// /v1, and the Anthropic Messages API under /anthropic.
+	if path == "" || path == "/v1" || strings.HasPrefix(path, "/v1/") {
+		u.Path = deepseekAnthropicPath
+		u.RawPath = ""
+		return u.String(), nil
+	}
+	return raw, nil
+}
+
 // IsPlatformAdmin reports whether the user holds the platform-admin role.
 func IsPlatformAdmin(u User) bool {
 	return strings.EqualFold(strings.TrimSpace(u.PlatformRole), PlatformRoleAdmin)

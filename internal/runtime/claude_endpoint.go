@@ -28,7 +28,12 @@ func BindClaudeCodeCredential(env map[string]string, credential, baseURL string)
 
 // BindClaudeCodeEndpoint configures the Anthropic Messages endpoint and its
 // provider-specific protocol options for both local and runner invocations.
+// DeepSeek's OpenAI-compatible paths are normalized to its Anthropic Messages
+// endpoint so an already-saved Base URL keeps working after this correction.
 func BindClaudeCodeEndpoint(env map[string]string, baseURL string) {
+	if normalized, err := domain.NormalizeClaudeCodeBaseURL(baseURL); err == nil {
+		baseURL = normalized
+	}
 	baseURL = strings.TrimSpace(baseURL)
 	if baseURL == "" {
 		baseURL = "https://api.anthropic.com"

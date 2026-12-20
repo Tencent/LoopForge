@@ -107,6 +107,38 @@ func TestAgentCLICredentialsRoundTrip(t *testing.T) {
 	}
 }
 
+func TestClaudeCodeBaseURLNormalizedOnSave(t *testing.T) {
+	st, err := OpenTest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	if err := st.PutUser(domain.User{LoginName: "claude-base-url-owner"}); err != nil {
+		t.Fatal(err)
+	}
+	user, _ := st.UserByLoginName("claude-base-url-owner")
+	deepseekOpenAI := "https://api.deepseek.com/v1"
+	saved, err := st.UpdateUserCredentials(user.ID, UserCredentialUpdate{ClaudeCodeAPIKey: "claude-secret", ClaudeCodeBaseURL: &deepseekOpenAI})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if saved.ClaudeCodeBaseURL != "https://api.deepseek.com/anthropic" {
+		t.Fatalf("DeepSeek OpenAI endpoint not normalized: %q", saved.ClaudeCodeBaseURL)
+	}
+	gateway := "https://gateway.example.com/v1"
+	if _, err := st.UpdateUserCredentials(user.ID, UserCredentialUpdate{ClaudeCodeBaseURL: &gateway}); err != nil {
+		t.Fatal(err)
+	}
+	again, _ := st.User(user.ID)
+	if again.ClaudeCodeBaseURL != gateway {
+		t.Fatalf("passthrough endpoint rewritten: %q", again.ClaudeCodeBaseURL)
+	}
+	bad := "ftp://api.deepseek.com/v1"
+	if _, err := st.UpdateUserCredentials(user.ID, UserCredentialUpdate{ClaudeCodeBaseURL: &bad}); !errors.Is(err, domain.ErrInvalidClaudeCodeBaseURL) {
+		t.Fatalf("malformed Claude Code Base URL accepted: %v", err)
+	}
+}
+
 func TestProviderUserCredentials(t *testing.T) {
 	for _, driver := range []string{"memory", "mysql"} {
 		t.Run(driver, func(t *testing.T) {

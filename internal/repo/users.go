@@ -383,7 +383,11 @@ func (r *UsersRepo) updateUserCredentials(id int64, update UserCredentialUpdate)
 		user.CodexBaseURL = strings.TrimSpace(*update.CodexBaseURL)
 	}
 	if update.ClaudeCodeBaseURL != nil {
-		user.ClaudeCodeBaseURL = strings.TrimSpace(*update.ClaudeCodeBaseURL)
+		baseURL, err := domain.NormalizeClaudeCodeBaseURL(*update.ClaudeCodeBaseURL)
+		if err != nil {
+			return domain.User{}, err
+		}
+		user.ClaudeCodeBaseURL = baseURL
 	}
 	if update.CodexModels != nil {
 		models, err := normalizeCLIModels(*update.CodexModels)
