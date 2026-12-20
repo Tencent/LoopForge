@@ -3,6 +3,7 @@ package httpapi
 import (
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -43,8 +44,50 @@ func newGenericTemplateServer(t *testing.T) (http.Handler, *repo.Store) {
 	}
 	installTestTrackerMCPs(t, s, "alpha")
 	installTestTrackerMCPs(t, s, "beta")
-	h := New(s, engine.New(s, runtime.NewManager(filepath.Join(t.TempDir(), "workspaces"))), tracker.NewService(), "", "")
+	root := t.TempDir()
+	workspaces := filepath.Join(root, "workspaces")
+	h := New(s, engine.New(s, runtime.NewManager(workspaces)), tracker.NewService(), "", "")
+	waitForWorkspaceReclaim(t, workspaces)
 	return h, s
+}
+
+// waitForWorkspaceReclaim blocks a test's cleanup until the engine finished
+// reclaiming run workspaces under root. A run reports its terminal status
+// before its settle goroutine reclaims the workspace, and the reclaim first
+// renames the directory to .workspace-reclaim-* in place (reclaimWorkspaceTree)
+// before deleting it. That rename can add an entry to root between the test
+// framework's RemoveAll reading and unlinking the directory, failing t.TempDir
+// cleanup with ENOTEMPTY. Service-owned dot directories (.locks, the dependency
+// cache) are skipped: they are never recreated after a run settles, so they
+// cannot race the removal. The cleanup is registered after t.TempDir, so it
+// runs before the framework removes the directory.
+func waitForWorkspaceReclaim(t *testing.T, root string) {
+	t.Helper()
+	t.Cleanup(func() {
+		deadline := time.Now().Add(10 * time.Second)
+		for {
+			entries, err := os.ReadDir(root)
+			if err != nil {
+				return
+			}
+			pending := []string{}
+			for _, entry := range entries {
+				name := entry.Name()
+				if strings.HasPrefix(name, ".") && !strings.HasPrefix(name, ".workspace-reclaim-") {
+					continue
+				}
+				pending = append(pending, name)
+			}
+			if len(pending) == 0 {
+				return
+			}
+			if time.Now().After(deadline) {
+				t.Errorf("workspaces not reclaimed before cleanup: %s", strings.Join(pending, ", "))
+				return
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+	})
 }
 
 func doStatus(h http.Handler, method, path string) int {
