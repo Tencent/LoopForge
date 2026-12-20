@@ -1,0 +1,181 @@
+package engine
+
+import (
+	"testing"
+	"time"
+
+	"agentflow/internal/domain"
+)
+
+func TestRunnerTakeoverWaitsForRemoteExit(t *testing.T) {
+	for _, tc := range []struct {
+		name, provider string
+		leased, parked bool
+	}{
+		{name: "script", provider: "terminal"},
+		{name: "agent", provider: "codex"},
+		{name: "claimed before start", provider: "terminal", leased: true},
+		{name: "parked while stopping", provider: "codex", parked: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			e, s := newRecoveryEngine(t)
+			e.ConfigureExecution("replacement", "host", time.Minute, true)
+			now := time.Now().UTC()
+			runner := domain.Runner{
+				ID: "machine", OwnerUserID: 1, Name: "Machine", Status: domain.RunnerStatusOnline,
+				RunnerVersion: domain.RunnerVersionRunLimitConcurrency, MaxConcurrency: 4, LastSeenAt: &now,
+				Runtimes: []domain.RunnerRuntime{{Provider: tc.provider, Status: domain.RuntimeStatusOnline, AuthMode: domain.RuntimeAuthLocal}},
+			}
+			if err := s.PutRunner(runner); err != nil {
+				t.Fatal(err)
+			}
+			node := domain.WorkflowNode{ID: "work", Name: "Work", Type: "script", ScriptLanguage: "shell", Script: "true", MaxAttempts: 1}
+			session := ""
+			if tc.provider == "codex" {
+				agent := domain.AgentDefinition{ID: "agent", Name: "Agent", ExecutorID: "codex"}
+				if err := s.PutAgent(agent); err != nil {
+					t.Fatal(err)
+				}
+				node = domain.WorkflowNode{ID: "work", Name: "Work", Type: "agent", AgentID: agent.ID, MaxAttempts: 1}
+				session = "original-thread"
+			}
+			wf := domain.WorkflowDefinition{ID: "wf", Name: "Restart", SandboxSnapshot: &domain.RunnerSandboxSpec{}, Nodes: []domain.WorkflowNode{node}}
+			run := domain.Run{
+				ID: "interrupted", Status: "running", WorkflowID: wf.ID, WorkflowSnapshot: wf, CreatedAt: now, UpdatedAt: now,
+				ExecutionContext: domain.TelemetryContext{
+					ExecutionMode: domain.ExecutionModeRunner, ExecutionRunnerID: runner.ID, ExecutionPinned: true,
+					RunnerWorkspaceLayout: domain.RunnerWorkspaceLayoutShared, ResponsibleUserID: 1,
+				},
+				Nodes: map[string]*domain.NodeRun{node.ID: {NodeID: node.ID, Status: "running", StartedAt: now, Attempt: 1, SessionID: session}},
+			}
+			if tc.parked {
+				resetInFlightNodesForResume(&run, "执行实例退出，等待恢复")
+			}
+			if err := s.PutRun(run); err != nil {
+				t.Fatal(err)
+			}
+			old := domain.RunnerTask{
+				ID: "previous", RunnerID: runner.ID, RunID: run.ID, NodeID: node.ID, Provider: tc.provider,
+				Workspace: runnerWorkspaceRel(run, node.ID), Command: node.Script,
+				Invocation: &domain.RunnerInvocation{RunID: run.ID, NodeID: node.ID, ResumeSessionID: session},
+			}
+			if err := s.PutRunnerTask(old); err != nil {
+				t.Fatal(err)
+			}
+			claim := func() domain.RunnerTask {
+				t.Helper()
+				task, ok, err := s.ClaimRunnerTask(runner.ID, []string{tc.provider}, time.Now().UTC(), time.Minute)
+				if err != nil || !ok {
+					t.Fatalf("claim: ok=%v err=%v", ok, err)
+				}
+				return task
+			}
+			if got := claim(); got.ID != old.ID {
+				t.Fatalf("first task = %q", got.ID)
+			}
+			if !tc.leased {
+				if err := s.StartRunnerTask(old.ID, runner.ID, time.Now().UTC()); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := s.TryAcquireRunLease(run.ID, "previous", 0, 10*time.Millisecond); err != nil {
+				t.Fatal(err)
+			}
+			owned, _ := s.RunState(run.ID)
+			if tc.parked {
+				if err := s.CancelRunnerTask(old.ID, now); err != nil {
+					t.Fatal(err)
+				}
+				if err := s.ReleaseRunLease(run.ID, "previous", owned.Generation); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				time.Sleep(time.Until(owned.LeaseUntil) + time.Millisecond)
+			}
+			dispatch := make(chan string, 4)
+			e.SetRunnerDispatchNotify(func(provider string) { dispatch <- provider })
+			var controls int
+			e.SetRunnerControlNotify(func(id, taskID, state string) {
+				if id == runner.ID && taskID == old.ID && state == domain.RunnerTaskDesiredCancel {
+					controls++
+				}
+			})
+			for range 2 {
+				if resumed := e.ResumeInterruptedRuns(); len(resumed) != 0 {
+					t.Fatalf("resumed before runner acknowledged cancellation: %v", resumed)
+				}
+				state, err := s.RenewRunnerTaskLease(old.ID, runner.ID, time.Minute, time.Now().UTC())
+				if err != nil || state != domain.RunnerTaskDesiredCancel {
+					t.Fatalf("runner did not receive durable stop: state=%q err=%v", state, err)
+				}
+				got, _ := s.RunState(run.ID)
+				if got.OwnerInstanceID != "" || got.Nodes[node.ID].Status != run.Nodes[node.ID].Status || len(s.RunnerTasks()) != 1 {
+					t.Fatalf("recovery changed the in-flight node or dispatched a duplicate: owner=%q node=%+v", got.OwnerInstanceID, got.Nodes[node.ID])
+				}
+			}
+			if (!tc.parked && controls != 1) || (tc.parked && controls != 0) {
+				t.Fatalf("unexpected stop notifications: %d", controls)
+			}
+			if err := s.CompleteRunnerTask(old.ID, runner.ID, domain.RunnerTaskCanceled, nil, "", "", nil, nil, time.Now().UTC()); err != nil {
+				t.Fatal(err)
+			}
+			if resumed := e.ResumeInterruptedRuns(); len(resumed) != 1 || resumed[0] != run.ID {
+				t.Fatalf("not resumed after runner exit: %v", resumed)
+			}
+			select {
+			case <-dispatch:
+			case <-time.After(5 * time.Second):
+				got, _ := s.RunState(run.ID)
+				t.Fatalf("no replacement: %+v", got.Nodes[node.ID])
+			}
+			next := claim()
+			if next.ID == old.ID || next.NodeID != node.ID || next.Workspace != old.Workspace || next.Invocation == nil || next.Invocation.ResumeSessionID != session {
+				t.Fatalf("wrong replacement: id=%s node=%s workspace=%s", next.ID, next.NodeID, next.Workspace)
+			}
+			if err := s.StartRunnerTask(next.ID, runner.ID, time.Now().UTC()); err != nil {
+				t.Fatal(err)
+			}
+			var outputs *domain.RunnerTaskOutputs
+			if tc.provider == "codex" {
+				outputs = &domain.RunnerTaskOutputs{Files: map[string]string{
+					next.Invocation.GateResultPath: `{"decision":"pass","reason":"finished"}`,
+				}}
+			}
+			if err := s.CompleteRunnerTask(next.ID, runner.ID, domain.RunnerTaskSuccess, nil, "finished", "", nil, outputs, time.Now().UTC()); err != nil {
+				t.Fatal(err)
+			}
+			e.NotifyRunnerTaskChanged(next.ID)
+			got := waitRun(t, s, run.ID, 5*time.Second, func(r domain.Run) bool { return domain.TerminalRunStatus(r.Status) })
+			if nr := got.Nodes[node.ID]; got.Status != "succeeded" || nr.Attempt != 1 || nr.Output != "finished" {
+				t.Fatalf("unexpected recovery outcome: run=%s node=%+v", got.Status, nr)
+			}
+		})
+	}
+}
+
+func TestRunnerTakeoverIsolatesQueueAndMaintenance(t *testing.T) {
+	t.Parallel()
+	e, s := newRecoveryEngine(t)
+	r := leaseRun(t, s, "interrupted", "running", "running")
+	for _, task := range []domain.RunnerTask{
+		{ID: "queued", RunID: r.ID, NodeID: "node", Provider: "terminal"},
+		{ID: "other", RunID: "other-run", NodeID: "node", Provider: "terminal"},
+		{ID: "archive", RunID: r.ID, NodeID: "node", Provider: "terminal", Action: domain.RunnerTaskActionArchivePreview},
+	} {
+		if err := s.PutRunnerTask(task); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if resumed := e.ResumeInterruptedRuns(); len(resumed) != 0 {
+		t.Fatalf("recovered on a scan with outstanding work: %v", resumed)
+	}
+	for id, want := range map[string]string{"queued": domain.RunnerTaskCanceled, "other": domain.RunnerTaskQueued, "archive": domain.RunnerTaskQueued} {
+		if task, ok := s.RunnerTaskControl(id); !ok || task.Status != want {
+			t.Errorf("task %s: status=%q, want %q", id, task.Status, want)
+		}
+	}
+	if resumed := e.ResumeInterruptedRuns(); len(resumed) != 1 || resumed[0] != r.ID {
+		t.Fatalf("unrelated tasks blocked recovery: %v", resumed)
+	}
+}

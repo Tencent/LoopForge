@@ -579,6 +579,10 @@ func (r *RunnersRepo) MarkRunnerOffline(id string, now time.Time) error {
 // ---------- Runner tasks ----------
 
 func (r *RunnersRepo) PutRunnerTask(v domain.RunnerTask) error {
+	return r.putRunnerTask(r.DB, v)
+}
+
+func (r *RunnersRepo) putRunnerTask(tx *gorm.DB, v domain.RunnerTask) error {
 	if strings.TrimSpace(v.ID) == "" {
 		return fmt.Errorf("runner task id is required")
 	}
@@ -596,7 +600,7 @@ func (r *RunnersRepo) PutRunnerTask(v domain.RunnerTask) error {
 		v.MaxAttempts = 1
 	}
 	v.UpdatedAt = now
-	return upsert(r.DB, "runner_tasks", runnerTaskRowValues(v))
+	return upsert(tx, "runner_tasks", runnerTaskRowValues(v))
 }
 
 func (r *RunnersRepo) RunnerTask(id string) (domain.RunnerTask, bool) {
@@ -1112,7 +1116,8 @@ func (r *RunnersRepo) ActiveRunnerTasksForRun(runID string) ([]domain.RunnerTask
 		return nil, nil
 	}
 	var rows []runnerTaskRow
-	if err := r.DB.Where("status IN ?", []string{domain.RunnerTaskQueued, domain.RunnerTaskLeased, domain.RunnerTaskRunning}).Find(&rows).Error; err != nil {
+	if err := r.DB.Where("status IN ?", []string{domain.RunnerTaskQueued, domain.RunnerTaskLeased, domain.RunnerTaskRunning}).
+		Where(r.sqlJSONText("$.runId")+" = ?", "$.runId", runID).Find(&rows).Error; err != nil {
 		return nil, err
 	}
 	out := make([]domain.RunnerTask, 0, len(rows))

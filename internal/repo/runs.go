@@ -1509,6 +1509,24 @@ func (r *RunsRepo) RenewRunLease(runID, instanceID string, generation int, ttl t
 	return nil
 }
 
+// QueueRunnerTaskAtLease serializes a node dispatch with lease takeover. An
+// old scheduler must either enqueue before the recovery scan, or lose the
+// lease and enqueue nothing, even if it spent a long time preparing the task.
+func (r *RunsRepo) QueueRunnerTaskAtLease(task domain.RunnerTask, instanceID string, generation int) error {
+	return r.DB.Transaction(func(tx *gorm.DB) error {
+		current, err := r.takeRunForUpdate(tx.Select("status", "owner_instance_id", "execution_generation", "lease_until"), task.RunID)
+		if err != nil {
+			return err
+		}
+		if instanceID == "" || generation <= 0 || current.Status != "running" ||
+			current.OwnerInstanceID != instanceID || current.Generation != generation ||
+			current.LeaseUntil == nil || !current.LeaseUntil.After(time.Now().UTC()) {
+			return ErrRunLeaseLost
+		}
+		return r.runners.putRunnerTask(tx, task)
+	})
+}
+
 func (r *RunsRepo) ReleaseRunLease(runID, instanceID string, generation int) error {
 	res := r.DB.Model(&runRow{}).
 		Where("id = ? AND owner_instance_id = ? AND execution_generation = ?", runID, instanceID, generation).

@@ -242,6 +242,20 @@ func (e *Engine) ResumeInterruptedRuns() []string {
 			_ = e.repo.ReleaseRunLease(r.ID, e.instanceID, acquired.Generation)
 			continue
 		}
+		// A runner renews its own lease, independently of this scheduler.
+		// A clean shutdown can also leave a parked node with no previous
+		// owner while its remote process is still stopping.
+		if acquired.Generation > 1 || acquired.HasActiveNode() {
+			waiting, err := e.stopInterruptedRunnerTasks(acquired)
+			if err != nil {
+				log.Printf("stop interrupted runner tasks for %s: %v", r.ID, err)
+			}
+			if waiting || err != nil {
+				// Retry on the next claim pass without blocking other runs.
+				_ = e.repo.ReleaseRunLease(r.ID, e.instanceID, acquired.Generation)
+				continue
+			}
+		}
 		e.updateRun(r.ID, func(current *domain.Run) {
 			resetInFlightNodesForResume(current, "执行实例退出，等待恢复")
 			current.Status = "running"
@@ -252,6 +266,38 @@ func (e *Engine) ResumeInterruptedRuns() []string {
 		resumed = append(resumed, r.ID)
 	}
 	return resumed
+}
+
+// stopInterruptedRunnerTasks requests cancellation once and keeps the run
+// parked until a later scan sees no outstanding node work. A cancel request
+// alone does not release a remote workspace or a CLI session's writer lock.
+func (e *Engine) stopInterruptedRunnerTasks(run domain.Run) (bool, error) {
+	tasks, err := e.repo.ActiveRunnerTasksForRun(run.ID)
+	if err != nil {
+		return false, err
+	}
+	if !e.ownsRun(run) {
+		return false, repo.ErrRunLeaseLost
+	}
+	waiting := false
+	for _, task := range tasks {
+		// Preview/archive and workspace maintenance have their own lifecycle.
+		if task.Action != "" || task.NodeID == "" {
+			continue
+		}
+		waiting = true
+		if task.Status != domain.RunnerTaskQueued && task.DesiredState == domain.RunnerTaskDesiredCancel {
+			continue
+		}
+		if err := e.repo.CancelRunnerTask(task.ID, time.Now().UTC()); err != nil {
+			return false, err
+		}
+		e.NotifyRunnerTaskChanged(task.ID)
+		if live, ok := e.repo.RunnerTaskControl(task.ID); ok && live.DesiredState == domain.RunnerTaskDesiredCancel {
+			e.notifyRunnerControl(live.LeaseOwner, live.ID, live.DesiredState)
+		}
+	}
+	return waiting, nil
 }
 
 // RecoverInterruptedRuns keeps the old name for callers/tests that still refer to it.
