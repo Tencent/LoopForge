@@ -47,7 +47,8 @@ func TestLegacyAssistantReceiptRequiresOriginalHistory(t *testing.T) {
 	initial := put("original", receiptDraft, 200)
 	put("edited", receiptDraft, 200)
 	put("original", receiptSaved, 409)
-	if s, _ := h.repo.AssistantSession(u.ID, id); s.Messages[0].Content != "edited" || s.Messages[1].Content != receiptDraft {
+	put("edited", strings.Replace(receiptSaved, "issues_save", "projects_save", 1), 409)
+	if s, _ := h.repo.AssistantSession(u.ID, id); len(s.Messages) != 2 || s.Messages[0].Content != "edited" || s.Messages[1].Content != receiptDraft {
 		t.Fatalf("old receipt replaced a concurrent edit: %+v", s.Messages)
 	}
 	put("edited", receiptSaved, 200)
@@ -55,7 +56,7 @@ func TestLegacyAssistantReceiptRequiresOriginalHistory(t *testing.T) {
 	// A previously saved receipt in unchanged history is not a new receipt.
 	put("later edit", receiptSaved, 200)
 	bound := putReceiptSession(t, h, u, id, map[string]any{"projectId": "workbench", "updatedAt": initial.UpdatedAt}, 200)
-	if bound.ProjectID != "workbench" || bound.Messages[0].Content != "later edit" || bound.Messages[1].Content != receiptSaved {
+	if bound.ProjectID != "workbench" || len(bound.Messages) != 2 || bound.Messages[0].Content != "later edit" || bound.Messages[1].Content != receiptSaved {
 		t.Fatalf("metadata-only bind replaced the transcript: %+v", bound.Messages)
 	}
 }

@@ -10,6 +10,7 @@ import {
   canChatInProject,
   restoreStream,
   confirmationCaption,
+  parseReply,
 } from "./api";
 import { reviewedOperation, operationError, sameDraftHistory } from "./operations.js";
 import { displayProjectName, uiText } from "./display-copy.js";
@@ -1539,6 +1540,10 @@ export function useChat() {
       if (draft.saved || draft.inherited || draft.decision === "rejected") return null;
       if (generation?.status === "running")
         throw Error("请等待回复结束后再确认操作。");
+      // A pending card already accepted on another device belongs to that
+      // device's execution. An explicitly retried, already accepted card is different.
+      const acceptedElsewhere = draft.proposal && draft.decision === "accepted" &&
+        parseReply(clicked?.messages?.[messageIndex] || {}).drafts?.[draftIndex]?.decision !== "accepted";
       if (draft.proposal && !draft.decision) {
         // Accept before running it: once the timeout has handed the work to
         // the assistant, the accept fails and the operation must not run.
@@ -1560,7 +1565,7 @@ export function useChat() {
           return null;
         }
       }
-      if (draft.proposal && draft.decision !== "accepted") {
+      if (acceptedElsewhere || (draft.proposal && draft.decision !== "accepted")) {
         if (currentId.current === id) setSession(stored);
         throw Error("这条建议已经处理过，不能执行。");
       }
@@ -1641,6 +1646,7 @@ export function useChat() {
         saved = await saveReceipt(latest);
       }
       if (currentId.current === id) {
+        sessionRef.current = saved;
         setSession(saved);
         if (!canContinue || !saved.updatedAt) return draft;
         // Confirmation resumes the original goal, while subsequent writes still

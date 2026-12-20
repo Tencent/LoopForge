@@ -404,6 +404,8 @@ describe("conversation hooks", () => {
       "/api/assistant/generations",
       expect.objectContaining({ executor: "codex", model: "gpt-5", effort: "" }),
     );
+    expect(writeMock.mock.calls.find(([path]) => path === "/api/assistant/generations")[1])
+      .not.toHaveProperty("expectedSessionUpdatedAt");
     act(() => result.current.setExecutor("codebuddy"));
     expect(result.current.model).toBe("m1");
     localStorage.removeItem("loopforge.assistant.executor");
@@ -1763,8 +1765,12 @@ describe("conversation hooks", () => {
     const first = { ...structuredClone(clicked), updatedAt: "v2" };
     if (change === "first GET append") first.messages.push(other);
     if (change.endsWith("first GET edit")) first.messages[0] = other;
-    if (change === "title only") first.title = "后台摘要";
-    apiMock.mockResolvedValueOnce(first);
+    if (change === "title only") {
+      first.title = "后台摘要";
+      first.messages[1].activity = [{ kind: "text", text: "完整记录" }];
+    }
+    const read = Promise.withResolvers();
+    apiMock.mockReturnValueOnce(read.promise);
     const source = structuredClone(first);
     if (proposal) {
       // The server serializes the proposal as a map, changing property order.
@@ -1778,7 +1784,14 @@ describe("conversation hooks", () => {
       if (change === "receipt response edit") saved.messages[0] = other;
       return saved;
     });
-    await act(() => result.current.applyDraft(1, 0));
+    let pending;
+    act(() => { pending = result.current.applyDraft(1, 0); });
+    // A background refresh can also replace the visible history during GET.
+    if (change === "first GET append") act(() => result.current.setSession(first));
+    await act(async () => {
+      read.resolve(first);
+      await pending;
+    });
     expect(apiMock.mock.calls.filter(([path]) => path === "/mcp")).toHaveLength(1);
     const puts = writeMock.mock.calls.filter(([, , method]) => method === "PUT");
     expect(puts).toHaveLength(1);
@@ -1915,7 +1928,7 @@ describe("conversation hooks", () => {
     }
   });
 
-  test.each(["declined", "muted", "expired"])("a %s proposal decision refreshes a stale card without writing", async (decision) => {
+  test.each(["accepted", "declined", "muted", "expired"])("a %s proposal decision refreshes a stale card without writing", async (decision) => {
     const { result } = renderHook(() => useChat());
     await waitFor(() => expect(result.current.ready).toBe(true));
     act(() => result.current.open("s1"));
