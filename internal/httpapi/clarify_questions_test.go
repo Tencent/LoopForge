@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+
+	"agentflow/internal/locale"
 )
 
 func TestSubmitClarificationQuestionTypes(t *testing.T) {
@@ -23,7 +25,7 @@ func TestSubmitClarificationQuestionTypes(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			raw := json.RawMessage(`{"summary":"需要用户确认","ready":false,"questions":[` + tc.question + `]}`)
-			_, err := parseSubmitClarificationArgs(raw)
+			_, err := parseSubmitClarificationArgs(locale.Chinese, raw)
 			if tc.wantError == "" {
 				if err != nil {
 					t.Fatal(err)
@@ -33,7 +35,7 @@ func TestSubmitClarificationQuestionTypes(t *testing.T) {
 			}
 		})
 	}
-	if _, err := parseSubmitClarificationArgs(json.RawMessage(`{"summary":"信息齐全，可以开工","ready":true,"questions":[]}`)); err != nil {
+	if _, err := parseSubmitClarificationArgs(locale.Chinese, json.RawMessage(`{"summary":"信息齐全，可以开工","ready":true,"questions":[]}`)); err != nil {
 		t.Fatalf("ready result does not need questions: %v", err)
 	}
 }

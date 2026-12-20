@@ -126,7 +126,7 @@ test('an edit keeps the canvas, applies the expanded draft, and a failed turn re
   assert.equal(posted.at(-1).type, 'agentflow-sop-designer-new');
 });
 
-test('the chat learns when the canvas switches to another SOP', async (t) => {
+test('the chat learns when the canvas switches to another LOOP', async (t) => {
   const app = await loadApp();
   t.after(app.close);
   app.evaluate(`switchView('flow');renderAll()`);
@@ -137,7 +137,7 @@ test('the chat learns when the canvas switches to another SOP', async (t) => {
   assert.equal(context.workflowId, 'other-sop');
   const count = posted.length;
   app.evaluate('renderCanvas()');
-  assert.equal(posted.length, count, 'an unchanged SOP is not announced again');
+  assert.equal(posted.length, count, 'an unchanged LOOP is not announced again');
 });
 
 test('orchestration refreshes project roles and restores the canvas for an unavailable role', async (t) => {
@@ -165,4 +165,73 @@ test('orchestration refreshes project roles and restores the canvas for an unava
   assert.equal(app.evaluate('state.workflow.nodes.length'), 0);
   assert.equal(app.evaluate('state.workflowDirty'), false);
   assert.match(app.document.querySelector('#aiBuildStatus').textContent, /Review（private）/);
+});
+
+test('AI orchestrator never falls back to removed local sandbox and preserves autoSelectSandbox', async (t) => {
+  const app = await loadApp();
+  t.after(app.close);
+
+  // Empty catalog falls back to generic-docker, never the removed 'local'.
+  const emptyShell = plain(app.evaluate(`(()=>{
+    state.data.sandboxes = [];
+    state.workflow = null;
+    return shellForAIWorkflow({ id: 'ai-fresh', name: 'Fresh AI LOOP' });
+  })()`));
+  assert.equal(emptyShell.sandboxProfileId, 'generic-docker');
+  assert.equal(!!emptyShell.autoSelectSandbox, false);
+
+  // Project sandbox is preferred when available.
+  const projectShell = plain(app.evaluate(`(()=>{
+    state.data.sandboxes = [
+      { id: 'generic-docker', name: 'Docker', shared: true, driver: 'docker' },
+      { id: 'proj-native', name: 'Project Native', projectId: 'project-1', driver: 'native' }
+    ];
+    state.workflow = null;
+    return shellForAIWorkflow({ id: 'ai-proj', name: 'Project AI LOOP' });
+  })()`));
+  assert.equal(projectShell.sandboxProfileId, 'proj-native');
+
+  // Empty canvas with autoSelectSandbox keeps autoSelectSandbox across beginAIOrchestration.
+  app.evaluate(`
+    switchView('flow');
+    state.workflow = { id: 'ai-auto-draft', name: 'Auto Draft', projectId: 'project-1', autoSelectSandbox: true, sandboxProfileId: '', nodes: [], edges: [] };
+    state.workflowDirty = false;
+    renderAll();
+  `);
+  app.document.querySelector('#openAIOrchestrator')?.click();
+  const { send } = bridge(app);
+  await send({ type: 'agentflow-sop-designer-begin', requestId: 'auto-1' });
+  assert.equal(app.evaluate('state.workflow.autoSelectSandbox'), true);
+  assert.equal(app.evaluate('state.workflow.sandboxProfileId'), '');
+
+  await send({ type: 'agentflow-sop-designer-reply', draft: { body: {
+    id: 'ai-auto-draft', name: 'Auto Built', autoSelectSandbox: true, sandboxProfileId: '',
+    nodes: [{ id: 'step-1', name: 'Approve', type: 'approval' }], edges: [],
+  } } });
+  assert.equal(app.evaluate('state.workflow.autoSelectSandbox'), true);
+  assert.equal(app.evaluate('state.workflow.sandboxProfileId'), '');
+
+  // mergeAIEdit preserves base sandboxProfileId when incoming omits it.
+  const mergedFixed = plain(app.evaluate(`mergeAIEdit(
+    { id: 'wf-1', name: 'Old', sandboxProfileId: 'proj-native', nodes: [{ id: 'a', name: 'A', type: 'approval' }], edges: [] },
+    { name: 'Edited', nodes: [{ id: 'a', name: 'A', type: 'approval' }], edges: [] }
+  )`));
+  assert.equal(mergedFixed.sandboxProfileId, 'proj-native');
+  assert.equal(!!mergedFixed.autoSelectSandbox, false);
+
+  // An explicit sandbox in the AI edit replaces the base's automatic selection.
+  const mergedExplicit = plain(app.evaluate(`mergeAIEdit(
+    { id: 'wf-2', name: 'Auto', autoSelectSandbox: true, sandboxProfileId: '', nodes: [{ id: 'a', name: 'A', type: 'approval' }], edges: [] },
+    { nodes: [{ id: 'a', name: 'A', type: 'approval' }], edges: [], sandboxProfileId: 'proj-native' }
+  )`));
+  assert.equal(mergedExplicit.sandboxProfileId, 'proj-native');
+  assert.equal(!!mergedExplicit.autoSelectSandbox, false);
+
+  // The shell for a fresh AI LOOP follows an explicit sandbox even when the canvas was automatic.
+  const explicitShell = plain(app.evaluate(`(()=>{
+    state.workflow = { id: 'ai-explicit', name: 'Auto', autoSelectSandbox: true, sandboxProfileId: '', nodes: [], edges: [] };
+    return shellForAIWorkflow({ id: 'ai-explicit', name: 'Explicit', sandboxProfileId: 'proj-native' });
+  })()`));
+  assert.equal(explicitShell.sandboxProfileId, 'proj-native');
+  assert.equal(!!explicitShell.autoSelectSandbox, false);
 });

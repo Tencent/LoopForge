@@ -1,0 +1,543 @@
+/* Compact panels extend the existing Harness statistics filters and cards.
+ * MIT attribution: harness-ui-LICENSE.txt. */
+#observabilityView .obs-summary-layout {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+#observabilityView #obsLiveState.is-error {
+  color: var(--hui-error);
+  background: transparent;
+}
+#observabilityView #obsLiveState.is-error i {
+  background: var(--hui-error);
+  animation: none;
+}
+
+/* ---------- Core Overview: Hero KPI Strip + Full-width Delivery Trend ---------- */
+#observabilityView .obs-summary-overview {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+:is(#observabilityView, #obsExpand) .obs-summary-values {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0;
+  padding: 2px 0;
+}
+:is(#observabilityView, #obsExpand) .obs-summary-values.is-hero {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+  padding: 0;
+}
+:is(#observabilityView, #obsExpand) .obs-summary-values.is-hero .obs-kpi {
+  flex-direction: row;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 14px 16px;
+  border: 1px solid var(--hui-border-soft);
+  border-radius: 12px;
+  background: var(--hui-canvas);
+}
+:is(#observabilityView, #obsExpand) .obs-summary-values.is-hero .obs-kpi + .obs-kpi {
+  border-left: 1px solid var(--hui-border-soft);
+}
+:is(#observabilityView, #obsExpand) .obs-kpi-icon {
+  --obs-tone: var(--hui-accent);
+  flex: none;
+  width: 36px;
+  height: 36px;
+  display: inline-grid;
+  place-items: center;
+  border-radius: 10px;
+  color: var(--obs-tone);
+  background: color-mix(in srgb, var(--obs-tone) 12%, var(--hui-surface));
+}
+:is(#observabilityView, #obsExpand) .obs-kpi-icon[data-tone="success"] { --obs-tone: var(--hui-success); }
+:is(#observabilityView, #obsExpand) .obs-kpi-icon[data-tone="warn"] { --obs-tone: var(--hui-warn); }
+:is(#observabilityView, #obsExpand) .obs-kpi-icon[data-tone="info"] { --obs-tone: var(--hui-info); }
+:is(#observabilityView, #obsExpand) .obs-kpi-body {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+:is(#observabilityView, #obsExpand) .obs-kpi-sub {
+  color: var(--hui-muted);
+  font-size: 12px;
+  line-height: 1.35;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+#observabilityView .obs-delivery-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+#observabilityView .obs-delivery-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+}
+#observabilityView .obs-delivery-title {
+  color: var(--hui-secondary);
+  font-size: 12.5px;
+  font-weight: 500;
+}
+
+/* ---------- Equal-height Bento Pair: Vibe Coding & SOP ---------- */
+#observabilityView .obs-summary-pair {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 16px;
+  align-items: stretch;
+}
+#observabilityView .obs-summary-pair > .obs-card2 {
+  display: flex;
+  flex-direction: column;
+}
+:is(#observabilityView, #obsExpand) .obs-summary-values.is-vibe {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+:is(#observabilityView, #obsExpand) .obs-summary-values:not(.is-hero) .obs-kpi {
+  gap: 4px;
+  padding: 2px 12px;
+}
+:is(#observabilityView, #obsExpand) .obs-summary-values:not(.is-hero) .obs-kpi:first-child {
+  padding-left: 0;
+}
+:is(#observabilityView, #obsExpand) .obs-summary-values:not(.is-hero) .obs-kpi-value .num {
+  font-size: 20px;
+}
+:is(#observabilityView, #obsExpand) .obs-vibe-values,
+:is(#observabilityView, #obsExpand) .obs-sop-values,
+:is(#observabilityView, #obsExpand) .obs-human-controls {
+  min-height: 46px;
+  display: flex;
+  align-items: center;
+}
+:is(#observabilityView, #obsExpand) .obs-vibe-values > .obs-summary-values,
+:is(#observabilityView, #obsExpand) .obs-sop-values > .obs-summary-values {
+  width: 100%;
+}
+#observabilityView .obs-summary-layout .obs-chart[data-empty] {
+  height: 112px !important;
+}
+
+/* ---------- Usage & Cost: Inline Header KPIs + Split Member Panel ---------- */
+:is(#observabilityView, #obsExpand) .obs-summary-cost {
+  gap: 14px;
+}
+:is(#observabilityView, #obsExpand) .obs-summary-cost .obs-card-head {
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px 16px;
+}
+:is(#observabilityView, #obsExpand) .obs-summary-cost .obs-card-heading {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+}
+:is(#observabilityView, #obsExpand) .obs-summary-cost .obs-cost-head-kpis {
+  display: inline-flex;
+  align-items: center;
+  gap: 0;
+  padding: 4px 12px;
+  border: 1px solid var(--hui-border-soft);
+  border-radius: 999px;
+  background: var(--hui-canvas);
+}
+:is(#observabilityView, #obsExpand) .obs-summary-cost .obs-cost-head-kpis .obs-kpi {
+  flex-direction: row;
+  align-items: baseline;
+  gap: 6px;
+  padding: 0 10px;
+}
+:is(#observabilityView, #obsExpand) .obs-summary-cost .obs-cost-head-kpis .obs-kpi:first-child {
+  padding-left: 0;
+}
+:is(#observabilityView, #obsExpand) .obs-summary-cost .obs-cost-head-kpis .obs-kpi:last-child {
+  padding-right: 0;
+}
+:is(#observabilityView, #obsExpand) .obs-summary-cost .obs-cost-head-kpis .obs-kpi + .obs-kpi {
+  border-left: 1px solid var(--hui-border);
+}
+:is(#observabilityView, #obsExpand) .obs-summary-cost .obs-cost-head-kpis .obs-kpi-label {
+  color: var(--hui-muted);
+  font-size: 12px;
+  white-space: nowrap;
+}
+:is(#observabilityView, #obsExpand) .obs-summary-cost .obs-cost-head-kpis .obs-kpi-value .num {
+  color: var(--hui-text);
+  font-size: 14px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+:is(#observabilityView, #obsExpand) .obs-summary-cost .obs-card-tools {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+:is(#observabilityView, #obsExpand) .obs-token-split {
+  display: grid;
+  grid-template-columns: minmax(0, 7fr) minmax(260px, 5fr);
+  gap: 20px;
+  align-items: stretch;
+}
+:is(#observabilityView, #obsExpand) .obs-token-split.is-models {
+  grid-template-columns: minmax(0, 1fr);
+}
+:is(#observabilityView, #obsExpand) .obs-token-main {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+:is(#observabilityView, #obsExpand) .obs-token-caption {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 24px;
+  font-size: 12px;
+  color: var(--hui-muted);
+}
+:is(#observabilityView, #obsExpand) .obs-token-caption-text {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+:is(#observabilityView, #obsExpand) .obs-token-caption-text b {
+  color: var(--hui-text);
+  font-weight: 600;
+}
+:is(#observabilityView, #obsExpand) .obs-token-swatch {
+  width: 8px;
+  height: 8px;
+  border-radius: 2px;
+  background: var(--hui-accent);
+  display: inline-block;
+}
+:is(#observabilityView, #obsExpand) .obs-token-swatch.is-backdrop {
+  background: var(--hui-soft);
+  border: 1px solid var(--hui-border);
+}
+:is(#observabilityView, #obsExpand) .obs-token-reset {
+  border: 0;
+  padding: 2px 6px;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--hui-accent);
+  font: 500 12px/1.2 var(--hui-sans);
+  cursor: pointer;
+}
+:is(#observabilityView, #obsExpand) .obs-token-reset:hover {
+  background: var(--hui-accent-soft);
+}
+:is(#observabilityView, #obsExpand) .obs-member-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+  padding-left: 20px;
+  border-left: 1px solid var(--hui-border);
+}
+:is(#observabilityView, #obsExpand) .obs-member-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+:is(#observabilityView, #obsExpand) .obs-member-title {
+  color: var(--hui-secondary);
+  font-size: 12.5px;
+  font-weight: 500;
+}
+:is(#observabilityView, #obsExpand) .obs-member-title span {
+  margin-left: 4px;
+  color: var(--hui-tertiary);
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+}
+:is(#observabilityView, #obsExpand) .obs-member-search-wrap {
+  position: relative;
+  width: 148px;
+  max-width: 55%;
+}
+:is(#observabilityView, #obsExpand) .obs-member-search-wrap > .harness-icon {
+  position: absolute;
+  left: 9px;
+  top: 50%;
+  transform: translateY(-50%);
+  color: var(--hui-tertiary);
+  pointer-events: none;
+}
+:is(#observabilityView, #obsExpand) .obs-member-search {
+  box-sizing: border-box;
+  width: 100%;
+  height: 28px;
+  padding: 0 8px 0 28px;
+  border: 1px solid var(--hui-border);
+  border-radius: 7px;
+  background: var(--hui-surface);
+  color: var(--hui-text);
+  font: 400 12px/1 var(--hui-sans);
+  outline: none;
+  transition: border-color .16s var(--hui-ease-flow);
+}
+:is(#observabilityView, #obsExpand) .obs-member-search:hover {
+  border-color: var(--hui-border-strong);
+}
+:is(#observabilityView, #obsExpand) .obs-member-search:focus {
+  border-color: var(--hui-accent);
+  box-shadow: 0 0 0 3px var(--hui-accent-soft);
+}
+:is(#observabilityView, #obsExpand) .obs-member-list {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  max-height: 224px;
+  overflow-y: auto;
+  padding-right: 2px;
+}
+:is(#observabilityView, #obsExpand) .obs-member-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 7px 9px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--hui-text);
+  text-align: left;
+  cursor: pointer;
+  transition: background-color .15s var(--hui-ease-flow);
+}
+:is(#observabilityView, #obsExpand) .obs-member-row:hover {
+  background: var(--hui-canvas);
+}
+:is(#observabilityView, #obsExpand) .obs-member-row.is-selected {
+  background: var(--hui-accent-soft);
+}
+:is(#observabilityView, #obsExpand) .obs-member-avatar {
+  flex: none;
+  width: 24px;
+  height: 24px;
+  display: inline-grid;
+  place-items: center;
+  border-radius: 999px;
+  background: var(--hui-soft);
+  color: var(--hui-secondary);
+  font: 500 11px/1 var(--hui-sans);
+}
+:is(#observabilityView, #obsExpand) .obs-member-row.is-selected .obs-member-avatar {
+  background: var(--hui-accent);
+  color: var(--hui-on-accent);
+}
+:is(#observabilityView, #obsExpand) .obs-member-info {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+:is(#observabilityView, #obsExpand) .obs-member-line {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12.5px;
+}
+:is(#observabilityView, #obsExpand) .obs-member-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 500;
+  color: var(--hui-text);
+}
+:is(#observabilityView, #obsExpand) .obs-member-row.is-selected .obs-member-name {
+  color: var(--hui-accent);
+}
+:is(#observabilityView, #obsExpand) .obs-member-val {
+  flex: none;
+  font-variant-numeric: tabular-nums;
+  color: var(--hui-text);
+  font-weight: 600;
+  font-size: 12px;
+}
+:is(#observabilityView, #obsExpand) .obs-member-val em {
+  margin-left: 5px;
+  font-style: normal;
+  font-weight: 400;
+  color: var(--hui-tertiary);
+}
+:is(#observabilityView, #obsExpand) .obs-member-bar {
+  height: 5px;
+  border-radius: 999px;
+  background: var(--hui-soft);
+  overflow: hidden;
+}
+:is(#observabilityView, #obsExpand) .obs-member-bar i {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--hui-accent);
+  opacity: .72;
+}
+:is(#observabilityView, #obsExpand) .obs-member-row.is-selected .obs-member-bar i {
+  opacity: 1;
+}
+:is(#observabilityView, #obsExpand) .obs-member-empty {
+  padding: 28px 12px;
+  text-align: center;
+  color: var(--hui-tertiary);
+  font-size: 12px;
+}
+
+:is(#observabilityView, #obsExpand) .obs-token-table {
+  max-height: 260px;
+  overflow: auto;
+}
+:is(#observabilityView, #obsExpand) .obs-token-table td {
+  overflow-wrap: anywhere;
+}
+
+/* ---------- Human Controls & Legends ---------- */
+#observabilityView .obs-summary-pair [data-obs-card="human"] .obs-card-head {
+  flex-wrap: wrap;
+}
+#observabilityView .obs-summary-pair [data-obs-card="human"] .obs-card-tools {
+  margin-left: auto;
+}
+#observabilityView [data-obs-card="human"] .obs-card-tools,
+#obsExpand [data-obs-card="human"] .obs-card-tools {
+  flex-wrap: wrap;
+}
+#observabilityView .obs-human-controls,
+#obsExpand .obs-human-controls {
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+#observabilityView .obs-human-controls select,
+#obsExpand .obs-human-controls select {
+  width: 176px;
+  max-width: 100%;
+  height: 30px;
+}
+#observabilityView .obs-human-legend,
+#obsExpand .obs-human-legend {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 14px;
+  padding: 2px 0;
+  color: var(--hui-muted);
+  font-size: 12px;
+}
+#observabilityView .obs-human-legend > span,
+#obsExpand .obs-human-legend > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+#observabilityView .obs-human-legend i,
+#obsExpand .obs-human-legend i {
+  width: 8px;
+  height: 8px;
+  border-radius: 2px;
+  background: var(--hui-accent);
+}
+#observabilityView .obs-human-legend i.blue,
+#obsExpand .obs-human-legend i.blue {
+  background: var(--hui-info);
+}
+#observabilityView .obs-human-legend i.amber,
+#obsExpand .obs-human-legend i.amber {
+  background: var(--hui-warn);
+}
+
+:is(#observabilityView, #obsExpand) :is(.obs-human-controls, .obs-sop-values, .obs-vibe-legend, .obs-member-panel, .obs-token-caption, .obs-token-reset)[hidden] {
+  display: none !important;
+}
+
+#obsExpand .obs-sop-values .obs-kpi {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  padding: 4px 14px;
+}
+#obsExpand .obs-sop-values .obs-kpi:first-child { padding-left: 0; }
+#obsExpand .obs-sop-values .obs-kpi + .obs-kpi { border-left: 1px solid var(--hui-border); }
+#obsExpand .obs-sop-values .obs-kpi-label { color: var(--hui-muted); font-size: 12px; }
+#obsExpand .obs-sop-values .obs-kpi-value .num { color: var(--hui-text); font-size: 22px; font-weight: 600; }
+
+/* ---------- Responsive ---------- */
+@media (max-width: 1100px) {
+  #observabilityView .obs-summary-pair {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  :is(#observabilityView, #obsExpand) .obs-token-split {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 16px;
+  }
+  :is(#observabilityView, #obsExpand) .obs-member-panel {
+    padding-left: 0;
+    padding-top: 14px;
+    border-left: 0;
+    border-top: 1px solid var(--hui-border);
+  }
+}
+@media (max-width: 720px) {
+  :is(#observabilityView, #obsExpand) .obs-summary-values.is-hero {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  #observabilityView .obs-summary-values.is-vibe {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    row-gap: 14px;
+  }
+  #observabilityView .obs-summary-values.is-vibe .obs-kpi:nth-child(3) {
+    border-left: 0;
+    padding-left: 0;
+  }
+  #observabilityView .obs-summary-cost .obs-card-head {
+    align-items: flex-start;
+  }
+  #observabilityView .obs-summary-cost .obs-card-tools {
+    margin-left: 0;
+  }
+  #observabilityView .obs-scopeline .obs-chip {
+    max-width: 100%;
+    height: auto;
+    min-height: 24px;
+    padding: 4px 8px;
+    white-space: normal;
+    line-height: 1.4;
+  }
+  #observabilityView .obs-human-controls {
+    justify-content: flex-start;
+    width: 100%;
+  }
+  #observabilityView .obs-human-controls select {
+    width: 100%;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  #observabilityView .obs-summary-layout *,
+  #obsExpand [data-obs-card="human"] *,
+  #obsExpand [data-obs-card="cost"] * {
+    animation: none !important;
+    transition: none !important;
+  }
+}

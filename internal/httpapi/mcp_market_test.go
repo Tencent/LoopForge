@@ -213,7 +213,7 @@ func TestVisibleMCPServersForUserHidesOtherPersonalItems(t *testing.T) {
 		{ID: "mine", Scope: "personal", OwnerUserID: 2},
 		{ID: "other", Scope: "personal", OwnerUserID: 3},
 	}
-	visible := visibleMCPServersForUser(items, 2)
+	visible := visibleMCPServersForUser(items, 2, nil)
 	if len(visible) != 2 || visible[0].ID != "project" || visible[1].ID != "mine" {
 		t.Fatalf("visible items = %#v", visible)
 	}

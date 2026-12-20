@@ -31,13 +31,26 @@ func cvERunner(t *testing.T, e *Engine, id string, status string, providers ...s
 func cvERunnerRun(id, runnerID string) domain.Run {
 	return domain.Run{
 		ID: id, Status: "failed",
-		WorkflowSnapshot: domain.WorkflowDefinition{ID: "wf", SandboxProfileID: "local"},
+		WorkflowSnapshot: domain.WorkflowDefinition{ID: "wf", SandboxProfileID: "test-native"},
 		ExecutionContext: domain.TelemetryContext{
 			ExecutionMode: domain.ExecutionModeRunner, ExecutionRunnerID: runnerID,
 			RunnerWorkspaceLayout: domain.RunnerWorkspaceLayoutShared, ResponsibleUserID: 1,
 		},
 		Nodes: map[string]*domain.NodeRun{},
 	}
+}
+
+func leaseRunnerDispatch(t *testing.T, e *Engine, run domain.Run) domain.Run {
+	t.Helper()
+	run.Status = "running"
+	if err := e.repo.PutRun(run); err != nil {
+		t.Fatal(err)
+	}
+	owned, err := e.acquireLease(run)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return owned
 }
 
 func TestRunnerCallbacksPathsBindingsAndReconnect(t *testing.T) {
@@ -237,11 +250,11 @@ func TestRunnerDispatchEarlyAndCanceledPaths(t *testing.T) {
 	if err := e.repo.PutRunner(r); err != nil {
 		t.Fatal(err)
 	}
-	run := cvERunnerRun("dispatch-run", r.ID)
+	run := leaseRunnerDispatch(t, e, cvERunnerRun("dispatch-run", r.ID))
 	node := domain.WorkflowNode{ID: "agent", Type: "agent"}
 	sb := &runEnvironment{}
 	for _, kind := range []string{"codex", "claude-code", "codebuddy"} {
-		_, err := e.dispatchRunnerTask(context.Background(), r.ID, run, node, sb, "workspace", domain.ExecutorDefinition{ID: kind, Kind: kind}, domain.AgentDefinition{ID: "a"}, domain.AgentAssetBundle{}, "prompt", "inv", runtime.InvocationOptions{}, nil)
+		_, err := e.dispatchRunnerTask(context.Background(), r.ID, run, run.Generation, node, sb, "workspace", domain.ExecutorDefinition{ID: kind, Kind: kind}, domain.AgentDefinition{ID: "a"}, domain.AgentAssetBundle{}, "prompt", "inv", runtime.InvocationOptions{}, nil)
 		if err == nil {
 			t.Fatalf("%s missing personal credential accepted", kind)
 		}
@@ -249,20 +262,20 @@ func TestRunnerDispatchEarlyAndCanceledPaths(t *testing.T) {
 	sb.credentials.Codex.APIKey = "key"
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	if _, err := e.dispatchRunnerTask(ctx, r.ID, run, node, sb, "workspace", domain.ExecutorDefinition{ID: "codex", Kind: "codex"}, domain.AgentDefinition{ID: "a"}, domain.AgentAssetBundle{}, "prompt", "inv", runtime.InvocationOptions{GateResultPath: "gate.json"}, func(domain.TelemetryEvent) {}); !errors.Is(err, context.Canceled) {
+	if _, err := e.dispatchRunnerTask(ctx, r.ID, run, run.Generation, node, sb, "workspace", domain.ExecutorDefinition{ID: "codex", Kind: "codex"}, domain.AgentDefinition{ID: "a"}, domain.AgentAssetBundle{}, "prompt", "inv", runtime.InvocationOptions{GateResultPath: "gate.json", DisableBrowser: true}, func(domain.TelemetryEvent) {}); !errors.Is(err, context.Canceled) {
 		t.Fatalf("dispatch cancel = %v", err)
 	}
+	if tasks := e.repo.RunnerTasks(); len(tasks) != 1 || tasks[0].Invocation == nil || !tasks[0].Invocation.DisableBrowser {
+		t.Fatal("runner task did not carry the browser opt-out")
+	}
 	ctx, cancel = context.WithCancel(context.Background())
 	cancel()
-	if _, err := e.dispatchRunnerScript(ctx, r.ID, run, "script", "workspace", "python", "print('x')", "", nil, sb, "", "", "", domain.AgentAssetBundle{}, func(domain.TelemetryEvent) {}); !errors.Is(err, context.Canceled) {
+	if _, err := e.dispatchRunnerScript(ctx, r.ID, run, run.Generation, "script", "workspace", "python", "print('x')", "", nil, sb, "", "", "", domain.AgentAssetBundle{}, func(domain.TelemetryEvent) {}); !errors.Is(err, context.Canceled) {
 		t.Fatalf("script cancel = %v", err)
 	}
-	if err := e.repo.PutRun(run); err != nil {
-		t.Fatal(err)
-	}
 	ctx, cancel = context.WithCancel(context.Background())
 	cancel()
-	if _, err := e.dispatchRunnerCommand(ctx, r.ID, run.ID, "gate", "workspace", "echo ok", func(domain.TelemetryEvent) {}); !errors.Is(err, context.Canceled) {
+	if _, err := e.dispatchRunnerCommand(ctx, r.ID, run.ID, run.Generation, "gate", "workspace", "echo ok", func(domain.TelemetryEvent) {}); !errors.Is(err, context.Canceled) {
 		t.Fatalf("command cancel = %v", err)
 	}
 }

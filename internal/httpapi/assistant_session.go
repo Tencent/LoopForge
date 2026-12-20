@@ -1,16 +1,21 @@
 package httpapi
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
+	"reflect"
 	"sort"
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"agentflow/internal/domain"
 	"agentflow/internal/repo"
@@ -23,14 +28,24 @@ import (
 // included because the viewer's project list does not contain the project.
 type readOnlyConversation struct {
 	domain.AssistantSession
-	ReadOnly    bool   `json:"readOnly"`
-	ProjectName string `json:"projectName,omitempty"`
+	ReadOnly        bool   `json:"readOnly"`
+	ProjectName     string `json:"projectName,omitempty"`
+	MessagesPartial bool   `json:"messagesPartial,omitempty"`
+	MessagesOffset  int    `json:"messagesOffset,omitempty"`
 }
+
+// assistantRecentMessages matches the chat transcript's first painted page.
+const assistantRecentMessages = 40
 
 func (h *assistantHandlers) listSessions(c *gin.Context) {
 	current, ok := h.requestUser(c.Request, true)
 	if !ok {
 		c.JSON(401, gin.H{"error": "请先登录后使用 AI 助手"})
+		return
+	}
+	messageQuery := strings.TrimSpace(c.Query("messageQuery"))
+	if messageQuery != "" && (utf8.RuneCountInString(messageQuery) < 2 || utf8.RuneCountInString(messageQuery) > 120) {
+		c.JSON(400, gin.H{"error": "搜索消息时请输入 2 至 120 个字符"})
 		return
 	}
 	items, err := listAssistantConversations(h.repo, current.ID)
@@ -117,7 +132,26 @@ func (h *assistantHandlers) listSessions(c *gin.Context) {
 		}
 		out = filtered
 	}
+	if messageQuery != "" {
+		ctx, cancel := context.WithTimeout(c.Request.Context(), 5*time.Second)
+		defer cancel()
+		matches, err := h.repo.MatchAssistantMessages(ctx, out, messageQuery)
+		if err != nil {
+			c.JSON(500, gin.H{"error": "搜索会话消息失败，请重试"})
+			return
+		}
+		filtered := out[:0]
+		for _, item := range out {
+			if matches[item.ID] {
+				filtered = append(filtered, item)
+			}
+		}
+		out = filtered
+	}
 	sort.Slice(out, func(i, j int) bool { return out[i].UpdatedAt.After(out[j].UpdatedAt) })
+	for i := range out {
+		out[i] = sanitizeAssistantSessionForViewer(out[i], current.ID)
+	}
 	c.JSON(200, decorateRunSessions(h.repo, out))
 }
 
@@ -164,7 +198,7 @@ func (h *assistantHandlers) archiveSession(c *gin.Context) {
 		return
 	}
 	if _, ok := h.repo.SharedAssistantSession(c.Param("id")); ok {
-		c.JSON(403, gin.H{"error": "共享 SOP 会话不能个人归档"})
+		c.JSON(403, gin.H{"error": "共享 LOOP 会话不能个人归档"})
 		return
 	}
 	var body struct {
@@ -182,6 +216,54 @@ func (h *assistantHandlers) archiveSession(c *gin.Context) {
 		return
 	}
 	c.JSON(200, gin.H{"ok": true})
+}
+
+func (h *assistantHandlers) renameSession(c *gin.Context) {
+	current, ok := h.requestUser(c.Request, true)
+	if !ok {
+		c.JSON(401, gin.H{"error": "请先登录"})
+		return
+	}
+	session, found := h.repo.AssistantSessionMetadata(c.Param("id"))
+	if !found || (!session.Shared && !repo.ProjectSharedAssistantSession(session) && session.UserID != current.ID) {
+		c.JSON(404, gin.H{"error": repo.ErrAssistantSessionNotFound.Error()})
+		return
+	}
+	if !h.workbenchProjectAllowed(c, session.ProjectID, current.ID) {
+		c.JSON(403, gin.H{"error": "无权修改此会话"})
+		return
+	}
+	if session.Shared {
+		c.JSON(403, gin.H{"error": repo.ErrAssistantSessionTitleLocked.Error()})
+		return
+	}
+	var body struct {
+		Title string `json:"title"`
+	}
+	if !decode(c, &body) {
+		return
+	}
+	title := strings.TrimSpace(body.Title)
+	if title == "" {
+		c.JSON(400, gin.H{"error": "请输入会话名称"})
+		return
+	}
+	if utf8.RuneCountInString(title) > 128 {
+		c.JSON(400, gin.H{"error": "会话名称最多 128 个字符"})
+		return
+	}
+	switch err := h.repo.SetAssistantSessionTitle(session.UserID, session.ID, session.ProjectID, title); {
+	case errors.Is(err, repo.ErrAssistantSessionNotFound):
+		c.JSON(404, gin.H{"error": err.Error()})
+	case errors.Is(err, repo.ErrAssistantSessionTitleLocked):
+		c.JSON(403, gin.H{"error": err.Error()})
+	case errors.Is(err, repo.ErrAssistantSessionProjectChanged):
+		c.JSON(409, gin.H{"error": err.Error()})
+	case err != nil:
+		c.JSON(500, gin.H{"error": "保存会话名称失败"})
+	default:
+		c.JSON(200, gin.H{"title": title, "titleEdited": true})
+	}
 }
 
 // markSessionRead records the reply the reader has seen in a conversation, so
@@ -258,26 +340,68 @@ func (h *assistantHandlers) session(c *gin.Context) {
 	}
 	switch c.Request.Method {
 	case "GET":
-		item, err := loadAssistantConversation(h.repo, ownerID, id)
+		mode := c.Query("view")
+		if mode == "activity" {
+			h.sessionActivity(c, ownerID, id)
+			return
+		}
+		recent := mode == "recent"
+		var item assistantConversation
+		var messageTotal int
+		var err error
+		if mode == "title" {
+			session, found := h.repo.AssistantSessionMetadata(id)
+			if !found || session.UserID != ownerID {
+				c.JSON(404, gin.H{"error": "对话不存在"})
+				return
+			}
+			header := decorateRunSessionView(h.repo, session)
+			c.JSON(200, gin.H{"id": header.ID, "title": header.Title, "displayTitle": header.DisplayTitle, "titleEdited": header.TitleEdited, "titleGenerated": header.TitleGenerated})
+			return
+		}
+		if recent {
+			item, messageTotal, err = loadAssistantConversationRecent(h.repo, ownerID, id, assistantRecentMessages)
+		} else {
+			item, err = loadAssistantConversation(h.repo, ownerID, id)
+		}
 		if err != nil {
 			c.JSON(404, gin.H{"error": "对话不存在"})
 			return
 		}
-		if !item.Shared && !readOnly {
-			if job, ok := h.readGeneration(ownerID, id); !ok || job.Status != "running" {
-				if materializeWorkspaceImages(ownerID, &item) {
-					if err := saveAssistantConversation(h.repo, ownerID, item); err == nil {
-						if stored, err := loadAssistantConversation(h.repo, ownerID, id); err == nil {
-							item = stored
-						}
-					}
-				}
+		partial := recent && messageTotal > len(item.Messages)
+		// offset is the stored index of the first message in a recent tail, so
+		// the client can keep message positions (and the ids derived from them)
+		// stable when the full transcript replaces the tail.
+		offset := 0
+		if partial {
+			offset = messageTotal - len(item.Messages)
+		}
+		if !partial && !item.Shared && !readOnly && materializeWorkspaceImages(ownerID, &item, func() bool {
+			job, ok := h.readGeneration(ownerID, id)
+			return !ok || job.Status != "running"
+		}) {
+			// Another tab can send a turn during the filesystem scan. Publish
+			// the recovered media only if we still have that exact transcript.
+			saved, err := h.repo.SetAssistantSessionMedia(ownerID, id, item.UpdatedAt, item.Messages)
+			if err != nil || !saved {
+				h.queueConversationAttachments(item)
+			}
+			item, err = loadAssistantConversation(h.repo, ownerID, id)
+			if err != nil {
+				c.JSON(404, gin.H{"error": "对话不存在"})
+				return
+			}
+		}
+		if recent || mode == "transcript" {
+			for i := range item.Messages {
+				previewAssistantActivity(&item.Messages[i])
 			}
 		}
 		item.Executor = h.forkExecutor(c, item, current.ID)
+		item = sanitizeAssistantSessionForViewer(item, current.ID)
 		if readOnly {
 			project, _ := h.repo.Project(item.ProjectID)
-			c.JSON(200, readOnlyConversation{AssistantSession: item, ReadOnly: true, ProjectName: project.Name})
+			c.JSON(200, readOnlyConversation{AssistantSession: item, ReadOnly: true, ProjectName: project.Name, MessagesPartial: partial, MessagesOffset: offset})
 			return
 		}
 		if shared {
@@ -285,7 +409,14 @@ func (h *assistantHandlers) session(c *gin.Context) {
 				item.IssueID = run.ExecutionContext.IssueID
 			}
 		}
-		c.JSON(200, decorateRunSessionView(h.repo, item))
+		view := decorateRunSessionView(h.repo, item)
+		view.MessagesPartial = partial
+		view.MessagesOffset = offset
+		if item.IssueID != "" && item.RunID == "" && !item.Shared {
+			_, available := h.workbenchIssue(item.ProjectID, item.IssueID)
+			view.IssueUnavailable = !available
+		}
+		c.JSON(200, view)
 	case "PUT":
 		if job, ok := h.readGeneration(ownerID, id); ok && job.Status == "running" {
 			c.JSON(409, gin.H{"error": "生成期间不能改写会话"})
@@ -294,13 +425,50 @@ func (h *assistantHandlers) session(c *gin.Context) {
 		existing, _ := loadAssistantConversation(h.repo, ownerID, id)
 		var body struct {
 			assistantConversation
-			Effort         *string `json:"effort"`
-			ApprovalUserID int64   `json:"approvalUserId"`
+			Effort          *string `json:"effort"`
+			ApprovalUserID  int64   `json:"approvalUserId"`
+			MessagesPartial bool    `json:"messagesPartial"`
 		}
 		if !decodeLimit(c, &body, assistantRequestBodyLimit) || !requireAssistantApprovalUser(c, current.ID, body.ApprovalUserID) {
 			return
 		}
+		if body.MessagesPartial {
+			// A view=recent response holds only the tail. Saving it back would
+			// drop every earlier turn of the stored transcript.
+			c.JSON(409, gin.H{"error": "会话历史尚未加载完整，请稍候再试"})
+			return
+		}
 		conv := body.assistantConversation
+		// A metadata-only bind can use the latest history, but a version
+		// from an existing session must never create a new one after deletion.
+		legacy := conv.Messages != nil && conv.UpdatedAt.IsZero()
+		stale := !conv.UpdatedAt.IsZero() && (existing.ID == "" || conv.Messages != nil && !conv.UpdatedAt.Equal(existing.UpdatedAt))
+		if stale || legacy && len(conv.Messages) < len(existing.Messages) {
+			assistantSessionVersionConflict(c)
+			return
+		}
+		if !restoreAssistantActivities(conv.Messages, existing.Messages) {
+			c.JSON(409, gin.H{"error": "会话执行记录已更新，请重新打开后保存"})
+			return
+		}
+		if conv.Messages == nil && existing.ID != "" {
+			// A metadata update (such as binding a project) may omit messages;
+			// the stored transcript stays as it is.
+			conv.Messages = existing.Messages
+		}
+		if conv.ProjectID == "" {
+			conv.ProjectID = existing.ProjectID
+		}
+		if existing.ID != "" {
+			// Existing bindings are server-owned and modified only through the
+			// dedicated /knowledge endpoint; keep historical refs even if a
+			// connector was later disabled or deleted so receipts can still save.
+			conv.KnowledgeRefs = existing.KnowledgeRefs
+		} else if err := h.validateUserKnowledgeRefs(current.ID, conv.KnowledgeRefs); err != nil {
+			c.JSON(400, gin.H{"error": err.Error()})
+			return
+		}
+		conv.KnowledgeRestricted = existing.KnowledgeRestricted || len(conv.KnowledgeRefs) > 0
 		conv.RuntimeMode = existing.Mode()
 		conv.ExecutionTargetLocked = existing.ExecutionLocked()
 		if existing.ID != "" && existing.ExecutionLocked() {
@@ -328,14 +496,19 @@ func (h *assistantHandlers) session(c *gin.Context) {
 			conv.SandboxProfileID = existing.SandboxProfileID
 		}
 		if existing.ID == "" && conv.SandboxProfileID != "" {
-			if _, err := h.repo.ConversationSandbox(conv.ProjectID, conv.SandboxProfileID); err != nil {
+			profile, err := h.repo.ConversationSandbox(conv.ProjectID, conv.SandboxProfileID)
+			if err != nil {
 				c.JSON(400, gin.H{"error": err.Error()})
 				return
 			}
+			conv.SandboxProfileID = profile.ID
 		}
 		conv.Effort = existing.Effort
 		if body.Effort != nil {
 			conv.Effort = *body.Effort
+		}
+		if existing.ID != "" {
+			conv.TitleEdited = false
 		}
 		if existing.ID != "" && conv.Title != "" && conv.Title != existing.Title {
 			// A client that still has the first-prompt title must not undo the
@@ -369,26 +542,30 @@ func (h *assistantHandlers) session(c *gin.Context) {
 			if existing.Shared {
 				conv.Title = existing.Title
 			}
-			conv.UpdatedAt = time.Time{}
 		}
 		conv.UpdatedAt = time.Time{}
 		if conv.Title == "" {
 			conv.Title = existing.Title
 		}
-		if conv.ProjectID == "" {
-			conv.ProjectID = existing.ProjectID
-		}
 		if conv.RunID == "" {
 			conv.RunID = existing.RunID
+		}
+		if existing.ID != "" {
+			conv.ProjectCredentialIDs = existing.ProjectCredentialIDs
+		} else if len(conv.ProjectCredentialIDs) > 0 {
+			if !h.validateSessionProjectCredentials(c, conv, current.ID) {
+				return
+			}
 		}
 		oldExecutor := h.forkExecutor(c, existing, current.ID)
 		if conv.Executor == "" {
 			conv.Executor = oldExecutor
 		}
 		if existing.ID != "" {
+			// The dedicated issue endpoint validates new bindings. A transcript
+			// update can keep the old binding even if its target disappeared.
 			conv.IssueID = existing.IssueID
-		}
-		if err := h.validateSessionIssue(c, conv.ProjectID, conv.IssueID, current.ID); err != nil {
+		} else if err := h.validateSessionIssue(c, conv.ProjectID, conv.IssueID, current.ID); err != nil {
 			c.JSON(403, gin.H{"error": err.Error()})
 			return
 		}
@@ -401,6 +578,10 @@ func (h *assistantHandlers) session(c *gin.Context) {
 				conv.Messages[i].AuthorID = current.ID
 				conv.Messages[i].AuthorName = current.LoginName
 			}
+		}
+		if legacy && !shared && legacyAssistantReceiptConflict(existing.Messages, conv.Messages) {
+			assistantSessionVersionConflict(c)
+			return
 		}
 		if conv.Model == "" {
 			conv.Model = existing.Model
@@ -424,9 +605,13 @@ func (h *assistantHandlers) session(c *gin.Context) {
 		if shared {
 			saveErr = h.repo.PutSharedAssistantReceipt(ownerID, conv, existing)
 		} else {
-			saveErr = saveAssistantConversation(h.repo, ownerID, conv)
+			saveErr = h.repo.PutAssistantSessionAtVersion(ownerID, prepareAssistantConversation(conv), &existing)
 		}
 		if saveErr != nil {
+			if errors.Is(saveErr, repo.ErrAssistantSessionVersion) {
+				assistantSessionVersionConflict(c)
+				return
+			}
 			if errors.Is(saveErr, repo.ErrAssistantExecutionLocked) || errors.Is(saveErr, repo.ErrAssistantPersonalWorkspaceProject) {
 				c.JSON(409, gin.H{"error": saveErr.Error()})
 				return
@@ -439,12 +624,12 @@ func (h *assistantHandlers) session(c *gin.Context) {
 			c.JSON(500, gin.H{"error": "保存对话失败"})
 			return
 		}
-		c.JSON(200, stored)
+		c.JSON(200, sanitizeAssistantSessionForViewer(stored, current.ID))
 	case "DELETE":
 		if shared {
 			_, project := h.repo.ProjectAssistantSession(id)
 			if !project {
-				c.JSON(403, gin.H{"error": "共享 SOP 会话随运行保留，不能个人删除"})
+				c.JSON(403, gin.H{"error": "共享 LOOP 会话随运行保留，不能个人删除"})
 				return
 			}
 		}
@@ -460,6 +645,79 @@ func (h *assistantHandlers) session(c *gin.Context) {
 	default:
 		c.JSON(405, gin.H{"error": "method not allowed"})
 	}
+}
+
+func assistantSessionVersionConflict(c *gin.Context) {
+	c.JSON(409, gin.H{"error": repo.ErrAssistantSessionVersion.Error(), "code": "session_version_conflict"})
+}
+
+// Without a version, a new receipt must match the stored history except for
+// the receipt fields themselves. Ordinary legacy history saves (including
+// ones carrying earlier, unchanged receipts) are not receipt submissions.
+func legacyAssistantReceiptConflict(stored, incoming []assistantMessage) bool {
+	receipt, changed := false, false
+	for i, message := range incoming {
+		var old assistantMessage
+		if i < len(stored) {
+			old = stored[i]
+		}
+		if message.Role == "user" && message.Content != old.Content && strings.HasPrefix(message.Content, "已通过 MCP 执行 ") {
+			receipt = true
+			if i >= len(stored) {
+				continue
+			}
+		}
+		if message.Role == "assistant" && (old.Role != message.Role || old.Content != message.Content) {
+			if saved, matches := legacyDraftReceipt(old.Content, message.Content); saved {
+				if !matches {
+					return true
+				}
+				receipt = true
+				message.Content = old.Content
+			}
+		}
+		if !reflect.DeepEqual(old, message) {
+			changed = true
+		}
+	}
+	return receipt && (changed || len(stored) == 0)
+}
+
+func legacyDraftReceipt(before, after string) (receipt, matches bool) {
+	parse := func(content string) (map[string]any, []any) {
+		var reply map[string]any
+		decoder := json.NewDecoder(strings.NewReader(content))
+		decoder.UseNumber()
+		if decoder.Decode(&reply) != nil {
+			return nil, nil
+		}
+		drafts, _ := reply["drafts"].([]any)
+		return reply, drafts
+	}
+	saved := func(d map[string]any) bool {
+		return d["saved"] == true || d["savedId"] != nil || d["savedResult"] != nil
+	}
+	old, previous := parse(before)
+	next, drafts := parse(after)
+	for i, raw := range drafts {
+		draft, _ := raw.(map[string]any)
+		if !saved(draft) {
+			continue
+		}
+		receipt = true
+		if i >= len(previous) {
+			return true, false
+		}
+		original, _ := previous[i].(map[string]any)
+		// An already recorded result is part of the history, not editable.
+		if !saved(original) {
+			for _, key := range []string{"saved", "savedId", "savedResult"} {
+				delete(draft, key)
+				delete(original, key)
+			}
+		}
+	}
+	return receipt, receipt && reflect.DeepEqual(old, next)
 }
 
 func assistantSessionBase() string {
@@ -528,6 +786,10 @@ func saveAssistantConversation(st *repo.Store, userID int64, conv assistantConve
 	if st == nil {
 		return os.ErrInvalid
 	}
+	return st.PutAssistantSession(userID, prepareAssistantConversation(conv))
+}
+
+func prepareAssistantConversation(conv assistantConversation) assistantConversation {
 	if conv.ID == "" {
 		conv.ID = newAssistantSessionID()
 	}
@@ -545,7 +807,7 @@ func saveAssistantConversation(st *repo.Store, userID int64, conv assistantConve
 	if runes := []rune(conv.Title); len(runes) > 36 {
 		conv.Title = string(runes[:36]) + "…"
 	}
-	return st.PutAssistantSession(userID, conv)
+	return conv
 }
 
 func loadAssistantConversation(st *repo.Store, userID int64, id string) (assistantConversation, error) {
@@ -557,6 +819,17 @@ func loadAssistantConversation(st *repo.Store, userID int64, id string) (assista
 		return assistantConversation{}, os.ErrNotExist
 	}
 	return item, nil
+}
+
+func loadAssistantConversationRecent(st *repo.Store, userID int64, id string, limit int) (assistantConversation, int, error) {
+	if st == nil {
+		return assistantConversation{}, 0, os.ErrNotExist
+	}
+	item, total, ok := st.AssistantSessionRecent(userID, id, limit)
+	if !ok {
+		return assistantConversation{}, 0, os.ErrNotExist
+	}
+	return item, total, nil
 }
 
 func listAssistantConversations(st *repo.Store, userID int64) ([]assistantConversation, error) {
@@ -621,4 +894,88 @@ func deleteAssistantCLISession(userID int64, id string) {
 
 func assistantCLISessionName(name, id string) bool {
 	return name == id || strings.HasPrefix(name, id+".")
+}
+
+func (h *assistantHandlers) sessionKnowledge(c *gin.Context) {
+	user, ok := h.requestUser(c.Request, true)
+	if !ok {
+		c.JSON(401, gin.H{"error": "请先登录"})
+		return
+	}
+	id := c.Param("id")
+	owner, _, err := h.conversationScope(c, id, "", "", user.ID)
+	if err != nil {
+		c.JSON(403, gin.H{"error": err.Error()})
+		return
+	}
+	s, ok := h.repo.AssistantSession(owner, id)
+	if !ok || s.RunID != "" {
+		c.JSON(400, gin.H{"error": "请选择普通对话"})
+		return
+	}
+	if owner != user.ID {
+		c.JSON(403, gin.H{"error": "仅会话创建者可修改个人知识库引用"})
+		return
+	}
+	var body struct {
+		Refs *[]domain.KnowledgeRef `json:"knowledgeRefs"`
+	}
+	if !decode(c, &body) {
+		return
+	}
+	if body.Refs == nil {
+		c.JSON(400, gin.H{"error": "缺少知识库引用列表"})
+		return
+	}
+	if err := h.validateUserKnowledgeRefs(user.ID, *body.Refs); err != nil {
+		c.JSON(400, gin.H{"error": err.Error()})
+		return
+	}
+	if err := h.repo.SetAssistantSessionKnowledge(owner, id, *body.Refs); err != nil {
+		respond(c, err)
+		return
+	}
+	saved, _ := h.repo.AssistantSession(owner, id)
+	c.JSON(200, saved)
+}
+
+// sanitizeAssistantSessionForViewer strips the creator's personal knowledge
+// connector bindings when returning a session to another viewer (for example,
+// another project member reading or updating a shared project conversation).
+func sanitizeAssistantSessionForViewer(s domain.AssistantSession, viewerID int64) domain.AssistantSession {
+	if s.UserID != viewerID {
+		s.KnowledgeRefs = nil
+	}
+	return s
+}
+
+func (h *assistantHandlers) validateUserKnowledgeRefs(uid int64, refs []domain.KnowledgeRef) error {
+	return validateUserKnowledgeRefsWithDeps(h.deps, uid, refs)
+}
+
+func (h *runsHandlers) validateUserKnowledgeRefs(uid int64, refs []domain.KnowledgeRef) error {
+	return validateUserKnowledgeRefsWithDeps(h.deps, uid, refs)
+}
+
+func validateUserKnowledgeRefsWithDeps(d *deps, uid int64, refs []domain.KnowledgeRef) error {
+	if len(refs) == 0 {
+		return nil
+	}
+	if err := domain.ValidateKnowledgeRefs(refs); err != nil {
+		return err
+	}
+	if d == nil {
+		return nil
+	}
+	svc := d.knowledgeService()
+	if svc == nil {
+		return nil
+	}
+	for _, ref := range refs {
+		conn, ok := svc.GetConnector(uid, ref.ConnectorID)
+		if !ok || !conn.Enabled {
+			return fmt.Errorf("所选知识库连接器 %s 不存在、已停用或不属于当前用户", ref.ConnectorID)
+		}
+	}
+	return nil
 }

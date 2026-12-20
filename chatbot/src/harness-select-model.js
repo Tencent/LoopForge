@@ -11,6 +11,8 @@ export function normalizeOptions(options = []) {
           label: String(option.label ?? option.value ?? ""),
           meta: option.meta == null ? "" : String(option.meta),
           disabled: !!option.disabled,
+          // A name someone typed: the label is shown as is in every language.
+          ...(option.asTyped ? { asTyped: true } : {}),
         }
       : { value: String(option), label: String(option), meta: "", disabled: false },
   );

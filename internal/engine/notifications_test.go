@@ -24,7 +24,7 @@ func TestAgentNotificationsFollowRealGateAndApprovalEvents(t *testing.T) {
 		t.Fatal(err)
 	}
 	putGateTestAgent(t, s, "notify-agent", []domain.VerificationGate{{ID: "manual", Name: "人工确认", Mode: "manual", Stage: "after_execution", Required: true}})
-	wf := domain.WorkflowDefinition{ID: "notify-flow", Name: "通知流程", ProjectID: "notify-p", SandboxProfileID: "local", Notifications: []domain.NotificationBinding{{BotID: bot.ID, Scope: "run", Events: []string{"succeeded"}, ContentMode: "ai"}}, Nodes: []domain.WorkflowNode{{ID: "agent", Name: "实现", Type: "agent", AgentID: "notify-agent", ExecutorID: "mock", MaxAttempts: 1}}}
+	wf := domain.WorkflowDefinition{ID: "notify-flow", Name: "通知流程", ProjectID: "notify-p", SandboxProfileID: "test-native", Notifications: []domain.NotificationBinding{{BotID: bot.ID, Scope: "run", Events: []string{"succeeded"}, ContentMode: "ai"}}, Nodes: []domain.WorkflowNode{{ID: "agent", Name: "实现", Type: "agent", AgentID: "notify-agent", ExecutorID: "mock", MaxAttempts: 1}}}
 	if err = s.PutWorkflow(wf); err != nil {
 		t.Fatal(err)
 	}
@@ -42,22 +42,27 @@ func TestAgentNotificationsFollowRealGateAndApprovalEvents(t *testing.T) {
 		time.Sleep(25 * time.Millisecond)
 	}
 	items, err := s.NotificationDeliveries(bot.ProjectID)
-	if err != nil || len(items) != 1 || items[0].EventType != "waiting" {
+	if err != nil || len(items) != 2 {
 		t.Fatalf("gate event did not enqueue: %v %+v", err, items)
+	}
+	for _, item := range items {
+		if item.EventType == domain.NotificationEventWaitingReminder && item.NextAttemptAt.Sub(item.CreatedAt) < 59*time.Minute {
+			t.Fatalf("approval follow-up is due too early: %+v", item)
+		}
 	}
 	if err = e.Approve(run.ID, "agent", ""); err != nil {
 		t.Fatal(err)
 	}
 	waitFor(t, s, run.ID, "succeeded")
 	items, err = s.NotificationDeliveries(bot.ProjectID)
-	if err != nil || len(items) != 2 {
+	if err != nil || len(items) != 3 {
 		t.Fatalf("approval did not enqueue completion: %v %+v", err, items)
 	}
 	kinds := map[string]bool{}
 	for _, item := range items {
 		kinds[item.EventType] = true
 	}
-	if !kinds["waiting"] || !kinds["succeeded"] {
+	if !kinds["waiting"] || !kinds[domain.NotificationEventWaitingReminder] || !kinds["succeeded"] {
 		t.Fatalf("wrong events %+v", items)
 	}
 }

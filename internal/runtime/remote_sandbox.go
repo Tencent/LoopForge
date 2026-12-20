@@ -24,20 +24,16 @@ func OpenRemoteSandbox(ctx context.Context, id, workspace string, profile domain
 	if err := os.MkdirAll(workspace, 0o700); err != nil {
 		return nil, err
 	}
-	activated, err := prepareSandboxEnvironment(workspace, profile, resources.Environment)
-	if err != nil {
-		return nil, err
-	}
-	profile.Environment = overlayEnvironment(profile.Environment, activated.Overlay)
-	sandbox, err := createDriverSandbox(ctx, "runner sandbox", id, workspace, profile, requirements, resources.Dockerfile)
-	if err != nil {
-		return nil, err
-	}
-	if err := runEnvironmentInstall(ctx, sandbox, activated); err != nil {
-		_ = sandbox.Close(ctx)
-		return nil, err
-	}
-	return sandbox, nil
+	return createDriverSandbox(ctx, "runner sandbox", id, workspace, profile, requirements, resources.Dockerfile)
+}
+
+// ExecRunnerCommand waits for process cleanup before returning to the daemon.
+// A missing Docker acknowledgement is never inferred from a CLI exit code.
+func ExecRunnerCommand(ctx context.Context, sandbox Sandbox, command CommandSpec, sink EventSink) (output, dockerExit string, err error) {
+	command.OwnProcessGroup = true
+	command.runnerDockerExit = &dockerExit
+	output, err = sandbox.Exec(ctx, command, sink)
+	return
 }
 
 // WithCommandEnvironment adds task-scoped environment values to a prepared

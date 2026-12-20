@@ -11,7 +11,7 @@ import (
 
 // Users who have not configured their own CodeBuddy API Key can still chat
 // with the platform's shared key (see repo.SharedCodeBuddyKey), limited to
-// the models a platform administrator allowed. SOP runs use it the same way
+// the models a platform administrator allowed. LOOP runs use it the same way
 // through the engine, and AI scheduled tasks through scheduleCredentialUser;
 // clarification, reports and bots keep requiring the user's own key.
 const (
@@ -20,7 +20,7 @@ const (
 )
 
 func errAssistantSponsoredModel(models []string) string {
-	return "未配置个人 CodeBuddy API Key 时只能使用平台管理员允许的模型（" + strings.Join(models, "、") + "）。要使用其他模型，请先在个人配置中配置自己的 CodeBuddy API Key"
+	return "平台共享 CodeBuddy 支持以下模型（" + strings.Join(models, "、") + "）。使用其他模型时，请选择已配置个人凭据的执行器"
 }
 
 // assistantSharedKey returns the key users without their own borrow.

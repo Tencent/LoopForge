@@ -13,6 +13,7 @@ import (
 
 	"agentflow/internal/domain"
 	"agentflow/internal/engine"
+	"agentflow/internal/repo"
 	"agentflow/internal/runtime"
 	"agentflow/internal/tracker"
 
@@ -59,6 +60,27 @@ func TestMainBotBrowserRequestMapping(t *testing.T) {
 	}
 }
 
+func TestMainBotBrowserRejectsExampleDomainsOnly(t *testing.T) {
+	for _, address := range []string{
+		"https://git.example.com/org/repo", "HTTPS://Git.Example.Com.:8433/org/repo", "//sample.example.org/path",
+		"git.example.net:8443/path", "https://host.example/docs", "https://host.invalid",
+	} {
+		if _, err := mainBotBrowserRequest(mainBotBrowserPrefix+"navigate", map[string]any{"url": address}); err == nil || !strings.Contains(err.Error(), "示例域名") {
+			t.Errorf("%q: got %v, want reserved example error", address, err)
+		}
+	}
+	for _, address := range []string{
+		"https://not-example.com/?source=git.example.com", "https://example.com.docs.team.test",
+		"https://github.com/example.org/template", "http://localhost:7777", "file:///workspace/demo.html",
+		"查找示例文档",
+	} {
+		req, err := mainBotBrowserRequest(mainBotBrowserPrefix+"navigate", map[string]any{"url": address})
+		if err != nil || req.Operation != "navigate" || req.URL != address {
+			t.Errorf("%q: got %v, %v", address, req, err)
+		}
+	}
+}
+
 func TestFormatBrowserStateListsRefsBeforeText(t *testing.T) {
 	text := formatBrowserState(domain.BrowserState{URL: "https://a.test", Title: "A", Tabs: []domain.BrowserTab{{ID: "T1", Title: "A", Active: true}, {ID: "T2", Title: "B"}},
 		Snapshot: &domain.BrowserSnapshot{Text: "正文", Truncated: true, Elements: []domain.BrowserElement{{Ref: "e1", Role: "text", Name: "搜索", Value: "x"}, {Ref: "e2", Role: "checkbox", Name: "记住", Checked: true}}}}, "")
@@ -99,6 +121,8 @@ func TestMainBotBrowserStartsAndDrivesRunBrowser(t *testing.T) {
 	h.api = New(a.repo, en, tracker.NewService(), "", "")
 	r, _ := a.repo.RunState("shared-run")
 	r.ID, r.Status, r.Nodes, r.WorkspaceCleanedAt = "browser-run-"+t.Name(), "succeeded", map[string]*domain.NodeRun{}, time.Time{}
+	// A host browser reaches the httptest page; a docker sidecar could not.
+	r.WorkflowSnapshot.SandboxProfileID = repo.TestNativeSandboxID
 	if err := a.repo.PutRun(r); err != nil {
 		t.Fatal(err)
 	}

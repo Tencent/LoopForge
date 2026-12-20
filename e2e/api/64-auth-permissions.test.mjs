@@ -49,11 +49,17 @@ test('personal API tokens: create, use, list without secret, revoke', async t =>
     assert.equal(probe.createdBy, me.loginName);
     // ...but cannot manage tokens itself.
     await api('GET', '/api/auth/tokens', undefined, { token, expect: 401 });
+    await api('POST', `/api/auth/tokens/${metadata.id}/reveal`, undefined, { token, expect: 401 });
     await api('DELETE', `/api/auth/tokens/${metadata.id}`, undefined, { token, expect: 401 });
 
     const listed = await api('GET', '/api/auth/tokens', undefined, s({ raw: true }));
-    assert.ok(list(listed.data).some(x => x.id === metadata.id), 'new token missing from the list');
+    const listedItem = list(listed.data).find(x => x.id === metadata.id);
+    assert.ok(listedItem, 'new token missing from the list');
+    assert.equal(listedItem.retrievable, true);
     assert.ok(!listed.text.includes(token), 'the token secret must never be listed');
+
+    const revealed = await api('POST', `/api/auth/tokens/${metadata.id}/reveal`, undefined, s({ expect: 200 }));
+    assert.equal(revealed.token, token);
 
     await api('DELETE', `/api/auth/tokens/${metadata.id}`, undefined, s({ expect: 200 }));
     revoked = true;
