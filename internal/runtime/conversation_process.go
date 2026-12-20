@@ -1102,46 +1102,80 @@ func startConversationRelay(ctx context.Context, token string, forward Conversat
 }
 
 func replaceConversationGateway(root, source, target string) error {
-	if source == "" {
+	if source == "" || source == target {
 		return nil
 	}
-	return filepath.WalkDir(root, func(path string, entry os.DirEntry, err error) error {
-		if err != nil {
+	// Only touch platform-generated rewriteable assets (conversationAssetFiles,
+	// top-level *-system.md, and prompt-input/*). Never walk CLI-mutated caches
+	// such as home/.npm or home/.cursor/*, where background helpers can create
+	// and remove temporary entries concurrently across workspace handoffs.
+	for _, rel := range conversationAssetFiles {
+		if err := rewriteConversationGatewayFile(root, filepath.Join(root, filepath.FromSlash(rel)), source, target); err != nil {
 			return err
 		}
-		if entry.IsDir() {
-			if entry.Name() == "ws" || entry.Name() == "sessions" || entry.Name() == "tmp" || entry.Name() == "projects" {
-				return filepath.SkipDir
-			}
+	}
+	entries, err := os.ReadDir(root)
+	if err != nil {
+		if os.IsNotExist(err) {
 			return nil
 		}
-		if entry.Type()&os.ModeSymlink != 0 {
-			return nil
+		return err
+	}
+	for _, entry := range entries {
+		if entry.IsDir() || entry.Type()&os.ModeSymlink != 0 || !strings.HasSuffix(entry.Name(), "-system.md") {
+			continue
 		}
-		rel, err := filepath.Rel(root, path)
-		if err != nil {
+		if err := rewriteConversationGatewayFile(root, filepath.Join(root, entry.Name()), source, target); err != nil {
 			return err
 		}
-		allowed, rewrite := ConversationAsset(filepath.ToSlash(rel))
-		if !allowed || !rewrite {
+	}
+	promptDir := filepath.Join(root, conversationPromptInputDir)
+	if err := conversationAssetPath(root, promptDir); err != nil {
+		return err
+	}
+	info, err := os.Lstat(promptDir)
+	if err != nil {
+		if os.IsNotExist(err) {
 			return nil
 		}
-		info, err := entry.Info()
-		if err != nil {
-			return err
-		}
-		if info.Size() > 4<<20 {
-			return nil
-		}
-		data, err := os.ReadFile(path)
-		if err != nil {
-			return err
-		}
-		if strings.Contains(string(data), source) {
-			return os.WriteFile(path, []byte(strings.ReplaceAll(string(data), source, target)), info.Mode().Perm())
-		}
+		return err
+	}
+	if info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
 		return nil
+	}
+	return filepath.WalkDir(promptDir, func(path string, entry os.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		if entry.IsDir() || entry.Type()&os.ModeSymlink != 0 {
+			return nil
+		}
+		return rewriteConversationGatewayFile(root, path, source, target)
 	})
+}
+
+func rewriteConversationGatewayFile(root, path, source, target string) error {
+	if err := conversationAssetPath(root, path); err != nil {
+		return err
+	}
+	info, err := os.Lstat(path)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil
+		}
+		return err
+	}
+	if info.IsDir() || info.Mode()&os.ModeSymlink != 0 || info.Size() > 4<<20 {
+		return nil
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return err
+	}
+	if strings.Contains(string(data), source) {
+		return os.WriteFile(path, []byte(strings.ReplaceAll(string(data), source, target)), info.Mode().Perm())
+	}
+	return nil
 }
 
 func conversationRemap(value, source, target string) string {

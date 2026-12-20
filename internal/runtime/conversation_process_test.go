@@ -532,7 +532,19 @@ func TestConversationAssetsResetChmodAndRejectSymlink(t *testing.T) {
 }
 func TestConversationRewriteOnlyGeneratedInputs(t *testing.T) {
 	root := t.TempDir()
-	for _, rel := range []string{"current-mcp.json", "home/.agents/skills/test/SKILL.md", "home/history.json"} {
+	rewritten := []string{
+		"current-mcp.json",
+		"home/.cursor/mcp.json",
+		"cursor-system.md",
+		conversationPromptInputDir + "/turn-1.md",
+	}
+	untouched := []string{
+		"home/.agents/skills/test/SKILL.md",
+		"home/history.json",
+		"home/.npm/_npx/transient/cache.json",
+		"home/.cursor/chats/session-1/state.json",
+	}
+	for _, rel := range append(append([]string(nil), rewritten...), untouched...) {
 		path := filepath.Join(root, rel)
 		if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
 			t.Fatal(err)
@@ -541,18 +553,36 @@ func TestConversationRewriteOnlyGeneratedInputs(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if err := replaceConversationGateway(root, "http://old", "http://new"); err != nil {
+	// Unmanaged CLI caches (e.g. home/.npm, home/.cache, home/.cursor/chats)
+	// must never be walked during gateway replacement so concurrent CLI helpers
+	// or broken cache symlinks cannot abort workspace handoff.
+	brokenLink := filepath.Join(root, "home/.npm/_npx/missing-target")
+	if err := os.Symlink(filepath.Join(root, "does-not-exist"), brokenLink); err != nil {
 		t.Fatal(err)
 	}
-	for _, rel := range []string{"home/.agents/skills/test/SKILL.md", "home/history.json"} {
+	unreadableDir := filepath.Join(root, "home/.cache/locked-helper")
+	if err := os.MkdirAll(unreadableDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(unreadableDir, 0000); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(unreadableDir, 0700) })
+
+	if err := replaceConversationGateway(root, "http://old", "http://new"); err != nil {
+		t.Fatalf("replaceConversationGateway failed with unmanaged CLI cache entries: %v", err)
+	}
+	for _, rel := range untouched {
 		b, _ := os.ReadFile(filepath.Join(root, rel))
 		if string(b) != "http://old" {
-			t.Fatal("rewrote native or user asset")
+			t.Fatalf("rewrote native or user asset %s", rel)
 		}
 	}
-	b, _ := os.ReadFile(filepath.Join(root, "current-mcp.json"))
-	if string(b) != "http://new" {
-		t.Fatal("gateway not rebound")
+	for _, rel := range rewritten {
+		b, _ := os.ReadFile(filepath.Join(root, rel))
+		if string(b) != "http://new" {
+			t.Fatalf("gateway not rebound in %s: got %q", rel, string(b))
+		}
 	}
 }
 func TestConversationGuardPathsRemainPlatformOwned(t *testing.T) {
