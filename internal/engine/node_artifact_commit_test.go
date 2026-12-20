@@ -386,15 +386,6 @@ func TestNodeFailureWriteErrorKeepsAutoReject(t *testing.T) {
 				t.Fatal(err)
 			}
 			e := New(s, runtime.NewManager(filepath.Join(t.TempDir(), "workspaces")))
-			// The terminal status is persisted before the scheduler finishes
-			// workspace cleanup. Drain it before testing removes the temp dir.
-			t.Cleanup(func() {
-				ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-				defer cancel()
-				if err := e.Drain(ctx); err != nil {
-					t.Error(err)
-				}
-			})
 			run, err := e.Start(wf.ID, "")
 			if err != nil {
 				t.Fatal(err)
