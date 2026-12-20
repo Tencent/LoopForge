@@ -12,6 +12,28 @@ const canonical = (value) =>
             .map((key) => [key, canonical(value[key])]),
         )
       : value;
+const sameJSON = (a, b) =>
+  a === b || JSON.stringify(canonical(a)) === JSON.stringify(canonical(b));
+
+// The visible transcript can have a compact activity preview, while the
+// confirmation reads the full trace. Neither that nor a title is a new turn.
+const messageContext = ({ content, activity, activityRef, ...context }) => context;
+export function sameDraftHistory(before, after, proposal) {
+  return before?.id === after.id && before.projectId === after.projectId &&
+    before.historyRevision === after.historyRevision &&
+    before.messages?.length === after.messages?.length &&
+    before.messages.every((message, i) => {
+      const next = after.messages[i];
+      if (!sameJSON(messageContext(message), messageContext(next))) return false;
+      if (i !== proposal?.messageIndex) return message.content === next.content;
+      // Accepting a proposal changes just this decision. The server may
+      // reorder JSON keys when it rewrites the reply.
+      const expected = JSON.parse(message.content);
+      expected.drafts[proposal.draftIndex].decision = proposal.decision;
+      return sameJSON(expected, JSON.parse(next.content));
+    });
+}
+
 export function reviewedOperation(draft, review = {}) {
   const actual = {
     tool: draft.tool,
@@ -19,11 +41,7 @@ export function reviewedOperation(draft, review = {}) {
     query: draft.query,
     body: draft.body,
   };
-  if (
-    review.expected &&
-    JSON.stringify(canonical(actual)) !==
-      JSON.stringify(canonical(review.expected))
-  )
+  if (review.expected && !sameJSON(actual, review.expected))
     throw Object.assign(Error("操作内容已更新，请重新核对后再确认。"), {
       draftChanged: true,
     });

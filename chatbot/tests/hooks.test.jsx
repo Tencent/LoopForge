@@ -1731,19 +1731,81 @@ describe("conversation hooks", () => {
     expect(result.current.activeId).toBeNull();
   });
 
-  test.each(["append", "edit", "title"])("receipt conflict only retries an unchanged message (%s)", async (change) => {
+  async function openDraft(session) {
     const { result } = renderHook(() => useChat());
     await waitFor(() => expect(result.current.ready).toBe(true));
     act(() => result.current.open("s1"));
-    await waitFor(() => expect(result.current.session?.id).toBe("s1"));
+    await waitFor(() => expect(result.current).toMatchObject({
+      session: expect.objectContaining({ id: "s1" }), replyStatePending: false,
+    }));
+    act(() => result.current.setSession(session));
+    return result;
+  }
+
+  test.each([
+    ["first GET append", false],
+    ["first GET edit", false],
+    ["title only", true],
+    ["proposal accepted", true],
+    ["proposal after first GET edit", false],
+    ["proposal accepted with append", false],
+    ["receipt response edit", false],
+  ])("confirmation resumes only the history at click time: %s", async (change, resume) => {
+    const proposal = change.startsWith("proposal");
+    const draft = proposal
+      ? { tool: "issues_dispatch", path: { id: "i1" }, proposal: { timing: "start", reason: "走 LOOP" } }
+      : { tool: "issues_save", body: { title: "需求" } };
+    const question = { role: "user", content: "原始请求" };
+    const other = { role: "user", content: "另一端的请求" };
+    const answer = { role: "assistant", content: JSON.stringify({ message: "确认", drafts: [draft] }) };
+    const clicked = { id: "s1", projectId: "p1", updatedAt: "v1", messages: [question, answer] };
+    const result = await openDraft(clicked);
+    const first = { ...structuredClone(clicked), updatedAt: "v2" };
+    if (change === "first GET append") first.messages.push(other);
+    if (change.endsWith("first GET edit")) first.messages[0] = other;
+    if (change === "title only") first.title = "后台摘要";
+    apiMock.mockResolvedValueOnce(first);
+    const source = structuredClone(first);
+    if (proposal) {
+      // The server serializes the proposal as a map, changing property order.
+      source.messages[1].content = JSON.stringify({ drafts: [{ decision: "accepted", ...draft }], message: "确认" });
+      if (change.endsWith("with append")) source.messages.push(other);
+      source.updatedAt = "v3";
+      writeMock.mockResolvedValueOnce({ session: source });
+    }
+    writeMock.mockImplementationOnce(async (_, body) => {
+      const saved = { ...structuredClone(body), updatedAt: "v4" };
+      if (change === "receipt response edit") saved.messages[0] = other;
+      return saved;
+    });
+    await act(() => result.current.applyDraft(1, 0));
+    expect(apiMock.mock.calls.filter(([path]) => path === "/mcp")).toHaveLength(1);
+    const puts = writeMock.mock.calls.filter(([, , method]) => method === "PUT");
+    expect(puts).toHaveLength(1);
+    const receipt = puts[0][1];
+    expect(receipt.updatedAt).toBe(source.updatedAt);
+    expect(receipt.messages[0]).toEqual(source.messages[0]);
+    expect(receipt.messages.slice(2)).toEqual(source.messages.slice(2));
+    expect(JSON.parse(receipt.messages[1].content).drafts[0]).toMatchObject({
+      ...draft, saved: true, ...(proposal ? { decision: "accepted" } : {}),
+    });
+    const starts = writeMock.mock.calls.filter(([path]) => path === "/api/assistant/generations");
+    expect(starts).toHaveLength(resume ? 1 : 0);
+    if (resume) expect(starts[0][1].expectedSessionUpdatedAt).toBe("v4");
+  });
+
+  test.each(["append", "edit", "title", "title after append"])("receipt conflict only retries an unchanged message (%s)", async (change) => {
     const original = { role: "assistant", content: JSON.stringify({ drafts: [{ tool: "issues_save", body: { title: "需求" } }] }) };
     const stored = { id: "s1", projectId: "p1", updatedAt: "v1", messages: [original] };
+    const result = await openDraft(stored);
     const appended = { role: "user", content: "newer message" };
-    const latest = { ...stored, updatedAt: "v2", messages: [{ ...original }] };
-    if (change === "title") latest.title = "Generated summary";
+    const first = structuredClone(stored);
+    if (change === "title after append") first.messages.push(appended);
+    const latest = { ...structuredClone(first), updatedAt: "v2" };
+    if (change.startsWith("title")) latest.title = "Generated summary";
     if (change === "append") latest.messages.push(appended);
     if (change === "edit") latest.messages[0].content = "changed";
-    apiMock.mockResolvedValueOnce(stored)
+    apiMock.mockResolvedValueOnce(first)
       .mockResolvedValueOnce({ result: { structuredContent: { data: { id: "saved" } } } })
       .mockResolvedValueOnce(latest);
     writeMock.mockRejectedValueOnce(Object.assign(Error("conflict"), { status: 409, code: "session_version_conflict" }));
@@ -1764,23 +1826,42 @@ describe("conversation hooks", () => {
     expect(continuations).toHaveLength(change === "title" ? 1 : 0);
   });
 
+  test.each(["non-version 409", "second version conflict"])("receipt stops on %s without replaying the tool", async (failure) => {
+    const stored = { id: "s1", projectId: "p1", updatedAt: "v1", messages: [
+      { role: "assistant", content: JSON.stringify({ drafts: [{ tool: "issues_save" }] }) },
+    ] };
+    const result = await openDraft(stored);
+    apiMock.mockResolvedValueOnce(stored);
+    const conflict = Object.assign(Error("conflict"), { status: 409, code: "session_version_conflict" });
+    const retry = failure === "second version conflict";
+    if (retry) {
+      apiMock.mockResolvedValueOnce({ result: {} }).mockResolvedValueOnce({ ...stored, updatedAt: "v2" });
+      writeMock.mockRejectedValueOnce(conflict).mockRejectedValueOnce(conflict);
+    } else {
+      writeMock.mockRejectedValueOnce(Object.assign(Error("生成期间不能改写会话"), { status: 409 }));
+    }
+    await act(() => expect(result.current.applyDraft(0, 0)).rejects.toMatchObject({ executed: true }));
+    expect(apiMock.mock.calls.filter(([path]) => path === "/mcp")).toHaveLength(1);
+    expect(writeMock.mock.calls.filter(([, , method]) => method === "PUT")).toHaveLength(retry ? 2 : 1);
+    expect(writeMock.mock.calls.some(([path]) => path === "/api/assistant/generations")).toBe(false);
+  });
+
   test("a confirmed project change refreshes both project pickers and new questions carry a time", async () => {
     const parent = { postMessage: vi.fn() };
     const original = Object.getOwnPropertyDescriptor(window, "parent");
     Object.defineProperty(window, "parent", { configurable: true, get: () => parent });
     try {
-      const { result } = renderHook(() => useChat());
-      await waitFor(() => expect(result.current.ready).toBe(true));
-      act(() => result.current.open("s1"));
-      await waitFor(() => expect(result.current.session?.id).toBe("s1"));
-      apiMock.mockResolvedValueOnce({
+      const stored = {
         id: "s1",
         projectId: "p1",
+        updatedAt: "v1",
         messages: [{
           role: "assistant",
           content: JSON.stringify({ message: "确认", drafts: [{ tool: "projects_save", body: { id: "okr", name: "OKR系统" } }] }),
         }],
-      });
+      };
+      const result = await openDraft(stored);
+      apiMock.mockResolvedValueOnce(stored);
       const projectLoads = () => apiMock.mock.calls.filter(([path]) => path === "/api/projects").length;
       const before = projectLoads();
       await act(() => result.current.applyDraft(0, 0, { approved: true }));
