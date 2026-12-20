@@ -195,6 +195,16 @@ const RunnerVersionCodeBuddyEnterprise = "0.13.6"
 // when claiming tasks, including on a restart with an existing session.
 const RunnerVersionRunLimitConcurrency = "0.13.7"
 
+// RunnerVersionDockerExit reports whether a Docker task and its descendants
+// stopped, independently of the host-side docker exec client's exit status.
+const RunnerVersionDockerExit = "0.13.8"
+
+const (
+	RunnerDockerExitConfirmed   = "confirmed"
+	RunnerDockerExitUnconfirmed = "unconfirmed"
+	RunnerTaskLeaseExpired      = "lease expired"
+)
+
 // CheckCodeBuddyEndpoint prevents older runners from treating an enterprise
 // endpoint as a generic gateway.
 func (r Runner) CheckCodeBuddyEndpoint(environment, baseURL string) error {
@@ -618,6 +628,29 @@ type RunnerTask struct {
 	PreviewArchive *RunnerPreviewArchiveSpec `json:"previewArchive,omitempty"`
 }
 
+// ExitUnconfirmed applies to terminal workflow tasks. Old Docker runners
+// acknowledged cancellation after stopping only the local Docker client.
+func (t RunnerTask) ExitUnconfirmed() bool {
+	if t.Action != "" || t.NodeID == "" || t.StartedAt == nil {
+		return false
+	}
+	if t.Status == RunnerTaskFailed && t.Error == RunnerTaskLeaseExpired {
+		return true
+	}
+	if t.Sandbox == nil || strings.TrimSpace(t.Sandbox.Profile.Driver) != "docker" {
+		return false
+	}
+	if t.Outputs != nil {
+		switch t.Outputs.DockerExit {
+		case RunnerDockerExitConfirmed:
+			return false
+		case RunnerDockerExitUnconfirmed:
+			return true
+		}
+	}
+	return t.Status == RunnerTaskCanceled || t.DesiredState == RunnerTaskDesiredCancel
+}
+
 // RunnerSandboxRequirements freezes the union needed by every run node, so
 // interactive terminals and script/agent tasks use the same sandbox identity.
 type RunnerSandboxRequirements struct {
@@ -883,6 +916,7 @@ type RunnerInputFile struct {
 // an invocation or script.
 type RunnerTaskOutputs struct {
 	RecoveryState string `json:"recoveryState,omitempty"`
+	DockerExit    string `json:"dockerExit,omitempty"`
 	// Files maps a workspace-relative OutputFiles path to its content. Missing
 	// files and non-regular files are absent; oversized ones are in TooLarge.
 	Files      map[string]string       `json:"files,omitempty"`

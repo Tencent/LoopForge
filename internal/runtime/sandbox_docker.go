@@ -184,6 +184,10 @@ func (s *dockerSandbox) Exec(ctx context.Context, command CommandSpec, sink Even
 }
 
 func (s *dockerSandbox) execOnce(ctx context.Context, command CommandSpec, sink EventSink) (out string, err error) {
+	if command.runnerDockerExit != nil {
+		// A cwd recovery can retry execOnce in a new container.
+		*command.runnerDockerExit = ""
+	}
 	command, err = sandboxCommandEnvironment(ctx, command, s.profile.Environment)
 	if err != nil {
 		return "", fmt.Errorf("%w: %w", errProcessNotStarted, err)
@@ -233,12 +237,17 @@ func (s *dockerSandbox) execOnce(ctx context.Context, command CommandSpec, sink 
 	args = append(args, toolchain...)
 	args = append(args, s.name)
 	argv := dockerProcessArgv(command)
-	processFile := ""
-	if command.OwnProcessGroup && (s.requirements.ConversationRoot != "" || len(toolchain) > 0) {
+	supervise := s.requirements.ConversationRoot != "" || len(toolchain) > 0
+	if command.runnerDockerExit != nil && !supervise {
+		// Built-in images include Python. Keep ordinary scripts working on
+		// minimal custom images, but never attest to stopping them there.
+		supervise = isBuiltInIsolatedDockerfile(s.dockerfile) ||
+			exec.CommandContext(ctx, "docker", "exec", s.name, "python3", "-c", "import ctypes").Run() == nil
+	}
+	if command.OwnProcessGroup && supervise {
+		processFile := "/tmp/agentflow-process-" + rand.Text() + ".pid"
 		if s.requirements.ConversationRoot != "" {
 			processFile = filepath.Join(s.requirements.ConversationRoot, "home", "tmp", fmt.Sprintf("process-%d.pid", time.Now().UnixNano()))
-		} else {
-			processFile = fmt.Sprintf("/tmp/agentflow-process-%d.pid", time.Now().UnixNano())
 		}
 		argv = dockerConversationProcessArgv(processFile, argv)
 		defer func() {
@@ -247,6 +256,11 @@ func (s *dockerSandbox) execOnce(ctx context.Context, command CommandSpec, sink 
 			stopArgs := append(append(append([]string{"exec"}, toolchain...), s.name), dockerConversationStopArgv(processFile)...)
 			if stopErr := exec.CommandContext(stopCtx, "docker", stopArgs...).Run(); stopErr != nil {
 				err = errors.Join(err, fmt.Errorf("停止 CLI 子进程失败: %w", stopErr))
+				if command.runnerDockerExit != nil {
+					*command.runnerDockerExit = domain.RunnerDockerExitUnconfirmed
+				}
+			} else if command.runnerDockerExit != nil {
+				*command.runnerDockerExit = domain.RunnerDockerExitConfirmed
 			}
 		}()
 	}

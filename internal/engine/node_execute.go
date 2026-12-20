@@ -991,7 +991,7 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 				scriptAssets := e.resolveRunScriptMCPAssets(current)
 				if execMachine := e.defaultExecutionRunner(current); execMachine != "" {
 					workspace := runnerWorkspaceRel(current, node.ID)
-					return e.dispatchRunnerScript(ctx, execMachine, current, node.ID, workspace, "shell", bound, target.directory(), outputContracts, sb, sb.credentialSnapshot().GitHTTPCredentials["github.com"].Token, sb.credentialSnapshot().GitUserName, sb.credentialSnapshot().GitUserEmail, scriptAssets, targetSink)
+					return e.dispatchRunnerScript(ctx, execMachine, current, executionGeneration, node.ID, workspace, "shell", bound, target.directory(), outputContracts, sb, sb.credentialSnapshot().GitHTTPCredentials["github.com"].Token, sb.credentialSnapshot().GitUserName, sb.credentialSnapshot().GitUserEmail, scriptAssets, targetSink)
 				}
 				if err := runtime.ProvisionMCPAssets(ctx, sb, sb.Workspace(), scriptAssets, targetSink); err != nil {
 					return "", err
@@ -1005,7 +1005,7 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 			if execMachine := e.defaultExecutionRunner(current); execMachine != "" {
 				workspace := runnerWorkspaceRel(current, node.ID)
 				gateExec = func(command string, target executionTarget, gateSink runtime.EventSink) (string, error) {
-					return e.dispatchRunnerCommand(ctx, execMachine, runID, node.ID, workspace, bindExecutionTarget(command, target), gateSink)
+					return e.dispatchRunnerCommand(ctx, execMachine, runID, executionGeneration, node.ID, workspace, bindExecutionTarget(command, target), gateSink)
 				}
 			}
 			if runErr == nil && node.RunOnWorkspaceRebuild {
@@ -1201,7 +1201,7 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 				// user's platform API key. Gates follow on the same machine and
 				// workspace. An empty selection keeps the cloud mode below.
 				workspace := runnerWorkspaceRel(current, node.ID)
-				result, dispatchErr := e.dispatchRunnerTask(ctx, execMachine, current, effectiveNode, sb, workspace, ex, agent, assets, prompt, invocationID, options, sink)
+				result, dispatchErr := e.dispatchRunnerTask(ctx, execMachine, current, executionGeneration, effectiveNode, sb, workspace, ex, agent, assets, prompt, invocationID, options, sink)
 				if ex.Kind == "codebuddy" && ctx.Err() == nil {
 					dispatchErr = runtime.ExplainCodeBuddyCredentialRejection(sb.credentialSnapshot().CodeBuddy, result, dispatchErr)
 				}
@@ -1210,7 +1210,7 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 						if current.ExecutionContext.IsEvolutionReplay() {
 							return "", fmt.Errorf("进化回放不支持在远程执行机器上运行命令验收门禁（仅支持云端非特权 Docker 沙箱 --network none 隔离执行）")
 						}
-						return e.dispatchRunnerCommand(ctx, execMachine, runID, node.ID, workspace, bindExecutionTarget(command, target), gateSink)
+						return e.dispatchRunnerCommand(ctx, execMachine, runID, executionGeneration, node.ID, workspace, bindExecutionTarget(command, target), gateSink)
 					}
 				}
 				return result, dispatchErr
@@ -1454,6 +1454,11 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 					break
 				}
 			}
+		}
+		if errors.Is(err, errRunnerExitUnconfirmed) {
+			// Do not self-correct, reject upstream or start another writer.
+			failNode(err, false)
+			return
 		}
 		if err == nil || iteration == maxIterations || ctx.Err() != nil || isArtifactHandoffFailure(err) {
 			break

@@ -62,8 +62,8 @@ func (d *Daemon) executeSandboxProcess(ctx context.Context, task domain.RunnerTa
 	defer cancel()
 	drainDeadline := batcher.observer.SOPDrainDeadline(execCtx)
 	type outcome struct {
-		output string
-		err    error
+		output, dockerExit string
+		err                error
 	}
 	done := make(chan outcome, 1)
 	sink := func(event domain.TelemetryEvent) {
@@ -77,8 +77,8 @@ func (d *Daemon) executeSandboxProcess(ctx context.Context, task domain.RunnerTa
 		}
 	}
 	go func() {
-		output, err := sandbox.Exec(execCtx, command, sink)
-		done <- outcome{output: output, err: err}
+		output, dockerExit, err := flowruntime.ExecRunnerCommand(execCtx, sandbox, command, sink)
+		done <- outcome{output: output, dockerExit: dockerExit, err: err}
 	}()
 	renewTicker := time.NewTicker(leaseRenewInterval)
 	defer renewTicker.Stop()
@@ -105,15 +105,26 @@ func (d *Daemon) executeSandboxProcess(ctx context.Context, task domain.RunnerTa
 			cancel()
 		case completed := <-done:
 			err := batcher.protocolProcessError(completed.err, stoppedAfterDrain)
+			if execCtx.Err() != nil && runnerTaskSandboxDriver(task) == "docker" && completed.dockerExit == "" {
+				completed.dockerExit = domain.RunnerDockerExitUnconfirmed
+			}
+			if completed.dockerExit == domain.RunnerDockerExitUnconfirmed {
+				// A protocol drain or cancellation must not hide a failed stop.
+				err = errors.New("无法确认 Docker 任务已退出，请在执行机器核实后重试")
+			}
 			batcher.finalizeProtocol(err == nil)
 			batcher.flush(context.Background())
-			result := execResult{result: batcher.taskResult(completed.output)}
+			result := execResult{result: batcher.taskResult(completed.output), dockerExit: completed.dockerExit}
+			if result.dockerExit == domain.RunnerDockerExitUnconfirmed {
+				result.status, result.errMsg = domain.RunnerTaskFailed, err.Error()
+				return result
+			}
 			if stalledOut {
 				result.status = domain.RunnerTaskFailed
 				result.errMsg = fmt.Sprintf("executor produced no output for %s (stall timeout)", stallTimeout)
 				return result
 			}
-			if canceled || (stoppedAfterDrain && ctx.Err() != nil) {
+			if canceled || ctx.Err() != nil {
 				result.status = domain.RunnerTaskCanceled
 				result.errMsg = "runner stopped"
 				return result
@@ -311,6 +322,7 @@ type execResult struct {
 	exitCode      int
 	result        string
 	errMsg        string
+	dockerExit    string
 	recoveryState string
 	outputs       *domain.RunnerTaskOutputs
 }

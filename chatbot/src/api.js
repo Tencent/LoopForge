@@ -25,7 +25,7 @@ export async function api(path, options = {}) {
             ? `Request failed (HTTP ${response.status}).`
             : `请求失败（${response.status}）`),
       ),
-      { status: response.status },
+      { status: response.status, code: data?.code },
     );
   return data;
 }

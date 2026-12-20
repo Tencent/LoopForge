@@ -69,7 +69,7 @@ New installations save generated secrets, data paths and explicit overrides in `
 
 Run it as the installation owner, including an ordinary Linux user. If that user cannot access Docker directly, the installer validates sudo and uses `sudo -n docker` consistently for Compose, schema installation and seeds. Before each operation it checks whether sudo credentials expired during a long build, prompting again in a terminal or failing with instructions in unattended mode. It does not require adding the user to the Docker group or logging out. For unattended installations run `sudo -v` first; `LOOPFORGE_YES=1` accepts installation prompts but does not bypass operating-system permissions. Without sudo or Docker access it fails immediately with instructions. Rootless Docker uses its active context's Unix socket; remote Docker contexts need a separately configured deployment because sandbox workspaces are local bind mounts.
 
-`compose.yaml` is the published-image stack and never builds: `./start.sh`, `scripts/install.sh` and a plain `docker compose --profile platform up` all pull the GHCR release pinned there (currently `ghcr.io/tencent/loopforge:0.4.5`). The pin matches the checkout's migrations and seeds, so check out a release tag when you install. Set `LOOPFORGE_IMAGE` (for example to an `@sha256:` digest) only to override it; a value saved in `.env` takes precedence over later pin changes.
+`compose.yaml` is the published-image stack and never builds: `./start.sh`, `scripts/install.sh` and a plain `docker compose --profile platform up` all pull the GHCR release pinned there (currently `ghcr.io/tencent/loopforge:0.4.6`). The pin matches the checkout's migrations and seeds, so check out a release tag when you install. Set `LOOPFORGE_IMAGE` (for example to an `@sha256:` digest) only to override it; a value saved in `.env` takes precedence over later pin changes.
 
 To upgrade, update the checkout first, apply any manual migrations required by the release, then refresh the containers. The Compose upgrade applies sandbox migration 041 before starting the platform when needed. See [Migrating existing sandboxes to inline assets](#migrating-existing-sandboxes-to-inline-assets).
 
@@ -370,6 +370,16 @@ For a deployment using an external MySQL server and no Compose startup, run this
 SQL file in the deployment's database upgrade step before starting the new binary.
 If the Compose migration fails, review `docker compose --profile platform logs
 artifact-migration`, resolve the database error and rerun the upgrade.
+
+### Upgrading from v0.4.5 to v0.4.6
+
+1. Pause new dispatches and scheduled work, let active runs and Runner tasks finish, and back up MySQL and the data directory. On takeover, the scheduler requests cancellation of outstanding node tasks and waits for them to leave the active queue before retrying. An interrupted script can run again; check any external side effects before retrying it manually.
+2. Check out `v0.4.6`, update any `LOOPFORGE_IMAGE` and `AGENTFLOW_BROWSER_IMAGE` overrides in `.env` to the matching release, and run `./start.sh pull`. Stop other API and worker processes sharing the database before the upgrade.
+3. Update [connected execution machines](conversation-native-cli.md) to Runner 0.13.8. This includes the 0.13.7 task concurrency limit and confirms that a canceled Docker command and its descendants have stopped before a replacement can start. Check `/api/health?ready=1`, reopen a previous conversation and verify an existing LOOP before resuming dispatches.
+
+The optional `outputs.dockerExit` completion field needs no database migration. Older Runners can still run tasks. If a started task loses its Runner lease or Docker cancellation cannot be confirmed (including older Runners and custom images without Python 3), the interrupted step fails instead of being automatically dispatched again. Check the named task on the execution machine, stop any remaining writers and verify external side effects before manually retrying. Do not stop a shared container while other work is running.
+
+Startup adds the schema for assistant activity, Main Bot skills and memory, issue attachments, run assets and notification mentions. If you manage DDL separately, review `054_assistant_activity_chunks.sql`, `055_assistant_skills_memory.sql` and **both** `056_issue_attachments.sql` and `056_notification_delivery_mentions.sql` under `migrations/` before starting the new binary. Compose also replays `044_product_delivery_review_rework.sql` to update the built-in product review step where it still matches the original defaults. External installations can apply that catalog update separately.
 
 ### Migrating existing sandboxes to inline assets
 

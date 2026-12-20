@@ -120,6 +120,20 @@ func TestExecuteProcessAndSandboxCancellation(t *testing.T) {
 	if result.status != domain.RunnerTaskCanceled {
 		t.Fatalf("sandbox=%+v", result)
 	}
+	// A custom Docker image without supervision cannot acknowledge exit.
+	// Merely canceling the client must not be reported as a clean stop.
+	unmanaged := &cvRBlockingRunnerSandbox{workspace: t.TempDir(), started: make(chan struct{})}
+	ctx, cancel = context.WithCancel(t.Context())
+	defer cancel()
+	go func() {
+		<-unmanaged.started
+		cancel()
+	}()
+	task := domain.RunnerTask{ID: "cancel-docker", Sandbox: domain.RunnerSandbox(domain.SandboxProfile{Driver: "docker"})}
+	result = d.executeSandboxProcess(ctx, task, unmanaged, flowruntime.CommandSpec{Argv: []string{"x"}})
+	if result.status != domain.RunnerTaskFailed || result.dockerExit != domain.RunnerDockerExitUnconfirmed {
+		t.Fatalf("unconfirmed Docker exit=%+v", result)
+	}
 }
 
 func TestExecuteCodeBuddySOPStopsAtDrainDeadline(t *testing.T) {

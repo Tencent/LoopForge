@@ -1471,7 +1471,8 @@ func (r *RunsRepo) TryAcquireRunLease(runID, instanceID string, generation int, 
 			return fmt.Errorf("run cannot be leased")
 		}
 		now := time.Now().UTC()
-		if current.OwnerInstanceID != "" && current.OwnerInstanceID != instanceID && current.LeaseUntil != nil && current.LeaseUntil.After(now) {
+		live := current.LeaseUntil != nil && current.LeaseUntil.After(now)
+		if current.OwnerInstanceID != "" && current.OwnerInstanceID != instanceID && live {
 			return ErrRunLeaseHeld
 		}
 		if generation != current.Generation && !(current.Generation == 0 && generation == 1) {
@@ -1482,7 +1483,9 @@ func (r *RunsRepo) TryAcquireRunLease(runID, instanceID string, generation int, 
 			if generation != current.Generation {
 				return ErrRunLeaseLost
 			}
-			if current.Status != "running" {
+			// A restarted container can reuse the same host and PID. Only
+			// reacquiring a live running lease may keep its dispatch generation.
+			if current.Status != "running" || !live {
 				newGeneration++
 			}
 		} else if current.Generation == 0 {
@@ -1507,6 +1510,24 @@ func (r *RunsRepo) RenewRunLease(runID, instanceID string, generation int, ttl t
 		return ErrRunLeaseLost
 	}
 	return nil
+}
+
+// QueueRunnerTaskAtLease serializes a node dispatch with lease takeover. An
+// old scheduler must either enqueue before the recovery scan, or lose the
+// lease and enqueue nothing, even if it spent a long time preparing the task.
+func (r *RunsRepo) QueueRunnerTaskAtLease(task domain.RunnerTask, instanceID string, generation int) error {
+	return r.DB.Transaction(func(tx *gorm.DB) error {
+		current, err := r.takeRunForUpdate(tx.Select("status", "owner_instance_id", "execution_generation", "lease_until"), task.RunID)
+		if err != nil {
+			return err
+		}
+		if instanceID == "" || generation <= 0 || current.Status != "running" ||
+			current.OwnerInstanceID != instanceID || current.Generation != generation ||
+			current.LeaseUntil == nil || !current.LeaseUntil.After(time.Now().UTC()) {
+			return ErrRunLeaseLost
+		}
+		return r.runners.putRunnerTask(tx, task)
+	})
 }
 
 func (r *RunsRepo) ReleaseRunLease(runID, instanceID string, generation int) error {
