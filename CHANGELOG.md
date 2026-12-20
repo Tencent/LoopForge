@@ -9,6 +9,7 @@ Platform releases use `vX.Y.Z` tags and publish `ghcr.io/tencent/loopforge`. Loo
 - A replacement scheduler requests cancellation of outstanding Runner node tasks and waits for them to stop before dispatching again. A scheduler that lost its lease can no longer queue late node work. Runner 0.13.7 also applies the personal machine's concurrency limit to tasks.
 - Preserve the last complete workspace checkpoint when reclamation fails. LOOP results retain the full diff and warn when a successful run leaves code unpushed. The built-in product review can send the design back for revision.
 - Add CodeBuddy enterprise-domain keys and WeCom group robot notifications with member mentions. Model selectors load paginated catalogs, and unpinned CodeBuddy roles honor the saved model.
+- The external workflow usage reporter now accepts RFC3339 timestamps with variable fractional seconds on Python 3.9 and 3.10.
 
 **Upgrading from v0.4.5.** Drain active work and back up the database and data directory. Check out `v0.4.6`, update saved image overrides and run `./start.sh pull`. See the [upgrade checklist](docs/deployment.md#upgrading-from-v045-to-v046) for Runner updates, additive schema changes and the built-in template update.
 
