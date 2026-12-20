@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 )
@@ -235,6 +236,45 @@ func TestProjectContentWritesRequireMembership(t *testing.T) {
 	if code := call(other, "DELETE", "/api/rules?id=rule1", ""); code != 403 {
 		t.Fatalf("non-member delete rule: %d", code)
 	}
+	t.Run("authenticated PUT /api/skills allows inline SKILL.md up to 10MB while preserving membership and non-skill limits", func(t *testing.T) {
+		largeContent := strings.Repeat("a", 3<<20)
+		largeSkill, _ := json.Marshal(map[string]any{
+			"id":        "large-inline-skill",
+			"projectId": "p1",
+			"name":      "Large Inline Skill",
+			"content":   largeContent,
+		})
+		if w := request(other, "PUT", "/api/skills", string(largeSkill)); w.Code != http.StatusForbidden {
+			t.Fatalf("non-member large skill: want 403, got %d %s", w.Code, w.Body.String())
+		}
+		if w := request(viewer, "PUT", "/api/skills", string(largeSkill)); w.Code != http.StatusForbidden {
+			t.Fatalf("viewer large skill: want 403, got %d %s", w.Code, w.Body.String())
+		}
+		if w := request(member, "PUT", "/api/skills", string(largeSkill)); w.Code != http.StatusOK {
+			t.Fatalf("member 3MB inline SKILL.md: want 200, got %d %s", w.Code, w.Body.String())
+		}
+		if w := request(member, "GET", "/api/skills/large-inline-skill/files/SKILL.md", ""); w.Code != http.StatusOK || w.Body.Len() != len(largeContent) {
+			t.Fatalf("stored SKILL.md: status=%d len=%d, want 200 len=%d", w.Code, w.Body.Len(), len(largeContent))
+		}
+		tooLargeSkill, _ := json.Marshal(map[string]any{
+			"id":        "too-large-inline-skill",
+			"projectId": "p1",
+			"name":      "Too Large Inline Skill",
+			"content":   strings.Repeat("b", int(domain.SkillFileMaxBytes)+1),
+		})
+		if w := request(member, "PUT", "/api/skills", string(tooLargeSkill)); w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "10MB") {
+			t.Fatalf("member >10MB inline SKILL.md: want 400 with 10MB error, got %d %s", w.Code, w.Body.String())
+		}
+		oversizedRule, _ := json.Marshal(map[string]any{
+			"id":        "oversized-rule",
+			"projectId": "p1",
+			"name":      "Oversized Rule",
+			"content":   strings.Repeat("r", defaultJSONBodyLimit+1),
+		})
+		if w := request(member, "PUT", "/api/rules", string(oversizedRule)); w.Code != http.StatusRequestEntityTooLarge {
+			t.Fatalf("member >2MB PUT /api/rules: want 413, got %d %s", w.Code, w.Body.String())
+		}
+	})
 	if err := s.PutSandbox(domain.SandboxProfile{ID: "sb-global", Name: "Base", Driver: domain.SandboxDriverDocker, Dockerfile: &domain.SandboxDockerfile{Content: "FROM alpine"}}); err != nil {
 		t.Fatal(err)
 	}
