@@ -7,6 +7,18 @@ import (
 	"agentflow/internal/domain"
 )
 
+// ResolveClaudeCodeCredential returns the Claude Code executor's credential:
+// from the bound model provider when one is selected, otherwise from the
+// legacy per-executor fields. The provider's wire protocol is carried through
+// so the binding can adapt it (Messages↔Chat Completions) when needed.
+func ResolveClaudeCodeCredential(user domain.User) ProviderCredential {
+	cred := ProviderCredential{APIKey: user.ClaudeCodeAPIKey, BaseURL: user.ClaudeCodeBaseURL}
+	if provider, ok := user.ProviderByID(user.ClaudeCodeProviderID); ok {
+		cred = ProviderCredential{APIKey: provider.APIKey, BaseURL: provider.BaseURL, Protocol: provider.Protocol, Models: provider.Models}
+	}
+	return cred
+}
+
 // BindClaudeCodeCredential selects exactly one authentication variable for a
 // personal key or gateway token. A runner's local login stays independent.
 func BindClaudeCodeCredential(env map[string]string, credential, baseURL string) bool {

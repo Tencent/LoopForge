@@ -139,6 +139,55 @@ func TestClaudeCodeBaseURLNormalizedOnSave(t *testing.T) {
 	}
 }
 
+func TestModelProvidersRoundTrip(t *testing.T) {
+	st, err := OpenTest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	if err := st.PutUser(domain.User{LoginName: "model-provider-owner"}); err != nil {
+		t.Fatal(err)
+	}
+	user, _ := st.UserByLoginName("model-provider-owner")
+	providers := []domain.ModelProvider{
+		{ID: "deepseek", Name: "DeepSeek", BaseURL: "https://api.deepseek.com/v1", APIKey: "ds-secret", Models: []domain.CLIModel{{ID: "deepseek-chat"}}},
+	}
+	updated, err := st.UpdateUserCredentials(user.ID, UserCredentialUpdate{
+		ModelProviders:       &providers,
+		ClaudeCodeProviderID: strPtr("deepseek"),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(updated.ModelProviders) != 1 || updated.ModelProviders[0].Protocol != "chat" {
+		t.Fatalf("provider not normalized: %+v", updated.ModelProviders)
+	}
+	if updated.ClaudeCodeProviderID != "deepseek" {
+		t.Fatalf("provider binding lost: %q", updated.ClaudeCodeProviderID)
+	}
+	// The provider key must be hidden from public responses.
+	public := domain.PublicUser(updated)
+	if strings.Contains(mustJSONString(public), "ds-secret") || !public.ModelProviders[0].APIKeyConfigured {
+		t.Fatalf("provider key leaked or flag lost: %+v", public.ModelProviders)
+	}
+	// Round-trip through a fresh read.
+	again, ok := st.User(user.ID)
+	if !ok || len(again.ModelProviders) != 1 || again.ModelProviders[0].APIKey != "ds-secret" || again.ClaudeCodeProviderID != "deepseek" {
+		t.Fatalf("provider round-trip failed: %+v", again.ModelProviders)
+	}
+	// Binding to a missing provider is rejected.
+	if _, err := st.UpdateUserCredentials(user.ID, UserCredentialUpdate{ClaudeCodeProviderID: strPtr("missing")}); err == nil {
+		t.Fatal("binding to a missing provider accepted")
+	}
+}
+
+func strPtr(s string) *string { return &s }
+
+func mustJSONString(v any) string {
+	raw, _ := json.Marshal(v)
+	return string(raw)
+}
+
 func TestProviderUserCredentials(t *testing.T) {
 	for _, driver := range []string{"memory", "mysql"} {
 		t.Run(driver, func(t *testing.T) {

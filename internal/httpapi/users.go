@@ -107,6 +107,9 @@ func (h *usersHandlers) user(c *gin.Context) {
 			errors.Is(err, domain.ErrCodeBuddyEnterpriseEndpointRequired) ||
 			errors.Is(err, domain.ErrInvalidAntigravityGeminiBaseURL) ||
 			errors.Is(err, domain.ErrInvalidClaudeCodeBaseURL) ||
+			errors.Is(err, domain.ErrInvalidModelProviderBaseURL) ||
+			errors.Is(err, domain.ErrInvalidModelProviderProtocol) ||
+			errors.Is(err, domain.ErrModelProviderNameRequired) ||
 			errors.Is(err, domain.ErrInvalidClaudeCodeAuthMode) ||
 			errors.Is(err, domain.ErrInvalidClaudeCodeBearerCredential) ||
 			errors.Is(err, domain.ErrClaudeCodeCredentialRequired) {

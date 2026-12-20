@@ -43,7 +43,9 @@ type userWithConfig struct {
 	ClaudeCodeAPIKey             *string    `gorm:"column:claude_code_api_key"`
 	ClaudeCodeBaseURL            *string    `gorm:"column:claude_code_base_url"`
 	ClaudeCodeModels             *string    `gorm:"column:claude_code_models"`
+	ClaudeCodeProviderID         *string    `gorm:"column:claude_code_provider_id"`
 	AgentCLICredentials          *string    `gorm:"column:agent_cli_credentials"`
+	ModelProviders               *string    `gorm:"column:model_providers"`
 	AssistantDefaults            *string    `gorm:"column:assistant_defaults"`
 	Created                      *time.Time `gorm:"column:created_at"`
 	Updated                      *time.Time `gorm:"column:updated_at"`
@@ -56,8 +58,8 @@ const userSelectColumns = `u.id, u.staff_id, u.login_name, u.chinese_name, u.dep
 	EXISTS (SELECT 1 FROM user_git_http_credentials h WHERE h.user_id = u.id AND h.host = 'github.com') AS github_credential_configured,
 	c.gongfeng_refresh_token, c.gongfeng_token_expires_at, c.codebuddy_api_key, c.codebuddy_base_url,
 	COALESCE(c.codebuddy_internet_environment, '') AS codebuddy_internet_environment, c.codebuddy_models,
-	c.codex_api_key, c.codex_base_url, c.codex_models, c.claude_code_api_key, c.claude_code_base_url, c.claude_code_models,
-	c.agent_cli_credentials, c.assistant_defaults,
+	c.codex_api_key, c.codex_base_url, c.codex_models, c.claude_code_api_key, c.claude_code_base_url, c.claude_code_models, c.claude_code_provider_id,
+	c.agent_cli_credentials, c.model_providers, c.assistant_defaults,
 	u.created_at, u.updated_at`
 
 func (r userWithConfig) toDomain() domain.User {
@@ -99,9 +101,18 @@ func (r userWithConfig) toDomain() domain.User {
 	if r.ClaudeCodeBaseURL != nil {
 		u.ClaudeCodeBaseURL = *r.ClaudeCodeBaseURL
 	}
+	if r.ClaudeCodeProviderID != nil {
+		u.ClaudeCodeProviderID = *r.ClaudeCodeProviderID
+	}
 	u.ClaudeCodeModels = decodeCLIModels(r.ClaudeCodeModels)
 	if r.AgentCLICredentials != nil {
 		_ = json.Unmarshal([]byte(*r.AgentCLICredentials), &u.AgentCLICredentials)
+	}
+	if r.ModelProviders != nil {
+		_ = json.Unmarshal([]byte(*r.ModelProviders), &u.ModelProviders)
+	}
+	if len(u.ModelProviders) == 0 {
+		u.ModelProviders = deriveLegacyProviders(u)
 	}
 	if r.AssistantDefaults != nil {
 		_ = json.Unmarshal([]byte(*r.AssistantDefaults), &u.AssistantDefaults)
@@ -183,6 +194,8 @@ func (r *UsersRepo) PutUser(v domain.User) error {
 		v.GongfengTokenExpiresAt = old.GongfengTokenExpiresAt
 		v.CodexAPIKey, v.CodexBaseURL, v.CodexModels = old.CodexAPIKey, old.CodexBaseURL, old.CodexModels
 		v.ClaudeCodeAPIKey, v.ClaudeCodeBaseURL, v.ClaudeCodeModels = old.ClaudeCodeAPIKey, old.ClaudeCodeBaseURL, old.ClaudeCodeModels
+		v.ClaudeCodeProviderID = old.ClaudeCodeProviderID
+		v.ModelProviders = old.ModelProviders
 		v.CodeBuddyAPIKey = old.CodeBuddyAPIKey
 		v.CodeBuddyBaseURL = old.CodeBuddyBaseURL
 		v.CodeBuddyInternetEnvironment = old.CodeBuddyInternetEnvironment
@@ -282,9 +295,15 @@ type UserCredentialUpdate struct {
 	ClaudeCodeAuthMode           string                    `json:"claudeCodeAuthMode"`
 	ClaudeCodeBaseURL            *string                   `json:"claudeCodeBaseUrl"`
 	ClaudeCodeModels             *[]domain.CLIModel        `json:"claudeCodeModels"`
+	// ClaudeCodeProviderID binds the Claude Code executor to a model provider;
+	// a non-nil value selects it, "" unbinds.
+	ClaudeCodeProviderID *string `json:"claudeCodeProviderId"`
 	// AgentCLICredentials updates the agent CLIs by kind; absent fields keep
 	// the stored value. CodeBuddy, Codex and Claude Code stay on their own columns.
 	AgentCLICredentials map[string]AgentCLICredentialUpdate `json:"agentCliCredentials"`
+	// ModelProviders replaces the whole provider list when non-nil. Providers
+	// are the shared OpenAI/Anthropic-compatible backends any executor can use.
+	ModelProviders *[]domain.ModelProvider `json:"modelProviders"`
 }
 
 type AgentCLICredentialUpdate struct {
@@ -389,6 +408,22 @@ func (r *UsersRepo) updateUserCredentials(id int64, update UserCredentialUpdate)
 		}
 		user.ClaudeCodeBaseURL = baseURL
 	}
+	if update.ModelProviders != nil {
+		providers, err := normalizeModelProviders(*update.ModelProviders)
+		if err != nil {
+			return domain.User{}, err
+		}
+		user.ModelProviders = providers
+	}
+	if update.ClaudeCodeProviderID != nil {
+		providerID := strings.TrimSpace(*update.ClaudeCodeProviderID)
+		if providerID != "" {
+			if _, ok := user.ProviderByID(providerID); !ok {
+				return domain.User{}, fmt.Errorf("模型后端 %s 不存在", providerID)
+			}
+		}
+		user.ClaudeCodeProviderID = providerID
+	}
 	if update.CodexModels != nil {
 		models, err := normalizeCLIModels(*update.CodexModels)
 		if err != nil {
@@ -460,8 +495,10 @@ func (r *UsersRepo) writeUserConfig(v domain.User) error {
 		"codebuddy_models":               encodeCLIModels(v.CodeBuddyModels),
 		"codex_api_key":                  nullableString(v.CodexAPIKey), "codex_base_url": nullableString(v.CodexBaseURL), "codex_models": encodeCLIModels(v.CodexModels),
 		"claude_code_api_key": nullableString(v.ClaudeCodeAPIKey), "claude_code_base_url": nullableString(v.ClaudeCodeBaseURL), "claude_code_models": encodeCLIModels(v.ClaudeCodeModels),
-		"agent_cli_credentials": encodeAgentCLICredentials(v.AgentCLICredentials),
-		"created_at":            timePtr(v.CreatedAt), "updated_at": timePtr(v.UpdatedAt),
+		"claude_code_provider_id": nullableString(v.ClaudeCodeProviderID),
+		"agent_cli_credentials":   encodeAgentCLICredentials(v.AgentCLICredentials),
+		"model_providers":         encodeModelProviders(v.ModelProviders),
+		"created_at":              timePtr(v.CreatedAt), "updated_at": timePtr(v.UpdatedAt),
 	}
 	return upsert(r.DB, "user_configs", values)
 }
@@ -551,6 +588,97 @@ func encodeAgentCLICredentials(creds map[string]domain.AgentCLICredential) any {
 		return nil
 	}
 	return string(raw)
+}
+
+// normalizeModelProviders validates a provider list and its model catalogs,
+// deduplicating provider IDs.
+func normalizeModelProviders(providers []domain.ModelProvider) ([]domain.ModelProvider, error) {
+	if len(providers) > MaxCLIModels {
+		return nil, fmt.Errorf("模型后端最多 %d 个", MaxCLIModels)
+	}
+	out := make([]domain.ModelProvider, 0, len(providers))
+	seen := map[string]bool{}
+	for _, provider := range providers {
+		normalized, err := domain.NormalizeModelProvider(provider)
+		if err != nil {
+			return nil, err
+		}
+		if normalized.ID == "" {
+			return nil, errors.New("模型后端缺少 ID")
+		}
+		if seen[normalized.ID] {
+			return nil, fmt.Errorf("模型后端 ID %s 重复", normalized.ID)
+		}
+		seen[normalized.ID] = true
+		models, err := normalizeCLIModels(provider.Models)
+		if err != nil {
+			return nil, fmt.Errorf("模型后端 %s：%w", normalized.ID, err)
+		}
+		normalized.Models = models
+		out = append(out, normalized)
+	}
+	return out, nil
+}
+
+func encodeModelProviders(providers []domain.ModelProvider) any {
+	if len(providers) == 0 {
+		return nil
+	}
+	raw, err := json.Marshal(providers)
+	if err != nil {
+		return nil
+	}
+	return string(raw)
+}
+
+// deriveLegacyProviders synthesizes shared model providers from a user's
+// legacy per-executor credentials, so existing OpenAI/Anthropic-compatible
+// backends surface in the unified provider view without a destructive
+// migration. Special harnesses (CodeBuddy, Codex Responses, Cursor) stay on
+// their own fields. The derived providers are not persisted until the user
+// edits them.
+func deriveLegacyProviders(user domain.User) []domain.ModelProvider {
+	var providers []domain.ModelProvider
+	if strings.TrimSpace(user.ClaudeCodeAPIKey) != "" || strings.TrimSpace(user.ClaudeCodeBaseURL) != "" {
+		providers = append(providers, domain.ModelProvider{
+			ID: "legacy-claude-code", Name: "Claude Code（Anthropic）",
+			BaseURL: user.ClaudeCodeBaseURL, Protocol: domain.AgentCLIProtocolMessages,
+			APIKey: user.ClaudeCodeAPIKey, Models: user.ClaudeCodeModels,
+		})
+	}
+	for _, kind := range domain.AgentCLIExecutorKinds {
+		if kind == "cursor" || kind == "agy" {
+			// Cursor talks only to Cursor; Antigravity defaults to Gemini.
+			continue
+		}
+		cred := user.AgentCLICredentials[kind]
+		if strings.TrimSpace(cred.APIKey) == "" && strings.TrimSpace(cred.BaseURL) == "" {
+			continue
+		}
+		protocol := domain.NormalizeAgentCLIProtocol(kind, cred.Protocol)
+		providers = append(providers, domain.ModelProvider{
+			ID: "legacy-" + kind, Name: legacyProviderLabel(kind),
+			BaseURL: cred.BaseURL, Protocol: protocol, APIKey: cred.APIKey, Models: cred.Models,
+		})
+	}
+	return providers
+}
+
+func legacyProviderLabel(kind string) string {
+	switch kind {
+	case "opencode":
+		return "OpenCode"
+	case "kimi":
+		return "Kimi Code"
+	case "pi":
+		return "Pi"
+	case "dsh":
+		return "DeepSeek Harness"
+	case "zcode":
+		return "ZCode"
+	default:
+		return kind
+	}
 }
 
 const (

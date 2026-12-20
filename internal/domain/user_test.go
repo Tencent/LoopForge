@@ -73,3 +73,63 @@ func TestNormalizeClaudeCodeBaseURL(t *testing.T) {
 		}
 	}
 }
+
+func TestNormalizeModelProviderBaseURL(t *testing.T) {
+	for _, tc := range []struct {
+		baseURL, protocol, want string
+		wantErr                 bool
+	}{
+		{"https://api.deepseek.com/v1", "messages", "https://api.deepseek.com/anthropic", false},
+		{"https://api.deepseek.com/v1", "chat", "https://api.deepseek.com/v1", false},
+		{"https://api.deepseek.com/anthropic", "chat", "https://api.deepseek.com", false},
+		{"https://api.deepseek.com/anthropic", "messages", "https://api.deepseek.com/anthropic", false},
+		{"https://gateway.example.com/v1", "chat", "https://gateway.example.com/v1", false},
+		{"", "chat", "", false},
+		{"ftp://api.deepseek.com", "chat", "", true},
+	} {
+		got, err := NormalizeModelProviderBaseURL(tc.baseURL, tc.protocol)
+		if tc.wantErr {
+			if err == nil {
+				t.Fatalf("NormalizeModelProviderBaseURL(%q, %q) = %q, nil; want error", tc.baseURL, tc.protocol, got)
+			}
+			continue
+		}
+		if err != nil || got != tc.want {
+			t.Fatalf("NormalizeModelProviderBaseURL(%q, %q) = %q, %v; want %q", tc.baseURL, tc.protocol, got, err, tc.want)
+		}
+	}
+}
+
+func TestInferModelProviderProtocol(t *testing.T) {
+	for raw, want := range map[string]string{
+		"":                                                "",
+		"https://api.deepseek.com/v1":                     "chat",
+		"https://api.deepseek.com":                        "chat",
+		"https://api.deepseek.com/anthropic":              "messages",
+		"https://open.bigmodel.cn/api/anthropic":          "messages",
+		"https://gateway.example.com/v1":                  "chat",
+		"https://gateway.example.com/v1/chat/completions": "chat",
+	} {
+		if got := InferModelProviderProtocol(raw); got != want {
+			t.Fatalf("InferModelProviderProtocol(%q) = %q; want %q", raw, got, want)
+		}
+	}
+}
+
+func TestNormalizeModelProvider(t *testing.T) {
+	provider, err := NormalizeModelProvider(ModelProvider{
+		ID: "deepseek", Name: "DeepSeek", BaseURL: "https://api.deepseek.com/v1",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if provider.Protocol != "chat" {
+		t.Fatalf("protocol not inferred: %q", provider.Protocol)
+	}
+	if _, err := NormalizeModelProvider(ModelProvider{ID: "x"}); err == nil {
+		t.Fatal("provider without a name accepted")
+	}
+	if _, err := NormalizeModelProvider(ModelProvider{ID: "x", Name: "y", Protocol: "responses"}); err == nil {
+		t.Fatal("reserved responses protocol accepted")
+	}
+}

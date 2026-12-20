@@ -1146,9 +1146,12 @@ func (d *Daemon) executeInvocation(ctx context.Context, task domain.RunnerTask) 
 	if sandbox == nil || !strings.EqualFold(task.Sandbox.Profile.Driver, "docker") {
 		argv = resolveCommandPath(argv)
 	}
-	argv, credentialEnv, err := bindInvocationCredentials(inv, prepared.Command.CredentialBindings, argv, workspace, driver == domain.SandboxDriverDocker)
+	argv, credentialEnv, stopTranslators, err := bindInvocationCredentials(inv, prepared.Command.CredentialBindings, argv, workspace, driver == domain.SandboxDriverDocker)
 	if err != nil {
 		return execResult{status: domain.RunnerTaskFailed, errMsg: err.Error()}, nil
+	}
+	if stopTranslators != nil {
+		defer stopTranslators()
 	}
 	if runtime.IsAgentCLI(prepared.Command.Provider) {
 		var agentEnv map[string]string
@@ -1362,23 +1365,25 @@ func bindSandboxPrivateHome(workspace, driver, provider string, env map[string]s
 
 // bindInvocationCredentials maps the closed credential bindings onto the
 // task process. Local mode leaves the CLI login state untouched; personal
-// mode injects only the selected provider's saved credential.
-func bindInvocationCredentials(inv *domain.RunnerInvocation, bindings []runtime.CredentialBinding, argv []string, workspace string, docker bool) ([]string, map[string]string, error) {
+// mode injects only the selected provider's saved credential. The returned
+// cleanup stops any protocol translators started for this invocation.
+func bindInvocationCredentials(inv *domain.RunnerInvocation, bindings []runtime.CredentialBinding, argv []string, workspace string, docker bool) ([]string, map[string]string, func(), error) {
 	env := map[string]string{}
 	personal := inv.CredentialSource == domain.RuntimeAuthPersonal
+	var translators []*runtime.TranslatorServer
 	for _, binding := range bindings {
 		switch binding {
 		case runtime.BindCodeBuddy:
 			key := strings.TrimSpace(inv.CodeBuddyAPIKey)
 			if key == "" {
-				return nil, nil, errors.New("CodeBuddy 个人 API Key 未配置")
+				return nil, nil, nil, errors.New("CodeBuddy 个人 API Key 未配置")
 			}
 			var err error
 			argv, err = runtime.BindCodeBuddyCredential(argv, env, runtime.CodeBuddyCredential{
 				APIKey: key, BaseURL: inv.CodeBuddyBaseURL, InternetEnvironment: inv.CodeBuddyInternetEnvironment,
 			}, workspace, "", docker)
 			if err != nil {
-				return nil, nil, err
+				return nil, nil, nil, err
 			}
 		case runtime.BindCodex:
 			if !personal {
@@ -1386,26 +1391,42 @@ func bindInvocationCredentials(inv *domain.RunnerInvocation, bindings []runtime.
 			}
 			key := strings.TrimSpace(inv.CodexAPIKey)
 			if key == "" {
-				return nil, nil, errors.New("Codex 个人 API Key 未配置")
+				return nil, nil, nil, errors.New("Codex 个人 API Key 未配置")
 			}
 			env["CODEX_API_KEY"] = key
 			withProvider, err := runtime.CodexUserProviderArgv(argv, inv.CodexBaseURL)
 			if err != nil {
-				return nil, nil, err
+				return nil, nil, nil, err
 			}
 			argv = withProvider
 		case runtime.BindClaudeCode:
 			if !personal {
 				continue
 			}
-			if !runtime.BindClaudeCodeCredential(env, inv.ClaudeCodeAPIKey, inv.ClaudeCodeBaseURL) {
-				return nil, nil, errors.New("Claude Code 个人 API Key 未配置")
+			cred := runtime.ProviderCredential{APIKey: inv.ClaudeCodeAPIKey, BaseURL: inv.ClaudeCodeBaseURL, Protocol: inv.ClaudeCodeProtocol}
+			var server *runtime.TranslatorServer
+			var err error
+			driver := "local"
+			if docker {
+				driver = "docker"
+			}
+			argv, env, server, err = runtime.BindClaudeCodeProviderArgv(argv, env, cred, driver)
+			if err != nil {
+				return nil, nil, nil, err
+			}
+			if server != nil {
+				translators = append(translators, server)
 			}
 		case runtime.BindGit, runtime.BindMCP, runtime.BindAgentCLI:
 			continue
 		}
 	}
-	return argv, env, nil
+	cleanup := func() {
+		for _, server := range translators {
+			_ = server.Close()
+		}
+	}
+	return argv, env, cleanup, nil
 }
 
 // checkoutInvocationRepositories checks out every repository the invocation

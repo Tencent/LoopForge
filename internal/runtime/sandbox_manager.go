@@ -512,6 +512,7 @@ func (s *managedSandbox) Exec(ctx context.Context, command CommandSpec, sink Eve
 	if err != nil {
 		return "", err
 	}
+	defer bound.CloseTranslators()
 	cleanup, err := bindCommandGitSSH(ctx, s.Sandbox, s.workspace, &bound, credentials)
 	if err != nil {
 		return "", err

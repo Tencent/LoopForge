@@ -263,6 +263,7 @@ func (e *Engine) dispatchRunnerTask(ctx context.Context, runnerID string, run do
 			}
 			invocation.ClaudeCodeAPIKey = sb.credentialSnapshot().ClaudeCode.APIKey
 			invocation.ClaudeCodeBaseURL = sb.credentialSnapshot().ClaudeCode.BaseURL
+			invocation.ClaudeCodeProtocol = sb.credentialSnapshot().ClaudeCode.Protocol
 		case "codebuddy":
 			credential := sb.credentialSnapshot().CodeBuddy
 			if strings.TrimSpace(credential.APIKey) == "" {
