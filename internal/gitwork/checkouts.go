@@ -2,17 +2,21 @@ package gitwork
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"sort"
 	"strings"
+
+	"agentflow/internal/domain"
 )
 
 // Checkout is a git checkout found in a workspace: its remote URLs and the
 // commits its local branches point at.
 type Checkout struct {
 	Dir     string   `json:"dir"`
+	Origin  string   `json:"origin,omitempty"`
 	Remotes []string `json:"remotes"`
 	Heads   []string `json:"heads"`
 }
@@ -28,6 +32,57 @@ const (
 // user, hence safe.directory; see checkoutGit for why that stays safe on the
 // host that scans them.
 func Checkouts(ctx context.Context, root string) []Checkout {
+	return checkouts(ctx, root, false)
+}
+
+// CheckoutsIncludingNested also scans below each checkout. A conversation can
+// clone an independent repository inside an existing checkout for a LOOP.
+func CheckoutsIncludingNested(ctx context.Context, root string) []Checkout {
+	return checkouts(ctx, root, true)
+}
+
+func checkouts(ctx context.Context, root string, includeNested bool) []Checkout {
+	dirs := checkoutDirectories(root, includeNested)
+	out := []Checkout{}
+	for _, dir := range dirs {
+		remotes, _ := checkoutGit(ctx, dir, "config", "--local", "--no-includes", "--get-regexp", `^remote\..*\.url$`)
+		heads, err := checkoutGit(ctx, dir, "for-each-ref", "--format=%(objectname)", "refs/heads")
+		if err != nil {
+			continue
+		}
+		rel, _ := filepath.Rel(root, dir)
+		checkout := Checkout{Dir: filepath.ToSlash(rel), Heads: uniqueLines(heads)}
+		for _, line := range strings.Split(remotes, "\n") {
+			if key, url, ok := strings.Cut(strings.TrimSpace(line), " "); ok && strings.TrimSpace(url) != "" {
+				url = strings.TrimSpace(url)
+				checkout.Remotes = append(checkout.Remotes, url)
+				if key == "remote.origin.url" {
+					checkout.Origin = url
+				}
+			}
+		}
+		out = append(out, checkout)
+	}
+	return out
+}
+
+// UnboundWorkspaceRepositories returns relative paths for clones created by a chat
+// inside an initially empty workspace. A checkout at the root already has
+// the standard workspace label.
+func UnboundWorkspaceRepositories(root string) []domain.RepositoryContext {
+	if _, err := os.Lstat(filepath.Join(root, ".git")); !os.IsNotExist(err) {
+		return nil
+	}
+	dirs := checkoutDirectories(root, false)
+	repositories := make([]domain.RepositoryContext, 0, len(dirs))
+	for _, dir := range dirs {
+		rel, _ := filepath.Rel(root, dir)
+		repositories = append(repositories, domain.RepositoryContext{WorkspaceDir: filepath.ToSlash(rel)})
+	}
+	return repositories
+}
+
+func checkoutDirectories(root string, includeNested bool) []string {
 	dirs := []string{}
 	var walk func(dir string, depth int)
 	walk = func(dir string, depth int) {
@@ -38,7 +93,9 @@ func Checkouts(ctx context.Context, root string) []Checkout {
 		// the scan at a repository outside the workspace.
 		if info, err := os.Lstat(filepath.Join(dir, ".git")); err == nil && info.IsDir() {
 			dirs = append(dirs, dir)
-			return
+			if !includeNested {
+				return
+			}
 		}
 		if depth == checkoutScanDepth {
 			return
@@ -56,23 +113,116 @@ func Checkouts(ctx context.Context, root string) []Checkout {
 		}
 	}
 	walk(root, 0)
-	out := []Checkout{}
-	for _, dir := range dirs {
-		remotes, _ := checkoutGit(ctx, dir, "config", "--local", "--no-includes", "--get-regexp", `^remote\..*\.url$`)
-		heads, err := checkoutGit(ctx, dir, "for-each-ref", "--format=%(objectname)", "refs/heads")
-		if err != nil {
-			continue
+	return dirs
+}
+
+// SameCheckoutOrigin compares the configured URL or local path with origin,
+// without requiring the same spelling of the optional .git suffix.
+func SameCheckoutOrigin(origin, remote string) bool {
+	origin, remote = strings.TrimSpace(origin), strings.TrimSpace(remote)
+	if filepath.IsAbs(origin) || filepath.IsAbs(remote) {
+		return filepath.Clean(origin) == filepath.Clean(remote)
+	}
+	normalize := func(raw string) string {
+		return strings.TrimSuffix(strings.TrimRight(raw, "/"), ".git")
+	}
+	origin, remote = normalize(origin), normalize(remote)
+	return origin != "" && origin == remote
+}
+
+// ExistingSOPCheckout checks an occupied checkout target before LOOP checkout
+// is allowed to modify it. An unrelated repository or a nonempty directory
+// is left intact.
+func ExistingSOPCheckout(ctx context.Context, dir, remote string) (bool, error) {
+	info, err := os.Lstat(dir)
+	if os.IsNotExist(err) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if !info.IsDir() {
+		return false, fmt.Errorf("检出路径 %q 不是普通目录", filepath.Base(dir))
+	}
+	if gitDir, err := os.Lstat(filepath.Join(dir, ".git")); err == nil && (gitDir.IsDir() || gitDir.Mode().IsRegular()) {
+		origin, err := checkoutGit(ctx, dir, "config", "--local", "--no-includes", "--get", "remote.origin.url")
+		if err != nil || !SameCheckoutOrigin(origin, remote) {
+			return false, domain.WithRunRecovery(fmt.Errorf("检出目录 %q 已有其他来源的仓库", filepath.Base(dir)), domain.RunRecoveryRepositoryMismatch)
 		}
-		rel, _ := filepath.Rel(root, dir)
-		checkout := Checkout{Dir: filepath.ToSlash(rel), Heads: uniqueLines(heads)}
-		for _, line := range strings.Split(remotes, "\n") {
-			if _, url, ok := strings.Cut(strings.TrimSpace(line), " "); ok && strings.TrimSpace(url) != "" {
-				checkout.Remotes = append(checkout.Remotes, strings.TrimSpace(url))
+		return true, nil
+	}
+	entries, err := os.ReadDir(dir)
+	if err == nil && len(entries) > 0 {
+		err = fmt.Errorf("检出目录 %q 已有文件，请整理工作区后重试", filepath.Base(dir))
+	}
+	return false, err
+}
+
+// ContinueSOPCheckout starts the generated work branch at the conversation's
+// current HEAD. Use a regular checkout so staged and unstaged edits survive.
+func ContinueSOPCheckout(ctx context.Context, dir, branch string) error {
+	if branch == "" {
+		return nil
+	}
+	current, _ := checkoutGit(ctx, dir, "symbolic-ref", "--quiet", "HEAD")
+	if current == "refs/heads/"+branch {
+		return nil
+	}
+	args := []string{"checkout", "--quiet", "-b", branch}
+	if _, err := checkoutGit(ctx, dir, "show-ref", "--verify", "refs/heads/"+branch); err == nil {
+		args = []string{"checkout", "--quiet", branch}
+	}
+	if _, err := checkoutGit(ctx, dir, args...); err != nil {
+		return fmt.Errorf("保留对话改动时无法切换到工作分支 %s：%w", branch, err)
+	}
+	return nil
+}
+
+// CleanupLocalSOPBranch removes a cancelled SOP run's local work branch from a
+// shared workspace (such as a borrowed conversation checkout) without losing
+// uncommitted working-tree edits. If HEAD is currently on branch, it first
+// switches back to fallbackBranch (or a safe local/detached target) without
+// --force before deleting the branch ref.
+func CleanupLocalSOPBranch(ctx context.Context, dir, branch, fallbackBranch string) (bool, error) {
+	branch = strings.TrimSpace(branch)
+	if dir == "" || branch == "" {
+		return false, nil
+	}
+	if _, err := checkoutGit(ctx, dir, "show-ref", "--verify", "refs/heads/"+branch); err != nil {
+		return false, nil
+	}
+	current, _ := checkoutGit(ctx, dir, "symbolic-ref", "--quiet", "HEAD")
+	if current == "refs/heads/"+branch {
+		candidates := make([]string, 0, 4)
+		if fb := strings.TrimSpace(fallbackBranch); fb != "" && fb != branch {
+			candidates = append(candidates, fb)
+		}
+		for _, name := range []string{"main", "master"} {
+			if name != branch {
+				candidates = append(candidates, name)
 			}
 		}
-		out = append(out, checkout)
+		switched := false
+		for _, candidate := range candidates {
+			if _, err := checkoutGit(ctx, dir, "show-ref", "--verify", "refs/heads/"+candidate); err != nil {
+				continue
+			}
+			if _, err := checkoutGit(ctx, dir, "checkout", "--quiet", candidate); err != nil {
+				return false, err
+			}
+			switched = true
+			break
+		}
+		if !switched {
+			if _, err := checkoutGit(ctx, dir, "checkout", "--quiet", "--detach", "HEAD"); err != nil {
+				return false, err
+			}
+		}
 	}
-	return out
+	if _, err := checkoutGit(ctx, dir, "branch", "-D", branch); err != nil {
+		return false, err
+	}
+	return true, nil
 }
 
 // checkoutGit reads a checkout the sandbox user controls from the platform or
@@ -80,10 +230,41 @@ func Checkouts(ctx context.Context, root string) []Checkout {
 // config run programs here, so it pins the repository to <dir>/.git, ignores
 // the system config, and disables the config keys git executes (fsmonitor,
 // hooks, pager, editor, askpass, credential helpers); config reads skip
-// includes. Only read-only plumbing is run.
+// includes. Checkout uses the same restrictions and never forces a switch.
 func checkoutGit(ctx context.Context, dir string, args ...string) (string, error) {
+	gitDir, commonDir := filepath.Join(dir, ".git"), ""
+	gitArgs := []string{"--git-dir=.git", "--work-tree=."}
+	if info, err := os.Lstat(gitDir); err == nil && info.Mode().IsRegular() {
+		root, checkout, err := openCheckoutWorkspace(ctx, dir)
+		if err != nil {
+			return "", err
+		}
+		defer root.Close()
+		metadata, err := workspaceCheckoutMetadata(root, checkout)
+		if err != nil {
+			return "", err
+		}
+		gitArgs, err = linkedWorktreeGitArgs(checkout, metadata)
+		if err != nil {
+			return "", err
+		}
+		gitDir, commonDir = filepath.Join(root.Name(), metadata.dir), filepath.Join(root.Name(), metadata.common)
+	}
+	if run := workspaceExecutor(ctx); run != nil {
+		out, err := run(ctx, dir, WorkspaceCommand{Args: append(gitArgs, args...), StdoutOnly: true})
+		return strings.TrimSpace(out), err
+	}
+	cmd := checkoutCommand(ctx, dir, gitDir, args...)
+	if commonDir != "" {
+		cmd.Env = append(cmd.Env, "GIT_COMMON_DIR="+commonDir)
+	}
+	out, err := cmd.Output()
+	return strings.TrimSpace(string(out)), err
+}
+
+func checkoutCommand(ctx context.Context, dir, gitDir string, args ...string) *exec.Cmd {
 	base := []string{
-		"--git-dir=" + filepath.Join(dir, ".git"), "--work-tree=" + dir,
+		"--git-dir=" + gitDir, "--work-tree=" + dir,
 		"-c", "safe.directory=*",
 		"-c", "core.fsmonitor=",
 		"-c", "core.hooksPath=" + os.DevNull,
@@ -94,9 +275,8 @@ func checkoutGit(ctx context.Context, dir string, args ...string) (string, error
 	}
 	cmd := exec.CommandContext(ctx, "git", append(base, args...)...)
 	cmd.Dir = dir
-	cmd.Env = append(os.Environ(), "GIT_CONFIG_NOSYSTEM=1", "GIT_TERMINAL_PROMPT=0", "GIT_OPTIONAL_LOCKS=0", "GIT_PAGER=cat", "GIT_ASKPASS=", "SSH_ASKPASS=")
-	out, err := cmd.Output()
-	return strings.TrimSpace(string(out)), err
+	cmd.Env = append(os.Environ(), "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL="+os.DevNull, "GIT_TERMINAL_PROMPT=0", "GIT_OPTIONAL_LOCKS=0", "GIT_PAGER=cat", "GIT_ASKPASS=", "SSH_ASKPASS=")
+	return cmd
 }
 
 func uniqueLines(text string) []string {

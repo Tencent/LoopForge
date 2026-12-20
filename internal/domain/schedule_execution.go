@@ -35,7 +35,7 @@ type ScheduleJobExecution struct {
 	// Model and Usage cover this execution's generation, including retries
 	// and usage reported before failure, but not prior turns in a fixed session.
 	// Usage.CostUSD/CostStatus are the analytics estimate; CostCNY is set only
-	// when that estimate is known. Unreported executions and SOP triggers have
+	// when that estimate is known. Unreported executions and LOOP triggers have
 	// no usage.
 	Model   string      `json:"model,omitempty"`
 	Usage   *TokenUsage `json:"usage,omitempty"`
@@ -50,23 +50,22 @@ func (e *ScheduleJobExecution) RecordUsage(model string, usage *TokenUsage) {
 	}
 	priced := PriceScheduleExecutionUsage(model, *usage)
 	e.Model, e.Usage, e.CostCNY = strings.TrimSpace(model), &priced, nil
-	if priced.CostStatus == "estimated" {
+	if priced.CostStatus == "estimated" || priced.CostStatus == "reported" {
 		cny := priced.CostUSD * AnalyticsUSDToCNY
 		e.CostCNY = &cny
 	}
 }
 
 // PriceScheduleExecutionUsage resolves CLI routing before looking up a tariff.
-// Codex input includes caches; Claude Code input excludes them, even when a
-// custom endpoint names an OpenAI model. Unprefixed GPT usage stays inclusive.
+// Assistant model ids without a CLI prefix run on CodeBuddy. Whether the input
+// count includes caches follows UsageInputIncludesCache.
 func PriceScheduleExecutionUsage(model string, usage TokenUsage) TokenUsage {
 	model = strings.ToLower(strings.TrimSpace(model))
-	engine := ""
+	engine := "codebuddy"
 	if prefix, rest, ok := strings.Cut(model, ":"); ok && (prefix == "codex" || prefix == "claude-code" || prefix == "codebuddy" || IsAgentCLIKind(prefix)) {
 		engine, model = prefix, strings.TrimSpace(rest)
 	}
-	inclusive := engine == "codex" || engine != "claude-code" && strings.HasPrefix(pricingModel(model), "gpt-")
-	return AnalyticsPricedUsage(model, usage, inclusive)
+	return AnalyticsPricedUsage(model, usage, UsageInputIncludesCache(engine, model))
 }
 
 // usageTotalTokens is the billed total, falling back to input + output.
@@ -85,7 +84,7 @@ func (e ScheduleJobExecution) ExecutionTotalTokens() int64 {
 	return usageTotalTokens(*e.Usage)
 }
 
-// ScheduleJobExecutionRun links an execution to the SOP run it started.
+// ScheduleJobExecutionRun links an execution to the LOOP run it started.
 type ScheduleJobExecutionRun struct {
 	IssueID    string `json:"issueId"`
 	IssueTitle string `json:"issueTitle,omitempty"`

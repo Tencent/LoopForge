@@ -25,7 +25,7 @@ func TestRunLeaseMutualExclusionAndExpiryTakeover(t *testing.T) {
 	}
 	defer s.Close()
 	r := putLeaseTestRun(t, s, "run-lease")
-	if err := s.TryAcquireRunLease(r.ID, "instance-a", r.Generation, 20*time.Millisecond); err != nil {
+	if err := s.TryAcquireRunLease(r.ID, "instance-a", r.Generation, time.Minute); err != nil {
 		t.Fatal(err)
 	}
 	owned, _ := s.RunState(r.ID)
@@ -35,7 +35,9 @@ func TestRunLeaseMutualExclusionAndExpiryTakeover(t *testing.T) {
 	if err := s.TryAcquireRunLease(r.ID, "instance-b", owned.Generation, time.Second); !errors.Is(err, ErrRunLeaseHeld) {
 		t.Fatalf("second acquire error = %v, want ErrRunLeaseHeld", err)
 	}
-	time.Sleep(30 * time.Millisecond)
+	if err := s.DB.Model(&runRow{}).Where("id = ?", r.ID).Update("lease_until", time.Now().UTC().Add(-time.Minute)).Error; err != nil {
+		t.Fatal(err)
+	}
 	if err := s.TryAcquireRunLease(r.ID, "instance-b", owned.Generation, time.Second); err != nil {
 		t.Fatal(err)
 	}
@@ -49,6 +51,85 @@ func TestRunLeaseMutualExclusionAndExpiryTakeover(t *testing.T) {
 	owned.Status = "failed"
 	if err := s.PutRun(owned); !errors.Is(err, ErrRunLeaseLost) {
 		t.Fatalf("stale PutRun error = %v, want ErrRunLeaseLost", err)
+	}
+}
+
+func TestRunnerDispatchRequiresOriginalLiveRunLease(t *testing.T) {
+	s, err := OpenTest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	run := putLeaseTestRun(t, s, "dispatch")
+	task := domain.RunnerTask{ID: "late", RunID: run.ID, NodeID: "node", Provider: "terminal"}
+	if err := s.TryAcquireRunLease(run.ID, "a", 0, time.Minute); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.DB.Model(&runRow{}).Where("id = ?", run.ID).Update("lease_until", time.Now().UTC().Add(-time.Minute)).Error; err != nil {
+		t.Fatal(err)
+	}
+	reject := func(owner string, generation int) {
+		t.Helper()
+		if err := s.QueueRunnerTaskAtLease(task, owner, generation); !errors.Is(err, ErrRunLeaseLost) {
+			t.Fatalf("dispatch as %s/%d: %v", owner, generation, err)
+		}
+		if _, ok := s.RunnerTask(task.ID); ok {
+			t.Fatal("stale dispatch reached the runner queue")
+		}
+	}
+	reject("a", 1)
+	// An expired lease is a takeover even when a restarted process has
+	// the same instance ID. A live reacquire must keep the new generation.
+	if err := s.TryAcquireRunLease(run.ID, "a", 1, time.Minute); err != nil {
+		t.Fatal(err)
+	}
+	reject("a", 1)
+	if err := s.TryAcquireRunLease(run.ID, "a", 2, time.Minute); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.ReleaseRunLease(run.ID, "a", 2); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.TryAcquireRunLease(run.ID, "b", 2, time.Minute); err != nil {
+		t.Fatal(err)
+	}
+	reject("a", 3)
+	reject("b", 2)
+	if err := s.QueueRunnerTaskAtLease(task, "b", 3); err != nil {
+		t.Fatal(err)
+	}
+	if active, err := s.ActiveRunnerTasksForRun(run.ID); err != nil || len(active) != 1 || active[0].ID != task.ID {
+		t.Fatalf("valid dispatch: active=%d err=%v", len(active), err)
+	}
+}
+
+func TestParkRunForApprovalRejectsSnapshotBeforeRework(t *testing.T) {
+	s, err := OpenTest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	run := putLeaseTestRun(t, s, "run-park-rework")
+	if err := s.TryAcquireRunLease(run.ID, "instance-a", run.Generation, time.Minute); err != nil {
+		t.Fatal(err)
+	}
+	waiting, _ := s.RunState(run.ID)
+	waiting.Nodes["node"].Status = "waiting_approval"
+	if err := s.PutRun(waiting); err != nil {
+		t.Fatal(err)
+	}
+	beforeRework, _ := s.RunState(run.ID)
+	reset, _ := s.RunState(run.ID)
+	reset.Nodes["node"].Status = "pending"
+	if err := s.PutRun(reset); err != nil {
+		t.Fatal(err)
+	}
+	if parked, err := s.ParkRunForApproval(beforeRework, false); err != nil || parked {
+		t.Fatalf("parking the pre-rework snapshot = %v, %v", parked, err)
+	}
+	current, _ := s.RunState(run.ID)
+	if current.Status != "running" || current.Nodes["node"].Status != "pending" {
+		t.Fatalf("rework was overwritten: run=%s node=%s", current.Status, current.Nodes["node"].Status)
 	}
 }
 
@@ -238,5 +319,34 @@ func TestWaitingRunCanBeExplicitlyPaused(t *testing.T) {
 	full, _ := s.RunState(r.ID)
 	if err != nil || !paused.PauseRequested || paused.Status != "waiting" || full.Nodes["gate"] == nil || full.Nodes["gate"].Status != "waiting_approval" {
 		t.Fatal("pause changed pending approval", paused.Status, err)
+	}
+}
+
+func TestSettleRunPauseAtGatePreservesNewerCancellation(t *testing.T) {
+	s, err := OpenTest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	run := putLeaseTestRun(t, s, "run-gate-cancel")
+	run.Status = "waiting"
+	if err := s.PutRun(run); err != nil {
+		t.Fatal(err)
+	}
+	paused, err := s.RequestRunPause(run.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cancelled, err := s.RequestRunCancel(run.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cleared, err := s.SettleRunPauseAtGate(paused)
+	if err != nil || cleared {
+		t.Fatalf("an older gate cleared a newer cancellation: %v, %v", cleared, err)
+	}
+	current, ok := s.RunState(run.ID)
+	if !ok || !current.CancelRequested || current.Revision != cancelled.Revision {
+		t.Fatalf("cancel state changed: %+v", current)
 	}
 }

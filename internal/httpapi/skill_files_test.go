@@ -219,15 +219,41 @@ func TestSkillFileUploadLimits(t *testing.T) {
 	}
 	h := skillFileHandler(t, s)
 
-	rec := requestMultipart(t, h, http.MethodPost, "/api/skills/limit-skill/files", func(w *multipart.Writer) {
-		addFilePart(w, "files", "big.bin", bytes.Repeat([]byte("x"), int(domain.SkillFileMaxBytes)+1))
-	})
-	if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "1MB") {
-		t.Fatalf("per-file limit not enforced: %d %s", rec.Code, rec.Body.String())
+	const filesPath = "/api/skills/limit-skill/files"
+	const maxFileBytes = 10 << 20
+	content := bytes.Repeat([]byte("x"), maxFileBytes+1)
+	for _, kind := range []string{"file", "zip"} {
+		t.Run(kind, func(t *testing.T) {
+			fileName := kind + ".txt"
+			upload := func(content []byte) *httptest.ResponseRecorder {
+				return requestMultipart(t, h, http.MethodPost, filesPath, func(w *multipart.Writer) {
+					if kind == "zip" {
+						archive := zipBytes(t, map[string]string{fileName: string(content)}, nil)
+						addFilePart(w, "files", "bundle.zip", archive)
+						return
+					}
+					addFilePartWithPath(w, fileName, content)
+				})
+			}
+			rec := upload(content[:maxFileBytes])
+			if rec.Code != http.StatusOK {
+				t.Fatalf("10 MiB upload failed: %d %s", rec.Code, rec.Body.String())
+			}
+			rec = upload(content)
+			if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "10MB") {
+				t.Fatalf("per-file limit not enforced: %d %s", rec.Code, rec.Body.String())
+			}
+			req := httptest.NewRequest(http.MethodGet, filesPath+"/"+fileName, nil)
+			dl := httptest.NewRecorder()
+			h.ServeHTTP(dl, req)
+			if dl.Code != http.StatusOK || !bytes.Equal(dl.Body.Bytes(), content[:maxFileBytes]) {
+				t.Fatalf("download after rejected upload: status %d, %d bytes", dl.Code, dl.Body.Len())
+			}
+		})
 	}
 
 	// 501 tiny files exceed the count cap.
-	rec = requestMultipart(t, h, http.MethodPost, "/api/skills/limit-skill/files", func(w *multipart.Writer) {
+	rec := requestMultipart(t, h, http.MethodPost, filesPath, func(w *multipart.Writer) {
 		for i := 0; i < domain.SkillMaxFileCount+1; i++ {
 			addFilePart(w, "files", fmt.Sprintf("f%04d.txt", i), []byte("x"))
 		}
@@ -256,6 +282,68 @@ func TestSkillFileUploadConflictsAndMissingSkill(t *testing.T) {
 	})
 	if rec.Code != http.StatusNotFound {
 		t.Fatalf("unknown skill not rejected: %d", rec.Code)
+	}
+}
+
+func TestSkillCreateStoresBodyAsSkillFile(t *testing.T) {
+	s := newSkillFileServer(t)
+	h := skillFileHandler(t, s)
+	body := "---\nname: file-backed\n---\n\n# 技能正文\n"
+	requestJSON[map[string]bool](t, h, http.MethodPut, "/api/skills", domain.SkillDefinition{
+		ID: "file-backed", Name: "File backed", ProjectID: "platform", Content: body,
+	}, http.StatusOK)
+
+	stored, found := s.Skill("file-backed")
+	if !found || stored.Content != "" || len(stored.FileRefs) != 1 {
+		t.Fatalf("expected file-backed skill, got %+v", stored)
+	}
+	if ref := stored.FileRefs[0]; ref.Path != "SKILL.md" || ref.Size != int64(len(body)) {
+		t.Fatalf("invalid SKILL.md manifest entry: %+v", ref)
+	}
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/skills/file-backed/files/SKILL.md", nil))
+	if rec.Code != http.StatusOK || rec.Body.String() != body {
+		t.Fatalf("SKILL.md download = %d %q", rec.Code, rec.Body.String())
+	}
+}
+
+func TestSkillCreateJSONSizeLimits(t *testing.T) {
+	store := newSkillFileServer(t)
+	h := skillFileHandler(t, store)
+	skill := domain.SkillDefinition{ID: "large-body", Name: "Large body", ProjectID: "platform"}
+	// HTML in Markdown expands when encoding/json escapes '<', '>' and '&'.
+	const line = "<div>&amp;</div>\n"
+	maxBytes := int(domain.SkillFileMaxBytes)
+	skill.Content = strings.Repeat(line, maxBytes/len(line)) + strings.Repeat("x", maxBytes%len(line))
+	requestJSON[map[string]bool](t, h, http.MethodPut, "/api/skills", skill, http.StatusOK)
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/skills/large-body/files/SKILL.md", nil))
+	if rec.Code != http.StatusOK || rec.Body.String() != skill.Content {
+		t.Fatalf("SKILL.md download: status %d, size %d", rec.Code, rec.Body.Len())
+	}
+
+	skill.ID = "oversized-body"
+	skill.Content = strings.Repeat("x", maxBytes+1)
+	failure := requestJSON[map[string]string](t, h, http.MethodPut, "/api/skills", skill, http.StatusBadRequest)
+	if !strings.Contains(failure["error"], "10MB") {
+		t.Fatalf("expected the file-size error, got %q", failure["error"])
+	}
+	if _, ok := store.Skill(skill.ID); ok {
+		t.Fatal("rejected body created a skill")
+	}
+	skill.ID = "large-body"
+	skill.Name = "Rejected rename"
+	requestJSON[map[string]string](t, h, http.MethodPut, "/api/skills", skill, http.StatusBadRequest)
+	if saved, _ := store.Skill(skill.ID); saved.Name != "Large body" {
+		t.Fatal("oversized update changed the existing skill")
+	}
+
+	skill.ID = "oversized-metadata"
+	skill.Content = "# Small body"
+	skill.Description = strings.Repeat("x", 2<<20)
+	requestJSON[map[string]string](t, h, http.MethodPut, "/api/skills", skill, http.StatusBadRequest)
+	if _, ok := store.Skill(skill.ID); ok {
+		t.Fatal("rejected metadata created a skill")
 	}
 }
 

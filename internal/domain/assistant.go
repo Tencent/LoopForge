@@ -8,12 +8,12 @@ import (
 const (
 	// AssistantSourceChat is an ordinary conversation.
 	AssistantSourceChat = "chat"
-	// AssistantSourceSOP is a shared conversation owned by a SOP run.
+	// AssistantSourceSOP is a shared conversation owned by a LOOP run.
 	AssistantSourceSOP = "sop"
 	// AssistantSourceScheduled is a conversation produced by a scheduled task.
 	AssistantSourceScheduled = "scheduled"
-	// AssistantSourceSOPDesigner is a private conversation of the SOP
-	// designer's AI orchestrator. It belongs to one SOP canvas and stays out
+	// AssistantSourceSOPDesigner is a private conversation of the LOOP
+	// designer's AI orchestrator. It belongs to one LOOP canvas and stays out
 	// of the workbench conversation list.
 	AssistantSourceSOPDesigner = "sop-designer"
 )
@@ -39,18 +39,21 @@ type AssistantActivityEvent struct {
 	Subagent string `json:"subagent,omitempty"`
 	Role     string `json:"role,omitempty"`
 	AgentID  string `json:"agentId,omitempty"`
+	// Outcome is the native terminal status of a completed subagent dispatch.
+	Outcome string `json:"outcome,omitempty"`
 	// Model is the model an Agent dispatch asked its subagent to run on
 	// (empty when it inherits the reply's model). An "agentModel" event,
 	// whose Parent is the dispatch, carries the model the subagent reported
 	// it actually ran on, which also resolves aliases such as "lite".
 	Model string `json:"model,omitempty"`
 	// Input is the task an Agent dispatch hands the subagent and Output the
-	// report it returns; the side panel shows them like an SOP node session.
+	// report it returns; the side panel shows them like a LOOP node session.
 	Input  string `json:"input,omitempty"`
 	Output string `json:"output,omitempty"`
 }
 
 type AssistantMessage struct {
+	KnowledgeReads []KnowledgeRead          `json:"knowledgeReads,omitempty"`
 	Assets         []AssistantAssetRef      `json:"assets,omitempty"`
 	RunIDs         []string                 `json:"runIds,omitempty"`
 	Activity       []AssistantActivityEvent `json:"activity,omitempty"`
@@ -68,6 +71,8 @@ type AssistantMessage struct {
 	Content        string                   `json:"content"`
 	References     []AssistantReference     `json:"references,omitempty"`
 	Attachments    []AssistantAttachment    `json:"attachments,omitempty"`
+	// ActivityRef identifies the trace behind the inline activity preview.
+	ActivityRef string `json:"activityRef,omitempty"`
 	// Unfinished names why a reply stopped early (stopped, failed, timed out
 	// or interrupted). The reply keeps its partial answer and activity.
 	Unfinished   string            `json:"unfinished,omitempty"`
@@ -90,6 +95,9 @@ type AssistantReference struct {
 	Name        string `json:"name,omitempty"`
 	ProjectID   string `json:"projectId,omitempty"`
 	ProjectName string `json:"projectName,omitempty"`
+	// Missing marks a stored schedule reference whose target asset was deleted,
+	// unshared, or is no longer visible to the schedule's project.
+	Missing bool `json:"missing,omitempty"`
 	// Element describes a page element the user picked in the native
 	// preview (Type "element"); it is the user's own context, not an object
 	// the platform looks up.
@@ -179,14 +187,16 @@ func (s AssistantSession) Mode() string {
 }
 
 type AssistantSession struct {
+	KnowledgeRestricted   bool                      `json:"knowledgeRestricted,omitempty"`
+	KnowledgeRefs         []KnowledgeRef            `json:"knowledgeRefs,omitempty"`
 	ExecutionTarget       *AssistantExecutionTarget `json:"executionTarget,omitempty"`
 	ExecutionTargetLocked bool                      `json:"executionTargetLocked"`
 	RuntimeMode           string                    `json:"runtimeMode,omitempty"`
-	// Source separates ordinary chats, SOP run conversations and scheduled
+	// Source separates ordinary chats, LOOP run conversations and scheduled
 	// task runs. Legacy rows leave it empty and are inferred when read.
 	// TaskID is the scheduled job or assistant task that produced the session,
 	// so repeated runs of one task keep a single conversation.
-	// WorkflowID is the SOP a designer conversation (source sop-designer)
+	// WorkflowID is the LOOP a designer conversation (source sop-designer)
 	// edits; the canvas lists its conversations by this id.
 	Source              string                 `json:"source,omitempty"`
 	TaskID              string                 `json:"taskId,omitempty"`
@@ -223,7 +233,7 @@ type AssistantSession struct {
 	Executor       string `json:"executor,omitempty"`
 	RunID          string `json:"runId,omitempty"`
 	// WorkspaceRunID is the one workspace Main Bot has bound to an ordinary
-	// conversation: one the conversation opened, or the SOP run of an issue.
+	// conversation: one the conversation opened, or the LOOP run of an issue.
 	// Unlike RunID it does not make the session a shared run conversation.
 	WorkspaceRunID string `json:"workspaceRunId,omitempty"`
 	// OwnWorkspaceRunIDs are the workspaces the conversation opened itself; it
@@ -233,9 +243,30 @@ type AssistantSession struct {
 	Messages           []AssistantMessage `json:"messages,omitempty"`
 	CreatedAt          time.Time          `json:"createdAt,omitempty"`
 	UpdatedAt          time.Time          `json:"updatedAt"`
+
+	ProjectCredentialIDs []string `json:"projectCredentialIds,omitempty"`
+	// ProjectCredentialObservations are server-owned and contain metadata only.
+	ProjectCredentialObservations map[string]AssistantProjectCredentialObservation `json:"-"`
+}
+
+type AssistantProjectCredentialStatus string
+
+const (
+	// Legacy observations were only saved for available credentials.
+	AssistantProjectCredentialAvailable    AssistantProjectCredentialStatus = ""
+	AssistantProjectCredentialUnavailable  AssistantProjectCredentialStatus = "unavailable"
+	AssistantProjectCredentialAccessDenied AssistantProjectCredentialStatus = "access-denied"
+)
+
+type AssistantProjectCredentialObservation struct {
+	Variables  []string                         `json:"variables,omitempty"`
+	UpdatedAt  time.Time                        `json:"updatedAt,omitzero"`
+	Status     AssistantProjectCredentialStatus `json:"status,omitempty"`
+	ObservedAt time.Time                        `json:"observedAt,omitzero"`
 }
 
 type AssistantTask struct {
+	Language             string                `json:"language,omitempty"`
 	Notifications        []NotificationBinding `json:"notifications,omitempty"`
 	NotificationSnapshot []NotificationBinding `json:"notificationSnapshot,omitempty"`
 	NotificationResult   string                `json:"notificationResult,omitempty"`

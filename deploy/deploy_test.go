@@ -14,6 +14,7 @@ import (
 func TestBindCLIServiceStartsUserBusWhenSessionMissing(t *testing.T) {
 	home := t.TempDir()
 	binDir := filepath.Join(home, "bin")
+	workspace := filepath.Join(home, `LoopForge Data %i $CACHE "one"\repo`)
 	runner := filepath.Join(home, "runner-source")
 	if err := os.WriteFile(runner, []byte("runner"), 0o755); err != nil {
 		t.Fatal(err)
@@ -28,8 +29,7 @@ func TestBindCLIServiceStartsUserBusWhenSessionMissing(t *testing.T) {
 		"uname": "#!/bin/sh\ncase \"$1\" in -s) echo Linux ;; -m) echo x86_64 ;; *) echo Linux ;; esac\n",
 		"curl": `#!/bin/sh
 case "$*" in
-  *runners/health*) exit 0 ;;
-  *agentflow-gate-mcp*)
+  *https://isolated.example/runners/agentflow-gate-mcp*)
     previous=""
     for argument in "$@"; do
       if [ "$previous" = -o ]; then printf gate-helper > "$argument"; exit 0; fi
@@ -81,11 +81,12 @@ exit 0
 		"TEST_BUS_READY="+busReady,
 	)
 	cmd := exec.Command("/bin/bash", "bind-cli.sh",
-		"--server", "http://isolated.example",
+		"--server", "https://isolated.example/",
 		"--token", "bind-test",
 		"--from", runner,
 		"--bin-dir", binDir,
 		"--service",
+		"--workspace", workspace,
 	)
 	cmd.Env = env
 	out, err := cmd.CombinedOutput()
@@ -113,6 +114,13 @@ exit 0
 	unit, err := os.ReadFile(filepath.Join(home, ".config/systemd/user/agentflow-runner.service"))
 	if err != nil || !strings.Contains(string(unit), "Restart=always") {
 		t.Fatalf("user unit missing: %q %v", unit, err)
+	}
+	if want := `"--workspace" "` + home + `/LoopForge Data %%i $$CACHE \"one\"\\repo"`; !strings.Contains(string(unit), want) {
+		t.Fatalf("user unit changed the workspace argument: %s", unit)
+	}
+	info, err := os.Stat(workspace)
+	if err != nil || !info.IsDir() || info.Mode().Perm() != 0o700 {
+		t.Fatalf("private workspace root was not created: %v, %v", info, err)
 	}
 }
 

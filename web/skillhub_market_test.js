@@ -16,6 +16,7 @@ const ctx = {
   state: {},
   console,
   URL,
+  lfT: zh => zh,
   escapeHTML: v => String(v ?? '').replace(/[&<>'"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', "'": '&#39;', '"': '&quot;' }[c])),
   huiIcon: name => `<i data-icon="${name}"></i>`,
   catalogOwned: projectId => !!ctx.state.projectFilter && projectId === ctx.state.projectFilter,
@@ -98,7 +99,7 @@ ctx.state.data.skills = [{ id: 'pdf', projectId: 'p1', source: src('pdf-tools', 
 card = ctx.skillhubCardHTML({ slug: 'pdf-tools', namespace: 'team', name: 'PDF', version: '1.3.0' }, 1);
 assert.ok(card.includes('data-tone="warn"') && card.includes('hui-lamp') && card.includes('有新版本 v1.3.0') && card.includes('data-skillhub-update="1"'), card);
 card = ctx.skillhubCardHTML({ slug: 'pdf-tools', namespace: 'team', name: 'PDF', version: '1.0.0' }, 1);
-assert.ok(card.includes('data-tone="success"') && card.includes('已安装 v1.0.0') && !card.includes('<button'), card);
+assert.ok(card.includes('data-tone="success"') && card.includes('已安装 v1.0.0') && card.includes('data-skillhub-details="1"') && !card.includes('data-skillhub-install'), card);
 
 // ---------- Security reports degrade ----------
 assert.ok(ctx.skillhubSecurityHTML(null).includes('暂无安全认证信息'));
@@ -130,8 +131,9 @@ assert.strictEqual(ctx.skillhubDate(1700000000000), ctx.skillhubDate(1700000000)
 assert.strictEqual(ctx.skillhubSafeURL('javascript:alert(1)'), '');
 assert.strictEqual(ctx.skillhubSubCategoryName({ key: 'agent-workflow', name: '工作流编排' }), '工作流编排', 'subCategories arrive as {key,name}');
 assert.strictEqual(ctx.skillhubSubCategoryName('plain'), 'plain');
-assert.ok(ctx.skillhubFileWarnings([{ path: 'a.bin', size: 2 * 1024 * 1024 }])[0].includes('a.bin'));
-assert.strictEqual(ctx.skillhubFileWarnings([{ path: 'SKILL.md', size: 10 }]).length, 0);
+const maxSkillFileBytes = 10 * 1024 * 1024;
+assert.strictEqual(ctx.skillhubFileWarnings([{ path: 'a.bin', size: maxSkillFileBytes }]).length, 0);
+assert.match(ctx.skillhubFileWarnings([{ path: 'a.bin', size: maxSkillFileBytes + 1 }])[0], /a\.bin 超过平台单文件 10MB/);
 
 // ---------- Third tab only on the skills page ----------
 for (const id of ['#skillhubMarket', '#assetCount', '#assetList', '#assetSearchBox']) els[id] = fakeEl(id);

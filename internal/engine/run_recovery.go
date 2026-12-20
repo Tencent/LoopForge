@@ -44,7 +44,7 @@ func (e *Engine) workspaceBlocked(r domain.Run) bool {
 	if host == e.workspaceHost || e.repo.WorkspaceHostAlive(host) {
 		return true
 	}
-	return e.defaultExecutionRunner(r) != ""
+	return e.defaultExecutionRunner(r) != "" && (r.WorkspaceCleanedAt.IsZero() || !e.hasSavedWorkspaceCheckpoint(r.ID))
 }
 
 // workspaceLost reports a foreign bind to a host that is gone while the
@@ -52,11 +52,20 @@ func (e *Engine) workspaceBlocked(r domain.Run) bool {
 // those changes went with the host: continuing elsewhere would silently drop
 // them. Runs without a repository may still be taken over.
 func (e *Engine) workspaceLost(r domain.Run) bool {
-	return e.foreignWorkspaceBind(r) && !e.workspaceBlocked(r) && hasCodeWorkspace(r)
+	return e.foreignWorkspaceBind(r) && !e.workspaceBlocked(r) && hasCodeWorkspace(r) &&
+		(r.WorkspaceCleanedAt.IsZero() || !e.hasSavedWorkspaceCheckpoint(r.ID))
+}
+
+func (e *Engine) hasSavedWorkspaceCheckpoint(runID string) bool {
+	meta, ok := e.repo.WorkspaceCheckpoint(runID)
+	return ok && meta.SavedAt != nil && meta.Error == ""
 }
 
 func (e *Engine) workspaceLostMessage(r domain.Run) string {
 	host, root := e.workspaceBind(r)
+	if borrowsConversationWorkspace(r) {
+		return fmt.Sprintf("对话工作区所在机器 %s:%s 已下线，请恢复原工作区后重试", host, root)
+	}
 	if sharesWorkspace(r) {
 		return fmt.Sprintf("父流程工作区所在机器 %s:%s 已下线，之前节点的代码改动随之丢失，请从头重跑父流程", host, root)
 	}
@@ -111,13 +120,8 @@ func (e *Engine) ResumeInterruptedRuns() []string {
 	var resumed []string
 	// Promotion is per bucket; a failing bucket still returns the others and
 	// must not stop interrupted-run recovery below.
-	promoted, err := e.repo.PromoteQueuedRuns()
-	if err != nil {
-		log.Printf("promote queued runs: %v", err)
-	}
-	for _, id := range promoted {
-		e.publish(id)
-	}
+	e.promoteQueuedRuns()
+	// This scan repeats every few seconds; artifact bodies are not needed here.
 	for _, listed := range e.repo.Runs() {
 		if listed.IsWorkspace() || listed.HistoricalGroup() {
 			continue
@@ -126,7 +130,7 @@ func (e *Engine) ResumeInterruptedRuns() []string {
 		// request that raced with the last worker write must therefore be claimed
 		// and settled by the recovery loop instead of waiting forever.
 		if listed.Status == "waiting" && !listed.CancelRequested && alignRunWaitingApproval(listed) {
-			r, ok := e.repo.RunState(listed.ID)
+			r, ok := e.repo.RunProgress(listed.ID)
 			if !ok || r.Status != "waiting" || r.CancelRequested || !alignRunWaitingApproval(r) {
 				continue
 			}
@@ -146,7 +150,7 @@ func (e *Engine) ResumeInterruptedRuns() []string {
 			continue
 		}
 		if listed.Status == "waiting" && listed.CancelRequested {
-			r, ok := e.repo.RunState(listed.ID)
+			r, ok := e.repo.RunProgress(listed.ID)
 			if !ok || r.Status != "waiting" || !r.CancelRequested {
 				continue
 			}
@@ -163,22 +167,22 @@ func (e *Engine) ResumeInterruptedRuns() []string {
 			continue
 		}
 		if listed.Status == "running" {
-			fresh, ok := e.repo.RunState(listed.ID)
+			fresh, ok := e.repo.RunProgress(listed.ID)
 			if !ok || fresh.Status != "running" {
 				continue
 			}
-			status, msg, done := settleStatusForCompletedGraph(workflowForRun(e.repo, fresh), fresh)
+			status, msg, reason, done := settleStatusForCompletedGraph(workflowForRun(e.repo, fresh), fresh)
 			// A scheduled run still has to push into the integration branch after
 			// the last node succeeds. Settling here deletes that checkout mid-push.
 			if done && !(status == "succeeded" && scheduledIntegratePending(fresh)) {
-				e.finishAt(fresh.ID, fresh.Generation, status, msg)
+				e.finishAtReason(fresh.ID, fresh.Generation, status, msg, reason)
 				continue
 			}
 		}
 		if listed.Status != "running" {
 			continue
 		}
-		r, ok := e.repo.RunState(listed.ID)
+		r, ok := e.repo.RunProgress(listed.ID)
 		if !ok || r.Status != "running" {
 			continue
 		}
@@ -224,7 +228,7 @@ func (e *Engine) ResumeInterruptedRuns() []string {
 			_ = e.repo.ReleaseRunLease(r.ID, e.instanceID, acquired.Generation)
 			continue
 		}
-		if e.workspaceLost(acquired) {
+		if e.workspaceLost(acquired) && !borrowsConversationWorkspace(acquired) {
 			message := e.workspaceLostMessage(acquired)
 			// Move the bind here so a rerun starts from a fresh checkout
 			// instead of failing on the dead host again. A child follows its
@@ -238,16 +242,92 @@ func (e *Engine) ResumeInterruptedRuns() []string {
 			_ = e.repo.ReleaseRunLease(r.ID, e.instanceID, acquired.Generation)
 			continue
 		}
+		ctx, ok := e.claimResumption(acquired)
+		if !ok {
+			continue
+		}
 		e.updateRun(r.ID, func(current *domain.Run) {
+			if current.Generation != acquired.Generation || !e.ownsRun(*current) || current.Status != "running" {
+				return
+			}
 			resetInFlightNodesForResume(current, "执行实例退出，等待恢复")
-			current.Status = "running"
 			e.event(current, "", "run.resumed", fmt.Sprintf("服务恢复后继续执行（generation=%d, previousOwner=%s）", acquired.Generation, previousOwner))
 		})
 		e.observe(r.ID, "", domain.TelemetryEvent{Category: "orchestration", Name: "run.resumed", Phase: "start", Message: "过期执行租约已接管", Attributes: map[string]any{"generation": acquired.Generation, "previousOwner": previousOwner}})
-		e.resume(r.ID)
+		go e.execute(ctx, r.ID)
 		resumed = append(resumed, r.ID)
 	}
 	return resumed
+}
+
+// stopInterruptedRunnerTasks requests cancellation once and keeps the run
+// parked until a later scan sees no outstanding node work. A cancel request
+// alone does not release a remote workspace or a CLI session's writer lock.
+func (e *Engine) stopInterruptedRunnerTasks(run domain.Run) (bool, error) {
+	tasks, err := e.repo.ActiveRunnerTasksForRun(run.ID)
+	if err != nil {
+		return false, err
+	}
+	if !e.ownsRun(run) {
+		return false, repo.ErrRunLeaseLost
+	}
+	if len(tasks) != 0 {
+		// The previous local scheduler may have released its lease between
+		// the control decision and our claim. Never cancel a newer owner's work.
+		current, ok := e.repo.RunProgress(run.ID)
+		if !ok || current.Generation != run.Generation || !e.ownsRun(current) {
+			return false, repo.ErrRunLeaseLost
+		}
+	}
+	waiting := false
+	for _, task := range tasks {
+		// Preview/archive and workspace maintenance have their own lifecycle.
+		if task.Action != "" || task.NodeID == "" {
+			continue
+		}
+		waiting = true
+		if task.Status != domain.RunnerTaskQueued && task.DesiredState == domain.RunnerTaskDesiredCancel {
+			continue
+		}
+		if err := e.repo.CancelRunnerTask(task.ID, time.Now().UTC()); err != nil {
+			return false, err
+		}
+		e.NotifyRunnerTaskChanged(task.ID)
+		if live, ok := e.repo.RunnerTaskControl(task.ID); ok && live.DesiredState == domain.RunnerTaskDesiredCancel {
+			e.notifyRunnerControl(live.LeaseOwner, live.ID, live.DesiredState)
+		}
+	}
+	if waiting || run.CancelRequested || run.PauseRequested {
+		return waiting, nil
+	}
+	starts := make(map[string]time.Time)
+	for id, nr := range run.Nodes {
+		if nr != nil && (nr.Status == "running" || nr.Status == "pending_input" || nr.Status == "pending" && continuingInterruptedAttempt(nr)) {
+			starts[id] = nr.StartedAt
+		}
+	}
+	uncertain, err := e.repo.UnconfirmedRunnerExits(run.ID, starts)
+	if err != nil || len(uncertain) == 0 {
+		return false, err
+	}
+	// Preserve the workspace and the other branches. Only a human retry may
+	// reopen this run after checking for a writer on the execution machine.
+	// A control decision may already hold stateMu; guard the snapshot by
+	// revision and generation instead of taking that mutex again.
+	resetInFlightNodesForResume(&run, "执行实例退出，等待恢复")
+	for _, task := range uncertain {
+		nr := run.Nodes[task.NodeID]
+		nr.Status, nr.Activity, nr.FinishedAt = "failed", "", time.Now().UTC()
+		nr.Error = runnerExitError(task).Error()
+		e.event(&run, task.NodeID, "node.failed", nr.Error)
+	}
+	run.Status = "failed"
+	e.event(&run, "", "run.failed", run.Nodes[uncertain[0].NodeID].Error)
+	if err := e.repo.PutRunSettlement(run); err != nil {
+		return true, err
+	}
+	e.publish(run.ID)
+	return true, nil
 }
 
 // RecoverInterruptedRuns keeps the old name for callers/tests that still refer to it.
@@ -316,6 +396,16 @@ func (e *Engine) resume(runID string) {
 	if !ok || current.Status != "running" || !e.ownsRun(current) {
 		return
 	}
+	if ctx, ok := e.claimResumption(current); ok {
+		go e.execute(ctx, runID)
+	}
+}
+
+// Both recovery scans and control decisions (including approval of a
+// parallel gate) can start a scheduler. Claim its local slot first: tasks
+// belonging to a live sibling must not be mistaken for orphaned work.
+func (e *Engine) claimResumption(run domain.Run) (context.Context, bool) {
+	runID := run.ID
 	ctx, cancel := context.WithCancel(context.Background())
 	if !e.claimRunning(runID, cancel) {
 		cancel()
@@ -324,9 +414,23 @@ func (e *Engine) resume(runID string) {
 		// scheduler releases its slot so the persisted running state is not left
 		// without an owner.
 		go e.resumeAfterSchedulerRelease(runID)
-		return
+		return nil, false
 	}
-	go e.execute(ctx, runID)
+	// A runner renews its own lease. Even a parked node with no previous
+	// owner can still have a remote process stopping in its workspace.
+	waiting, err := e.stopInterruptedRunnerTasks(run)
+	if err != nil {
+		log.Printf("stop interrupted runner tasks for %s: %v", runID, err)
+	}
+	if waiting || err != nil {
+		// The control decision is already durable. The next recovery scan
+		// can continue once every old task has acknowledged cancellation.
+		cancel()
+		_ = e.repo.ReleaseRunLease(runID, e.instanceID, run.Generation)
+		e.clearRunning(runID)
+		return nil, false
+	}
+	return ctx, true
 }
 
 func (e *Engine) resumeAfterSchedulerRelease(runID string) {

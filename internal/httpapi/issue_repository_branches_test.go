@@ -70,7 +70,7 @@ func TestIssueRepositoryBranchesCreateEditAndReset(t *testing.T) {
 	if !maps.Equal(changed.RepositoryBranches, branches) || changed.Clarification.SessionID != "" || changed.Clarification.SessionUserID != 0 || changed.Clarification.Summary != "保留业务回答" {
 		t.Fatalf("secondary branch changes must reset code context and retain business answers: %+v", changed)
 	}
-	if len(changed.Operations) == 0 || !strings.Contains(changed.Operations[len(changed.Operations)-1].Detail, "各仓库继续开发分支") {
+	if len(changed.Operations) == 0 || !strings.Contains(changed.Operations[len(changed.Operations)-1].Detail, "工作分支（"+ids[1]+"） feature/web → feature/web-v2") {
 		t.Fatalf("branch changes were not audited: %+v", changed.Operations)
 	}
 	reduced := requestJSON[domain.Issue](t, h, http.MethodPut, "/api/issues", map[string]any{
@@ -192,7 +192,7 @@ func TestDispatchRepositoryBranches(t *testing.T) {
 	}
 	t.Cleanup(st.Close)
 	ids := putIssueBranchRepositories(t, st)
-	if err := st.PutWorkflow(domain.WorkflowDefinition{ID: "multi-branch-flow", Name: "Approval", SandboxProfileID: "local",
+	if err := st.PutWorkflow(domain.WorkflowDefinition{ID: "multi-branch-flow", Name: "Approval", SandboxProfileID: "test-native",
 		Nodes: []domain.WorkflowNode{{ID: "approval", Name: "Approval", Type: "approval"}}}); err != nil {
 		t.Fatal(err)
 	}

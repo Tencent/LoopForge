@@ -109,7 +109,7 @@ func (h *agentToolGateway) callMainBotWorkspace(ctx context.Context, s *AgentToo
 		return "", errAgentToolForbidden
 	}
 	if engine.WorkspaceRunID(run) != run.ID {
-		return "", fmt.Errorf("子 SOP 共享父任务工作区，请从父任务操作")
+		return "", fmt.Errorf("子 LOOP 共享父任务工作区，请从父任务操作")
 	}
 	wasReclaimed := !run.WorkspaceCleanedAt.IsZero()
 	var restoredArtifacts []string
@@ -123,7 +123,7 @@ func (h *agentToolGateway) callMainBotWorkspace(ctx context.Context, s *AgentToo
 		if json.Unmarshal([]byte(result), &payload) == nil && payload != nil {
 			if wasReclaimed {
 				payload["workspaceRestored"] = true
-				payload["workspaceNotice"] = "原工作区已回收；本次已恢复保存的文件快照。命令执行前会检查并准备当前运行环境，空闲 1 小时后再次回收。"
+				payload["workspaceNotice"] = "原工作区已回收，本次已恢复保存的文件快照。命令执行前会检查并准备当前运行环境。达到空闲时限后会再次回收。"
 			}
 			if len(restoredArtifacts) > 0 {
 				payload["restoredArtifacts"] = restoredArtifacts
@@ -144,6 +144,8 @@ func (h *agentToolGateway) callMainBotWorkspace(ctx context.Context, s *AgentToo
 	ctx = context.WithValue(ctx, requestUserContextKey{}, domainUserToAuth(s.User))
 	ctx = context.WithValue(ctx, mainBotWorkspaceKey{}, runID)
 	switch name {
+	case workspacePreviewServiceToolName:
+		return h.callWorkspacePreviewService(ctx, s, run, args)
 	case "workbench_workspace_tree":
 		// Internal only: preparing the workspace on open restores a reclaimed
 		// snapshot and starts the sandbox before the CLI hands over.
