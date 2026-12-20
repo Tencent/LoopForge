@@ -130,6 +130,19 @@ func TestAgentCLICommandAgyEffortSuffix(t *testing.T) {
 	}
 }
 
+func TestAgentCLICommandAntigravityDefaultModel(t *testing.T) {
+	for _, model := range []string{"default", "agy:default", ""} {
+		for _, runnerLogin := range []bool{true, false} {
+			argv := AgentCLICommand(AgentCLIAntigravity, AgentCLICommandOptions{
+				Model: model, Prompt: "p", RunnerLogin: runnerLogin,
+			}).Argv
+			if slices.Contains(argv, "--model") {
+				t.Errorf("model %q (runnerLogin=%v) passed --model: %q", model, runnerLogin, argv)
+			}
+		}
+	}
+}
+
 func TestApplyAgentCLICredential(t *testing.T) {
 	home := t.TempDir()
 	if _, _, err := ApplyAgentCLICredential(AgentCLIOpenCode, ProviderCredential{}, AgentCLIOptions{Model: "m"}, HostAgentCLIHome(home), home, nil); err == nil || !strings.Contains(err.Error(), "API Key") {
