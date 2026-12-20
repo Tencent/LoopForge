@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"agentflow/internal/domain"
+	"agentflow/internal/locale"
 
 	"github.com/gin-gonic/gin"
 )
@@ -307,7 +308,7 @@ func (h *roomsHandlers) dispatchToIssue(c *gin.Context, room domain.ChatRoom, st
 		if i == 0 {
 			msg.Body = description
 		}
-		task, err := dispatchIssue(h.deps, dispatchRequest{IssueID: stored.ID, WorkflowID: wfID, TriggerUserID: userID})
+		task, err := dispatchIssue(h.deps, dispatchRequest{IssueID: stored.ID, WorkflowID: wfID, TriggerUserID: userID, Language: string(locale.Request(c.Request))})
 		if err != nil {
 			msg.DispatchError = err.Error()
 			errs = append(errs, "「"+fallbackName(workflowNames[i], wfID)+"」"+err.Error())

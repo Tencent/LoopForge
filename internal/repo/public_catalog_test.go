@@ -118,6 +118,22 @@ func TestPublicCodeSOPsOpenMRBeforeDeliver(t *testing.T) {
 	}
 }
 
+// A fresh install gets only the seed, not migration 044. Without a rework
+// target, a REJECT from the product review fails the run instead of sending
+// design.md back.
+func TestPublicProductReviewReworksDesign(t *testing.T) {
+	for _, node := range publicCatalogTemplates(t)[GenericProductDeliveryWorkflowID].Workflow.Nodes {
+		if node.ID != "review" {
+			continue
+		}
+		if node.RejectTo != "design" || node.MaxReworks != 2 {
+			t.Fatalf("product review must rework design with a budget of 2, got rejectTo=%q maxReworks=%d", node.RejectTo, node.MaxReworks)
+		}
+		return
+	}
+	t.Fatal("product review node missing")
+}
+
 func TestPublicMRGateRequiresTheRunWorkBranchPushed(t *testing.T) {
 	var gate string
 	for _, agent := range publicCatalogTemplates(t)[GenericBackendDeliveryWorkflowID].Agents {

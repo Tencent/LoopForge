@@ -14,7 +14,8 @@ func TestFlowCheckPanelYieldsToDrawer(t *testing.T) {
 	}
 	css := string(b)
 	for _, want := range []string{
-		"#flowView .fd-stagewrap.has-drawer .flow-check-panel{right:368px}",
+		"#flowView .fd-stagewrap.ai-open{--fd-drawer-width:min(368px,55%)}",
+		"#flowView .fd-stagewrap.has-drawer .flow-check-panel{right:var(--fd-drawer-width)}",
 		"#flowView .flow-check-grid{grid-template-columns:repeat(auto-fit,",
 	} {
 		if !strings.Contains(css, want) {

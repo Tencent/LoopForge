@@ -4,10 +4,15 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
 	"agentflow/internal/domain"
+	"agentflow/internal/repo"
+
+	"github.com/gin-gonic/gin"
 )
 
 // "创建并去对话澄清" opens a new conversation whose first message @-mentions
@@ -57,6 +62,61 @@ func TestFirstTurnMentioningAnIssueLinksItAndStarts(t *testing.T) {
 				t.Fatalf("mentioned issue not linked: %q", s.IssueID)
 			}
 		})
+	}
+}
+
+func TestConversationContinuesAfterLinkedIssueIsDeleted(t *testing.T) {
+	h, u := workbenchFixture(t)
+	h.generate = func(context.Context, string, domain.User) (string, error) {
+		return `{"message":"好的","drafts":[]}`, nil
+	}
+	issue := domain.Issue{ID: "linked-issue", ProjectID: "workbench", Title: "待讨论需求", Status: "backlog"}
+	if err := h.repo.PutIssue(issue); err != nil {
+		t.Fatal(err)
+	}
+	session := domain.AssistantSession{ID: "linked-chat", ProjectID: issue.ProjectID, IssueID: issue.ID}
+	if err := h.repo.PutAssistantSession(u.ID, session); err != nil {
+		t.Fatal(err)
+	}
+	send := func(messages []domain.AssistantMessage) *httptest.ResponseRecorder {
+		t.Helper()
+		body, err := json.Marshal(assistantRequest{ProjectID: session.ProjectID, SessionID: session.ID, Messages: messages})
+		if err != nil {
+			t.Fatal(err)
+		}
+		c, rec := workbenchContext(u, http.MethodPost, "/api/assistant/generations", bytes.NewBuffer(body))
+		h.startGeneration(c)
+		return rec
+	}
+	rec := send([]domain.AssistantMessage{{Role: "user", Content: "看看这个需求"}})
+	if rec.Code != http.StatusAccepted || !strings.Contains(rec.Body.String(), `"issueUnavailable":false`) {
+		t.Fatalf("send with available issue: %d %s", rec.Code, rec.Body.String())
+	}
+	first := waitForCompletedGeneration(t, h, u.ID, session.ID)
+
+	if err := h.repo.DeleteIssueAfterRunCleanup(issue.ID, repo.IssueDeleteNormal); err != nil {
+		t.Fatal(err)
+	}
+	c, rec := workbenchContext(u, http.MethodGet, "/api/assistant/sessions/linked-chat?view=recent", bytes.NewBuffer(nil))
+	c.Params = gin.Params{{Key: "id", Value: session.ID}}
+	h.session(c)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"issueUnavailable":true`) {
+		t.Fatalf("reopen after deletion: %d %s", rec.Code, rec.Body.String())
+	}
+	rec = send(append(first.Messages, domain.AssistantMessage{Role: "user", Content: "继续"}))
+	if rec.Code != http.StatusAccepted || !strings.Contains(rec.Body.String(), `"issueUnavailable":true`) {
+		t.Fatalf("continue after deletion: %d %s", rec.Code, rec.Body.String())
+	}
+	continued := waitForCompletedGeneration(t, h, u.ID, session.ID)
+	if continued.IssueID != issue.ID || len(continued.Messages) != len(first.Messages)+2 {
+		t.Fatalf("continuation changed association or history: issue %q, messages %d", continued.IssueID, len(continued.Messages))
+	}
+	rec = send(append(continued.Messages, domain.AssistantMessage{
+		Role: "user", Content: "@待讨论需求 派发",
+		References: []domain.AssistantReference{{Type: "issue", ID: issue.ID}},
+	}))
+	if rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), "移除引用后可继续发送") {
+		t.Fatalf("explicit reference to deleted issue: %d %s", rec.Code, rec.Body.String())
 	}
 }
 

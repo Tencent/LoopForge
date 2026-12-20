@@ -2,6 +2,7 @@ package domain
 
 import (
 	"slices"
+	"strings"
 	"time"
 )
 
@@ -10,7 +11,12 @@ type AnalyticsFilter struct {
 	Origin string // empty/all, internal, external
 	// ProjectIDs is a server-resolved scope; nil means unrestricted, empty means no projects.
 	ProjectIDs []string `json:"-"`
-	ProjectID  string
+	// PersonalOwnerID is server-resolved for cross-project personal analytics
+	// (ProjectID == ""): >0 includes only that user's own project-less personal
+	// conversations and workspaces; <0 excludes all project-less personal data;
+	// 0 preserves legacy direct-repo behavior.
+	PersonalOwnerID int64 `json:"-"`
+	ProjectID       string
 	WorkflowID string
 	From       time.Time
 	To         time.Time
@@ -235,6 +241,9 @@ type AnalyticsBreakdown struct {
 	RetryRate    float64 `json:"retryRate,omitempty"`
 	FailedNodes  int     `json:"failedNodes,omitempty"`
 	ReworkNodes  int     `json:"reworkNodes,omitempty"`
+	// NodeStatuses includes scheduled nodes before their first attempt.
+	NodeStatuses map[string]int `json:"nodeStatuses,omitempty"`
+	StartedNodes int            `json:"startedNodes"`
 
 	// 模型与编排画像。
 	Model     string            `json:"model,omitempty"`
@@ -260,17 +269,24 @@ type AnalyticsCoverage struct {
 }
 
 type AnalyticsDelivery struct {
-	IssueID      string `json:"issueId"`
-	ExternalID   string `json:"externalId,omitempty"`
-	ExternalIID  int    `json:"externalIid,omitempty"`
-	Title        string `json:"title"`
-	Source       string `json:"source"`
-	IssueURL     string `json:"issueUrl,omitempty"`
-	WorkflowID   string `json:"workflowId"`
-	WorkflowName string `json:"workflowName"`
-	RunID        string `json:"runId"`
-	RunStatus    string `json:"runStatus"`
-	SOPSucceeded bool   `json:"sopSucceeded"`
+	IssueID string `json:"issueId"`
+	// ProjectID and IssueNumber let the dashboard show a platform requirement
+	// by the same <project key>-<number> key as the requirement list instead
+	// of its internal ID.
+	ProjectID        string `json:"projectId,omitempty"`
+	IssueNumber      int    `json:"issueNumber,omitempty"`
+	ExternalID       string `json:"externalId,omitempty"`
+	ExternalIID      int    `json:"externalIid,omitempty"`
+	Title            string `json:"title"`
+	Source           string `json:"source"`
+	IssueURL         string `json:"issueUrl,omitempty"`
+	WorkflowID       string `json:"workflowId"`
+	WorkflowName     string `json:"workflowName"`
+	RunID            string `json:"runId"`
+	RunStatus        string `json:"runStatus"`
+	AwaitingApproval bool   `json:"awaitingApproval,omitempty"`
+	Paused           bool   `json:"paused,omitempty"`
+	SOPSucceeded     bool   `json:"sopSucceeded"`
 	// DirectDelivery marks a requirement delivered only from conversation
 	// workspaces, without a LOOP run: it counts as delivered once its MR merges.
 	DirectDelivery bool    `json:"directDelivery,omitempty"`
@@ -380,7 +396,7 @@ type AnalyticsWorkflowVersion struct {
 	Runs            int    `json:"runs"`
 	Succeeded       int    `json:"succeeded"`
 	Failed          int    `json:"failed"`
-	// 样本量不足（runs < 5）时置 true，前端标注"样本不足"。
+	// InsufficientSample uses the outcomes in the success-rate denominator.
 	InsufficientSample bool    `json:"insufficientSample"`
 	SuccessRate        float64 `json:"successRate"`
 	AverageDurationMs  int64   `json:"averageDurationMs"`
@@ -461,6 +477,9 @@ type AnalyticsRunTrace struct {
 	RunID               string    `json:"runId"`
 	TraceID             string    `json:"traceId"`
 	Status              string    `json:"status"`
+	AwaitingApproval    bool      `json:"awaitingApproval,omitempty"`
+	ApprovalSteps       []string  `json:"approvalSteps,omitempty"`
+	Paused              bool      `json:"paused,omitempty"`
 	DurationMs          int64     `json:"durationMs"`
 	Tokens              int64     `json:"tokens"`
 	CostUSD             float64   `json:"costUsd"`
@@ -562,4 +581,40 @@ func (f AnalyticsFilter) MatchesProject(id string) bool {
 		return true
 	}
 	return slices.Contains(f.ProjectIDs, id)
+}
+
+// MatchesPersonalSession reports whether an assistant session belongs to the
+// filter's project scope or the caller's own project-less personal scope.
+func (f AnalyticsFilter) MatchesPersonalSession(projectID string, ownerUserID int64) bool {
+	if strings.TrimSpace(projectID) != "" {
+		return f.MatchesProject(projectID)
+	}
+	if strings.TrimSpace(f.ProjectID) != "" {
+		return false
+	}
+	if f.PersonalOwnerID > 0 {
+		return ownerUserID == f.PersonalOwnerID
+	}
+	if f.PersonalOwnerID < 0 {
+		return false
+	}
+	return f.MatchesProject("")
+}
+
+// MatchesPersonalRun reports whether a run belongs to the filter's project
+// scope or the caller's own project-less personal conversation workspace.
+func (f AnalyticsFilter) MatchesPersonalRun(projectID string, isWorkspace bool, responsibleUserID int64) bool {
+	if strings.TrimSpace(projectID) != "" {
+		return f.MatchesProject(projectID)
+	}
+	if strings.TrimSpace(f.ProjectID) != "" {
+		return false
+	}
+	if f.PersonalOwnerID > 0 {
+		return isWorkspace && responsibleUserID == f.PersonalOwnerID
+	}
+	if f.PersonalOwnerID < 0 {
+		return false
+	}
+	return f.MatchesProject("")
 }

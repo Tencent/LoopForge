@@ -118,3 +118,18 @@ test('late CLI capabilities fill in missing choices without replacing unsaved ef
   const payload=JSON.parse(app.evaluate(`JSON.stringify(credentialCatalogPayload(document.querySelector('[data-credential-row="codexApiKey"] [data-credential-catalog]')))`));
   assert.deepEqual(payload[0].reasoningEfforts,[]);
 });
+
+test('IME Enter in a catalog display name does not save the half-typed name', async t => {
+  const {app,row,catalog} = await editor(t, [{id:'glm-5.3-flash'}]);
+  const name = catalog.querySelector('[data-catalog-row] [data-catalog-field="name"]');
+  input(app, name, '智谱 kuai');
+  assert.equal(row.querySelector('[data-credential-act="save"]').disabled, false);
+  name.dispatchEvent(new app.window.KeyboardEvent('keydown', { key:'Enter', isComposing:true, bubbles:true, cancelable:true }));
+  name.dispatchEvent(new app.window.KeyboardEvent('keydown', { key:'Enter', keyCode:229, bubbles:true, cancelable:true }));
+  await settle();
+  assert.equal(app.router.calls.some(call => call.method === 'PUT'), false, 'choosing a candidate with Enter keeps editing');
+  input(app, name, '智谱快速');
+  name.dispatchEvent(new app.window.KeyboardEvent('keydown', { key:'Enter', bubbles:true, cancelable:true }));
+  await settle();
+  assert.deepEqual(app.router.calls.find(call => call.method === 'PUT').body.codexModels, [{id:'glm-5.3-flash',name:'智谱快速'}]);
+});

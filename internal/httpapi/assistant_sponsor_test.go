@@ -135,8 +135,8 @@ func TestUsersWithoutKeyChatOnSponsoredModel(t *testing.T) {
 	}
 
 	rec := sponsoredChat(h, newcomer, "claude-opus-5")
-	if rec.Code != 400 || !strings.Contains(rec.Body.String(), "配置自己的 CodeBuddy API Key") {
-		t.Fatalf("other models need an own key: %d %s", rec.Code, rec.Body.String())
+	if rec.Code != 400 || !strings.Contains(rec.Body.String(), "选择已配置个人凭据的执行器") {
+		t.Fatalf("other models should direct the member to a personal executor: %d %s", rec.Code, rec.Body.String())
 	}
 	if stored, _ := st.User(newcomer.ID); stored.CodeBuddyAPIKey != "" {
 		t.Fatal("sponsor key must never be persisted on the newcomer")
@@ -273,7 +273,7 @@ func TestBootstrapAdvertisesSponsoredModel(t *testing.T) {
 	}
 }
 
-func TestNoSponsorKeepsRequiringOwnKey(t *testing.T) {
+func TestNoSponsorRequiresPersonalExecutor(t *testing.T) {
 	st, newcomer := sponsorFixture(t)
 	for _, login := range []string{"", "missing-user", "newcomer"} {
 		t.Setenv(assistantSponsorLoginEnv, login)
@@ -281,8 +281,11 @@ func TestNoSponsorKeepsRequiringOwnKey(t *testing.T) {
 			t.Fatal("must not reach the model")
 			return "", nil
 		}}
-		if rec := sponsoredChat(h, newcomer, ""); rec.Code != 400 || !strings.Contains(rec.Body.String(), "CodeBuddy API Key") {
+		if rec := sponsoredChat(h, newcomer, ""); rec.Code != 400 || !strings.Contains(rec.Body.String(), errFeatureCredentials.Error()) {
 			t.Fatalf("sponsor %q: %d %s", login, rec.Code, rec.Body.String())
+		}
+		if rec := sponsoredChat(h, newcomer, "codebuddy:flash"); rec.Code != 400 || !strings.Contains(rec.Body.String(), "CodeBuddy API Key") {
+			t.Fatalf("explicit CodeBuddy selection: %d %s", rec.Code, rec.Body.String())
 		}
 		if _, ok := h.assistantSharedKey(); ok {
 			t.Fatalf("sponsor %q without a key must not be available", login)

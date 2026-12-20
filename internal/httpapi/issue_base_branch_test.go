@@ -72,7 +72,7 @@ func TestIssueBaseBranchCreateEditAndDefault(t *testing.T) {
 	if reset.Clarification.SessionID != "" || reset.Clarification.SessionUserID != 0 || reset.Clarification.Summary != "保留业务范围" || len(reset.Clarification.History) != 1 {
 		t.Fatalf("branch changes must discard the code session and preserve business answers: %+v", reset.Clarification)
 	}
-	if len(reset.Operations) == 0 || !strings.Contains(reset.Operations[len(reset.Operations)-1].Detail, "工作分支改为自动新建") {
+	if len(reset.Operations) == 0 || !strings.Contains(reset.Operations[len(reset.Operations)-1].Detail, "继续开发分支 feature/continue-work → 自动新建") {
 		t.Fatalf("base branch change missing from audit log: %+v", reset.Operations)
 	}
 	requestJSON[map[string]any](t, h, http.MethodPost, "/api/issues", map[string]any{

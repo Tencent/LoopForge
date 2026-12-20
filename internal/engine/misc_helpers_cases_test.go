@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"agentflow/internal/domain"
+	"agentflow/internal/locale"
 	"agentflow/internal/observability"
 	"agentflow/internal/runtime"
 )
@@ -568,7 +569,7 @@ func TestPromptObservabilityAlignAndResumeRemainingBranches(t *testing.T) {
 	if (&AlignConflictError{Integrate: "i", Default: "d"}).Error() == "" {
 		t.Fatal("empty conflict error")
 	}
-	if (&AlignConflictError{}).RenderBlocks() != "" {
+	if (&AlignConflictError{}).RenderBlocks(locale.Chinese) != "" {
 		t.Fatal("empty blocks rendered")
 	}
 	if ShouldAlignIntegrate(domain.RepositoryContext{IntegrateBranch: "main", DefaultBranch: "main"}) {
@@ -584,5 +585,11 @@ func TestPromptObservabilityAlignAndResumeRemainingBranches(t *testing.T) {
 	}
 	if got := resumeNodeID(domain.Run{WorkflowSnapshot: wf, Nodes: map[string]*domain.NodeRun{"a": {Status: "running"}, "b": {Status: "pending"}}}); got != "a" {
 		t.Fatalf("fallback resume=%q", got)
+	}
+	joinWf := domain.WorkflowDefinition{Nodes: []domain.WorkflowNode{{ID: "small"}, {ID: "large"}, {ID: "review", JoinRule: "all_success"}}, Edges: []domain.WorkflowEdge{{Source: "small", Target: "review"}, {Source: "large", Target: "review"}}}
+	if got := resumeNodeID(domain.Run{WorkflowSnapshot: joinWf, Nodes: map[string]*domain.NodeRun{
+		"small": {Status: "succeeded"}, "large": {Status: "skipped"}, "review": {Status: "skipped"},
+	}}); got != "" {
+		t.Fatalf("skipped route resume=%q, want no skipped retry target", got)
 	}
 }

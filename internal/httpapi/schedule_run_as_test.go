@@ -124,9 +124,18 @@ func TestScheduleJobRunsWithTheSaversKey(t *testing.T) {
 		t.Fatalf("shared key is not lent to Codex: %v", err)
 	}
 
-	// A bound member who can no longer write stops the job instead of
-	// falling back to anyone else's key.
+	// A bound member who is disabled or can no longer write stops the job
+	// instead of falling back to anyone else's key.
 	saved = put(member, nil)
+	if _, err := st.SetUserDisabled(member.ID, true, "runas-owner"); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := a.scheduleJobAssistantUser(saved, saved.AssistantModel); err == nil || !strings.Contains(err.Error(), "runas-member 的账号已停用") {
+		t.Fatalf("disabled member = %v", err)
+	}
+	if _, err := st.SetUserDisabled(member.ID, false, "runas-owner"); err != nil {
+		t.Fatal(err)
+	}
 	if err := st.PutUser(domain.User{LoginName: "runas-owner", CodeBuddyAPIKey: "owner-key"}); err != nil {
 		t.Fatal(err)
 	}

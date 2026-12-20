@@ -25,6 +25,18 @@ test("real image attachment appears as an authenticated artifact independently o
   assert(!visibleText(message).includes("/private"));
   assert(!visibleText(message).includes("![hero])"));
 });
+test("system-generated artifact names follow the locale and explicit filenames are preserved", () => {
+  const session = { messages: [{ role: "assistant", content: [
+    "```csv", "amount,155", "```",
+    "```csv filename=明细.csv", "amount,135", "```",
+  ].join("\n") }] };
+  const english = collectArtifacts(session, { language: "en" });
+  const chinese = collectArtifacts(session, { language: "zh" });
+  assert.deepEqual(english.map((artifact) => artifact.name), ["code-1-1.csv", "明细.csv"]);
+  assert.deepEqual(chinese.map((artifact) => artifact.name), ["代码-1-1.csv", "明细.csv"]);
+  assert.equal(english[0].source, "AI-generated");
+  assert.equal(english[0].id, chinese[0].id);
+});
 test("image, chart, code and LOOP drafts share one artifact list and remain stable after reload", () => {
   const session = {
     id: "chat-2",
@@ -89,4 +101,25 @@ test("reply duration uses recorded timestamps without inventing missing history 
     elapsedSeconds("2026-10-27T08:00:09Z", "2026-10-27T08:00:00Z"),
     null,
   );
+});
+test("a recent tail names its artifacts by stored message index, like the full transcript", () => {
+  const messages = Array.from({ length: 46 }, (_, index) => ({
+    role: index % 2 ? "assistant" : "user",
+    content: index === 39 || index === 45
+      ? JSON.stringify({
+        message: "```svg\n<svg/>\n```",
+        drafts: [{ tool: "issues_save", body: { title: `DRAFT-${index}` } }],
+      })
+      : `MSG-${index}`,
+  }));
+  const full = collectArtifacts({ id: "long", messages });
+  const tail = collectArtifacts({ id: "long", messagesPartial: true, messagesOffset: 6, messages: messages.slice(6) });
+  const named = (items) => items.map(({ id, name, messageIndex, draftIndex }) => ({ id, name, messageIndex, draftIndex }));
+  assert.deepEqual(named(tail), named(full));
+  assert.deepEqual(
+    full.filter((item) => item.draft).map((item) => [item.id, item.name]),
+    [["draft-39-0", "DRAFT-39"], ["draft-45-0", "DRAFT-45"]],
+  );
+  // A complete transcript ignores a stale offset.
+  assert.deepEqual(named(collectArtifacts({ id: "long", messagesOffset: 6, messages })), named(full));
 });

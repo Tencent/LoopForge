@@ -21,7 +21,7 @@ func ApprovalWaitReason(run Run, nodeID string) string {
 		return ""
 	}
 	node := wf.Nodes[index]
-	upstream, downstream := approvalNeighbors(wf, index)
+	upstream, downstream := approvalNeighbors(run, index)
 	var b strings.Builder
 	b.WriteString(approvalSOPLabel(wf.Name) + "在这一步设置了人工门禁")
 	if len(upstream) > 0 {
@@ -44,12 +44,17 @@ func ApprovalWaitReason(run Run, nodeID string) string {
 	return b.String()
 }
 
-// approvalNeighbors returns the labels of the steps feeding into and
-// following wf.Nodes[index]. Workflows without edges run in list order.
-func approvalNeighbors(wf WorkflowDefinition, index int) (upstream, downstream []string) {
+// approvalNeighbors returns the completed upstream and configured downstream
+// step labels. Workflows without edges run in list order.
+func approvalNeighbors(run Run, index int) (upstream, downstream []string) {
+	wf := run.WorkflowSnapshot
+	completed := func(id string) bool {
+		node := run.Nodes[id]
+		return node != nil && node.Status == "succeeded"
+	}
 	nodeID := wf.Nodes[index].ID
 	for _, edge := range wf.Edges {
-		if edge.Target == nodeID && edge.Source != "" {
+		if edge.Target == nodeID && edge.Source != "" && completed(edge.Source) {
 			upstream = append(upstream, approvalNodeLabel(wf, edge.Source))
 		}
 		if edge.Source == nodeID && edge.Target != "" {
@@ -57,7 +62,7 @@ func approvalNeighbors(wf WorkflowDefinition, index int) (upstream, downstream [
 		}
 	}
 	if len(wf.Edges) == 0 {
-		if index > 0 {
+		if index > 0 && completed(wf.Nodes[index-1].ID) {
 			upstream = []string{approvalNodeLabel(wf, wf.Nodes[index-1].ID)}
 		}
 		if index+1 < len(wf.Nodes) {

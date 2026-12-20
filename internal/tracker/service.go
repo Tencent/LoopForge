@@ -1905,6 +1905,7 @@ func applyExistingIssue(dst *domain.Issue, existing domain.Issue) {
 		dst.BaseBranch = existing.BaseBranch
 	}
 	dst.RepositoryBranches = maps.Clone(existing.RepositoryBranches)
+	dst.ExecutionRunnerID = existing.ExecutionRunnerID
 }
 
 func pruneDuplicateExternalIssues(store IssueStoreAdapter) {

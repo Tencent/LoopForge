@@ -116,7 +116,9 @@ export function splitSidebarSections(
     archived = false,
     pinned = [],
   } = options;
-  const pinIds = new Set(pinned);
+  // The archive has no pinned section. Keep archived pins in their project
+  // group so their owner can find and restore them.
+  const pinIds = new Set(archived ? [] : pinned);
   const visible = visibleSessions(sessions, projects, options);
 
   const pinnedSessions = visible

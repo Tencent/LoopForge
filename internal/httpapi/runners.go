@@ -16,6 +16,8 @@ import (
 	"strings"
 	stdsync "sync"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"agentflow/internal/domain"
 	"agentflow/internal/gitwork"
@@ -381,11 +383,36 @@ func runnerPreferenceError(c *gin.Context, err error) {
 	switch {
 	case errors.Is(err, repo.ErrRunnerNotFound):
 		c.JSON(http.StatusNotFound, gin.H{"error": "执行机器不存在"})
-	case errors.Is(err, repo.ErrRunnerShareForbidden), errors.Is(err, repo.ErrRunnerProjectDenied):
+	case errors.Is(err, repo.ErrRunnerShareForbidden), errors.Is(err, repo.ErrRunnerProjectDenied), errors.Is(err, repo.ErrRunnerRenameForbidden):
 		c.JSON(http.StatusForbidden, gin.H{"error": err.Error()})
 	default:
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 	}
+}
+
+// 路由: g.PUT("/api/runners/:id/name", h.runnerNameSet)
+func (h *runnersHandlers) runnerNameSet(c *gin.Context) {
+	user, ok := h.requestUser(c.Request, true)
+	if !ok {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "请先登录后管理执行机器"})
+		return
+	}
+	var input struct {
+		Name string `json:"name"`
+	}
+	if !decode(c, &input) {
+		return
+	}
+	name := strings.TrimSpace(input.Name)
+	if name == "" || utf8.RuneCountInString(name) > 120 || strings.ContainsFunc(name, unicode.IsControl) {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "执行机器名称须为 1 到 120 个字符，且不能包含控制字符"})
+		return
+	}
+	if err := h.repo.SetRunnerDisplayName(strings.TrimSpace(c.Param("id")), user.ID, name); err != nil {
+		runnerPreferenceError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"name": name})
 }
 
 // runnerRemove unbinds one of the caller's own offline machines, for a machine
@@ -452,6 +479,11 @@ func (h *runnersHandlers) runnerRunLimitSet(c *gin.Context) {
 		}
 		c.JSON(http.StatusInternalServerError, map[string]string{"error": err.Error()})
 		return
+	}
+	// Wake the daemon to fetch the committed value. A missed notification is
+	// harmless because every periodic heartbeat also refreshes the limit.
+	if h.runnerControls != nil && runner.RunLimit != *input.RunLimit {
+		h.runnerControls.sendMessage(runner.ID, runnerControlMessage{Type: "heartbeat.request"})
 	}
 	if h.engine != nil && (*input.RunLimit == 0 || (runner.RunLimit > 0 && *input.RunLimit > runner.RunLimit)) {
 		h.engine.PromoteQueuedRunsAsync()
@@ -873,13 +905,22 @@ func (h *runnersHandlers) runnerRegister(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, map[string]string{"error": err.Error()})
 		return
 	}
-	c.JSON(http.StatusOK, map[string]any{
+	response := map[string]any{
 		"runnerId":          runner.ID,
 		"sessionToken":      plain,
 		"expiresAt":         expires,
 		"heartbeatInterval": 30 * time.Second,
 		"leaseTTL":          runnerTaskLeaseTTL,
-	})
+	}
+	// The platform quota is shared across machines. Only personal runners
+	// receive a per-machine task limit, including an explicit zero.
+	if owner > 0 {
+		response["runLimit"] = domain.DefaultRunnerRunLimit
+		if renew {
+			response["runLimit"] = existing.RunLimit
+		}
+	}
+	c.JSON(http.StatusOK, response)
 }
 
 func normalizeRunnerRuntimes(reported, existing []domain.RunnerRuntime) []domain.RunnerRuntime {
@@ -916,23 +957,21 @@ func (h *runnersHandlers) runnerHeartbeat(c *gin.Context) {
 	if !ok {
 		return
 	}
-	var input struct {
-		Status                 string                 `json:"status"`
-		RunningTasks           int                    `json:"runningTasks"`
-		Version                string                 `json:"version"`
-		Runtimes               []domain.RunnerRuntime `json:"runtimes"`
-		NativeSandboxAvailable bool                   `json:"nativeSandboxAvailable"`
-	}
+	var input domain.RunnerHeartbeat
 	if !decode(c, &input) {
 		return
 	}
 	now := time.Now().UTC()
 	expires := now.Add(runnerSessionTTL)
-	if err := h.repo.RunnerHeartbeat(runner.ID, input.Runtimes, strings.TrimSpace(input.Version), input.NativeSandboxAvailable, now, expires); err != nil {
+	if err := h.repo.RunnerHeartbeat(runner.ID, input, now, expires); err != nil {
 		c.JSON(http.StatusInternalServerError, map[string]string{"error": err.Error()})
 		return
 	}
-	c.JSON(http.StatusOK, map[string]any{"ok": true, "serverTime": now, "expiresAt": expires})
+	response := map[string]any{"ok": true, "serverTime": now, "expiresAt": expires}
+	if runner.OwnerUserID > 0 {
+		response["runLimit"] = runner.RunLimit
+	}
+	c.JSON(http.StatusOK, response)
 }
 
 // ---------- task collection (management) ----------
@@ -1066,7 +1105,7 @@ func (h *runnersHandlers) runnerTaskClaim(c *gin.Context) {
 			switch {
 			case profile.Privileged && c.GetHeader(domain.RunnerPrivilegedSandboxHeader) != "1":
 				err = errors.New(domain.RunnerPrivilegedSandboxUpgradeMessage)
-			case profile.HasResourceLimits() && !input.SupportsDockerSandboxLimits:
+			case profile.HasCPUMemoryLimits() && !input.SupportsDockerSandboxLimits:
 				err = errors.New(domain.RunnerDockerSandboxLimitsUpgradeMessage)
 			case task.RunID != "" && task.Action == "":
 				err = domain.ValidateFrozenSandbox(profile)
@@ -1447,6 +1486,11 @@ func validateRunnerTaskOutputs(outputs *domain.RunnerTaskOutputs) string {
 	if outputs == nil {
 		return ""
 	}
+	switch outputs.RecoveryState {
+	case "", domain.RunRecoveryNone, domain.RunRecoveryMissingResult, domain.RunRecoveryRepositoryMismatch, domain.RunRecoveryRetryDecision:
+	default:
+		return "未知的节点恢复状态"
+	}
 	if len(outputs.Files) > 64 {
 		return "单次最多上报 64 个产物文件"
 	}
@@ -1466,9 +1510,11 @@ func validateRunnerTaskOutputs(outputs *domain.RunnerTaskOutputs) string {
 			return "无效的产物错误报告"
 		}
 	}
-	for _, path := range outputs.TooLarge {
-		if !domain.SafeWorkspaceRelPath(path) {
-			return fmt.Sprintf("产物路径 %q 不合法", path)
+	for _, paths := range [][]string{outputs.TooLarge, outputs.FreshOutputFiles} {
+		for _, path := range paths {
+			if !domain.SafeWorkspaceRelPath(path) {
+				return fmt.Sprintf("产物路径 %q 不合法", path)
+			}
 		}
 	}
 	for dir, patch := range outputs.Patches {

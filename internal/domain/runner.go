@@ -189,6 +189,35 @@ func (r Runner) SupportsCodeBuddyBaseURL() bool {
 	return versionAtLeast(r.RunnerVersion, RunnerVersionCodeBuddyBaseURL)
 }
 
+const RunnerVersionCodeBuddyEnterprise = "0.13.6"
+
+// RunnerVersionRunLimitConcurrency follows the personal machine's LOOP limit
+// when claiming tasks, including on a restart with an existing session.
+const RunnerVersionRunLimitConcurrency = "0.13.7"
+
+// RunnerVersionDockerExit reports whether a Docker task and its descendants
+// stopped, independently of the host-side docker exec client's exit status.
+const RunnerVersionDockerExit = "0.13.8"
+
+const (
+	RunnerDockerExitConfirmed   = "confirmed"
+	RunnerDockerExitUnconfirmed = "unconfirmed"
+	RunnerTaskLeaseExpired      = "lease expired"
+)
+
+// CheckCodeBuddyEndpoint prevents older runners from treating an enterprise
+// endpoint as a generic gateway.
+func (r Runner) CheckCodeBuddyEndpoint(environment, baseURL string) error {
+	if CodeBuddyUsesEnterpriseEndpoint(environment) {
+		if !versionAtLeast(r.RunnerVersion, RunnerVersionCodeBuddyEnterprise) {
+			return fmt.Errorf("执行机器需升级至 %s 才能使用 CodeBuddy 企业域", RunnerVersionCodeBuddyEnterprise)
+		}
+	} else if baseURL != "" && !r.SupportsCodeBuddyBaseURL() {
+		return fmt.Errorf("执行机器需升级至 %s 才能使用 CodeBuddy Base URL", RunnerVersionCodeBuddyBaseURL)
+	}
+	return nil
+}
+
 // RunnerVersionRepositoryCache is the first runner that reuses a host cache
 // when checking out repositories for a native workspace. Older runners clone fully.
 const RunnerVersionRepositoryCache = "0.12.0"
@@ -221,6 +250,12 @@ func (r Runner) SupportsPrivilegedSandboxSettings() bool {
 	return versionAtLeast(r.RunnerVersion, RunnerVersionPrivilegedSandbox)
 }
 
+const RunnerVersionWorkspaceRootSettings = "0.13.3"
+
+func (r Runner) SupportsWorkspaceRootSettings() bool {
+	return versionAtLeast(r.RunnerVersion, RunnerVersionWorkspaceRootSettings)
+}
+
 const RunnerVersionDockerSandboxLimits = "0.12.6"
 
 const RunnerDockerSandboxLimitsUpgradeMessage = "配置了 CPU 或内存上限的 Docker 沙箱需要 Runner " + RunnerVersionDockerSandboxLimits + " 或更新版本，请先升级执行机器"
@@ -230,6 +265,10 @@ const RunnerDockerSandboxLimitsHeader = "X-AgentFlow-Docker-Sandbox-Limits"
 func (r Runner) SupportsDockerSandboxLimits() bool {
 	return versionAtLeast(r.RunnerVersion, RunnerVersionDockerSandboxLimits)
 }
+
+// RunnerVersionReworkArtifacts adds cleanup of retired inputs and verification
+// that a replay produced its own outputs.
+const RunnerVersionReworkArtifacts = "0.13.5"
 
 // FilterGitHTTPCredentials limits a credential snapshot to the transports the
 // runner supports. The caller's map may also be used by local execution.
@@ -291,6 +330,17 @@ const RunnerVersionExistingWorkBranch = "0.7.0"
 // branch out instead.
 const RunnerVersionCreateNewWorkBranch = "0.9.1"
 
+// RunnerHeartbeat reports the applied task limit separately from the owner's
+// setting. Older daemons omit MaxConcurrency. Zero means unlimited.
+type RunnerHeartbeat struct {
+	Status                 string          `json:"status"`
+	RunningTasks           int             `json:"runningTasks"`
+	MaxConcurrency         *int            `json:"maxConcurrency,omitempty"`
+	Version                string          `json:"version,omitempty"`
+	Runtimes               []RunnerRuntime `json:"runtimes,omitempty"`
+	NativeSandboxAvailable bool            `json:"nativeSandboxAvailable"`
+}
+
 type Runner struct {
 	ID             string   `json:"id"`
 	Name           string   `json:"name"`
@@ -302,8 +352,8 @@ type Runner struct {
 	// NativeSandboxAvailable is reported by the daemon. Older Runners leave it
 	// false so the platform does not choose native automatically for them.
 	NativeSandboxAvailable bool `json:"nativeSandboxAvailable"`
-	// RunLimit caps concurrently admitted top-level LOOP runs on a personal
-	// machine, counted like the project limit. 0 means unlimited.
+	// RunLimit caps both admitted top-level LOOPs and concurrent tasks on a
+	// personal machine. Each is counted separately. 0 means unlimited.
 	RunLimit   int             `json:"runLimit"`
 	Status     string          `json:"status"`
 	Runtimes   []RunnerRuntime `json:"runtimes,omitempty"`
@@ -578,6 +628,29 @@ type RunnerTask struct {
 	PreviewArchive *RunnerPreviewArchiveSpec `json:"previewArchive,omitempty"`
 }
 
+// ExitUnconfirmed applies to terminal workflow tasks. Old Docker runners
+// acknowledged cancellation after stopping only the local Docker client.
+func (t RunnerTask) ExitUnconfirmed() bool {
+	if t.Action != "" || t.NodeID == "" || t.StartedAt == nil {
+		return false
+	}
+	if t.Status == RunnerTaskFailed && t.Error == RunnerTaskLeaseExpired {
+		return true
+	}
+	if t.Sandbox == nil || strings.TrimSpace(t.Sandbox.Profile.Driver) != "docker" {
+		return false
+	}
+	if t.Outputs != nil {
+		switch t.Outputs.DockerExit {
+		case RunnerDockerExitConfirmed:
+			return false
+		case RunnerDockerExitUnconfirmed:
+			return true
+		}
+	}
+	return t.Status == RunnerTaskCanceled || t.DesiredState == RunnerTaskDesiredCancel
+}
+
 // RunnerSandboxRequirements freezes the union needed by every run node, so
 // interactive terminals and script/agent tasks use the same sandbox identity.
 type RunnerSandboxRequirements struct {
@@ -693,6 +766,7 @@ type RunnerInvocation struct {
 	RunID           string                  `json:"runId,omitempty"`
 	NodeID          string                  `json:"nodeId,omitempty"`
 	InvocationID    string                  `json:"invocationId,omitempty"`
+	Language        string                  `json:"language,omitempty"`
 	ResumeSessionID string                  `json:"resumeSessionId,omitempty"`
 	GateResultPath  string                  `json:"gateResultPath,omitempty"`
 	DisableBrowser  bool                    `json:"disableBrowser,omitempty"`
@@ -702,20 +776,25 @@ type RunnerInvocation struct {
 	// Artifacts are the node's artifact contracts: the runner uploads the
 	// content of each declared path when it completes, and the engine writes
 	// them into the run workspace so verification and handoff keep working.
-	Artifacts         []ArtifactContract `json:"artifacts,omitempty"`
-	ArtifactDirectory string             `json:"artifactDirectory,omitempty"`
+	Artifacts         []ArtifactContract      `json:"artifacts,omitempty"`
+	ArtifactDirectory string                  `json:"artifactDirectory,omitempty"`
+	RepositoryPreview *RepositoryPreviewBuild `json:"repositoryPreview,omitempty"`
 	// Inputs are upstream artifacts the runner writes read-only into the
 	// task workspace before the invocation (paths under .agentflow/inputs).
 	Inputs []RunnerInputFile `json:"inputs,omitempty"`
+	// StaleInputs are previously mounted handoffs with no current output.
+	StaleInputs []string `json:"staleInputs,omitempty"`
 	// ReportOutputs asks the runner to return RunnerTask.Outputs: the
 	// OutputFiles that exist, the repository-patch inventory of every
 	// checkout, and workspace facts. OutputFiles are workspace-relative
 	// paths resolved by the control plane. RecoverOutputs lets the runner
 	// move a missing output file found elsewhere in the workspace into
 	// place, as the control plane does for its own sandboxes.
-	ReportOutputs                bool     `json:"reportOutputs,omitempty"`
-	ArtifactTransfer             bool     `json:"artifactTransfer,omitempty"`
-	OutputFiles                  []string `json:"outputFiles,omitempty"`
+	ReportOutputs    bool     `json:"reportOutputs,omitempty"`
+	ArtifactTransfer bool     `json:"artifactTransfer,omitempty"`
+	OutputFiles      []string `json:"outputFiles,omitempty"`
+	// FreshOutputFiles are contract outputs that a replay must produce afresh.
+	FreshOutputFiles             []string `json:"freshOutputFiles,omitempty"`
 	RecoverOutputs               bool     `json:"recoverOutputs,omitempty"`
 	HumanContext                 string   `json:"humanContext,omitempty"`
 	CredentialSource             string   `json:"credentialSource,omitempty"`
@@ -724,6 +803,7 @@ type RunnerInvocation struct {
 	CodeBuddyInternetEnvironment string   `json:"codebuddyInternetEnvironment,omitempty"`
 	CodexAPIKey                  string   `json:"codexApiKey,omitempty"`
 	CodexBaseURL                 string   `json:"codexBaseUrl,omitempty"`
+	CodexContextWindow           int64    `json:"codexContextWindow,omitempty"`
 	ClaudeCodeAPIKey             string   `json:"claudeCodeApiKey,omitempty"`
 	ClaudeCodeBaseURL            string   `json:"claudeCodeBaseUrl,omitempty"`
 	AgentCLIAPIKey               string   `json:"agentCliApiKey,omitempty"`
@@ -732,6 +812,9 @@ type RunnerInvocation struct {
 	// AgentCLIModels is the responsible user's saved catalog for the agent
 	// CLI; Cursor resolves the model's effort to an ID from it.
 	AgentCLIModels []CLIModel `json:"agentCliModels,omitempty"`
+	// RetainedOutputSHA256 identifies exact bodies verified in an earlier
+	// invocation of the same node attempt.
+	RetainedOutputSHA256 map[string]string `json:"retainedOutputSha256,omitempty"`
 	// MCPCallServers is the project/personal HTTP MCP set for `agentflow mcp call`
 	// in scripts, verification gates, and Agent hooks. It is unbound; personal
 	// credentials are applied in memory on the runner. Agent Assets stay
@@ -778,6 +861,9 @@ type RunnerRepository struct {
 	// CreateNewWorkBranch creates WorkBranch from the base ref and fails when a
 	// same-named remote head already exists.
 	CreateNewWorkBranch bool `json:"createNewWorkBranch,omitempty"`
+	// ShallowClone carries the platform's decision for a fresh checkout.
+	// Older invocations without this field use full history.
+	ShallowClone bool `json:"shallowClone,omitempty"`
 	// PreserveCheckout starts a generated LOOP branch at the existing local
 	// HEAD when the checkout was supplied by a conversation.
 	PreserveCheckout bool `json:"preserveCheckout,omitempty"`
@@ -829,18 +915,25 @@ type RunnerInputFile struct {
 // RunnerTaskOutputs is what a runner reports about the task workspace after
 // an invocation or script.
 type RunnerTaskOutputs struct {
+	RecoveryState string `json:"recoveryState,omitempty"`
+	DockerExit    string `json:"dockerExit,omitempty"`
 	// Files maps a workspace-relative OutputFiles path to its content. Missing
 	// files and non-regular files are absent; oversized ones are in TooLarge.
 	Files      map[string]string       `json:"files,omitempty"`
 	TooLarge   []string                `json:"tooLarge,omitempty"`
 	FileBlobs  map[string]ArtifactBlob `json:"fileBlobs,omitempty"`
 	FileErrors map[string]string       `json:"fileErrors,omitempty"`
+	// FreshOutputFiles lists files verified as rewritten during this attempt.
+	FreshOutputFiles []string `json:"freshOutputFiles,omitempty"`
 	// Patches maps a repository checkout dir ("" is the workspace root) to
 	// its repository-patch inventory. Unchanged checkouts are absent.
 	Patches map[string]string `json:"patches,omitempty"`
 	// Recovered lists "path ← source" moves made for RecoverOutputs.
 	Recovered []string              `json:"recovered,omitempty"`
 	Facts     *RunnerWorkspaceFacts `json:"facts,omitempty"`
+	// RepositoryPreview is ready after the runner has verified the sites and
+	// written their index, or skipped when its checkouts contain no frontend.
+	RepositoryPreview string `json:"repositoryPreview,omitempty"`
 }
 
 // RunnerWorkspaceFacts are workspace properties the control plane used to

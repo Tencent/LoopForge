@@ -71,6 +71,7 @@ jobs:
             echo "image=${image}"
             echo "prerelease=${prerelease}"
             echo "commit=${tag_commit}"
+            echo "build_date=$(date -u +%F)"
           } >> "$GITHUB_OUTPUT"
 
       # arm64 lets Apple silicon and arm servers pull the image; only the final
@@ -98,6 +99,18 @@ jobs:
             type=raw,value=sha-${{ steps.release.outputs.sha }}
             type=raw,value=latest,enable=${{ steps.release.outputs.prerelease == 'false' }}
 
+      - name: Publish the browser sidecar
+        uses: docker/build-push-action@v7
+        id: browser
+        with:
+          context: internal/runtime/browser_assets
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ steps.release.outputs.image }}:browser-${{ steps.release.outputs.version }}
+          build-args: NPM_REGISTRY=https://registry.npmjs.org
+          cache-from: type=gha,scope=browser-release
+          cache-to: type=gha,scope=browser-release,mode=max
+
       - uses: docker/build-push-action@v7
         id: push
         with:
@@ -107,6 +120,8 @@ jobs:
           build-args: |
             LOOPFORGE_COMMIT=${{ steps.release.outputs.commit }}
             LOOPFORGE_RELEASE_VERSION=${{ steps.release.outputs.tag }}
+            LOOPFORGE_BUILD_DATE=${{ steps.release.outputs.build_date }}
+            LOOPFORGE_BROWSER_RELEASE_IMAGE=${{ steps.release.outputs.image }}:browser-${{ steps.release.outputs.version }}
           tags: ${{ steps.metadata.outputs.tags }}
           labels: ${{ steps.metadata.outputs.labels }}
           cache-from: type=gha
@@ -115,9 +130,11 @@ jobs:
       - name: Smoke-test the published image by digest
         env:
           LOOPFORGE_IMAGE: ${{ steps.release.outputs.image }}@${{ steps.push.outputs.digest }}
+          BROWSER_IMAGE: ${{ steps.release.outputs.image }}@${{ steps.browser.outputs.digest }}
         run: |
           ./start.sh -d
           curl -fsS http://127.0.0.1:8090/api/health
+          docker run --rm --entrypoint chromium "$BROWSER_IMAGE" --version
 
       - if: failure()
         run: docker compose logs platform | tail -200
@@ -130,6 +147,7 @@ jobs:
           VERSION: ${{ steps.release.outputs.version }}
           IMAGE: ${{ steps.release.outputs.image }}
           DIGEST: ${{ steps.push.outputs.digest }}
+          BROWSER_DIGEST: ${{ steps.browser.outputs.digest }}
           PRERELEASE: ${{ steps.release.outputs.prerelease }}
         run: |
           notes="$(cat <<EOF
@@ -144,6 +162,8 @@ jobs:
           Platform image: \`${IMAGE}:${VERSION}\` (pinned in \`compose.yaml\`).
 
           Digest: \`${IMAGE}@${DIGEST}\`.
+
+          Browser sidecar: \`${IMAGE}:browser-${VERSION}\` (\`${IMAGE}@${BROWSER_DIGEST}\`).
 
           Where \`ghcr.io\` is slow, set \`MIRROR\` to a registry host that replaces it (for example \`MIRROR=ghcr.nju.edu.cn ./start.sh\`). This trusts that host: the download is tagged as the pinned name. Check it with \`docker image inspect --format '{{index .RepoDigests 0}}' ${IMAGE}:${VERSION}\` and compare the digest after \`@\`. For an existing installation, read the [upgrade instructions in CHANGELOG.md](https://github.com/${GITHUB_REPOSITORY}/blob/${TAG}/CHANGELOG.md) before starting \`${TAG}\`.
           EOF

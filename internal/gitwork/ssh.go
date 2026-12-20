@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"os"
 	"path/filepath"
@@ -108,26 +109,43 @@ func bindSSHRemotes(environment map[string]string, keys map[string]string) ([]ss
 	return bindings, remotes, nil
 }
 
+type SSHSessionOptions struct {
+	Root       string
+	ClientRoot string
+	// AgentSocket is the client's local socket when a relay serves the agent
+	// over a stream. An empty path uses a socket in the shared session directory.
+	AgentSocket string
+}
+
+type SSHSession struct {
+	cleanup    func()
+	ServeRelay func(io.ReadWriter) error
+}
+
+func (s SSHSession) Close() {
+	if s.cleanup != nil {
+		s.cleanup()
+	}
+}
+
 // StartSSH adds one Git URL rewrite and one OpenSSH identity per repository.
 // Aliases bind each repository to its selected host key.
-// The filesystem contains a socket and public data only. clientRoot is the
-// mount path corresponding to root for a client in a container.
-func StartSSH(ctx context.Context, environment map[string]string, keys map[string]string, root, clientRoot string) (func(), error) {
+func StartSSH(ctx context.Context, environment map[string]string, keys map[string]string, opts SSHSessionOptions) (SSHSession, error) {
 	if len(keys) == 0 {
-		return func() {}, nil
+		return SSHSession{}, nil
 	}
 	bindings, remotes, err := bindSSHRemotes(environment, keys)
 	if err != nil {
-		return nil, err
+		return SSHSession{}, err
 	}
-	return startSSHSession(ctx, environment, bindings, remotes, root, clientRoot)
+	return startSSHSession(ctx, environment, bindings, remotes, opts)
 }
 
 // StartSSHHosts gives every SSH remote on the given hosts the matching key,
 // without knowing the repositories in advance: an agent that clones
 // git@github.com:org/repo.git itself gets the requester's github.com key.
 // keys maps "host:port" endpoints (as stored per user) to private keys.
-func StartSSHHosts(ctx context.Context, environment map[string]string, keys map[string]string, root, clientRoot string) (func(), error) {
+func StartSSHHosts(ctx context.Context, environment map[string]string, keys map[string]string, opts SSHSessionOptions) (SSHSession, error) {
 	endpoints := make([]string, 0, len(keys))
 	for endpoint, key := range keys {
 		if strings.TrimSpace(key) != "" {
@@ -135,7 +153,7 @@ func StartSSHHosts(ctx context.Context, environment map[string]string, keys map[
 		}
 	}
 	if len(endpoints) == 0 {
-		return func() {}, nil
+		return SSHSession{}, nil
 	}
 	sort.Strings(endpoints)
 	var bindings []sshBinding
@@ -143,29 +161,33 @@ func StartSSHHosts(ctx context.Context, environment map[string]string, keys map[
 	for _, endpoint := range endpoints {
 		host, port, err := net.SplitHostPort(endpoint)
 		if err != nil {
-			return nil, fmt.Errorf("invalid Git SSH host %q", endpoint)
+			return SSHSession{}, fmt.Errorf("invalid Git SSH host %q", endpoint)
 		}
 		remote := SSHRemote{Host: strings.ToLower(host), Port: port}
 		sum := sha256.Sum256([]byte(remote.Endpoint()))
 		bindings = append(bindings, sshBinding{remote: remote, alias: fmt.Sprintf("lf-%x", sum[:16]), key: keys[endpoint], match: remote.Host})
 		remotes = append(remotes, remote)
 	}
-	return startSSHSession(ctx, environment, bindings, remotes, root, clientRoot)
+	return startSSHSession(ctx, environment, bindings, remotes, opts)
 }
 
-func startSSHSession(ctx context.Context, environment map[string]string, bindings []sshBinding, remotes []SSHRemote, root, clientRoot string) (func(), error) {
+func startSSHSession(ctx context.Context, environment map[string]string, bindings []sshBinding, remotes []SSHRemote, opts SSHSessionOptions) (SSHSession, error) {
 	environment["GIT_SSH_VARIANT"] = "ssh"
 	if len(bindings) == 0 {
 		// Keep terminals usable for editing without using a host identity.
 		environment["GIT_SSH_COMMAND"] = `sh -c 'echo "未配置 Git SSH 密钥，请在个人配置中添加" >&2; exit 1' --`
-		return func() {}, nil
+		return SSHSession{}, nil
 	}
 	pinned, err := sshHostKeys(ctx, remotes)
 	if err != nil {
-		return nil, err
+		return SSHSession{}, err
 	}
 	keyring := agent.NewKeyring()
 	publicKeys := make(map[string][]byte)
+	agentSocket := opts.AgentSocket
+	if agentSocket == "" {
+		agentSocket = "./agent"
+	}
 	var config strings.Builder
 	for _, item := range bindings {
 		r := item.remote
@@ -173,18 +195,18 @@ func startSSHSession(ctx context.Context, environment map[string]string, binding
 		if !loaded {
 			key, signer, err := parseSSHIdentity(item.key)
 			if err != nil {
-				return nil, err
+				return SSHSession{}, err
 			}
 			if err := keyring.Add(agent.AddedKey{PrivateKey: key}); err != nil {
-				return nil, errors.New("无法将 Git SSH 密钥加载到临时代理")
+				return SSHSession{}, errors.New("无法将 Git SSH 密钥加载到临时代理")
 			}
 			keyFile = ssh.MarshalAuthorizedKey(signer.PublicKey())
 			publicKeys[item.key] = keyFile
 		}
 		// Only the numeric port is expanded by Match exec. The host key is
 		// checked against the real endpoint, including a custom port.
-		fmt.Fprintf(&config, "Match originalhost %s exec \"test %%p = %s\"\n  HostName %s\n  HostKeyAlias %s\n  ProxyCommand none\n  IdentityAgent ./agent\n  IdentityFile ./%s.pub\n  UserKnownHostsFile ./known_hosts\n",
-			item.matchHost(), r.Port, r.Host, knownhosts.Normalize(r.Endpoint()), item.alias)
+		fmt.Fprintf(&config, "Match originalhost %s exec \"test %%p = %s\"\n  HostName %s\n  HostKeyAlias %s\n  ProxyCommand none\n  IdentityAgent %s\n  IdentityFile ./%s.pub\n  UserKnownHostsFile ./known_hosts\n",
+			item.matchHost(), r.Port, r.Host, knownhosts.Normalize(r.Endpoint()), agentSocket, item.alias)
 	}
 	config.WriteString(`Host *
   ProxyCommand /bin/false
@@ -202,9 +224,9 @@ func startSSHSession(ctx context.Context, environment map[string]string, binding
   ControlMaster no
   ConnectTimeout 15
 `)
-	dir, err := os.MkdirTemp(root, "lf-ssh-")
+	dir, err := os.MkdirTemp(opts.Root, "lf-ssh-")
 	if err != nil {
-		return nil, fmt.Errorf("create Git SSH session: %w", err)
+		return SSHSession{}, fmt.Errorf("create Git SSH session: %w", err)
 	}
 	files := map[string][]byte{"config": []byte(config.String()), "known_hosts": pinned}
 	for _, item := range bindings {
@@ -213,24 +235,36 @@ func startSSHSession(ctx context.Context, environment map[string]string, binding
 	for name, content := range files {
 		if err := os.WriteFile(filepath.Join(dir, name), content, 0o600); err != nil {
 			_ = os.RemoveAll(dir)
-			return nil, fmt.Errorf("write Git SSH session configuration: %w", err)
+			return SSHSession{}, fmt.Errorf("write Git SSH session configuration: %w", err)
 		}
 	}
-	listener, err := listenSSHAgent(dir)
-	if err != nil {
-		_ = os.RemoveAll(dir)
-		return nil, fmt.Errorf("start Git SSH agent: %w", err)
+	var session SSHSession
+	var stopLocal func()
+	if opts.AgentSocket == "" {
+		listener, err := listenSSHAgent(dir)
+		if err != nil {
+			_ = os.RemoveAll(dir)
+			return SSHSession{}, fmt.Errorf("start Git SSH agent: %w", err)
+		}
+		stopLocal = serveSSHAgent(listener, keyring)
+	} else {
+		session.ServeRelay = func(stream io.ReadWriter) error {
+			return agent.ServeAgent(keyring, stream)
+		}
 	}
-	stop := serveSSHAgent(listener, keyring)
 	clientDir := dir
-	if clientRoot != "" {
-		clientDir = filepath.Join(clientRoot, filepath.Base(dir))
+	if opts.ClientRoot != "" {
+		clientDir = filepath.Join(opts.ClientRoot, filepath.Base(dir))
 	}
 	environment["GIT_SSH_COMMAND"] = "cd " + shellQuote(clientDir) + " && exec ssh -F ./config"
-	return sync.OnceFunc(func() {
-		stop()
+	session.cleanup = sync.OnceFunc(func() {
+		if stopLocal != nil {
+			stopLocal()
+		}
+		_ = keyring.RemoveAll()
 		_ = os.RemoveAll(dir)
-	}), nil
+	})
+	return session, nil
 }
 
 func (b sshBinding) matchHost() string {
@@ -295,7 +329,6 @@ func serveSSHAgent(listener net.Listener, keyring agent.Agent) func() {
 		for conn := range clients {
 			_ = conn.Close()
 		}
-		_ = keyring.RemoveAll()
 	}
 }
 
@@ -331,8 +364,8 @@ func sshCommandEnvironment(ctx context.Context, args []string) (map[string]strin
 				return nil, nil, fmt.Errorf("%s: %w", remote, ErrSSHKeyRequired)
 			}
 			env := make(map[string]string)
-			cleanup, err := StartSSH(ctx, env, map[string]string{remote: keys[remote]}, "", "")
-			return env, cleanup, err
+			session, err := StartSSH(ctx, env, map[string]string{remote: keys[remote]}, SSHSessionOptions{})
+			return env, session.Close, err
 		}
 	}
 	return nil, func() {}, nil

@@ -434,3 +434,49 @@ func TestDockerGitToolsRefreshAfterLegacyContainerBecomesIdle(t *testing.T) {
 		t.Fatalf("preparation replaced a container that already had the read-only mount: %v", err)
 	}
 }
+
+func TestDockerGitToolsRefreshesMappedMacUser(t *testing.T) {
+	user := macDockerMappedUser()
+	if user == "" {
+		t.Skip("requires a non-root macOS Runner")
+	}
+	root := gitHelperDockerTestRoot(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 45*time.Second)
+	defer cancel()
+	workspace := filepath.Join(root, "workspace")
+	sandbox, err := OpenRemoteSandbox(ctx, "mac-git-user-"+filepath.Base(root), workspace,
+		domain.SandboxProfile{Driver: domain.SandboxDriverDocker, ReadOnlyRootFS: true},
+		SandboxRequirements{}, SandboxResources{Dockerfile: domain.DockerfileDefinition{Content: IsolatedDockerfile}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sb := sandbox.(*dockerSandbox)
+	t.Cleanup(func() { _ = sb.Close(context.Background()) })
+	tools, err := dockerGitToolsDirectory(workspace, sb.name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := ensureDockerGitToolsDirectory(tools); err != nil {
+		t.Fatal(err)
+	}
+	args := []string{"run", "--pull=never", "-d", "--network", "none", "--read-only", "--name", sb.name,
+		"--user", user, "-v", workspace + ":/workspace", "--mount", "type=bind,src=" + tools + ",dst=" + dockerGitToolsMount + ",readonly",
+		"--entrypoint", "sh", gitHelperDockerTestImage, "-c", "exec sleep infinity"}
+	if out, err := exec.CommandContext(ctx, "docker", args...).CombinedOutput(); err != nil {
+		t.Fatalf("create legacy test container: %v (%s)", err, out)
+	}
+	if exists, err := dockerMappedUserExists(ctx, sb.name); err != nil || exists {
+		t.Fatalf("expected legacy image to lack the mapped UID: exists=%v, %v", exists, err)
+	}
+	if _, err := sb.Exec(ctx, CommandSpec{Argv: []string{"sh", "-ec", "printf keep > shared-project"}}, nil); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := RefreshWorkspaceGitTools(ctx, sb); err != nil {
+		t.Fatal(err)
+	}
+	check := CommandSpec{Argv: []string{"sh", "-ec", "id -un && test \"$(cat shared-project)\" = keep"}}
+	if out, err := sb.Exec(ctx, check, nil); err != nil || !strings.HasPrefix(out, "loopforge-cli-") {
+		t.Fatalf("mapped UID or workspace content was lost after refresh: %q, %v", out, err)
+	}
+}

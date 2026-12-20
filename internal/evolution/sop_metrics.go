@@ -8,9 +8,78 @@ import (
 	"time"
 
 	"agentflow/internal/domain"
+	"agentflow/internal/locale"
 )
 
-const SignalSOPPreference = "sop_preference"
+const (
+	SignalSOPPreference     = "sop_preference"
+	SOPNoGainSleepThreshold = 3
+)
+
+// SOPSleepBackoffDays defines progressive sleep intervals after consecutive
+// no-gain optimization attempts: 1d -> 3d -> 7d -> max 14d.
+var SOPSleepBackoffDays = []int{1, 3, 7, 14}
+
+// NextSOPSleepDuration returns the sleep backoff duration for a 1-based stage.
+func NextSOPSleepDuration(stage int) time.Duration {
+	if stage < 1 {
+		stage = 1
+	}
+	idx := stage - 1
+	if idx >= len(SOPSleepBackoffDays) {
+		idx = len(SOPSleepBackoffDays) - 1
+	}
+	return time.Duration(SOPSleepBackoffDays[idx]) * 24 * time.Hour
+}
+
+// IsSOPPolicySleeping reports whether an SOP policy is currently in sleep backoff.
+func IsSOPPolicySleeping(policy domain.EvoSOPPolicy, now time.Time) bool {
+	if now.IsZero() {
+		now = time.Now().UTC()
+	}
+	return !policy.SleepingUntil.IsZero() && now.Before(policy.SleepingUntil)
+}
+
+// ApplySOPProposalOutcome updates consecutive no-gain counters and progressive
+// sleep backoff after an SOP optimization attempt settles.
+//   - gained=true (released with improvement): clears all sleep backoff state.
+//   - gained=false (failed/rejected/rolled_back): increments ConsecutiveNoGain;
+//     once >= 3, advances SleepStage and sleeps for 1 -> 3 -> 7 -> max 14 days.
+func ApplySOPProposalOutcome(policy domain.EvoSOPPolicy, gained bool, reason string, now time.Time) domain.EvoSOPPolicy {
+	if now.IsZero() {
+		now = time.Now().UTC()
+	}
+	if gained {
+		policy.ConsecutiveNoGain = 0
+		policy.SleepStage = 0
+		policy.SleepingUntil = time.Time{}
+		policy.SleepReason = ""
+		return policy
+	}
+	policy.ConsecutiveNoGain++
+	if policy.ConsecutiveNoGain >= SOPNoGainSleepThreshold {
+		policy.SleepStage++
+		dur := NextSOPSleepDuration(policy.SleepStage)
+		days := int(dur / (24 * time.Hour))
+		policy.SleepingUntil = now.Add(dur)
+		base := fmt.Sprintf("连续 %d 次优化未产生有效收益，已自动休眠 %d 天（可随时手动重新开启）", policy.ConsecutiveNoGain, days)
+		if r := strings.TrimSpace(reason); r != "" {
+			base += "：" + domain.TrimEvoText(r, 80)
+		}
+		policy.SleepReason = base
+	}
+	return policy
+}
+
+// WakeSOPPolicy clears sleep backoff state when the user explicitly reopens an SOP.
+func WakeSOPPolicy(policy domain.EvoSOPPolicy) domain.EvoSOPPolicy {
+	policy.Enabled = true
+	policy.ConsecutiveNoGain = 0
+	policy.SleepStage = 0
+	policy.SleepingUntil = time.Time{}
+	policy.SleepReason = ""
+	return policy
+}
 
 var sopPreferenceOrder = []string{
 	domain.EvoPrefTokens,
@@ -19,13 +88,13 @@ var sopPreferenceOrder = []string{
 	domain.EvoPrefClean,
 }
 
-// SOPPreferenceLabels maps preference keys into human-readable Chinese labels.
-func SOPPreferenceLabels(prefs []string) []string {
+// SOPPreferenceLabels maps preference keys into human-readable labels.
+func SOPPreferenceLabels(lang locale.Language, prefs []string) []string {
 	labels := map[string]string{
-		domain.EvoPrefTokens:   "减少 Token 消耗",
-		domain.EvoPrefTools:    "减少工具调用次数",
-		domain.EvoPrefDuration: "缩短执行耗时",
-		domain.EvoPrefClean:    "提高一次成功率",
+		domain.EvoPrefTokens:   lang.Text("减少 Token 消耗", "Reduce token usage"),
+		domain.EvoPrefTools:    lang.Text("减少工具调用次数", "Reduce tool calls"),
+		domain.EvoPrefDuration: lang.Text("缩短执行耗时", "Reduce run duration"),
+		domain.EvoPrefClean:    lang.Text("提高一次成功率", "Improve first-pass success"),
 	}
 	norm := NormalizeSOPPreferences(prefs)
 	out := make([]string, 0, len(norm))
@@ -38,8 +107,8 @@ func SOPPreferenceLabels(prefs []string) []string {
 }
 
 // SOPPreferencePriorityText formats ordered preferences as "P1 ... > P2 ...".
-func SOPPreferencePriorityText(prefs []string) string {
-	labels := SOPPreferenceLabels(prefs)
+func SOPPreferencePriorityText(lang locale.Language, prefs []string) string {
+	labels := SOPPreferenceLabels(lang, prefs)
 	parts := make([]string, 0, len(labels))
 	for i, l := range labels {
 		parts = append(parts, fmt.Sprintf("P%d %s", i+1, l))
@@ -49,21 +118,22 @@ func SOPPreferencePriorityText(prefs []string) string {
 
 // SOPPreferencePromptGuidance builds tiered optimization and conflict-resolution
 // instructions so the improver strictly respects P1 > P2 > ... priority order.
-func SOPPreferencePromptGuidance(prefs []string) string {
-	labels := SOPPreferenceLabels(prefs)
+func SOPPreferencePromptGuidance(lang locale.Language, prefs []string) string {
+	labels := SOPPreferenceLabels(lang, prefs)
 	if len(labels) == 0 {
 		return ""
 	}
 	if len(labels) == 1 {
-		return fmt.Sprintf("首要目标（P1）：%s。本轮改动必须重点围绕该维度给出实质、可验证的改进，同时不得破坏产物正确性与验收门禁。", labels[0])
+		return fmt.Sprintf(lang.Text("首要目标（P1）：%s。本轮改动必须重点围绕该维度给出实质、可验证的改进，同时不得破坏产物正确性与验收门禁。",
+			"Primary goal (P1): %s. Make a measurable improvement while preserving output correctness and verification gates."), labels[0])
 	}
-	chain := SOPPreferencePriorityText(prefs)
+	chain := SOPPreferencePriorityText(lang, prefs)
 	secondary := make([]string, 0, len(labels)-1)
 	for i := 1; i < len(labels); i++ {
 		secondary = append(secondary, fmt.Sprintf("P%d %s", i+1, labels[i]))
 	}
-	return fmt.Sprintf("优化优先级（冲突时严格按顺位保障）：%s。首要目标（P1 %s）必须优先获得实质性收益；次要目标（%s）仅在不损害更高优先级收益的前提下顺带优化；若目标存在权衡冲突，优先保障靠前顺位，且始终不得破坏产物正确性与验收门禁。",
-		chain, labels[0], strings.Join(secondary, "、"))
+	return fmt.Sprintf(lang.Text("优化优先级（冲突时严格按顺位保障）：%s。首要目标（P1 %s）必须优先获得实质性收益；次要目标（%s）仅在不损害更高优先级收益的前提下顺带优化；若目标存在权衡冲突，优先保障靠前顺位，且始终不得破坏产物正确性与验收门禁。",
+		"Optimization priorities: %s. Make a measurable improvement to P1 (%s). Improve lower priorities (%s) only where doing so preserves higher-priority gains. Preserve output correctness and verification gates."), chain, labels[0], strings.Join(secondary, lang.Text("、", ", ")))
 }
 
 func compareRunsByPreference(a, b domain.Run, pref string) int {
@@ -115,6 +185,7 @@ func compareRunsByPreference(a, b domain.Run, pref string) int {
 // a completed SOP batch so the improver can optimize Token/Tools/Duration/Clean rate
 // in strict P1 > P2 > ... priority order even when most runs succeeded without hard errors.
 func BuildSOPPreferenceFinding(
+	lang locale.Language,
 	projectID string,
 	wf domain.WorkflowDefinition,
 	assetKind, assetID, assetName, nodeID string,
@@ -123,8 +194,8 @@ func BuildSOPPreferenceFinding(
 	metrics domain.EvoSOPMetrics,
 ) domain.EvoFinding {
 	prefs := NormalizeSOPPreferences(policy.Preferences)
-	priorityText := SOPPreferencePriorityText(prefs)
-	guidance := SOPPreferencePromptGuidance(prefs)
+	priorityText := SOPPreferencePriorityText(lang, prefs)
+	guidance := SOPPreferencePromptGuidance(lang, prefs)
 	scored := append([]domain.Run(nil), batchRuns...)
 	sort.SliceStable(scored, func(i, j int) bool {
 		// Sort by P1 -> P2 -> ... priority chain, falling back to token usage.
@@ -143,7 +214,8 @@ func BuildSOPPreferenceFinding(
 			break
 		}
 		sampleIDs = append(sampleIDs, r.ID)
-		detail := fmt.Sprintf("优化优先级：%s。本运行消耗 %d Token、%d 次工具调用、耗时 %.1fs（状态 %s）。%s",
+		detail := fmt.Sprintf(lang.Text("优化优先级：%s。本运行消耗 %d Token、%d 次工具调用、耗时 %.1fs（状态 %s）。%s",
+			"Optimization priorities: %s. Run metrics: %d tokens, %d tool calls, %.1fs, status %s. %s"),
 			priorityText, RunTokens(r), RunToolCalls(r), float64(RunDurationMs(r))/1000.0, r.Status, guidance)
 		signals = append(signals, domain.EvoSignal{
 			ProjectID: projectID,
@@ -154,7 +226,8 @@ func BuildSOPPreferenceFinding(
 			CreatedAt: r.CreatedAt,
 		})
 	}
-	summary := fmt.Sprintf("SOP「%s」近 %d 次运行统计：平均 Token %d、平均工具调用 %.1f 次、平均耗时 %.1fs、一次成功率 %.0f%%。%s",
+	summary := fmt.Sprintf(lang.Text("LOOP「%s」近 %d 次运行统计：平均 Token %d、平均工具调用 %.1f 次、平均耗时 %.1fs、一次成功率 %.0f%%。%s",
+		"LOOP %q, last %d runs: average tokens %d, tool calls %.1f, duration %.1fs, first-pass success %.0f%%. %s"),
 		firstText(wf.Name, wf.ID), metrics.Runs, metrics.AvgTokens, metrics.AvgTools, metrics.AvgDuration, metrics.CleanRate*100, guidance)
 	now := time.Now().UTC()
 	return domain.EvoFinding{
@@ -162,7 +235,7 @@ func BuildSOPPreferenceFinding(
 		AssetKind:    assetKind,
 		AssetID:      assetID,
 		AssetName:    firstText(assetName, assetID),
-		Title:        fmt.Sprintf("按优先级优化（%s）", priorityText),
+		Title:        fmt.Sprintf(lang.Text("按优先级优化（%s）", "Optimize by priority (%s)"), priorityText),
 		Summary:      summary,
 		Signals:      signals,
 		SampleRunIDs: sampleIDs,
@@ -279,9 +352,9 @@ func FormatSOPVersion(v int) string {
 //   - Clean succeeded runs (55-100): base 40 + step efficiency (15) +
 //     tool reliability (0-10) + 1.0 * continuous efficiency (0-35).
 //   - Continuous efficiency (35): smooth rational decay max / (1 + (v / half)^1.2)
-//     - Token economy (15): half-point 120k tokens (unknown -> neutral 7.5)
-//     - Tool economy (10): half-point 10 tool calls (0/unknown -> neutral 5.0)
-//     - Duration economy (10): half-point 60s execution time (unknown -> neutral 5.0)
+//   - Token economy (15): half-point 120k tokens (unknown -> neutral 7.5)
+//   - Tool economy (10): half-point 10 tool calls (0/unknown -> neutral 5.0)
+//   - Duration economy (10): half-point 60s execution time (unknown -> neutral 5.0)
 func ComputeRunHeuristicScore(run domain.Run) int {
 	return int(math.Round(computeRunHeuristicScoreFloat(run)))
 }
@@ -545,6 +618,39 @@ func SplitSOPVersionsByAssetHistory(
 	runPinVersion map[string]int,
 	batchSize int,
 ) []domain.EvoSOPVersionPoint {
+	return splitSOPVersionsByAssetHistoryWith(wf, points, runs, asset, versions, runPinVersion, batchSize, func(group []domain.Run) domain.EvoSOPMetrics {
+		return SummarizeSOPRuns(group, evals)
+	})
+}
+
+// SplitSOPVersionsByAssetHistoryWithScorer is the Layer 1 deterministic scorer
+// variant of SplitSOPVersionsByAssetHistory.
+func SplitSOPVersionsByAssetHistoryWithScorer(
+	wf domain.WorkflowDefinition,
+	points []domain.EvoSOPVersionPoint,
+	runs []domain.Run,
+	baseline *domain.EvoSOPScoreBaseline,
+	assertions []domain.EvoSOPAssertion,
+	asset domain.EvoSOPAssetRef,
+	versions []domain.AssetVersion,
+	runPinVersion map[string]int,
+	batchSize int,
+) []domain.EvoSOPVersionPoint {
+	return splitSOPVersionsByAssetHistoryWith(wf, points, runs, asset, versions, runPinVersion, batchSize, func(group []domain.Run) domain.EvoSOPMetrics {
+		return SummarizeSOPRunsWithScorer(group, baseline, assertions)
+	})
+}
+
+func splitSOPVersionsByAssetHistoryWith(
+	wf domain.WorkflowDefinition,
+	points []domain.EvoSOPVersionPoint,
+	runs []domain.Run,
+	asset domain.EvoSOPAssetRef,
+	versions []domain.AssetVersion,
+	runPinVersion map[string]int,
+	batchSize int,
+	summarize func([]domain.Run) domain.EvoSOPMetrics,
+) []domain.EvoSOPVersionPoint {
 	if len(points) == 0 || len(versions) < 2 || strings.TrimSpace(asset.ID) == "" {
 		return points
 	}
@@ -656,7 +762,7 @@ func SplitSOPVersionsByAssetHistory(
 			AssetID:         asset.ID,
 			AssetName:       asset.Name,
 			RollbackVersion: rollbackVer,
-			Metrics:         SummarizeSOPRuns(group, evals),
+			Metrics:         summarize(group),
 		})
 	}
 
@@ -711,6 +817,35 @@ func SplitSOPVersionsWithExternalEdits(
 	evals map[string]domain.RunEvalRecord,
 	edits []domain.EvoSOPExternalEdit,
 	batchSize int,
+) []domain.EvoSOPVersionPoint {
+	return splitSOPVersionsWithExternalEditsWith(wf, points, runs, edits, batchSize, func(group []domain.Run) domain.EvoSOPMetrics {
+		return SummarizeSOPRuns(group, evals)
+	})
+}
+
+// SplitSOPVersionsWithExternalEditsWithScorer is the Layer 1 deterministic
+// scorer variant of SplitSOPVersionsWithExternalEdits.
+func SplitSOPVersionsWithExternalEditsWithScorer(
+	wf domain.WorkflowDefinition,
+	points []domain.EvoSOPVersionPoint,
+	runs []domain.Run,
+	baseline *domain.EvoSOPScoreBaseline,
+	assertions []domain.EvoSOPAssertion,
+	edits []domain.EvoSOPExternalEdit,
+	batchSize int,
+) []domain.EvoSOPVersionPoint {
+	return splitSOPVersionsWithExternalEditsWith(wf, points, runs, edits, batchSize, func(group []domain.Run) domain.EvoSOPMetrics {
+		return SummarizeSOPRunsWithScorer(group, baseline, assertions)
+	})
+}
+
+func splitSOPVersionsWithExternalEditsWith(
+	wf domain.WorkflowDefinition,
+	points []domain.EvoSOPVersionPoint,
+	runs []domain.Run,
+	edits []domain.EvoSOPExternalEdit,
+	batchSize int,
+	summarize func([]domain.Run) domain.EvoSOPMetrics,
 ) []domain.EvoSOPVersionPoint {
 	if len(points) == 0 || len(edits) == 0 {
 		return points
@@ -794,7 +929,7 @@ func SplitSOPVersionsWithExternalEdits(
 	}
 
 	out[curIdx].Current = false
-	out[curIdx].Metrics = SummarizeSOPRuns(before, evals)
+	out[curIdx].Metrics = summarize(before)
 	if prevAssetVer > 0 {
 		out[curIdx].AssetKind = latestEdit.AssetKind
 		out[curIdx].AssetID = latestEdit.AssetID
@@ -809,7 +944,7 @@ func SplitSOPVersionsWithExternalEdits(
 		AssetKind:  latestEdit.AssetKind,
 		AssetID:    latestEdit.AssetID,
 		AssetName:  latestEdit.AssetName,
-		Metrics:    SummarizeSOPRuns(after, evals),
+		Metrics:    summarize(after),
 	}
 	// Insert right after curIdx.
 	res := make([]domain.EvoSOPVersionPoint, 0, len(out)+1)
@@ -1038,7 +1173,7 @@ func sopSignalPrefKey(kind, primaryPref string) string {
 func sopSignalLabel(kind string) string {
 	switch kind {
 	case SignalSOPDetection:
-		return "SOP 轨迹效率异常"
+		return "LOOP 轨迹效率异常"
 	case SignalRework:
 		return "节点打回返工"
 	case SignalNodeFailed:
@@ -1061,7 +1196,7 @@ func LastRunSummaryNote(run *domain.Run, signals []domain.EvoSignal, sopDetectio
 		if s := strings.TrimSpace(sopDetection.Result.Summary); s != "" {
 			return "最近 1 次 · " + domain.TrimEvoText(s, 48)
 		}
-		return "最近 1 次 · SOP 检测发现效率问题"
+		return "最近 1 次 · LOOP 检测发现效率问题"
 	}
 	seen := map[string]bool{}
 	var labels []string

@@ -51,6 +51,7 @@ const ctx = {
   state:{projectFilter:"agentflow",currentUser:{id:1},projectAdminDetailId:null,projectAdminTab:"basic",projectDraft:null,projectDraftFor:"",projectDraftBase:null,
     data:{projects,repositories,issues:[],users,workflows:[{id:"generic-backend-delivery",name:"后端交付",generic:true},{id:"wf",name:"Backend"}],businessDomains:[],mcpServers:[{id:"tapd",marketId:"70"}]}},
   escapeHTML:s=>String(s??"").replace(/[&<>'"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;","'":"&#39;",'"':"&quot;"}[c])),
+  lfT:zh=>zh, // boot.js fallback: the page always defines it
   safeColor:v=>/^#[0-9a-f]{3,8}$/i.test(String(v||""))?v:"#74829a",
   clone:v=>v==null?v:JSON.parse(JSON.stringify(v)),
   userById:id=>users.find(u=>u.id===Number(id)),
@@ -202,6 +203,12 @@ function assertFooterLayout(step){
   assert.equal(requests[0].body.cloneUrl,"https://git.example.com/example/api-service.git");
   W().repo.url="https://git.example.com/example/api-service";
   assert.equal(await ctx.projectWizardAddRepo(),false,"duplicate repository");
+  assert.match(html(),/仓库 git\.example\.com\/example\/api-service 已经绑定到这个项目/);
+  // A GitHub duplicate names the repository as the user typed it, not the stored github: key.
+  W().repo.url="https://github.com/example/web-console";
+  assert.equal(await ctx.projectWizardAddRepo(),false,"duplicate GitHub repository");
+  assert.match(html(),/仓库 github\.com\/example\/web-console 已经绑定到这个项目/);
+  assert.doesNotMatch(html(),/github:example/);
   W().repo.url="";
   requests.length=0;
   await ctx.projectWizardNext();

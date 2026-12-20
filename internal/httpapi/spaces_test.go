@@ -108,10 +108,8 @@ func TestConversationLifecycle(t *testing.T) {
 		}
 	}
 
-	// The test user has no CodeBuddy key: the reply must say so instead of
-	// pretending to think.
-	// Sent like a browser (gzip accepted) so the forwarded assistant call's
-	// error body must still be readable.
+	// A member with no configured executor should see the setup prompt even
+	// when the browser requests a compressed response.
 	rec = httptest.NewRecorder()
 	req = httptest.NewRequest(http.MethodPost, base+"/messages", strings.NewReader(`{"body":"帮我总结一下","toAi":true}`))
 	req.Header.Set("Content-Type", "application/json")
@@ -124,8 +122,8 @@ func TestConversationLifecycle(t *testing.T) {
 	if rec.Code != http.StatusCreated || err != nil || json.NewDecoder(gz).Decode(&asked) != nil {
 		t.Fatalf("ask ai: %d %v", rec.Code, err)
 	}
-	if asked.Reply.Kind != domain.ChatKindAI || asked.Reply.AIStatus != domain.AIStatusFailed || !strings.Contains(asked.Reply.AIError, "API Key") {
-		t.Fatalf("ai reply should surface the missing key: %+v", asked.Reply)
+	if asked.Reply.Kind != domain.ChatKindAI || asked.Reply.AIStatus != domain.AIStatusFailed || !strings.Contains(asked.Reply.AIError, "至少一个 CLI 的凭据") || strings.Contains(asked.Reply.AIError, "CodeBuddy") {
+		t.Fatalf("AI reply should direct an unconfigured member to executor setup: %+v", asked.Reply)
 	}
 
 	requestJSONAuthed[map[string]any](t, h, owner, http.MethodPost, base+"/requirement", map[string]any{"title": " "}, http.StatusBadRequest)

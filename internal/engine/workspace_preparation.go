@@ -19,7 +19,7 @@ func (e *Engine) workspaceSandboxProfile(run domain.Run) (domain.SandboxProfile,
 		if id == "" {
 			id = repo.DefaultSandboxProfileID
 		}
-		profile, ok := e.repo.Sandbox(id)
+		profile, ok := e.repo.WorkflowSandbox(id)
 		if !ok {
 			return profile, runtime.SandboxResources{}, fmt.Errorf("sandbox profile %q not found", id)
 		}
@@ -32,6 +32,12 @@ func (e *Engine) workspaceSandboxProfile(run domain.Run) (domain.SandboxProfile,
 		return domain.SandboxProfile{}, runtime.SandboxResources{}, err
 	}
 	return spec.Profile, sandboxResourcesFromSnapshot(spec), nil
+}
+
+// RunUsesNativeSandbox uses the same frozen sandbox as workspace execution.
+func (e *Engine) RunUsesNativeSandbox(run domain.Run) bool {
+	profile, _, err := e.workspaceSandboxProfile(run)
+	return err == nil && runtime.NativeSandboxDriver(profile.Driver)
 }
 
 // acquireConversationEnvironment does not acquire or steal the LOOP scheduler

@@ -5,19 +5,21 @@ import (
 	"errors"
 	"strings"
 	"testing"
+
+	"agentflow/internal/locale"
 )
 
 func TestNativePromptsAreToolFirst(t *testing.T) {
 	prompts := []string{
 		assistantSystemPromptText(),
 		scheduledAssistantPrompt(assistantTask{Name: "n", Prompt: "p", ProjectID: "platform"}, assistantExecMode{AutoWrite: true}),
-		clarifySystemPrompt("intro", "mcp-step", "focus"),
-		clarifyNativeRetryPrompt(),
+		clarifySystemPrompt(locale.Chinese, "intro", "mcp-step", "focus"),
+		clarifyNativeRetryPrompt(locale.Chinese),
 		assistantNativeRetryPrompt(),
-		agentToolInstructions(AgentToolClarify),
-		agentToolInstructions(AgentToolAssistant),
-		agentToolInstructions(AgentToolScheduled),
-		clarifyResumeTurnPrompt("标题", "hello", 4),
+		agentToolInstructions(AgentToolClarify, locale.Chinese),
+		agentToolInstructions(AgentToolAssistant, locale.Chinese),
+		agentToolInstructions(AgentToolScheduled, locale.Chinese),
+		clarifyResumeTurnPrompt(locale.Chinese, "标题", "hello", 4),
 	}
 	forbidden := []string{
 		"不要再打印",
@@ -50,29 +52,46 @@ func TestNativePromptsAreToolFirst(t *testing.T) {
 	if prompt := assistantSystemPromptText(); !strings.Contains(prompt, "自动把它登记到需求") || strings.Contains(prompt, "workbench_delivery_register") || !strings.Contains(prompt, "只在用户明确要求时做") || strings.Contains(prompt, "workbench_github_") || strings.Contains(prompt, "submit_mr") {
 		t.Fatalf("native assistant prompt must teach own-git delivery with explicit consent for shared branches:\n%s", prompt)
 	}
-	if !strings.Contains(clarifySystemPrompt("i", "m", "f"), "submit_clarification") {
+	if !strings.Contains(clarifySystemPrompt(locale.Chinese, "i", "m", "f"), "submit_clarification") {
 		t.Fatal("native clarify prompt must require submit_clarification")
 	}
 }
 
 func TestClarifyPromptsAnchorScopeWithoutScoring(t *testing.T) {
-	system := clarifySystemPrompt("i", "m", "f")
+	system := clarifySystemPrompt(locale.Chinese, "i", "m", "f")
 	for _, want := range []string{"范围规则", "就是本次范围的边界", "不要提出会扩大范围的问题或选项", "不在本次范围", "没有阻塞开工的缺口就设 ready=true"} {
 		if !strings.Contains(system, want) {
 			t.Fatalf("system prompt missing %q:\n%s", want, system)
 		}
 	}
 	for _, banned := range []string{"assessment", "打分", "0-100", "主要改哪个"} {
-		if strings.Contains(system, banned) || strings.Contains(clarifyNativeRetryPrompt(), banned) {
+		if strings.Contains(system, banned) || strings.Contains(clarifyNativeRetryPrompt(locale.Chinese), banned) {
 			t.Fatalf("clarify prompts must not mention %q", banned)
 		}
 	}
-	resume := clarifyResumeTurnPrompt("国际站绑定对齐", "顺便把国内站也改了", 1)
+	resume := clarifyResumeTurnPrompt(locale.Chinese, "国际站绑定对齐", "顺便把国内站也改了", 1)
 	if !strings.Contains(resume, "「国际站绑定对齐」") || !strings.Contains(resume, "不在本次范围") || strings.Contains(resume, "已经澄清了") {
 		t.Fatalf("resume prompt must re-anchor on the title:\n%s", resume)
 	}
-	if late := clarifyResumeTurnPrompt("x", "y", 3); !strings.Contains(late, "已经澄清了 3 轮") || !strings.Contains(late, "ready=true") {
+	if late := clarifyResumeTurnPrompt(locale.Chinese, "x", "y", 3); !strings.Contains(late, "已经澄清了 3 轮") || !strings.Contains(late, "ready=true") {
 		t.Fatalf("resume prompt must push for a conclusion after several rounds:\n%s", late)
+	}
+}
+
+func TestEnglishClarificationPromptsAndValidation(t *testing.T) {
+	prompts := []string{
+		clarifySystemPrompt(locale.English, "Analyze this requirement", "Read linked comments", "implementation blockers"),
+		clarifyResumeTurnPrompt(locale.English, "CSV export", "Keep the existing permissions.", 3),
+		clarifyNativeRetryPrompt(locale.English),
+	}
+	for _, prompt := range prompts {
+		if locale.ContainsHan(prompt) || !strings.Contains(prompt, "submit_clarification") || !strings.Contains(prompt, "English") {
+			t.Fatalf("invalid English prompt: %s", prompt)
+		}
+	}
+	_, err := parseSubmitClarificationArgs(locale.English, []byte(`{"ready":false,"summary":"More detail is needed"}`))
+	if err == nil || locale.ContainsHan(err.Error()) || !strings.Contains(err.Error(), "question") {
+		t.Fatalf("validation feedback = %v", err)
 	}
 }
 

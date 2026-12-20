@@ -26,6 +26,7 @@ const ctx = {
   catalogShared: (projectId, shared) => !projectId || (!!shared && projectId !== ctx.state.projectFilter),
   catalogVisible: (projectId, shared) => ctx.catalogOwned(projectId) || ctx.catalogShared(projectId, shared),
   catalogGeneric: () => false,
+  workflowDisplayName: workflow => workflow.name || workflow.id,
   runnableWorkflowOptions: () => [],
   renderMarkdown: md => `<p>${md}</p>`,
   lines: v => String(v || '').split('\n').map(x => x.trim()).filter(Boolean),
@@ -74,7 +75,7 @@ const shared = ctx.assetCardHTML(ctx.state.data.rules[1]);
 assert.ok(shared.includes('<span class="asset-status is-on"><i></i>已共享</span>'), shared);
 assert.ok(shared.includes('暂无说明') && shared.includes('未被引用'), shared);
 const foreign = ctx.assetCardHTML(ctx.state.data.rules[2]);
-assert.ok(foreign.includes('<span class="asset-status is-from"><i></i>来自 平台公共</span>'), foreign);
+assert.ok(foreign.includes('<span class="asset-status is-from"><i></i>来自 <span data-i18n-skip>平台公共</span></span>'), foreign);
 assert.ok(foreign.includes('查看<i data-icon="chevron-right">'), foreign);
 for (const html of [own, shared, foreign]) {
   assert.ok(!/<button/.test(html), 'cards carry no buttons');
@@ -138,13 +139,13 @@ reset('skills', {});
 ctx.state.selectedAsset = '__new__';
 head = ctx.assetDetailHeadHTML({ id: '', name: '' }, { creating: true });
 assert.deepStrictEqual(buttons(head), ['back', 'cancel', 'save']);
-assert.ok(head.includes('新建技能') && head.includes('创建技能') && head.includes('创建后即可上传文件'));
+assert.ok(head.includes('新建技能') && head.includes('创建技能') && head.includes('在「文件」里上传本地技能'));
 assert.ok(!head.includes('asset-badge'), 'no status badge while creating');
 
 reset('rules', { rules: [{ id: 'tapd', name: 'TAPD', projectId: 'p2', shared: true }] });
 head = ctx.assetDetailHeadHTML(ctx.state.data.rules[0], {});
 assert.deepStrictEqual(buttons(head), ['back']);
-assert.ok(head.includes('来自 平台公共') && head.includes('只读 · 可直接在本项目使用'));
+assert.ok(head.includes('来自 <span data-i18n-skip>平台公共</span>') && head.includes('只读 · 可直接在本项目使用'));
 
 // ---------- Routes ----------
 const route = hash => { ctx.location.hash = hash; return ctx.assetRouteId(); };
@@ -158,9 +159,11 @@ assert.strictEqual(ctx.assetViewHash('skills'), '#/skills');
 
 // ---------- Form fields and save payloads per type ----------
 function fakeForm(values) {
+  const { contextFiles = {}, ...fields } = values;
   const elements = {};
-  for (const [name, value] of Object.entries(values)) elements[name] = typeof value === 'boolean' ? { checked: value, value: '' } : { value };
-  return { elements, querySelectorAll: () => [], querySelector: () => null };
+  for (const [name, value] of Object.entries(fields)) elements[name] = typeof value === 'boolean' ? { checked: value, value: '' } : { value };
+  const rows = Object.entries(contextFiles).map(([path, content]) => ({ querySelector: name => ({ value: name === '[data-context-path]' ? path : content }) }));
+  return { elements, querySelectorAll: name => name === '[data-context-file]' ? rows : [], querySelector: () => null };
 }
 function renderedFieldNames(type, asset) {
   const form = { innerHTML: '', elements: { driver: { value: asset.driver || 'docker', form: null } }, querySelectorAll: () => [], querySelector: () => null };
@@ -185,8 +188,8 @@ async function save(type, existing, values) {
 (async () => {
   const base = { name: 'N', description: 'D' };
   const sandboxFields = [
-    'cpuCores', 'description', 'dockerfileContent', 'dockerfileFiles', 'driver',
-    'environment', 'id', 'memoryMiB', 'name', 'privileged', 'readOnlyRootFS', 'toolchain',
+    'cpuCores', 'dependencyCache', 'description', 'dockerfileContent', 'driver',
+    'environment', 'id', 'memoryMiB', 'name', 'privileged', 'readOnlyRootFS', 'storageMiB', 'toolchain',
   ];
   const cases = [
     ['rules', { id: 'r', projectId: 'p1', shared: true, priority: 100, content: 'x' },
@@ -200,20 +203,20 @@ async function save(type, existing, values) {
     ['sandboxes', { id: 'x', projectId: 'p1', driver: 'docker', dockerfile: { content: 'FROM old' } },
       {
         id: 'x', ...base, driver: 'docker', toolchain: ' Python 3.12 ', environment: '{}',
-        dockerfileContent: 'FROM x', dockerfileFiles: '{"a":"b"}', readOnlyRootFS: true,
-        privileged: true, cpuCores: '1.25', memoryMiB: '1536',
+        dockerfileContent: 'FROM x', contextFiles: { a: 'b' }, readOnlyRootFS: true,
+        privileged: true, cpuCores: '1.25', memoryMiB: '1536', storageMiB: '8192',
       },
       {
         id: 'x', ...base, projectId: 'p1', shared: false, driver: 'docker', toolchain: 'Python 3.12',
         environment: {}, dockerfile: { content: 'FROM x', files: { a: 'b' } }, readOnlyRootFS: true,
-        privileged: true, cpuMillicores: 1250, memoryMiB: 1536,
+        privileged: true, cpuMillicores: 1250, memoryMiB: 1536, storageMiB: 8192,
       },
       sandboxFields],
     ['sandboxes', { id: 'n', projectId: 'p1', driver: 'native', toolchain: 'JDK 21' },
       {
         id: 'n', ...base, driver: 'native', toolchain: '', environment: '{"JAVA_HOME":"/opt/jdk"}',
-        dockerfileContent: 'FROM x', dockerfileFiles: '{}', readOnlyRootFS: true,
-        privileged: true, cpuCores: '1.25', memoryMiB: '1536',
+        dockerfileContent: 'FROM x', readOnlyRootFS: true,
+        privileged: true, cpuCores: '1.25', memoryMiB: '1536', storageMiB: '8192',
       },
       { id: 'n', name: 'N', description: 'D', projectId: 'p1', shared: false, driver: 'native', toolchain: '', environment: { JAVA_HOME: '/opt/jdk' } },
       sandboxFields],
@@ -230,5 +233,23 @@ async function save(type, existing, values) {
   await ctx.saveAsset({ preventDefault() {}, currentTarget: fakeForm({ id: 'dup', name: 'N', description: '' }) });
   assert.ok(calls.some(c => c[0] === 'toast' && /该标识已存在/.test(c[1])), 'duplicate id stays on the create page');
   assert.ok(!calls.some(c => c[0] === 'api'));
+
+  const skill = { id: 'zip-skill', projectId: 'p1' };
+  const savedSkill = { ...skill, fileRefs: [{ path: 'SKILL.md', size: 179 }, { path: 'rules/marker.txt', size: 19 }] };
+  reset('skills', { skills: [skill] });
+  ctx.state.selectedAsset = skill.id;
+  Object.assign(ctx, {
+    AbortController, Blob, FormData, setTimeout, clearTimeout, setInterval, clearInterval,
+    fetch: async (url, { body }) => {
+      assert.strictEqual(url, '/api/skills/zip-skill/files');
+      assert.strictEqual(body.get('files').size, 410, 'request contains one ZIP');
+      return { ok: true, json: async () => savedSkill };
+    },
+  });
+  calls.length = 0;
+  await ctx.uploadSkillFiles({ files: [{ name: 'skill.zip', size: 410, arrayBuffer: async () => new ArrayBuffer(410) }] });
+  assert.strictEqual(ctx.state.data.skills[0], savedSkill);
+  assert.match(ctx.state.skillUploadStatus, /已替换为 2 个文件 · 198 B/);
+  assert.ok(calls.some(c => c[0] === 'toast' && c[1] === '已替换为 2 个文件 · 198 B'));
   console.log('assets detail ok');
 })().catch(err => { console.error(err); process.exit(1); });

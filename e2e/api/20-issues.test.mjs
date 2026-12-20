@@ -82,6 +82,50 @@ test('creates a Markdown requirement and serves its attached image to authentica
   assert.ok(Array.isArray(catalog.engines) && catalog.engines.length > 0);
 });
 
+test('uploads, serves in an opaque sandbox, downloads and deletes an HTML prototype attachment', async () => {
+  const html = '<!doctype html><html><body><h1>E2E Prototype</h1><button>Go</button></body></html>';
+  const form = new FormData();
+  form.append('attachments', new Blob([html], { type: 'text/html' }), 'prototype.html');
+
+  const added = await post(`/api/issues/${issue.id}/attachments`, form, { expect: 201 });
+  assert.ok(Array.isArray(added) && added.length === 1);
+  const [att] = added;
+  assert.ok(att.id);
+  assert.equal(att.name, 'prototype.html');
+  assert.equal(att.kind, 'html');
+
+  const listed = await get(`/api/issues/${issue.id}/attachments`);
+  assert.ok(Array.isArray(listed) && listed.some(item => item.id === att.id));
+
+  const path = `/api/issues/${issue.id}/attachments/${att.id}`;
+  await get(path, { auth: false, expect: 401 });
+
+  const preview = await fetch(cfg.base + path, {
+    headers: { Authorization: `Bearer ${requireToken()}` },
+    signal: AbortSignal.timeout(15_000),
+  });
+  assert.equal(preview.status, 200);
+  assert.match(preview.headers.get('content-type') || '', /^text\/html\b/i);
+  const csp = preview.headers.get('content-security-policy') || '';
+  assert.match(csp, /sandbox allow-scripts allow-forms/);
+  assert.doesNotMatch(csp, /allow-same-origin/);
+  assert.equal(preview.headers.get('x-frame-options'), 'SAMEORIGIN');
+  assert.equal(await preview.text(), html);
+
+  const download = await fetch(`${cfg.base}${path}?download=1`, {
+    headers: { Authorization: `Bearer ${requireToken()}` },
+    signal: AbortSignal.timeout(15_000),
+  });
+  assert.equal(download.status, 200);
+  assert.equal(download.headers.get('content-type'), 'application/octet-stream');
+  assert.match(download.headers.get('content-disposition') || '', /attachment/i);
+  assert.equal(download.headers.get('content-security-policy'), "default-src 'none'");
+  assert.equal(await download.text(), html);
+
+  await api('DELETE', path, undefined, { expect: 204 });
+  await api('GET', path, undefined, { expect: 404 });
+});
+
 test('edit keeps identity and records an operation', async () => {
   const { issue: current } = await detailOf(issue.id);
   const saved = await put('/api/issues', { ...current, title: `${current.title}（已编辑）`, priority: 'high' });

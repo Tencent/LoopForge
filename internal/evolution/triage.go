@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"agentflow/internal/domain"
+	"agentflow/internal/locale"
 )
 
 // Triage: is an asset's problem worth fixing? Each asset's problem rate on
@@ -143,7 +144,7 @@ func TriageBaseline(n, k float64) float64 {
 	return math.Min(0.9, math.Max(0.02, k/n))
 }
 
-func evalTriage(s triageStats, p0 float64) domain.EvoTriage {
+func evalTriage(lang locale.Language, s triageStats, p0 float64) domain.EvoTriage {
 	m := TriagePriorStrength
 	a := m*p0 + s.k
 	b := m*(1-p0) + math.Max(0, s.n-s.k)
@@ -165,21 +166,21 @@ func evalTriage(s triageStats, p0 float64) domain.EvoTriage {
 	switch {
 	case t.ProbWorse >= TriageFixProb && t.WeeklyExcess >= TriageMinWeeklyExcess:
 		t.Verdict = domain.EvoVerdictFix
-		t.Reason = fmt.Sprintf("比项目平均差的概率 %s，每周约多 %.1f 次问题运行", pct(t.ProbWorse), t.WeeklyExcess)
+		t.Reason = fmt.Sprintf(lang.Text("比项目平均差的概率 %s，每周约多 %.1f 次问题运行", "%s probability of being worse than the project average, with approximately %.1f additional problem runs per week."), pct(t.ProbWorse), t.WeeklyExcess)
 	case t.ProbWorse >= TriageFixProb:
 		t.Verdict = domain.EvoVerdictWatch
-		t.Reason = fmt.Sprintf("大概率比平均差，但每周只多 %.1f 次问题运行，影响小", t.WeeklyExcess)
+		t.Reason = fmt.Sprintf(lang.Text("大概率比平均差，但每周只多 %.1f 次问题运行，影响小", "Likely worse than average, with a small impact of %.1f additional problem runs per week."), t.WeeklyExcess)
 	case t.ProbWorse >= TriageNoiseProb:
 		t.Verdict = domain.EvoVerdictWatch
 		t.RunsToDecide = runsToDecide(a, b, p0)
 		if t.RunsToDecide > 0 {
-			t.Reason = fmt.Sprintf("证据还不够，按当前问题率再跑约 %d 次可判定", t.RunsToDecide)
+			t.Reason = fmt.Sprintf(lang.Text("证据还不够，按当前问题率再跑约 %d 次可判定", "More evidence is needed. At the current problem rate, run about %d more samples."), t.RunsToDecide)
 		} else {
-			t.Reason = "略高于项目平均，证据还不够"
+			t.Reason = lang.Text("略高于项目平均，证据还不够", "Slightly above the project average. More evidence is needed.")
 		}
 	default:
 		t.Verdict = domain.EvoVerdictNoise
-		t.Reason = "问题率与项目平均接近，可能是偶发"
+		t.Reason = lang.Text("问题率与项目平均接近，可能是偶发", "The problem rate is close to the project average.")
 	}
 	return t
 }
