@@ -143,20 +143,22 @@ func recoverMisplacedArtifacts(workspace, hostLocalPath string, node domain.Work
 			continue
 		}
 		base := filepath.Base(clean)
-		candidates := []string{findNamedFile(workspace, base, 4)}
+		type recoverySource struct{ base, path string }
+		candidates := []recoverySource{{workspace, findNamedFile(workspace, base, 4)}}
 		if host := strings.TrimSpace(hostLocalPath); host != "" {
-			candidates = append(candidates, filepath.Join(host, clean), filepath.Join(host, base), findNamedFile(host, base, 2))
+			candidates = append(candidates,
+				recoverySource{host, filepath.Join(host, clean)},
+				recoverySource{host, filepath.Join(host, base)},
+				recoverySource{host, findNamedFile(host, base, 2)},
+			)
 		}
-		for _, src := range candidates {
-			if src == "" || src == dest {
+		for _, candidate := range candidates {
+			src := candidate.path
+			if src == "" || candidate.base == "" || src == dest {
 				continue
 			}
-			info, err := os.Lstat(src)
-			if err != nil || !info.Mode().IsRegular() || info.Size() > domain.MaxSOPArtifactBytes {
-				continue
-			}
-			data, err := os.ReadFile(src)
-			if err != nil {
+			data, ok := readRegularSource(candidate.base, src, domain.MaxSOPArtifactBytes)
+			if !ok {
 				continue
 			}
 			if err := writeRecoveredArtifact(root, rel, data); err != nil {
@@ -168,6 +170,59 @@ func recoverMisplacedArtifacts(workspace, hostLocalPath string, node domain.Work
 		}
 	}
 	return recovered
+}
+
+// readRegularSource reads candidate beneath base only when every path
+// component is a real directory/file, never a symbolic link. This prevents a
+// host checkout directory symlink from exposing files outside the checkout.
+func readRegularSource(base, candidate string, limit int64) ([]byte, bool) {
+	base, candidate = strings.TrimSpace(base), strings.TrimSpace(candidate)
+	if base == "" || candidate == "" {
+		return nil, false
+	}
+	rel, err := filepath.Rel(base, candidate)
+	if err != nil || rel == "." || rel == ".." || filepath.IsAbs(rel) || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return nil, false
+	}
+	rel = filepath.ToSlash(rel)
+	if !fs.ValidPath(rel) {
+		return nil, false
+	}
+	root, err := os.OpenRoot(base)
+	if err != nil {
+		return nil, false
+	}
+	defer root.Close()
+	parts := strings.Split(rel, "/")
+	prefix := ""
+	for i, part := range parts {
+		if prefix == "" {
+			prefix = part
+		} else {
+			prefix += "/" + part
+		}
+		info, err := root.Lstat(prefix)
+		if err != nil || info.Mode()&os.ModeSymlink != 0 {
+			return nil, false
+		}
+		if i < len(parts)-1 {
+			if !info.IsDir() {
+				return nil, false
+			}
+		} else if !info.Mode().IsRegular() || info.Size() > limit {
+			return nil, false
+		}
+	}
+	file, err := root.Open(rel)
+	if err != nil {
+		return nil, false
+	}
+	defer file.Close()
+	data, err := io.ReadAll(io.LimitReader(file, limit+1))
+	if err != nil || int64(len(data)) > limit {
+		return nil, false
+	}
+	return data, true
 }
 
 // writeRecoveredArtifact writes rel beneath the workspace root without

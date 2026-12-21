@@ -49,7 +49,7 @@ func TestMCPCallMayWriteWriteVerbSegmentBeatsReadWord(t *testing.T) {
 		{"dot segment beats read word", "gongfeng", assistantMCPCall{Tool: "issue.close.view"}, true},
 		{"tapd inner write segment beats read word", "tapd", assistantMCPCall{Tool: "proxy_execute_tool", Arguments: map[string]any{"tool_name": "comment_search"}}, true},
 		{"write verb inside a segment is still a read", "gongfeng", assistantMCPCall{Tool: "list_merged_requests"}, false},
-		{"write verb joined by another separator is still a read", "gongfeng", assistantMCPCall{Tool: "issue:close:view"}, false},
+		{"colon separated write name stays a write", "gongfeng", assistantMCPCall{Tool: "issue:close:view"}, true},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

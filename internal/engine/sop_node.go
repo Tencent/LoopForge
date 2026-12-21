@@ -61,7 +61,7 @@ func (e *Engine) executeSOPNode(ctx context.Context, runID string, wf domain.Wor
 	if parentProject == "" {
 		parentProject = strings.TrimSpace(parent.WorkflowSnapshot.ProjectID)
 	}
-	if !nestedLOOPVisible(childWorkflow, parentProject) {
+	if !nestedLOOPVisibleFor(childWorkflow, parent.WorkflowSnapshot, parentProject) {
 		fail(errors.New(lang.Text("只能在当前项目运行其私有 LOOP", "Run private LOOPs only in their own project.")))
 		return
 	}

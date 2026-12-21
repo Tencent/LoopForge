@@ -538,7 +538,6 @@ func (h *agentToolGateway) dispatch(ctx context.Context, session *AgentToolSessi
 	if !nameAllowed && !(kind == "tapd" && tool.UpstreamName == "proxy_execute_tool") {
 		return "", errAgentToolForbidden
 	}
-	explicitReadOnly := session.Mode == AgentToolClarify && kind != "tapd" && clarifyMCPToolExplicitlyReadOnly(tool.Annotations)
 	if session.Mode == AgentToolAssistant && mcpCallMayWrite(kind, call) {
 		name := mcpCallName(kind, call)
 		if session.ExecMode.ReadOnly {
@@ -557,7 +556,7 @@ func (h *agentToolGateway) dispatch(ctx context.Context, session *AgentToolSessi
 				return "", assistantReviewRefusal(name, review)
 			}
 		}
-	} else if session.Mode != AgentToolScheduled && !explicitReadOnly && clarifyMCPCallWrite(kind, call) {
+	} else if session.Mode != AgentToolScheduled && clarifyMCPCallWrite(kind, call) {
 		name := strings.TrimSpace(call.Tool)
 		if kind == "tapd" {
 			if inner := strings.TrimSpace(fmt.Sprint(assistantMCPCallArguments(call)["tool_name"])); inner != "" {
@@ -569,11 +568,7 @@ func (h *agentToolGateway) dispatch(ctx context.Context, session *AgentToolSessi
 	asst := h.assistant()
 	if session.Mode == AgentToolClarify {
 		stream := &streamHandlers{deps: h.deps}
-		var verified []json.RawMessage
-		if explicitReadOnly {
-			verified = append(verified, tool.Annotations)
-		}
-		text, err := stream.dispatchClarifyMCPCall(asst, session.User, session.ProjectID, call, nil, verified...)
+		text, err := stream.dispatchClarifyMCPCall(asst, session.User, session.ProjectID, call, nil)
 		if err != nil {
 			return "", err
 		}
@@ -718,17 +713,20 @@ var mcpWriteVerbs = map[string]bool{
 	"add": true, "append": true, "approve": true, "archive": true, "assign": true, "cancel": true,
 	"clear": true, "clone": true, "close": true, "comment": true, "copy": true,
 	"create": true, "del": true, "delete": true, "deploy": true, "destroy": true,
-	"drop": true, "edit": true, "exec": true, "execute": true, "fork": true,
-	"grant": true, "insert": true, "invite": true, "lock": true, "merge": true,
-	"modify": true, "move": true, "patch": true, "post": true, "publish": true,
-	"purge": true, "put": true, "reject": true, "remove": true, "rename": true,
-	"reopen": true, "replace": true, "reset": true, "restore": true, "revoke": true,
-	"rm": true, "run": true, "save": true, "send": true, "set": true,
-	"share": true, "submit": true, "transition": true, "trigger": true,
-	"unlock": true, "update": true, "upload": true, "upsert": true, "write": true,
+	"drop": true, "edit": true, "exec": true, "execute": true, "flag": true, "fork": true,
+	"grant": true, "insert": true, "invite": true, "label": true, "lock": true,
+	"mark": true, "merge": true, "modify": true, "move": true, "notify": true,
+	"patch": true, "post": true, "publish": true, "purge": true, "put": true,
+	"reject": true, "remove": true, "rename": true, "reopen": true, "replace": true,
+	"reset": true, "restore": true, "revoke": true, "rm": true, "run": true,
+	"save": true, "send": true, "set": true, "share": true, "submit": true,
+	"tag": true, "transition": true, "trigger": true, "unlock": true, "update": true,
+	"upload": true, "upsert": true, "write": true,
 }
 
-// mcpReadWords mark a read when one appears anywhere in the tool name.
+// mcpReadWords mark a read when one is a whole camelCase or _/-/. segment of
+// the tool name. Substring matches would let names such as account_export
+// (count) or retarget_branch (get) pass as reads.
 var mcpReadWords = []string{"get", "list", "search", "query", "count", "lookup", "read", "fetch", "describe", "show", "info", "detail", "tree", "blame", "compare", "schema", "reference", "find", "view"}
 
 // splitMCPToolNameTokens splits a tool name on common separators and camelCase
@@ -769,16 +767,16 @@ func splitMCPToolNameTokens(name string) []string {
 // and only names that read as a read operation are allowed.
 func mcpToolNameMayWrite(name string) bool {
 	trimmed := strings.TrimSpace(name)
-	lower := strings.ToLower(trimmed)
-	if lower == "" {
+	if trimmed == "" {
 		return false
 	}
-	for _, token := range splitMCPToolNameTokens(trimmed) {
+	tokens := splitMCPToolNameTokens(trimmed)
+	for _, token := range tokens {
 		if mcpWriteVerbs[token] {
 			return true
 		}
 	}
-	return !slices.ContainsFunc(mcpReadWords, func(word string) bool { return strings.Contains(lower, word) })
+	return !slices.ContainsFunc(tokens, func(token string) bool { return slices.Contains(mcpReadWords, token) })
 }
 
 // mcpCallMayWrite treats a call as a write unless its name reads as a read.

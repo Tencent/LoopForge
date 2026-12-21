@@ -54,4 +54,17 @@ func TestPrivateNestedLOOPRejectedAcrossProjects(t *testing.T) {
 	if runs := st.Runs(); len(runs) != 0 {
 		t.Fatalf("rejected runs were created: %d", len(runs))
 	}
+	legacy := domain.WorkflowDefinition{
+		ID: "sop-legacy-child", Name: "Legacy child", SandboxProfileID: repo.TestNativeSandboxID,
+		Nodes: []domain.WorkflowNode{{ID: "approve", Name: "Approve", Type: "approval", MaxAttempts: 1}},
+	}
+	if err := st.PutWorkflow(legacy); err != nil {
+		t.Fatal(err)
+	}
+	parentWithLegacy := parent
+	parentWithLegacy.ID = "sop-parent-legacy"
+	parentWithLegacy.Nodes = []domain.WorkflowNode{{ID: "child", Name: "Child", Type: "sop", SOPWorkflowID: legacy.ID, MaxAttempts: 1}}
+	if _, err := e.PreflightSOPDefinition(t.Context(), parentWithLegacy, nil, exec); err == nil || !strings.Contains(err.Error(), "私有 LOOP") {
+		t.Fatalf("preflight treated an empty-project child as globally visible: %v", err)
+	}
 }

@@ -72,3 +72,28 @@ func TestRecoverMisplacedArtifactsSkipsSymlinkSourcesAndDestinations(t *testing.
 		t.Fatalf("unexpected files outside workspace: %v", entries)
 	}
 }
+
+func TestRecoverMisplacedArtifactsRejectsSymlinkedSourceDirectory(t *testing.T) {
+	root := t.TempDir()
+	workspace := filepath.Join(root, "workspace")
+	host := filepath.Join(root, "host")
+	outside := filepath.Join(root, "outside")
+	for _, dir := range []string{workspace, host, outside} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(outside, "deliverable.md"), []byte("secret"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(host, "out")); err != nil {
+		t.Fatal(err)
+	}
+	node := domain.WorkflowNode{ArtifactOutputs: []domain.ArtifactContract{{Name: "deliverable", Path: "out/deliverable.md", Required: true}}}
+	if got := recoverMisplacedArtifacts(workspace, host, node); len(got) != 0 {
+		t.Fatalf("recovered through a symlinked source directory: %v", got)
+	}
+	if _, err := os.Lstat(filepath.Join(workspace, "out", "deliverable.md")); !os.IsNotExist(err) {
+		t.Fatalf("outside file was copied into the workspace: %v", err)
+	}
+}

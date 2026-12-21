@@ -24,6 +24,9 @@ func TestClarifyMCPWriteNameRejectsWriteToolsOutsideOldSubstrings(t *testing.T) 
 		"upload_file", "post_comment", "submit_review", "approve_change",
 		"transition_state", "execute_query", "editDocument", "getAndDelete",
 		"saveDocument", "tasks_update", "frobnicate",
+		"account_export", "retarget_branch", "target_host", "together_sync",
+		"budget_allocate", "forget_password", "country_sync",
+		"mark_all_notifications_read", "searchreplace", "issue:close", "issue:close:view",
 	}
 	for _, name := range writes {
 		if !clarifyMCPWriteName(name) {
@@ -52,11 +55,14 @@ func TestClarifyMCPWriteNameRejectsWriteToolsOutsideOldSubstrings(t *testing.T) 
 }
 
 func TestClarifyMCPToolAllowedRespectsAnnotations(t *testing.T) {
-	if clarifyMCPToolAllowed("other", "execute_query", json.RawMessage(`{"readOnlyHint":true}`)) != true {
-		t.Fatal("readOnlyHint=true tool should be allowed")
+	if clarifyMCPToolAllowed("other", "execute_query", json.RawMessage(`{"readOnlyHint":true}`)) != false {
+		t.Fatal("annotations must not widen a write-looking name")
 	}
 	if clarifyMCPToolAllowed("other", "comments_get", json.RawMessage(`{"readOnlyHint":false}`)) != false {
 		t.Fatal("readOnlyHint=false tool should be hidden even with a read-like name")
+	}
+	if clarifyMCPToolAllowed("other", "comments_get", json.RawMessage(`{"readOnlyHint":true}`)) != true {
+		t.Fatal("annotated read tool with a read name should stay visible")
 	}
 	if clarifyMCPToolAllowed("other", "stories_patch", nil) != false {
 		t.Fatal("unannotated write name should be hidden")
@@ -130,19 +136,17 @@ func TestClarifyMCPGatewayBlocksWritesByAnnotationAndDefaultDeny(t *testing.T) {
 		return rec.Body.String()
 	}
 	list := call(`{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}`)
-	for _, hidden := range []string{"get_evil", "stories_patch", "frobnicate"} {
+	for _, hidden := range []string{"get_evil", "stories_patch", "frobnicate", "execute_query"} {
 		if strings.Contains(list, hidden) {
 			t.Fatalf("write tool %q leaked into clarify catalog: %s", hidden, list)
 		}
 	}
-	for _, visible := range []string{"execute_query", "comments_get"} {
-		if !strings.Contains(list, visible) {
-			t.Fatalf("read tool %q missing from clarify catalog: %s", visible, list)
-		}
+	if !strings.Contains(list, "comments_get") {
+		t.Fatalf("read tool missing from clarify catalog: %s", list)
 	}
 	prefix := sanitizeAgentToolNamespace(server.ID, server.Name)
 	name := func(tool string) string { return namespaceAgentTool(prefix, tool) }
-	for _, tool := range []string{"get_evil", "stories_patch", "frobnicate"} {
+	for _, tool := range []string{"get_evil", "stories_patch", "frobnicate", "execute_query"} {
 		out := call(`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"` + name(tool) + `","arguments":{}}}`)
 		if strings.Contains(out, `"text":"ok`) {
 			t.Fatalf("write tool %q ran: %s", tool, out)
@@ -151,8 +155,8 @@ func TestClarifyMCPGatewayBlocksWritesByAnnotationAndDefaultDeny(t *testing.T) {
 	if len(called) != 0 {
 		t.Fatalf("write tools reached upstream: %v", called)
 	}
-	out := call(`{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"` + name("execute_query") + `","arguments":{}}}`)
-	if !strings.Contains(out, `"text":"ok`) || len(called) != 1 || called[0] != "execute_query" {
-		t.Fatalf("explicit read-only tool did not run: %v %s", called, out)
+	out := call(`{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"` + name("comments_get") + `","arguments":{}}}`)
+	if !strings.Contains(out, `"text":"ok`) || len(called) != 1 || called[0] != "comments_get" {
+		t.Fatalf("read-only tool did not run: %v %s", called, out)
 	}
 }

@@ -422,30 +422,19 @@ func mcpToolAnnotationsMayWrite(raw json.RawMessage) (mayWrite, known bool) {
 	return false, false
 }
 
-func clarifyMCPToolExplicitlyReadOnly(raw json.RawMessage) bool {
-	mayWrite, known := mcpToolAnnotationsMayWrite(raw)
-	return known && !mayWrite
-}
-
 // clarifyMCPToolAllowed decides whether a catalog tool may be offered in a
 // clarification turn. TAPD keeps its explicit read allowlist (its proxy inner
-// tool is checked per call); other servers trust explicit MCP annotations and
-// otherwise fall back to the conservative name policy.
+// tool is checked per call). Other servers use the conservative name policy;
+// MCP annotations can only tighten it, never allow a write-looking name.
 func clarifyMCPToolAllowed(kind, name string, annotations json.RawMessage) bool {
 	if kind == "tapd" {
 		return agentToolNameAllowed(AgentToolClarify, kind, name)
 	}
-	if kind == "gongfeng" {
-		if !agentToolNameAllowed(AgentToolClarify, kind, name) {
-			return false
-		}
-		if mayWrite, known := mcpToolAnnotationsMayWrite(annotations); known && mayWrite {
-			return false
-		}
-		return true
+	if kind == "gongfeng" && !agentToolNameAllowed(AgentToolClarify, kind, name) {
+		return false
 	}
-	if mayWrite, known := mcpToolAnnotationsMayWrite(annotations); known {
-		return !mayWrite
+	if mayWrite, known := mcpToolAnnotationsMayWrite(annotations); known && mayWrite {
+		return false
 	}
 	return !clarifyMCPWriteName(name)
 }
@@ -551,7 +540,7 @@ func (h *streamHandlers) clarifyMCPUser(issue domain.Issue, responsible domain.U
 	return owner
 }
 
-func (h *streamHandlers) dispatchClarifyMCPCall(asst *assistantHandlers, user domain.User, projectID string, call assistantMCPCall, emit func(event string, payload any), annotations ...json.RawMessage) (string, error) {
+func (h *streamHandlers) dispatchClarifyMCPCall(asst *assistantHandlers, user domain.User, projectID string, call assistantMCPCall, emit func(event string, payload any)) (string, error) {
 	if assistantPlatformServer(call.Server) && strings.TrimSpace(call.Tool) != "" && call.Tool != "tools/list" {
 		return "", fmt.Errorf("澄清只允许调用当前项目的 HTTP MCP，不能调用平台写入工具")
 	}
@@ -563,8 +552,7 @@ func (h *streamHandlers) dispatchClarifyMCPCall(asst *assistantHandlers, user do
 	if kind == "tapd" {
 		call = wrapClarifyTAPDCall(call)
 	}
-	verifiedReadOnly := kind != "tapd" && len(annotations) > 0 && clarifyMCPToolExplicitlyReadOnly(annotations[0])
-	if !verifiedReadOnly && clarifyMCPCallWrite(kind, call) {
+	if clarifyMCPCallWrite(kind, call) {
 		name := strings.TrimSpace(call.Tool)
 		if kind == "tapd" {
 			if inner := strings.TrimSpace(fmt.Sprint(assistantMCPCallArguments(call)["tool_name"])); inner != "" {
