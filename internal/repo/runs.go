@@ -193,7 +193,7 @@ func (r *RunsRepo) runSummariesFor(filter domain.AnalyticsFilter, issueID string
 		ID      string     `gorm:"column:id"`
 		Created *time.Time `gorm:"column:created_at"`
 	}
-	if err := q.Select("id", "created_at").Order("created_at DESC, id DESC").Find(&ordered).Error; err != nil {
+	if err := q.Model(&runRow{}).Select("id", "created_at").Order("created_at DESC, id DESC").Find(&ordered).Error; err != nil {
 		return nil, nil, err
 	}
 	orderedIDs := make([]string, 0, len(ordered))
