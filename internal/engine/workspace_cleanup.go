@@ -320,11 +320,10 @@ func (e *Engine) cleanupCancelledRunBranches(run domain.Run) {
 			continue
 		}
 		if shared && ownerRoot != "" {
-			dir := ownerRoot
-			if sub := strings.TrimSpace(rc.WorkspaceDir); sub != "" {
-				dir = filepath.Join(ownerRoot, sub)
-			}
-			if _, err := os.Stat(filepath.Join(dir, ".git")); err == nil {
+			dir, ok := workspaceRepoDir(ownerRoot, rc.WorkspaceDir)
+			if !ok {
+				log.Printf("skip cancelled local branch cleanup %s: invalid workspace dir %q", branch, rc.WorkspaceDir)
+			} else if _, err := os.Stat(filepath.Join(dir, ".git")); err == nil {
 				if deleted, err := gitwork.CleanupLocalSOPBranch(ctx, dir, branch, rc.BaseBranch); err != nil {
 					log.Printf("cleanup cancelled local branch %s in %s: %v", branch, dir, err)
 				} else if deleted {
@@ -343,6 +342,40 @@ func (e *Engine) cleanupCancelledRunBranches(run domain.Run) {
 			log.Printf("cleaned cancelled remote branch %s on %s", branch, rc.Name)
 		}
 	}
+}
+
+// workspaceRepoDir resolves a repository checkout below ownerRoot. It rejects
+// traversal, absolute paths and symlinks that escape the shared workspace.
+func workspaceRepoDir(ownerRoot, sub string) (string, bool) {
+	ownerRoot = strings.TrimSpace(ownerRoot)
+	if ownerRoot == "" {
+		return "", false
+	}
+	dir := ownerRoot
+	if sub = strings.TrimSpace(sub); sub != "" {
+		clean := filepath.Clean(filepath.FromSlash(sub))
+		if clean == "." || clean == ".." || filepath.IsAbs(clean) || strings.HasPrefix(clean, ".."+string(filepath.Separator)) {
+			return "", false
+		}
+		dir = filepath.Join(ownerRoot, clean)
+		rel, err := filepath.Rel(ownerRoot, dir)
+		if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.IsAbs(rel) {
+			return "", false
+		}
+	}
+	realRoot, err := filepath.EvalSymlinks(ownerRoot)
+	if err != nil {
+		return "", false
+	}
+	realDir, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		return "", false
+	}
+	rel, err := filepath.Rel(realRoot, realDir)
+	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.IsAbs(rel) {
+		return "", false
+	}
+	return dir, true
 }
 
 func (e *Engine) gitContextForRepository(ctx context.Context, userID int64, repository domain.RepositoryContext, remote string) context.Context {

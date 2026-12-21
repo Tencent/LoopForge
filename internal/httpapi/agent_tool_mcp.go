@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode"
 
 	"agentflow/internal/domain"
 	"agentflow/internal/engine"
@@ -530,9 +531,14 @@ func (h *agentToolGateway) dispatch(ctx context.Context, session *AgentToolSessi
 			return "", fmt.Errorf("%w: %s", errAgentToolForbidden, inner)
 		}
 	}
-	if !agentToolNameAllowed(session.Mode, kind, tool.UpstreamName) && !(kind == "tapd" && tool.UpstreamName == "proxy_execute_tool") {
+	nameAllowed := agentToolNameAllowed(session.Mode, kind, tool.UpstreamName)
+	if session.Mode == AgentToolClarify && kind != "tapd" {
+		nameAllowed = clarifyMCPToolAllowed(kind, tool.UpstreamName, tool.Annotations)
+	}
+	if !nameAllowed && !(kind == "tapd" && tool.UpstreamName == "proxy_execute_tool") {
 		return "", errAgentToolForbidden
 	}
+	explicitReadOnly := session.Mode == AgentToolClarify && kind != "tapd" && clarifyMCPToolExplicitlyReadOnly(tool.Annotations)
 	if session.Mode == AgentToolAssistant && mcpCallMayWrite(kind, call) {
 		name := mcpCallName(kind, call)
 		if session.ExecMode.ReadOnly {
@@ -551,7 +557,7 @@ func (h *agentToolGateway) dispatch(ctx context.Context, session *AgentToolSessi
 				return "", assistantReviewRefusal(name, review)
 			}
 		}
-	} else if session.Mode != AgentToolScheduled && clarifyMCPCallWrite(kind, call) {
+	} else if session.Mode != AgentToolScheduled && !explicitReadOnly && clarifyMCPCallWrite(kind, call) {
 		name := strings.TrimSpace(call.Tool)
 		if kind == "tapd" {
 			if inner := strings.TrimSpace(fmt.Sprint(assistantMCPCallArguments(call)["tool_name"])); inner != "" {
@@ -563,7 +569,11 @@ func (h *agentToolGateway) dispatch(ctx context.Context, session *AgentToolSessi
 	asst := h.assistant()
 	if session.Mode == AgentToolClarify {
 		stream := &streamHandlers{deps: h.deps}
-		text, err := stream.dispatchClarifyMCPCall(asst, session.User, session.ProjectID, call, nil)
+		var verified []json.RawMessage
+		if explicitReadOnly {
+			verified = append(verified, tool.Annotations)
+		}
+		text, err := stream.dispatchClarifyMCPCall(asst, session.User, session.ProjectID, call, nil, verified...)
 		if err != nil {
 			return "", err
 		}
@@ -702,24 +712,82 @@ func mcpCallName(kind string, call assistantMCPCall) string {
 	return strings.TrimSpace(call.Tool)
 }
 
-// mcpWriteVerbs mark a write when one is a whole _/-/. separated segment of
-// the tool name.
-var mcpWriteVerbs = []string{"add", "merge", "upload", "transition", "close", "reopen", "approve", "assign", "set", "remove", "publish", "send", "post", "submit", "comment"}
+// mcpWriteVerbs mark a write when one is a whole camelCase or _/-/. segment
+// of the tool name.
+var mcpWriteVerbs = map[string]bool{
+	"add": true, "append": true, "approve": true, "archive": true, "assign": true, "cancel": true,
+	"clear": true, "clone": true, "close": true, "comment": true, "copy": true,
+	"create": true, "del": true, "delete": true, "deploy": true, "destroy": true,
+	"drop": true, "edit": true, "exec": true, "execute": true, "fork": true,
+	"grant": true, "insert": true, "invite": true, "lock": true, "merge": true,
+	"modify": true, "move": true, "patch": true, "post": true, "publish": true,
+	"purge": true, "put": true, "reject": true, "remove": true, "rename": true,
+	"reopen": true, "replace": true, "reset": true, "restore": true, "revoke": true,
+	"rm": true, "run": true, "save": true, "send": true, "set": true,
+	"share": true, "submit": true, "transition": true, "trigger": true,
+	"unlock": true, "update": true, "upload": true, "upsert": true, "write": true,
+}
 
 // mcpReadWords mark a read when one appears anywhere in the tool name.
 var mcpReadWords = []string{"get", "list", "search", "query", "count", "lookup", "read", "fetch", "describe", "show", "info", "detail", "tree", "blame", "compare", "schema", "reference", "find", "view"}
+
+// splitMCPToolNameTokens splits a tool name on common separators and camelCase
+// boundaries. A colon is deliberately not a separator: legacy names such as
+// issue:close:view are treated as opaque.
+func splitMCPToolNameTokens(name string) []string {
+	var out []string
+	var cur []rune
+	flush := func() {
+		if len(cur) > 0 {
+			out = append(out, strings.ToLower(string(cur)))
+			cur = cur[:0]
+		}
+	}
+	runes := []rune(name)
+	for i, r := range runes {
+		switch r {
+		case '_', '-', '.', '/', ' ', '\t', '\n', '\r':
+			flush()
+			continue
+		}
+		if unicode.IsUpper(r) && len(cur) > 0 {
+			prev := cur[len(cur)-1]
+			if unicode.IsLower(prev) || unicode.IsDigit(prev) {
+				flush()
+			} else if unicode.IsUpper(prev) && i+1 < len(runes) && unicode.IsLower(runes[i+1]) {
+				flush()
+			}
+		}
+		cur = append(cur, r)
+	}
+	flush()
+	return out
+}
+
+// mcpToolNameMayWrite is the conservative name policy used for read-only
+// contexts: explicit write tokens always win, unknown names default to write,
+// and only names that read as a read operation are allowed.
+func mcpToolNameMayWrite(name string) bool {
+	trimmed := strings.TrimSpace(name)
+	lower := strings.ToLower(trimmed)
+	if lower == "" {
+		return false
+	}
+	for _, token := range splitMCPToolNameTokens(trimmed) {
+		if mcpWriteVerbs[token] {
+			return true
+		}
+	}
+	return !slices.ContainsFunc(mcpReadWords, func(word string) bool { return strings.Contains(lower, word) })
+}
 
 // mcpCallMayWrite treats a call as a write unless its name reads as a read.
 // The approval review is the safety net, so an unknown name such as
 // merge_merge_request is reviewed instead of passing as a read.
 func mcpCallMayWrite(kind string, call assistantMCPCall) bool {
-	name := strings.ToLower(mcpCallName(kind, call))
-	if name == "" || clarifyMCPWriteName(name) {
-		return name != ""
+	name := strings.TrimSpace(mcpCallName(kind, call))
+	if name == "" {
+		return false
 	}
-	parts := strings.FieldsFunc(name, func(r rune) bool { return r == '_' || r == '-' || r == '.' })
-	if slices.ContainsFunc(parts, func(part string) bool { return slices.Contains(mcpWriteVerbs, part) }) {
-		return true
-	}
-	return !slices.ContainsFunc(mcpReadWords, func(word string) bool { return strings.Contains(name, word) })
+	return clarifyMCPWriteName(name)
 }

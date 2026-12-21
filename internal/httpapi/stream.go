@@ -158,22 +158,22 @@ func (h *streamHandlers) chatClarify(c *gin.Context) {
 		// Keep the legacy primary alias while analyzing every selected repository.
 		issue.RepositoryID = repoIDs[0]
 	}
+	ids := issue.EffectiveRepositoryIDs()
+	if len(ids) == 0 && (issue.BaseBranch != "" || issue.RepositoryBranches != nil) {
+		if project, ok := h.repo.Project(issue.ProjectID); ok && project.DefaultRepositoryID != "" {
+			ids = []string{project.DefaultRepositoryID}
+		}
+	}
+	var repositories []domain.Repository
+	for _, id := range ids {
+		repository, ok := h.repo.Repository(id)
+		if !ok || repository.ProjectID != issue.ProjectID {
+			c.JSON(400, map[string]string{"error": "repository must belong to issue project"})
+			return
+		}
+		repositories = append(repositories, repository)
+	}
 	if issue.BaseBranch != "" || issue.RepositoryBranches != nil {
-		ids := issue.EffectiveRepositoryIDs()
-		if len(ids) == 0 {
-			if project, ok := h.repo.Project(issue.ProjectID); ok && project.DefaultRepositoryID != "" {
-				ids = []string{project.DefaultRepositoryID}
-			}
-		}
-		var repositories []domain.Repository
-		for _, id := range ids {
-			repository, ok := h.repo.Repository(id)
-			if !ok || repository.ProjectID != issue.ProjectID {
-				c.JSON(400, map[string]string{"error": "repository must belong to issue project"})
-				return
-			}
-			repositories = append(repositories, repository)
-		}
 		if err := normalizeIssueRepositoryBranches(&issue, repositories); err != nil {
 			c.JSON(400, map[string]string{"error": err.Error()})
 			return
@@ -559,8 +559,12 @@ func (h *streamHandlers) executeClarify(ctx context.Context, issue domain.Issue,
 	var codeBaselines []string
 	for _, id := range repoIDs {
 		repo, ok := h.repo.Repository(id)
-		if !ok {
-			analyses = append(analyses, repoAnalysis{id: id, reason: lang.Text("仓库不存在", "Repository not found.")})
+		if !ok || (issue.ProjectID != "" && repo.ProjectID != issue.ProjectID) {
+			reason := lang.Text("仓库不存在", "Repository not found.")
+			if ok {
+				reason = lang.Text("仓库不属于当前项目", "Repository does not belong to this project.")
+			}
+			analyses = append(analyses, repoAnalysis{id: id, reason: reason})
 			continue
 		}
 		baseBranch := issue.WorkBranchForRepository(id)

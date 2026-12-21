@@ -392,18 +392,62 @@ func clarifyGongfengReadInstruction(lang locale.Language, issue domain.Issue, go
 }
 
 func clarifyMCPWriteName(name string) bool {
-	n := strings.ToLower(strings.TrimSpace(name))
-	if n == "" || n == "tools/list" {
+	trimmed := strings.TrimSpace(name)
+	n := strings.ToLower(trimmed)
+	if n == "" || n == "tools/list" || n == "prompts/list" || n == "resources/list" || n == "resources/read" {
 		return false
 	}
-	switch {
-	case strings.Contains(n, "create"), strings.Contains(n, "update"), strings.Contains(n, "delete"),
-		strings.Contains(n, "save"), strings.Contains(n, "write"), strings.HasPrefix(n, "add_"),
-		strings.Contains(n, "move"), strings.Contains(n, "rename"), strings.Contains(n, "copy"):
+	return mcpToolNameMayWrite(trimmed)
+}
+
+// mcpToolAnnotationsMayWrite reads the MCP readOnlyHint/destructiveHint
+// annotations. known is false when the server did not declare them.
+func mcpToolAnnotationsMayWrite(raw json.RawMessage) (mayWrite, known bool) {
+	if len(raw) == 0 || strings.TrimSpace(string(raw)) == "null" {
+		return false, false
+	}
+	var hints struct {
+		ReadOnly    *bool `json:"readOnlyHint"`
+		Destructive *bool `json:"destructiveHint"`
+	}
+	if json.Unmarshal(raw, &hints) != nil {
+		return false, false
+	}
+	if hints.Destructive != nil && *hints.Destructive {
+		return true, true
+	}
+	if hints.ReadOnly != nil {
+		return !*hints.ReadOnly, true
+	}
+	return false, false
+}
+
+func clarifyMCPToolExplicitlyReadOnly(raw json.RawMessage) bool {
+	mayWrite, known := mcpToolAnnotationsMayWrite(raw)
+	return known && !mayWrite
+}
+
+// clarifyMCPToolAllowed decides whether a catalog tool may be offered in a
+// clarification turn. TAPD keeps its explicit read allowlist (its proxy inner
+// tool is checked per call); other servers trust explicit MCP annotations and
+// otherwise fall back to the conservative name policy.
+func clarifyMCPToolAllowed(kind, name string, annotations json.RawMessage) bool {
+	if kind == "tapd" {
+		return agentToolNameAllowed(AgentToolClarify, kind, name)
+	}
+	if kind == "gongfeng" {
+		if !agentToolNameAllowed(AgentToolClarify, kind, name) {
+			return false
+		}
+		if mayWrite, known := mcpToolAnnotationsMayWrite(annotations); known && mayWrite {
+			return false
+		}
 		return true
-	default:
-		return false
 	}
+	if mayWrite, known := mcpToolAnnotationsMayWrite(annotations); known {
+		return !mayWrite
+	}
+	return !clarifyMCPWriteName(name)
 }
 
 func normalizeClarifyTAPDTool(tool string) string {
@@ -483,18 +527,13 @@ func firstObjectArg(args map[string]any, keys ...string) map[string]any {
 }
 
 func clarifyMCPCallWrite(kind string, call assistantMCPCall) bool {
-	if clarifyMCPWriteName(call.Tool) {
-		return true
+	if kind == "tapd" {
+		inner := strings.TrimSpace(fmt.Sprint(assistantMCPCallArguments(call)["tool_name"]))
+		if inner != "" && inner != "<nil>" {
+			return clarifyMCPWriteName(normalizeClarifyTAPDTool(inner))
+		}
 	}
-	if kind != "tapd" {
-		return false
-	}
-	args := assistantMCPCallArguments(call)
-	inner := strings.TrimSpace(fmt.Sprint(args["tool_name"]))
-	if inner == "" {
-		return false
-	}
-	return clarifyMCPWriteName(normalizeClarifyTAPDTool(inner))
+	return clarifyMCPWriteName(call.Tool)
 }
 
 func (h *streamHandlers) clarifyMCPUser(issue domain.Issue, responsible domain.User) domain.User {
@@ -512,7 +551,7 @@ func (h *streamHandlers) clarifyMCPUser(issue domain.Issue, responsible domain.U
 	return owner
 }
 
-func (h *streamHandlers) dispatchClarifyMCPCall(asst *assistantHandlers, user domain.User, projectID string, call assistantMCPCall, emit func(event string, payload any)) (string, error) {
+func (h *streamHandlers) dispatchClarifyMCPCall(asst *assistantHandlers, user domain.User, projectID string, call assistantMCPCall, emit func(event string, payload any), annotations ...json.RawMessage) (string, error) {
 	if assistantPlatformServer(call.Server) && strings.TrimSpace(call.Tool) != "" && call.Tool != "tools/list" {
 		return "", fmt.Errorf("澄清只允许调用当前项目的 HTTP MCP，不能调用平台写入工具")
 	}
@@ -524,7 +563,8 @@ func (h *streamHandlers) dispatchClarifyMCPCall(asst *assistantHandlers, user do
 	if kind == "tapd" {
 		call = wrapClarifyTAPDCall(call)
 	}
-	if clarifyMCPCallWrite(kind, call) {
+	verifiedReadOnly := kind != "tapd" && len(annotations) > 0 && clarifyMCPToolExplicitlyReadOnly(annotations[0])
+	if !verifiedReadOnly && clarifyMCPCallWrite(kind, call) {
 		name := strings.TrimSpace(call.Tool)
 		if kind == "tapd" {
 			if inner := strings.TrimSpace(fmt.Sprint(assistantMCPCallArguments(call)["tool_name"])); inner != "" {

@@ -140,17 +140,26 @@ func (e *Engine) startWorkflowDefinitionSeeded(ctx context.Context, wf domain.Wo
 			return domain.Run{}, fmt.Errorf("项目 %q 不存在，请刷新后重试", executionContext.ProjectID)
 		}
 	}
-	if wf.AutoSelectSandbox && !wf.Shared && !wf.Generic && wf.ProjectID != "" {
-		if executionContext.ProjectID == "" {
+	if !wf.Shared && !wf.Generic && strings.TrimSpace(wf.ProjectID) != "" {
+		if executionContext.ProjectID == "" && wf.AutoSelectSandbox {
 			executionContext.ProjectID = wf.ProjectID
 		}
-		if executionContext.ProjectID != wf.ProjectID {
+		if executionContext.ProjectID != "" && executionContext.ProjectID != wf.ProjectID {
 			return domain.Run{}, apperr.New(apperr.Forbidden, "只能在当前项目运行其私有 LOOP")
 		}
 	}
 	wf, err := e.prepareWorkflowForRun(wf)
 	if err != nil {
 		return domain.Run{}, err
+	}
+	nestedProject := strings.TrimSpace(executionContext.ProjectID)
+	if nestedProject == "" {
+		nestedProject = strings.TrimSpace(wf.ProjectID)
+	}
+	if executionContext.SharedScheduleID == "" {
+		if err := e.validateNestedLOOPVisibility(wf, nestedProject); err != nil {
+			return domain.Run{}, err
+		}
 	}
 	var workspaceSandboxID string
 	var parent domain.Run

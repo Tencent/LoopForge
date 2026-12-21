@@ -10,6 +10,7 @@ import (
 	"io/fs"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -120,14 +121,25 @@ func recoverMisplacedArtifacts(workspace, hostLocalPath string, node domain.Work
 	if normalizeExecutionScope(node.ExecutionScope) == domain.ExecutionScopeRepositories {
 		return nil
 	}
+	root, err := os.OpenRoot(workspace)
+	if err != nil {
+		return nil
+	}
+	defer root.Close()
 	var recovered []string
 	for _, contract := range node.ArtifactOutputs {
 		clean := filepath.Clean(contract.Path)
 		if clean == "." || filepath.IsAbs(clean) || strings.HasPrefix(clean, "..") {
 			continue
 		}
+		rel := filepath.ToSlash(clean)
+		if !fs.ValidPath(rel) {
+			continue
+		}
 		dest := filepath.Join(workspace, clean)
-		if _, err := os.Stat(dest); err == nil {
+		if _, err := root.Lstat(rel); err == nil {
+			continue
+		} else if !errors.Is(err, fs.ErrNotExist) {
 			continue
 		}
 		base := filepath.Base(clean)
@@ -139,7 +151,7 @@ func recoverMisplacedArtifacts(workspace, hostLocalPath string, node domain.Work
 			if src == "" || src == dest {
 				continue
 			}
-			info, err := os.Stat(src)
+			info, err := os.Lstat(src)
 			if err != nil || !info.Mode().IsRegular() || info.Size() > domain.MaxSOPArtifactBytes {
 				continue
 			}
@@ -147,10 +159,7 @@ func recoverMisplacedArtifacts(workspace, hostLocalPath string, node domain.Work
 			if err != nil {
 				continue
 			}
-			if err := os.MkdirAll(filepath.Dir(dest), 0o755); err != nil {
-				continue
-			}
-			if err := os.WriteFile(dest, data, 0o644); err != nil {
+			if err := writeRecoveredArtifact(root, rel, data); err != nil {
 				continue
 			}
 			recovered = append(recovered, contract.Path+" ← "+src)
@@ -159,6 +168,26 @@ func recoverMisplacedArtifacts(workspace, hostLocalPath string, node domain.Work
 		}
 	}
 	return recovered
+}
+
+// writeRecoveredArtifact writes rel beneath the workspace root without
+// following a symlink out of it. os.Root rejects path escapes through links,
+// and O_EXCL refuses a file that appeared after the Lstat check.
+func writeRecoveredArtifact(root *os.Root, rel string, data []byte) error {
+	if dir := path.Dir(rel); dir != "." {
+		if err := root.MkdirAll(dir, 0o755); err != nil {
+			return err
+		}
+	}
+	file, err := root.OpenFile(rel, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+	if err != nil {
+		return err
+	}
+	if _, err := file.Write(data); err != nil {
+		_ = file.Close()
+		return err
+	}
+	return file.Close()
 }
 
 func findNamedFile(root, name string, maxDepth int) string {
