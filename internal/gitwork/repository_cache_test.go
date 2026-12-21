@@ -227,3 +227,77 @@ exec "$LOOPFORGE_TEST_REAL_GIT" "$@"
 		}
 	})
 }
+
+func TestEmptyDirectoryKeepsTheDirectoryAndRemovesContents(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "a.txt"), []byte("a"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(filepath.Join(dir, "sub"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "sub", "b.txt"), []byte("b"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	before, err := os.Stat(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := emptyDirectory(dir); err != nil {
+		t.Fatal(err)
+	}
+	after, err := os.Stat(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !os.SameFile(before, after) {
+		t.Fatal("emptyDirectory replaced the directory inode")
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 0 {
+		t.Fatalf("directory still has %d entries", len(entries))
+	}
+}
+
+func TestEmptyDirectoryDoesNotFollowSymlinkOutside(t *testing.T) {
+	dir := t.TempDir()
+	outside := t.TempDir()
+	keep := filepath.Join(outside, "keep.txt")
+	if err := os.WriteFile(keep, []byte("keep"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(dir, "link")); err != nil {
+		t.Fatal(err)
+	}
+	if err := emptyDirectory(dir); err != nil {
+		t.Fatal(err)
+	}
+	if content, err := os.ReadFile(keep); err != nil || string(content) != "keep" {
+		t.Fatalf("symlink target was removed: %q %v", content, err)
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 0 {
+		t.Fatalf("directory still has %d entries", len(entries))
+	}
+}
+
+func TestEmptyDirectoryRejectsUnsafeRoots(t *testing.T) {
+	for _, dir := range []string{"", ".", string(filepath.Separator)} {
+		if err := emptyDirectory(dir); err == nil {
+			t.Fatalf("emptyDirectory(%q) succeeded", dir)
+		}
+	}
+	file := filepath.Join(t.TempDir(), "file")
+	if err := os.WriteFile(file, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := emptyDirectory(file); err == nil {
+		t.Fatal("emptyDirectory accepted a file")
+	}
+}

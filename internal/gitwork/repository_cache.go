@@ -3,6 +3,7 @@ package gitwork
 import (
 	"context"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -165,14 +166,42 @@ func requireEmptyCloneDirectory(dir string) error {
 }
 
 // emptyDirectory removes the contents of dir but keeps dir itself, whose
-// inode a sandbox may have bound.
+// inode a sandbox may have bound. Children are removed through os.Root so a
+// replaced path cannot escape the opened directory.
 func emptyDirectory(dir string) error {
-	entries, err := os.ReadDir(dir)
+	cleaned := filepath.Clean(strings.TrimSpace(dir))
+	if cleaned == "" || cleaned == "." || cleaned == filepath.Dir(cleaned) {
+		return fmt.Errorf("refuse to empty directory %q", dir)
+	}
+	info, err := os.Lstat(cleaned)
+	if err != nil {
+		return err
+	}
+	if !info.IsDir() {
+		return fmt.Errorf("not a directory: %s", cleaned)
+	}
+	root, err := os.OpenRoot(cleaned)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	opened, err := root.Stat(".")
+	if err != nil {
+		return err
+	}
+	if !os.SameFile(info, opened) {
+		return fmt.Errorf("%s was replaced while it was being emptied", cleaned)
+	}
+	entries, err := fs.ReadDir(root.FS(), ".")
 	if err != nil {
 		return err
 	}
 	for _, entry := range entries {
-		if err := os.RemoveAll(filepath.Join(dir, entry.Name())); err != nil {
+		name := entry.Name()
+		if !filepath.IsLocal(name) {
+			return fmt.Errorf("invalid directory entry %q", name)
+		}
+		if err := root.RemoveAll(name); err != nil {
 			return err
 		}
 	}
