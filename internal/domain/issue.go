@@ -152,6 +152,9 @@ func (i *Issue) AppendOperation(op IssueOperation) {
 	}
 }
 
+// IssueDispatchRepositoryRequiredCode identifies a dispatch blocked by a missing repository binding.
+const IssueDispatchRepositoryRequiredCode = "issue_dispatch_repository_required"
+
 // EffectiveRepositoryIDs returns the deduplicated, non-empty list of
 // repositories bound to the issue. RepositoryIDs is authoritative;
 // RepositoryID (the legacy single-repository field) is appended as fallback.
