@@ -5986,16 +5986,16 @@ components:
           example: feat/
         executorId:
           type: string
-          description: Built-in CLI executor ID. Required in AI mode.
+          description: Built-in CLI executor ID. Required in AI mode unless omitted to follow the responsible user's default executor and model. When omitted, model must also be omitted and prompt is required.
           example: codebuddy
         model:
           type: string
-          description: Concrete model ID. Required in AI mode.
+          description: Concrete model ID. Required in AI mode when executorId is set; must be omitted when executorId is omitted.
           example: hy4std
         prompt:
           type: string
           maxLength: 2000
-          description: Optional repository naming instructions for AI mode.
+          description: Repository naming instructions for AI mode. Required when executorId is omitted; optional otherwise.
     IssueListPage:
       type: object
       required: [items, total, offset, limit, hasMore]

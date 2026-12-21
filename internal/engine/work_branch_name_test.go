@@ -100,6 +100,80 @@ func TestSOPWorkBranchNamingRetriesAnExistingRemoteName(t *testing.T) {
 	}
 }
 
+func TestSOPWorkBranchNamingFollowsResponsibleUserDefaults(t *testing.T) {
+	t.Run("uses the owner's default executor and model", func(t *testing.T) {
+		e, store := retryEngine(t)
+		e.ConfigureExecution("branch-follow", "test", time.Minute, false)
+		if _, err := store.UpdateUserCredentials(1, repo.UserCredentialUpdate{
+			CodexAPIKey:       "follow-owner-fixture-key",
+			AssistantDefaults: &domain.AssistantDefaults{Executor: "codex", Model: "personal-model"},
+		}); err != nil {
+			t.Fatal(err)
+		}
+		repository := domain.Repository{
+			ID: "branch-follow", ProjectID: "platform", Name: "Follow", LocalPath: t.TempDir(), DefaultBranch: "main",
+			WorkBranchNaming: &domain.WorkBranchNaming{Mode: domain.WorkBranchNamingAI, Prompt: "Use fix/ and lowercase English words"},
+		}
+		if err := store.PutRepository(repository); err != nil {
+			t.Fatal(err)
+		}
+		wf := domain.WorkflowDefinition{
+			ID: "branch-follow", Name: "Branch follow", SandboxProfileID: repo.TestNativeSandboxID,
+			Nodes: []domain.WorkflowNode{{ID: "check", Name: "Check", Type: "script", ScriptLanguage: "shell", Script: "true"}},
+		}
+		if err := store.PutWorkflow(wf); err != nil {
+			t.Fatal(err)
+		}
+		e.GenerateSOPWorkBranch = func(_ context.Context, request SOPWorkBranchRequest) (string, error) {
+			if request.Executor.Executor != "codex" || request.Executor.Model != "personal-model" {
+				t.Fatalf("branch naming did not follow the owner's default executor: %+v", request.Executor)
+			}
+			if request.Prompt != repository.WorkBranchNaming.Prompt {
+				t.Fatalf("naming instructions not forwarded: %+v", request)
+			}
+			return "fix/payment-timeout", nil
+		}
+		run, err := e.StartWithRepositoriesContext(wf.ID, "Name the task branch", []domain.RepositoryContext{
+			{RepositoryID: repository.ID, Name: repository.Name, LocalPath: repository.LocalPath, BaseBranch: repository.DefaultBranch},
+		}, domain.TelemetryContext{ProjectID: "platform", ResponsibleUserID: 1})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if run.Repository.WorkBranch != "fix/payment-timeout" || !run.Repository.CreateNewWorkBranch {
+			t.Fatalf("followed branch not frozen: %+v", run.Repository)
+		}
+	})
+
+	t.Run("blocks the run when the owner has no usable credential", func(t *testing.T) {
+		e, store := retryEngine(t)
+		e.ConfigureExecution("branch-nocred", "test", time.Minute, false)
+		repository := domain.Repository{
+			ID: "branch-nocred", ProjectID: "platform", Name: "No credentials", LocalPath: t.TempDir(), DefaultBranch: "main",
+			WorkBranchNaming: &domain.WorkBranchNaming{Mode: domain.WorkBranchNamingAI, Prompt: "Use fix/ and lowercase English words"},
+		}
+		if err := store.PutRepository(repository); err != nil {
+			t.Fatal(err)
+		}
+		wf := domain.WorkflowDefinition{
+			ID: "branch-nocred", Name: "Branch no credential", SandboxProfileID: repo.TestNativeSandboxID,
+			Nodes: []domain.WorkflowNode{{ID: "check", Name: "Check", Type: "script", ScriptLanguage: "shell", Script: "true"}},
+		}
+		if err := store.PutWorkflow(wf); err != nil {
+			t.Fatal(err)
+		}
+		e.GenerateSOPWorkBranch = func(context.Context, SOPWorkBranchRequest) (string, error) {
+			t.Fatal("generator must not run without a credential")
+			return "", nil
+		}
+		_, err := e.StartWithRepositoriesContext(wf.ID, "Name the task branch", []domain.RepositoryContext{
+			{RepositoryID: repository.ID, Name: repository.Name, LocalPath: repository.LocalPath, BaseBranch: repository.DefaultBranch},
+		}, domain.TelemetryContext{ProjectID: "platform", ResponsibleUserID: 1})
+		if err == nil || !strings.Contains(err.Error(), "请配置 LOOP 负责人的模型凭据或执行机器登录") {
+			t.Fatalf("expected the run to be blocked for missing credentials, got %v", err)
+		}
+	})
+}
+
 func TestSOPWorkBranchNamingStartsLeaseAfterGeneration(t *testing.T) {
 	store, err := repo.OpenTest()
 	if err != nil {

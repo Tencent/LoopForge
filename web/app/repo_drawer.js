@@ -43,12 +43,17 @@ function repoBranchOption(id,name,icon){
 // AI branch naming runs on the dispatching user's credentials, like role
 // nodes, so the picker offers the same configured CLIs as the role editor
 // (executorConfigured). A saved CLI that is not configured for this user stays
-// visible but disabled, so editing other fields keeps the stored setting.
+// visible but disabled, so editing other fields keeps the stored setting. An
+// empty choice follows the responsible user's default executor and model,
+// resolved when the run is dispatched.
 function fillRepoBranchExecutors(form,selected=''){
   const executors=(state.data.executors||[]).filter(executor=>executor.kind);
   const usable=executors.filter(executor=>executorConfigured(executor.id));
   const icon=executor=>window.AgentFlowAssistantModels.cliIcon(executor.kind);
-  const options=[new Option(usable.length||selected?lfT('选择 CLI','Choose a CLI'):executorModelCatalogRequest?lfT('检查配置中…','Checking configuration…'):lfT('无可用 CLI，请先在个人配置中配置','No configured CLI. Configure one in Settings.'),'')];
+  // While the catalog loads and no CLI is known yet, the follow option doubles
+  // as the loading placeholder, as in the role editor.
+  const follow=executorModelCatalogRequest&&!usable.length&&!selected?lfT('检查配置中…','Checking configuration…'):lfT('跟随责任人默认执行器',"Owner's default executor");
+  const options=[new Option(follow,'')];
   if(selected&&!usable.some(executor=>executor.id===selected)){
     const saved=executors.find(executor=>executor.id===selected);
     const status=executorModelCatalogRequest?lfT('检查配置中','checking'):lfT('未配置','not configured');
@@ -65,8 +70,9 @@ function fillRepoBranchModels(form,model='',custom=false){
   const catalog=window.AgentFlowAssistantModels;
   const items=(executorModelCatalogs()[executor]?.models||[]).filter(item=>catalog.concreteModelId(item.id));
   const listed=items.some(item=>item.id===model);
+  // A following repository takes the CLI and model from the responsible user.
   choice.replaceChildren(
-    new Option(lfT('选择模型','Choose a model'),''),
+    new Option(executor?lfT('选择模型','Choose a model'):lfT('跟随责任人默认模型',"Owner's default model"),''),
     ...items.map(item=>repoBranchOption(item.id,item.name||item.id,catalog.modelIcon(item))),
   );
   if(executor)choice.add(new Option(lfT('手动输入模型 ID…','Enter a model ID…'),AGENT_CUSTOM_MODEL));
@@ -80,11 +86,20 @@ function repoBranchModel(form){
   const fields=form.elements,choice=fields.workBranchModelChoice.value;
   return choice===AGENT_CUSTOM_MODEL?fields.workBranchCustomModel.value.trim():choice;
 }
+// Following the owner's default executor leaves the CLI and model unknown until
+// dispatch, so the naming instructions become required to keep the generated
+// branch meaningful.
+function syncRepoBranchPromptLabel(form){
+  const following=form.elements.workBranchNamingMode.value==='ai'&&!form.elements.workBranchExecutorId.value;
+  const label=$('#repoDrawerPromptLabel');
+  if(label)label.innerHTML=`${escapeHTML(lfT('命名要求','Naming instructions'))} <i>${escapeHTML(following?lfT('必填','Required'):lfT('可选','Optional'))}</i>`;
+}
 function syncRepoBranchNaming(form){
   const isAI=form.elements.workBranchNamingMode.value==='ai';
   form.querySelector('[data-work-branch-prefix]').hidden=isAI;
   form.querySelector('[data-work-branch-prompt]').hidden=!isAI;
   form.querySelector('[data-work-branch-custom-prefix]').hidden=form.elements.workBranchPrefix.value!=='custom';
+  syncRepoBranchPromptLabel(form);
   if(isAI){
     const user=state.currentUser?.id;
     const loading=loadExecutorModelCatalogs();
@@ -97,6 +112,7 @@ function syncRepoBranchNaming(form){
         const model=repoBranchModel(form);
         fillRepoBranchExecutors(form,form.elements.workBranchExecutorId.value);
         fillRepoBranchModels(form,model,manual&&!model);
+        syncRepoBranchPromptLabel(form);
       }
     });
   }
@@ -191,13 +207,24 @@ async function saveRepoDrawer(e){
     f.elements.workBranchCustomPrefix.focus();
     return toast('请输入自定义前缀，或选择无前缀','warn');
   }
-  if(payload.workBranchNaming.mode==='ai'&&(!payload.workBranchNaming.executorId||!payload.workBranchNaming.model)){
-    return toast(lfT('请选择 AI 分支命名的 CLI 和模型','Choose the CLI and model for AI branch naming'),'warn');
-  }
-  const branchExecutor=payload.workBranchNaming.executorId;
-  if(payload.workBranchNaming.mode==='ai'&&branchExecutor!==repoDrawerState.branchExecutorId&&!executorConfigured(branchExecutor)){
-    f.elements.workBranchExecutorId.focus();
-    return toast(executorModelCatalogRequest?lfT('正在检查执行器配置，请稍后再试','Checking executor configuration, try again shortly'):lfT('请选用已配置的 CLI','Choose a configured CLI'),'warn');
+  if(payload.workBranchNaming.mode==='ai'){
+    const branchExecutor=payload.workBranchNaming.executorId;
+    if(!branchExecutor){
+      // Following the owner's default executor: the CLI and model are resolved
+      // at dispatch, so the naming instructions are what must be filled in.
+      if(!payload.workBranchNaming.prompt){
+        f.elements.workBranchPrompt.focus();
+        return toast(lfT('跟随责任人默认执行器时，请填写命名要求','Enter naming instructions when following the owner\'s default executor'),'warn');
+      }
+    }else{
+      if(!payload.workBranchNaming.model){
+        return toast(lfT('请选择 AI 分支命名的 CLI 和模型','Choose the CLI and model for AI branch naming'),'warn');
+      }
+      if(branchExecutor!==repoDrawerState.branchExecutorId&&!executorConfigured(branchExecutor)){
+        f.elements.workBranchExecutorId.focus();
+        return toast(executorModelCatalogRequest?lfT('正在检查执行器配置，请稍后再试','Checking executor configuration, try again shortly'):lfT('请选用已配置的 CLI','Choose a configured CLI'),'warn');
+      }
+    }
   }
   repoDrawerState.saving=true;$('#repoDrawerSave').disabled=true;
   try{
@@ -225,7 +252,7 @@ function bindRepoDrawer(){
   f.elements.name.addEventListener('input',()=>{repoDrawerState.nameTouched=!!f.elements.name.value.trim();syncRepoDrawerDetect()});
   f.elements.workBranchNamingMode.addEventListener('change',()=>syncRepoBranchNaming(f));
   f.elements.workBranchPrefix.addEventListener('change',()=>syncRepoBranchNaming(f));
-  f.elements.workBranchExecutorId.addEventListener('change',()=>fillRepoBranchModels(f));
+  f.elements.workBranchExecutorId.addEventListener('change',()=>{fillRepoBranchModels(f);syncRepoBranchPromptLabel(f)});
   f.elements.workBranchModelChoice.addEventListener('change',()=>{
     const manual=f.elements.workBranchModelChoice.value===AGENT_CUSTOM_MODEL;
     f.querySelector('[data-work-branch-custom-model]').hidden=!manual;

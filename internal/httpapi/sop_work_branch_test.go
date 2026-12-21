@@ -77,6 +77,11 @@ printf '{"type":"result","result":"{\\"branch\\":\\"%s\\"}"}\n' "$name"
 	if saved := save("ai-repo", http.MethodPost, ai, http.StatusOK); saved.WorkBranchNaming == nil || saved.WorkBranchNaming.ExecutorID != "codebuddy" || saved.WorkBranchNaming.Model != "hy4std" {
 		t.Fatalf("repository did not persist the selected CLI and raw model ID: %+v", saved.WorkBranchNaming)
 	}
+	follow := &domain.WorkBranchNaming{Mode: domain.WorkBranchNamingAI, Prompt: "use the dev namespace"}
+	if saved := save("follow-repo", http.MethodPost, follow, http.StatusOK); saved.WorkBranchNaming == nil ||
+		saved.WorkBranchNaming.ExecutorID != "" || saved.WorkBranchNaming.Model != "" || saved.WorkBranchNaming.Prompt != follow.Prompt {
+		t.Fatalf("repository did not persist the follow-owner naming: %+v", saved.WorkBranchNaming)
+	}
 	save("prefix-repo", http.MethodPost, &domain.WorkBranchNaming{Mode: domain.WorkBranchNamingPrefix, Prefix: "bugfix/"}, http.StatusOK)
 	save("plain-repo", http.MethodPost, noPrefix, http.StatusOK)
 	save("legacy-repo", http.MethodPost, nil, http.StatusOK)
@@ -87,6 +92,7 @@ printf '{"type":"result","result":"{\\"branch\\":\\"%s\\"}"}\n' "$name"
 	save("bad-prefix", http.MethodPost, &domain.WorkBranchNaming{Mode: domain.WorkBranchNamingPrefix, Prefix: "invalid//"}, http.StatusBadRequest)
 	for _, naming := range []domain.WorkBranchNaming{
 		{Mode: domain.WorkBranchNamingAI},
+		{Mode: domain.WorkBranchNamingAI, Model: "hy4std"},
 		{Mode: domain.WorkBranchNamingAI, ExecutorID: "mock", Model: "hy4std"},
 		{Mode: domain.WorkBranchNamingAI, ExecutorID: "codebuddy", Model: "codex:personal-model"},
 		{Mode: domain.WorkBranchNamingAI, ExecutorID: "codebuddy", Model: "codebuddy:default"},
