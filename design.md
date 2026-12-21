@@ -215,6 +215,8 @@
 
 状态标签由 `approvalStatusBadgeHTML()` 生成，规格同需求列表 Status Badge：待确认（含对话轮次用尽）为琥珀 `pending-review`，与需求列表「待确认」一致；已暂停为中性灰 `pause`。
 
+人工验收的「与 AI 讨论」和代码变更入口同行。讨论面板独立滚动，只读提问与执行分开，代码差异默认不附带。仅在可安全回到当前验收的单一路径上提供微调和重新评审；确认框展示实际目标，只有用户确认的说明会交给上游，讨论不等于批准。
+
 **实心主按钮破例**：每张卡片的主操作使用实心强调色（文字为 `--hui-surface`，即浅色白字、深色 `#141417`），不遵守「整页只有一个实心按钮」。每张卡片都是一次独立决策，主操作需要一眼识别；该破例经用户确认，只限本页卡片。
 
 决策面板（`humanDecisionPanelHTML`、`pausedRunPanelHTML`、`waitingActionButtons`、`refreshRunSOPButtonHTML`）同时用于需求抽屉和运行详情，输出不变；本页只重组卡片外壳（`approvalCardHTML()`），按钮位置靠 CSS 调整，其他页面的面板外观不受影响。

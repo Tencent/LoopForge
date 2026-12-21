@@ -32,7 +32,8 @@ function waitingActionButtons(runId,nodeId,nr,node,nodes,run=cachedRun(runId),sm
   const target=reworkTarget(node,nodes,run?.workflowSnapshot);
   const rework=target?`<button class="button ghost${size}" data-reject="${escapeHTML(runId)}" data-node="${escapeHTML(nodeId)}" data-target="${escapeHTML(target.id)}" data-target-name="${escapeHTML(target.name)}" data-i18n-data>${lfT('退回上游「'+escapeHTML(target.name)+'」并重跑后续','Send back to “'+escapeHTML(target.name)+'” and rerun downstream')}</button>`:'';
   const retryLabel=isScriptWorkflowNode(node)?'重试当前节点':'补充信息，重跑当前节点';
-  return `<button class="button primary${size}" data-approve="${escapeHTML(runId)}" data-node="${escapeHTML(nodeId)}">确认通过，继续下游</button><button class="button ghost${size}" data-retry-node="${escapeHTML(runId)}" data-node="${escapeHTML(nodeId)}">${retryLabel}</button>${rework}`;
+  const retry=node?.type==='approval'?'':`<button class="button ghost${size}" data-retry-node="${escapeHTML(runId)}" data-node="${escapeHTML(nodeId)}">${retryLabel}</button>`;
+  return `<button class="button primary${size}" data-approve="${escapeHTML(runId)}" data-node="${escapeHTML(nodeId)}">确认通过，继续下游</button>${retry}${rework}`;
 }
 // approvalWaitReason 说明人工门禁为什么停下：哪些上一步已完成待检查、确认后继续哪一步、
 // 不通过打回到哪一步，以及节点配置的「确认要求」。中文与 internal/domain/approval_reason.go、
@@ -110,9 +111,13 @@ function approvalReviewLinksHTML(run,node){
   const artifacts=approvalArtifactLinksHTML(run,node);
   const hasRepositories=(run?.repositories||[]).length||run?.repository?.repositoryId||run?.repository?.name;
   const diff=hasRepositories?`<button type="button" class="button ghost small" data-review-diff="${escapeHTML(run.id)}" data-i18n-data>${huiIcon('doc')}${lfT('查看已提交的代码变更','Review committed code changes')}</button>`:'';
-  return artifacts||diff?`<div class="approval-review-links">${artifacts}${diff}</div>`:'';
+  const discuss=approvalDiscussionButton(run,node);
+  return artifacts||diff||discuss?`<div class="approval-review-links">${artifacts}${diff}${discuss}</div>`:'';
 }
 function bindReviewArtifactActions(root,run) {
+  root.querySelectorAll('[data-approval-discuss]').forEach(button=>{
+    button.onclick=()=>openApprovalDiscussion(button);
+  });
   root.querySelectorAll('[data-review-diff]').forEach(button=>{
     button.onclick=()=>previewReviewDiff(button.dataset.reviewDiff,button);
   });
@@ -191,6 +196,9 @@ function approvalQuestionHTML(nr,run,node,nodeId=node?.id){
   </div>`;
 }
 function approvalActionScopeHTML(nr,node){
+  if(node?.type==='approval'&&!turnsExhausted(nr)){
+    return `<p class="approval-action-scope" data-i18n-data>${lfT('说明会随审批操作提交。如需先提问，请用「与 AI 讨论」。','Notes are submitted with your decision. Use “Discuss with AI” for questions.')}</p>`;
+  }
   const note=turnsExhausted(nr)
     ? lfT('重试会重新执行此步骤。选择不重试会将其标记为失败。','Retry runs this step again. Declining marks it as failed.')
     : isScriptWorkflowNode(node)

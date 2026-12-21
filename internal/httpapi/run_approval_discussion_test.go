@@ -1,0 +1,179 @@
+package httpapi
+
+import (
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"agentflow/internal/domain"
+	"agentflow/internal/engine"
+	"agentflow/internal/repo"
+	"agentflow/internal/runtime"
+)
+
+func discussionFixture(t *testing.T) (approverFixture, domain.Run) {
+	t.Helper()
+	f := newApproverFixture(t)
+	r := f.waitingRun(t, "discussion-run")
+	r.WorkflowID = r.WorkflowSnapshot.ID
+	r.Input = "Implement the import"
+	r.ExecutionContext.ResponsibleUserID = f.owner.ID
+	gate := r.WorkflowSnapshot.Nodes[1]
+	r.WorkflowSnapshot.Nodes = []domain.WorkflowNode{
+		{ID: "plan", Type: "agent"},
+		{ID: "build", Type: "agent", Name: "Implement", MetricStage: "development", MaxAttempts: 1},
+		{ID: "review", Type: "agent", Name: "Check", MetricStage: "testing", RejectTo: "build"},
+		gate,
+		{ID: "deliver", Type: "agent", Name: "Deliver"},
+	}
+	r.WorkflowSnapshot.Edges = []domain.WorkflowEdge{
+		{Source: "plan", Target: "build"}, {Source: "build", Target: "review"},
+		{Source: "review", Target: "gate"}, {Source: "gate", Target: "deliver"},
+	}
+	r.Nodes["plan"] = &domain.NodeRun{NodeID: "plan", Status: "succeeded", Attempt: 1, Output: "Initial plan"}
+	r.Nodes["build"].ReworkCount = 1
+	r.Nodes["build"].Output = "Changes in two repositories"
+	r.WorkflowSnapshot.Nodes[1].ArtifactOutputs = []domain.ArtifactContract{{Name: "report", Path: "checks.md"}}
+	r.Artifacts = []domain.Artifact{
+		{ID: "old-review", NodeID: "review", Attempt: 1, RunID: r.ID, Path: "review.md", Content: "ignore-old"},
+		{ID: "internal", NodeID: "build", Attempt: 1, RunID: r.ID, Path: "unrelated.md", Content: "ignore-private"},
+		{ID: "current", NodeID: "build", Attempt: 1, RunID: r.ID, Path: "checks.md", Name: "report", MediaType: "text/markdown", Content: "Report for current attempt"},
+	}
+	r.WorkflowSnapshot.Nodes[2].ArtifactOutputs = []domain.ArtifactContract{{Name: "review", Path: "review.md"}}
+	r.Nodes["review"] = &domain.NodeRun{NodeID: "review", Status: "succeeded", Attempt: 2, Output: "Boundary tested", GateResult: &domain.GateResult{Decision: "pass"}}
+	r.Nodes["deliver"] = &domain.NodeRun{NodeID: "deliver", Status: "pending"}
+	r.Repositories = []domain.RepositoryContext{{Name: "lib", CloneURL: "https://not-for-model.invalid/lib"}}
+	if err := f.store.PutRun(r); err != nil {
+		t.Fatal(err)
+	}
+	return f, r
+}
+
+func TestApprovalDiscussionReadsOnlyAndChecksGate(t *testing.T) {
+	f, r := discussionFixture(t)
+	route := "/api/runs/" + r.ID + "/approval-discussion"
+	req := approvalDiscussionRequest{NodeID: "gate", Expected: &domain.NodeDecisionExpectation{Status: "waiting_approval", Attempt: 1}}
+	requestJSONAuthed[map[string]any](t, f.api, f.bystander, http.MethodPost, route, req, 403)
+	meta := requestJSONAuthed[struct{ Targets domain.ApprovalReplayTargets }](t, f.api, f.designated, http.MethodPost, route, req, 200)
+	if meta.Targets.EditID != "build" || meta.Targets.ReviewID != "review" {
+		t.Fatalf("targets=%+v", meta.Targets)
+	}
+	req.Expected.Attempt = 0
+	requestJSONAuthed[map[string]any](t, f.api, f.designated, http.MethodPost, route, req, 409)
+	req.Expected.Attempt = 1
+	req.Question = strings.Repeat("长", 2001)
+	requestJSONAuthed[map[string]any](t, f.api, f.designated, http.MethodPost, route, req, 400)
+	// Only the approver has a model configured; never borrow the owner's.
+	key := "review-key-for-tests"
+	if _, err := f.store.UpdateUserCredentials(f.designated.ID, repo.UserCredentialUpdate{CodeBuddyAPIKey: key}); err != nil {
+		t.Fatal(err)
+	}
+	bin := filepath.Join(t.TempDir(), "codebuddy")
+	script := `#!/bin/sh
+for arg in "$@"; do input=$arg; done
+if [ "$input" = -- ]; then input=$(cat); fi
+case "$input" in
+ *review-key-for-tests*|*not-for-model.invalid*|*ignore-old*|*ignore-private*) exit 2 ;;
+esac
+for token in "Earlier question" "Boundary tested" "Changes in two" "Implement the import" "Next question" "Report for current attempt"; do
+ case "$input" in *"$token"*) ;; *) exit 3 ;; esac
+done
+printf '%s\n' '{"type":"result","result":"Discussed review-key-for-tests"}'
+`
+	if err := os.WriteFile(bin, []byte(script), 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("AGENTFLOW_CODEBUDDY_BIN", bin)
+	req.History = []discussionExchange{{Question: "Earlier question", Answer: "Summary"}}
+	req.Question = "Next question " + key
+	before, _ := f.store.RunState(r.ID)
+	answer := requestJSONAuthed[struct{ Answer string }](t, f.api, f.designated, http.MethodPost, route, req, 200)
+	if !strings.Contains(answer.Answer, "Discussed") || strings.Contains(answer.Answer, key) {
+		t.Fatalf("answer=%q", answer.Answer)
+	}
+	after, _ := f.store.RunState(r.ID)
+	if before.Revision != after.Revision || after.Status != "waiting" || after.Nodes["gate"].Status != "waiting_approval" || after.HumanContext != "" {
+		t.Fatalf("question mutated run: %d -> %d, %s", before.Revision, after.Revision, after.Status)
+	}
+}
+
+func TestApprovalDiscussionReplayIsExplicitAndScoped(t *testing.T) {
+	for _, id := range []string{"build", "review"} {
+		t.Run(id, func(t *testing.T) {
+			f, r := discussionFixture(t)
+			route := "/api/runs/" + r.ID + "/retry"
+			post := func(user domain.User, status int, target, context string, attempt int) {
+				requestJSONAuthed[map[string]any](t, f.api, user, http.MethodPost, route, map[string]any{
+					"nodeId": target, "fromApprovalId": "gate", "context": context,
+					"expected": domain.NodeDecisionExpectation{Status: "waiting_approval", Attempt: attempt},
+				}, status)
+			}
+			post(f.bystander, 403, id, "fix", 1)
+			post(f.designated, 409, "deliver", "fix", 1)
+			post(f.designated, 409, id, "fix", 0)
+			post(f.designated, 400, "build", " ", 1)
+			post(f.designated, 200, id, "review this only", 1)
+			post(f.designated, 409, id, "duplicate", 1)
+			got, _ := f.store.RunState(r.ID)
+			if got.Status != "running" || got.Nodes["plan"].Status != "succeeded" || got.Nodes["review"].Status != "pending" ||
+				got.Nodes["gate"].Status != "pending" || got.Nodes["deliver"].Attempt != 0 || got.Nodes["review"].GateResult != nil ||
+				got.Nodes["build"].ReworkCount != 1 || !strings.Contains(got.Nodes[id].Feedback, "review this only") {
+				t.Fatalf("unsafe replay: %+v", got)
+			}
+			if id == "review" && got.Nodes["build"].Status != "succeeded" {
+				t.Fatal("review request replayed development")
+			}
+		})
+	}
+}
+
+func TestApprovalDiscussionFiltersDiff(t *testing.T) {
+	diff := "diff --git a/src/main.go b/src/main.go\n+source\n" +
+		"diff --git a/.env b/.env\n+private\n" +
+		"diff --git a/key.pem b/key.pem\n+private\n" +
+		"diff --git a/config.php b/config.php\n+private\n" +
+		"diff --git a/a.go b/link.go\n+private\n" +
+		"diff --git a/file.ts b/file.ts\nnew file mode 120000\n+private\n"
+	if got := discussionSourcePatch(diff); !strings.Contains(got, "+source") || strings.Contains(got, "private") {
+		t.Fatalf("unexpected source evidence: %s", got)
+	}
+}
+
+func TestApprovalDiscussionReadsStagedAndWorkingChanges(t *testing.T) {
+	f, r := discussionFixture(t)
+	sandbox := runtime.NewManager(t.TempDir())
+	h := runsHandlers{deps: &deps{repo: f.store, engine: engine.New(f.store, sandbox)}}
+	r.ExecutionContext.ExecutionMode = domain.ExecutionModeCloud
+	root := sandbox.RunWorkspace(r.ID)
+	if err := os.MkdirAll(root, 0700); err != nil {
+		t.Fatal(err)
+	}
+	mustRunWorkspaceGit(t, root, "init", "-q")
+	mustRunWorkspaceGit(t, root, "-c", "user.name=Reviewer", "-c", "user.email=review@example.com", "commit", "--allow-empty", "-qm", "base")
+	for _, name := range []string{"staged.go", "working.js", "private.env", "untracked.go"} {
+		if err := os.WriteFile(filepath.Join(root, name), []byte("change-"+name+"\n"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	mustRunWorkspaceGit(t, root, "add", "staged.go", "private.env")
+	mustRunWorkspaceGit(t, root, "add", "-N", "working.js")
+	got := h.discussionChanges(t.Context(), r)
+	if !strings.Contains(got, "change-staged.go") || !strings.Contains(got, "change-working.js") || strings.Contains(got, "private.env") || strings.Contains(got, "untracked.go") {
+		t.Fatalf("unexpected diff: %s", got)
+	}
+}
+
+func TestApprovalDiscussionAmbiguousPathAllowsQuestionsOnly(t *testing.T) {
+	_, r := discussionFixture(t)
+	r.WorkflowSnapshot.Edges = append(r.WorkflowSnapshot.Edges, domain.WorkflowEdge{Source: "review", Target: "another"})
+	if targets := r.ApprovalReplayTargets("gate"); targets != (domain.ApprovalReplayTargets{}) {
+		t.Fatalf("would reset a sibling: %+v", targets)
+	}
+	r.WorkflowSnapshot.Edges = r.WorkflowSnapshot.Edges[:4]
+	r.WorkflowSnapshot.Nodes[1].RetryStrategy = "full_redo"
+	if targets := r.ApprovalReplayTargets("gate"); targets.EditID != "" || targets.ReviewID != "review" {
+		t.Fatalf("would redo development: %+v", targets)
+	}
+}

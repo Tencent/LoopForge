@@ -166,6 +166,7 @@ var guardedRunWrites = map[string]bool{
 	"/api/runs/:id/preview":            true,
 
 	"/api/runs/:id/preview/sites/:site/backend": true,
+	"/api/runs/:id/approval-discussion":         true,
 }
 
 // runWriteGuard limits personal workspace routes to their owner and applies

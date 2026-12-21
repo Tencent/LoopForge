@@ -10,6 +10,8 @@ import (
 type NodeExpectation struct {
 	NodeID, Status       string
 	Attempt, ReworkCount int
+	// ApprovalReplay binds a targeted upstream retry to the current human gate.
+	ApprovalReplay bool
 }
 
 func checkNodeExpectation(run domain.Run, expected []NodeExpectation) error {

@@ -1,0 +1,75 @@
+/* Approval questions share one surface across the run, issue and approval views. */
+.approval-discussion {
+  padding: 0;
+  width: min(620px, calc(100vw - 24px));
+  max-width: none;
+  max-height: none;
+  border: 1px solid var(--hui-border);
+  border-radius: 14px;
+  color: var(--hui-text);
+  background: var(--hui-surface);
+  box-shadow: var(--hui-popover-shadow);
+  font: inherit;
+}
+.approval-discussion::backdrop { background: var(--hui-scrim); }
+.approval-discussion .ad-content {
+  display: flex;
+  flex-direction: column;
+  height: min(680px, calc(100dvh - 40px));
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.approval-discussion :is(header, .ad-bar, footer) {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.approval-discussion [hidden] { display: none; }
+.approval-discussion header { padding: 18px 20px 14px; align-items: flex-start; border-bottom: 1px solid var(--hui-border); }
+.approval-discussion h2 { margin: 0 0 5px; color: inherit; font-size: 17px; font-weight: 600; }
+.approval-discussion p, .approval-discussion label {
+  color: var(--hui-muted); font-size: 12px; line-height: 1.55; margin: 0;
+}
+.approval-discussion .ad-log {
+  flex: 1 0 110px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 18px 20px;
+  font-size: 14px;
+  line-height: 1.65;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.approval-discussion .ad-log .button { height: auto; min-height: 30px; white-space: normal; text-align: start; }
+.approval-discussion .ad-log strong { display: block; margin-bottom: 4px; font-size: 12px; font-weight: 600; color: var(--hui-muted); }
+.approval-discussion .ad-question { background: var(--hui-soft); padding: 10px 14px; border-radius: 10px; }
+.approval-discussion .ad-answer { margin: 16px 0 22px; }
+.approval-discussion .ad-answer strong { color: var(--hui-accent); }
+.approval-discussion form { padding: 12px 20px 14px; border-top: 1px solid var(--hui-border); }
+.approval-discussion [role=status]:not(:empty) { margin-bottom: 8px; color: var(--hui-warn); overflow-wrap: anywhere; }
+.approval-discussion [aria-busy=true] [role=status] { color: var(--hui-secondary); }
+.approval-discussion textarea {
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 66px;
+  max-height: 28dvh;
+  resize: vertical;
+  font: inherit;
+  font-size: 14px;
+  line-height: 1.5;
+  padding: 10px 12px;
+  border: 1px solid var(--hui-border-strong);
+  border-radius: 8px;
+  background: var(--hui-surface);
+  color: var(--hui-text);
+}
+.approval-discussion textarea:focus { outline: 2px solid var(--hui-focus-ring); }
+.approval-discussion .ad-bar { margin-top: 8px; }
+.approval-discussion label { display: flex; gap: 6px; align-items: center; }
+.approval-discussion .button { flex: none; }
+.approval-discussion footer { flex-wrap: wrap; justify-content: flex-end; border-top: 1px solid var(--hui-border); padding: 12px 20px; }
+@media (max-width: 520px) {
+  .approval-discussion :is(header, .ad-log, form, footer) { padding-inline: 12px; }
+  .approval-discussion textarea { font-size: 16px; }
+}

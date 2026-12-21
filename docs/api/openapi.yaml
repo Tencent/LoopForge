@@ -4069,6 +4069,48 @@ paths:
           $ref: "#/components/responses/Unauthorized"
         "409":
           $ref: "#/components/responses/Conflict"
+  /api/runs/{runId}/approval-discussion:
+    parameters:
+      - $ref: "#/components/parameters/RunId"
+    post:
+      tags: [Runs]
+      operationId: discussApproval
+      summary: Ask about one pending human approval without deciding or replaying it
+      description: Requires a signed-in project writer permitted to decide this approval. Omit question to check available targets without invoking a model. Each question uses the caller's review-only assistant, current agent summaries and bounded Markdown reports. No shell, workbench actions or stored transcript. Code diffs are opt-in.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [nodeId, expected]
+              properties:
+                nodeId: {type: string}
+                expected:
+                  $ref: "#/components/schemas/ApprovalAttempt"
+                question: {type: string, maxLength: 2000}
+                includeDiff: {type: boolean, default: false}
+                history:
+                  type: array
+                  maxItems: 4
+                  items:
+                    type: object
+                    properties:
+                      question: {type: string}
+                      answer: {type: string}
+      responses:
+        "200":
+          description: targets contains the eligible editId and/or reviewId. Questions also return answer and, for requested code, diffIncluded.
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          description: Project or approval permission denied
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "502":
+          description: The assistant did not return a response
   /api/runs/{runId}/retry:
     parameters:
       - $ref: "#/components/parameters/RunId"
@@ -4094,6 +4136,18 @@ paths:
                   type: string
                 reason:
                   type: string
+                context:
+                  type: string
+                  description: User-confirmed instructions. Required for approval edits, optional for re-review.
+                fromApprovalId:
+                  type: string
+                  description: Optional source approval for targeted replays. Requires expected for this approval and an eligible upstream nodeId returned by discussApproval.
+                expected:
+                  type: object
+                  properties:
+                    status: {type: string}
+                    attempt: {type: integer}
+                    reworkCount: {type: integer}
       responses:
         "200":
           $ref: "#/components/responses/Ok"
@@ -5513,6 +5567,13 @@ components:
             items:
               $ref: "#/components/schemas/ScheduleJob"
   schemas:
+    ApprovalAttempt:
+      type: object
+      required: [status, attempt, reworkCount]
+      properties:
+        status: {type: string, enum: [waiting_approval]}
+        attempt: {type: integer}
+        reworkCount: {type: integer}
     NotificationBotInput:
       type: object
       required: [name, botId]
