@@ -770,6 +770,37 @@ function markdownAnchorTarget(link, anchor){
   }
   return typeof document!=='undefined'&&document.getElementById?document.getElementById(anchor):null;
 }
+let markdownAnchorReturn=null;
+function clearMarkdownAnchorReturn(){
+  if(!markdownAnchorReturn)return;
+  const {button}=markdownAnchorReturn;
+  markdownAnchorReturn=null;
+  if(button&&typeof button.remove==='function')button.remove();
+  else if(button&&button.parentNode&&typeof button.parentNode.removeChild==='function')button.parentNode.removeChild(button);
+}
+function showMarkdownAnchorReturn(link, target){
+  clearMarkdownAnchorReturn();
+  if(typeof document==='undefined'||typeof document.createElement!=='function')return;
+  const button=document.createElement('button');
+  button.type='button';
+  button.className='md-anchor-return';
+  button.setAttribute('data-markdown-return','');
+  const label=typeof lfT==='function'?lfT('返回链接位置','Back to link'):'返回链接位置';
+  button.textContent='↩ '+label;
+  button.setAttribute('aria-label',label);
+  button.addEventListener('click',event=>{
+    if(event&&typeof event.preventDefault==='function')event.preventDefault();
+    if(event&&typeof event.stopPropagation==='function')event.stopPropagation();
+    if(typeof link.scrollIntoView==='function')link.scrollIntoView({block:'center'});
+    if(typeof link.focus==='function'){try{link.focus({preventScroll:true})}catch{link.focus()}}
+    clearMarkdownAnchorReturn();
+  });
+  markdownAnchorReturn={button,link};
+  const parent=target&&target.parentNode;
+  if(parent&&typeof parent.insertBefore==='function')parent.insertBefore(button,target.nextSibling||null);
+  else if(target&&typeof target.insertAdjacentElement==='function')target.insertAdjacentElement('afterend',button);
+  else if(parent&&typeof parent.appendChild==='function')parent.appendChild(button);
+}
 function handleMarkdownAnchorClick(event){
   const target=event&&event.target;
   const link=target&&typeof target.closest==='function'?target.closest('a[data-markdown-anchor]'):null;
@@ -779,6 +810,7 @@ function handleMarkdownAnchorClick(event){
   const node=markdownAnchorTarget(link,anchor);
   if(!node)return false;
   if(typeof node.scrollIntoView==='function')node.scrollIntoView({block:'start'});
+  showMarkdownAnchorReturn(link,node);
   return true;
 }
 function safeColor(value){return /^#[0-9a-f]{3,8}$/i.test(String(value||''))?value:'#74829a'}
