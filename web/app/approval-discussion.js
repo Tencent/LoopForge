@@ -2,15 +2,6 @@
 // Scope drafts to the actor and the exact gate attempt, including across SSE repaints.
 const approvalThreads=new Map();
 
-function approvalDiscussionButton(run,node){
-  const gate=run?.nodes?.[node?.id];
-  if(!run?.id||node?.type!=='approval'||gate?.status!=='waiting_approval'||run.pauseRequested||
-     run.cancelRequested||!runAcceptsApproval(run)||nodeDecisionBlock(run,node.id))return '';
-  return `<button type="button" class="button ghost small" data-approval-discuss="${escapeHTML(run.id)}"
-    data-gate="${escapeHTML(node.id)}" data-attempt="${Number(gate.attempt)||0}" data-reworks="${Number(gate.reworkCount)||0}"
-    data-i18n-data>${huiIcon('chat')}${lfT('与 AI 讨论','Discuss with AI')}</button>`;
-}
-
 function openApprovalDiscussion(opener){
   if(document.querySelector('.approval-discussion'))return;
   const {approvalDiscuss:id,gate:nodeId,attempt,reworks}=opener.dataset;

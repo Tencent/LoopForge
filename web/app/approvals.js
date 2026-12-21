@@ -107,6 +107,14 @@ function approvalArtifactLinksHTML(run,node) {
     ${links.map(artifact => `<button type="button" class="button ghost small" data-review-run="${escapeHTML(run.id)}" data-review-artifact="${escapeHTML(artifact.id)}" title="${escapeHTML(artifact.path||artifact.name)}">${huiIcon(isHtml(artifact)?'globe':'doc')}<span data-i18n-data>${escapeHTML(artifactDeliveryName(artifact))}</span>${isHtml(artifact)?'<span class="req-asset-kind-pill" data-kind="html">HTML 原型</span>':''}</button>`).join('')}
   </div>${inlineProtos}</div>`;
 }
+function approvalDiscussionButton(run,node){
+  const gate=run?.nodes?.[node?.id];
+  if(!run?.id||node?.type!=='approval'||gate?.status!=='waiting_approval'||run.pauseRequested||
+     run.cancelRequested||!runAcceptsApproval(run)||nodeDecisionBlock(run,node.id))return '';
+  return `<button type="button" class="button ghost small" data-approval-discuss="${escapeHTML(run.id)}"
+    data-gate="${escapeHTML(node.id)}" data-attempt="${Number(gate.attempt)||0}" data-reworks="${Number(gate.reworkCount)||0}"
+    data-i18n-data>${huiIcon('chat')}${lfT('与 AI 讨论','Discuss with AI')}</button>`;
+}
 function approvalReviewLinksHTML(run,node){
   const artifacts=approvalArtifactLinksHTML(run,node);
   const hasRepositories=(run?.repositories||[]).length||run?.repository?.repositoryId||run?.repository?.name;
