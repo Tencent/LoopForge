@@ -4115,7 +4115,7 @@ paths:
                       answer: {type: string}
       responses:
         "200":
-          description: targets contains the eligible editId and/or reviewId. Questions also return answer and, for requested code, diffIncluded.
+          description: targets contains the eligible editId and/or reviewId. Questions also return answer. With includeDiff, diffIncluded and diffCoverage report per-repository coverage of the shared 12000-character budget, truncated and omitted file names, filtered counts and incomplete Git reads. diffSkippedRepositories counts repositories beyond the first 12. Patch text is not returned.
         "400":
           $ref: "#/components/responses/BadRequest"
         "401":

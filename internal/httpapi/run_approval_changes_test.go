@@ -1,0 +1,117 @@
+package httpapi
+
+import (
+	"encoding/json"
+	"strings"
+	"testing"
+	"time"
+	"unicode/utf8"
+
+	"agentflow/internal/domain"
+	"agentflow/internal/engine"
+	"agentflow/internal/gitwork"
+	"agentflow/internal/runtime"
+)
+
+func discussionPatchForTest(file, text string) string {
+	return "diff --git a/" + file + " b/" + file + "\n@@ -1 +1 @@\n+" + text + "\n"
+}
+
+func TestApprovalDiscussionSharesAndTruncation(t *testing.T) {
+	// The small repository must release the unused part of its share to
+	// both large ones, even if it appears last. Count runes, not bytes.
+	var repos []discussionRepoDiff
+	for _, name := range []string{"first", "second", "small"} {
+		repo := discussionRepoDiff{coverage: discussionDiffCoverage{Repository: name}}
+		content := "ok"
+		if name != "small" {
+			content = strings.Repeat("界", 15000)
+		}
+		repo.addSource("working tree", gitwork.ReviewDiff{Diff: discussionPatchForTest(name+".go", content)})
+		repos = append(repos, repo)
+	}
+	got := distributeDiscussionDiff(repos, discussionDiffBudget)
+	if !utf8.ValidString(got.Text) || utf8.RuneCountInString(got.Text) != discussionDiffBudget {
+		t.Fatalf("wrong output size: %d", utf8.RuneCountInString(got.Text))
+	}
+	if len(got.Coverage) != 3 || !strings.Contains(got.Text, "small.go (working tree)") || len(got.Coverage[2].Truncated) != 0 {
+		t.Fatalf("small repository lost: %+v", got.Coverage)
+	}
+	for i, name := range []string{"first", "second"} {
+		row := got.Coverage[i]
+		if row.Included != 1 || len(row.Truncated) != 1 || row.Truncated[0] != name+".go (working tree)" {
+			t.Fatalf("coverage: %+v", row)
+		}
+	}
+	_, rest, _ := strings.Cut(got.Text, "first:\n")
+	first, rest, _ := strings.Cut(rest, "second:\n")
+	second, _, _ := strings.Cut(rest, "small:\n")
+	a, b := strings.Count(first, "界"), strings.Count(second, "界")
+	if min(a, b) < 5500 || max(a, b)-min(a, b) > 5 {
+		t.Fatalf("spare budget not shared: %d / %d", a, b)
+	}
+}
+
+func TestApprovalDiscussionGroupsWorkingAndCommittedFiles(t *testing.T) {
+	var repo discussionRepoDiff
+	repo.coverage.Repository = "app"
+	repo.addSource("working tree", gitwork.ReviewDiff{Diff: discussionPatchForTest("config.php", "hidden") + discussionPatchForTest("a.go", strings.Repeat("a", 5000))})
+	repo.addSource("committed", gitwork.ReviewDiff{Truncated: true, Diff: discussionPatchForTest("b.go", "visible") + discussionPatchForTest("c.js", "cut")})
+	got := distributeDiscussionDiff([]discussionRepoDiff{repo}, 700)
+	row := got.Coverage[0]
+	if row.Included != 3 || !row.GitTruncated || row.Filtered != 1 || len(row.Truncated) != 2 || !strings.Contains(got.Text, "visible") || strings.Contains(got.Text, "hidden") {
+		t.Fatalf("partial coverage: %+v", got)
+	}
+	got = distributeDiscussionDiff([]discussionRepoDiff{repo}, 120)
+	if got.Coverage[0].Included != 1 || len(got.Coverage[0].Omitted) != 2 || got.Coverage[0].Omitted[0] != "b.go (committed)" {
+		t.Fatalf("omissions not recorded: %+v", got)
+	}
+}
+
+func TestApprovalDiscussionRunnerSeparatesRepositories(t *testing.T) {
+	f, r := discussionFixture(t)
+	hub := quietRunnerHub()
+	conn := testRunnerConn("review-machine")
+	registerTestConn(hub, conn)
+	if err := f.store.PutRunner(domain.Runner{ID: conn.runnerID, Status: domain.RunnerStatusOnline}); err != nil {
+		t.Fatal(err)
+	}
+	h := runsHandlers{deps: &deps{repo: f.store, engine: engine.New(f.store, runtime.NewManager(t.TempDir()))}, runnerControls: hub}
+	r.ExecutionContext.ExecutionMode = domain.ExecutionModeRunner
+	r.ExecutionContext.ExecutionRunnerID = conn.runnerID
+	r.Repositories = []domain.RepositoryContext{{Name: "api", WorkspaceDir: "api"}, {Name: "ui", WorkspaceDir: "ui"}, {Name: "lib", WorkspaceDir: "lib"}}
+	done := make(chan discussionDiff, 1)
+	go func() { done <- h.discussionChanges(t.Context(), r) }()
+	for range 2 * len(r.Repositories) {
+		select {
+		case message := <-conn.send:
+			req := message.WorkspaceRequest
+			if req == nil || len(req.Repositories) != 1 {
+				t.Fatalf("unlabelled multi-repository request: %+v", req)
+			}
+			name := req.Repositories[0].Name
+			patch := gitwork.ReviewDiff{Repository: name, Diff: discussionPatchForTest(name+".ts", strings.Repeat("x", 15000))}
+			var value any = patch
+			if req.Operation == domain.RunnerWorkspaceOperationReviewDiff {
+				value = []gitwork.ReviewDiff{{Repository: name, Problem: "baseline_unavailable"}}
+			}
+			body, err := json.Marshal(value)
+			if err != nil {
+				t.Fatal(err)
+			}
+			hub.resolveWorkspace(conn, message.RequestID, domain.RunnerWorkspaceResponse{Payload: body})
+		case <-time.After(3 * time.Second):
+			t.Fatal("missing runner request")
+		}
+	}
+	got := <-done
+	if len(got.Coverage) != len(r.Repositories) {
+		t.Fatalf("missing diff: %+v", got.Coverage)
+	}
+	for i, repo := range r.Repositories {
+		row := got.Coverage[i]
+		if row.Repository != repo.Name || !row.CommittedUnavailable || row.Included != 1 || len(row.Truncated) != 1 || !strings.Contains(got.Text, repo.Name+".ts") {
+			t.Fatalf("incomplete or out-of-order report: %+v", row)
+		}
+	}
+}

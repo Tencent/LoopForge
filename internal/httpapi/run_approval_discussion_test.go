@@ -9,6 +9,7 @@ import (
 
 	"agentflow/internal/domain"
 	"agentflow/internal/engine"
+	"agentflow/internal/gitwork"
 	"agentflow/internal/repo"
 	"agentflow/internal/runtime"
 )
@@ -136,7 +137,9 @@ func TestApprovalDiscussionFiltersDiff(t *testing.T) {
 		"diff --git a/config.php b/config.php\n+private\n" +
 		"diff --git a/a.go b/link.go\n+private\n" +
 		"diff --git a/file.ts b/file.ts\nnew file mode 120000\n+private\n"
-	if got := discussionSourcePatch(diff); !strings.Contains(got, "+source") || strings.Contains(got, "private") {
+	var sample discussionRepoDiff
+	sample.addSource("working tree", gitwork.ReviewDiff{Diff: diff})
+	if got := distributeDiscussionDiff([]discussionRepoDiff{sample}, discussionDiffBudget).Text; !strings.Contains(got, "+source") || strings.Contains(got, "private") {
 		t.Fatalf("unexpected source evidence: %s", got)
 	}
 }
@@ -159,7 +162,7 @@ func TestApprovalDiscussionReadsStagedAndWorkingChanges(t *testing.T) {
 	}
 	mustRunWorkspaceGit(t, root, "add", "staged.go", "private.env")
 	mustRunWorkspaceGit(t, root, "add", "-N", "working.js")
-	got := h.discussionChanges(t.Context(), r)
+	got := h.discussionChanges(t.Context(), r).Text
 	if !strings.Contains(got, "change-staged.go") || !strings.Contains(got, "change-working.js") || strings.Contains(got, "private.env") || strings.Contains(got, "untracked.go") {
 		t.Fatalf("unexpected diff: %s", got)
 	}

@@ -4,97 +4,228 @@ import (
 	"context"
 	"encoding/json"
 	"path"
+	"sort"
 	"strings"
+	"sync"
 	"time"
+	"unicode/utf8"
 
 	"agentflow/internal/domain"
 	"agentflow/internal/gitwork"
 )
 
-// Diffs are optional. Use the same Git read paths as the workspace and
-// distinguish HEAD-to-index/worktree changes from already committed patches.
-// Never fall back to reading untracked files or a different checkout.
-func (h *runsHandlers) discussionChanges(ctx context.Context, run domain.Run) string {
+const discussionDiffBudget = 12000 // Unicode code points, including repository and file headers
+const discussionRepoLimit = 12
+
+// Coverage contains only names and counts, never the patch text.
+type discussionDiffCoverage struct {
+	Repository           string   `json:"repository"`
+	Included             int      `json:"included"`
+	Truncated            []string `json:"truncated,omitempty"`
+	Omitted              []string `json:"omitted,omitempty"`
+	Other                int      `json:"other,omitempty"`
+	Filtered             int      `json:"filtered,omitempty"`
+	WorkingUnavailable   bool     `json:"workingUnavailable,omitempty"`
+	CommittedUnavailable bool     `json:"committedUnavailable,omitempty"`
+	GitTruncated         bool     `json:"gitTruncated,omitempty"`
+}
+
+type discussionDiff struct {
+	Text                string
+	Coverage            []discussionDiffCoverage
+	SkippedRepositories int
+}
+
+type discussionRepoDiff struct {
+	coverage discussionDiffCoverage
+	files    []discussionPatch
+}
+
+type discussionPatch struct {
+	name, text   string
+	gitTruncated bool
+}
+
+// Read each checkout separately: a combined Runner diff has no repository
+// boundaries and the recorded diff would otherwise share a single Git cap.
+func (h *runsHandlers) discussionChanges(ctx context.Context, run domain.Run) discussionDiff {
 	owner, ok := h.workspaceOwner(run)
 	repos := run.RepositoryContexts()
 	if !ok || !owner.WorkspaceCleanedAt.IsZero() || len(repos) == 0 {
-		return ""
+		return discussionDiff{}
 	}
 	ctx, cancel := context.WithTimeout(ctx, 8*time.Second)
 	defer cancel()
 	release, err := h.workspaceFiles.Acquire(ctx, owner.ID)
 	if err != nil {
-		return ""
+		return discussionDiff{}
 	}
 	defer release()
-	var patches []gitwork.ReviewDiff
-	if runnerID := h.engine.RunExecutionRunner(owner); runnerID != "" {
+	runnerID := h.engine.RunExecutionRunner(owner)
+	root := ""
+	if runnerID == "" {
+		var reason string
+		root, reason = h.engine.LocalRunWorkspace(owner)
+		if reason != "" {
+			return discussionDiff{}
+		}
+	}
+	collected := make([]discussionRepoDiff, min(len(repos), discussionRepoLimit))
+	// A slow runner should not spend the entire deadline on the first repo.
+	// Keep fan-out bounded and preserve the original order in the answer.
+	var wg sync.WaitGroup
+	workers := min(3, len(collected))
+	for start := range workers {
+		wg.Go(func() {
+			for i := start; i < len(collected); i += workers {
+				collected[i] = h.discussionRepository(ctx, run, repos[i], root, runnerID)
+			}
+		})
+	}
+	wg.Wait()
+	result := distributeDiscussionDiff(collected, discussionDiffBudget)
+	result.SkippedRepositories = len(repos) - len(collected)
+	return result
+}
+
+func (h *runsHandlers) discussionRepository(ctx context.Context, run domain.Run, repo domain.RepositoryContext, root, runnerID string) discussionRepoDiff {
+	result := discussionRepoDiff{coverage: discussionDiffCoverage{Repository: truncateRunes(repo.Name, 100)}}
+	run.Repositories = []domain.RepositoryContext{repo}
+	var live gitwork.ReviewDiff
+	var recorded []gitwork.ReviewDiff
+	if runnerID != "" {
 		read := func(op string, dst any) bool {
+			if ctx.Err() != nil {
+				return false
+			}
 			resp, status, _ := h.requestRunnerWorkspace(ctx, runnerID, domain.RunnerWorkspaceRequest{
 				RunID: runnerWorkspaceRunID(run), RunStatus: run.Status, WorkspaceLayout: run.ExecutionContext.RunnerWorkspaceLayout,
-				Repositories: repos, Operation: op,
+				Repositories: run.Repositories, Operation: op,
 			})
 			return status == 0 && resp.Error == "" && json.Unmarshal(resp.Payload, dst) == nil
 		}
-		var live gitwork.ReviewDiff
-		if read(domain.RunnerWorkspaceOperationDiff, &live) {
-			live.Repository = "working tree (all repositories)"
-			patches = append(patches, live)
-		}
-		var recorded []gitwork.ReviewDiff
-		if read(domain.RunnerWorkspaceOperationReviewDiff, &recorded) {
-			patches = append(patches, recorded...)
+		result.coverage.WorkingUnavailable = !read(domain.RunnerWorkspaceOperationDiff, &live)
+		if !read(domain.RunnerWorkspaceOperationReviewDiff, &recorded) {
+			recorded = nil
 		}
 	} else {
-		root, reason := h.engine.LocalRunWorkspace(owner)
-		if reason != "" {
-			return ""
-		}
-		for _, repo := range repos[:min(len(repos), 12)] {
-			one := run
-			one.Repositories = []domain.RepositoryContext{repo}
-			diff, _, err := readWorkspaceDiff(ctx, root, one, "")
-			if err == nil && diff != "" {
-				patches = append(patches, gitwork.ReviewDiff{Repository: repo.Name + " (working tree)", Diff: diff})
-			}
-		}
-		patches = append(patches, gitwork.WorkspaceReviewDiff(ctx, root, repos)...)
+		var err error
+		live.Diff, live.Truncated, err = readWorkspaceDiff(ctx, root, run, "")
+		result.coverage.WorkingUnavailable = err != nil
+		recorded = gitwork.WorkspaceReviewDiff(ctx, root, run.Repositories)
 	}
-	var out strings.Builder
-	for _, patch := range patches {
-		if out.Len() >= 12000 {
-			break
-		}
-		source := discussionSourcePatch(patch.Diff)
-		if source != "" {
-			out.WriteString(truncateRunes(patch.Repository, 100) + ":\n" + source)
-		}
+	if !result.coverage.WorkingUnavailable {
+		result.addSource("working tree", live)
 	}
-	return truncateRunes(out.String(), 12000)
+	if len(recorded) != 1 || recorded[0].Problem != "" {
+		result.coverage.CommittedUnavailable = true
+	} else {
+		result.addSource("committed", recorded[0])
+	}
+	return result
 }
 
-// Restrict model input to unambiguous source patches. In particular exclude
-// renamed, quoted, sensitive and configuration paths, binaries and links.
-func discussionSourcePatch(raw string) string {
-	var out strings.Builder
-	for chunk := range strings.SplitSeq(raw, "\ndiff --git ") {
+// Preserve the source-only filter. A filtered path is never echoed in coverage.
+func (r *discussionRepoDiff) addSource(kind string, patch gitwork.ReviewDiff) {
+	r.coverage.GitTruncated = r.coverage.GitTruncated || patch.Truncated
+	if patch.Diff == "" {
+		return
+	}
+	chunks := strings.Split(patch.Diff, "\ndiff --git ")
+	for i, chunk := range chunks {
 		header, body, ok := strings.Cut(strings.TrimPrefix(chunk, "diff --git "), "\n")
 		from, to, paired := strings.Cut(header, " b/")
-		if !ok || !paired || from != "a/"+to || workspacePathSensitive(to) ||
-			strings.Contains(body, "120000\n") || strings.Contains(body, "Binary files ") {
-			continue
-		}
 		name := strings.ToLower(to)
-		if strings.Contains(name, "config.") || strings.Contains(name, "secret") || strings.Contains(name, "credential") {
+		if !ok || !paired || from != "a/"+to || workspacePathSensitive(to) ||
+			strings.Contains(body, "120000\n") || strings.Contains(body, "Binary files ") ||
+			strings.Contains(name, "config.") || strings.Contains(name, "secret") || strings.Contains(name, "credential") {
+			r.coverage.Filtered++
 			continue
 		}
 		switch path.Ext(name) {
 		case ".go", ".php", ".java", ".kt", ".py", ".rb", ".rs", ".c", ".cpp", ".cs", ".js", ".ts", ".jsx", ".tsx", ".vue", ".css", ".html", ".swift":
-			out.WriteString("diff --git " + header + "\n" + body + "\n")
-		}
-		if out.Len() >= 12000 {
-			break
+			label := truncateRunes(to, 180) + " (" + kind + ")"
+			r.files = append(r.files, discussionPatch{name: label, text: label + "\n" + strings.ToValidUTF8(body, "") + "\n", gitTruncated: patch.Truncated && i == len(chunks)-1})
+		default:
+			r.coverage.Filtered++
 		}
 	}
-	return truncateRunes(out.String(), 12000)
+}
+
+// Give smaller diffs their entire demand first. Every remaining repository
+// gets an equal share of the unused budget, regardless of checkout order.
+func discussionShares(sizes []int, budget int) []int {
+	order := make([]int, len(sizes))
+	shares := make([]int, len(sizes))
+	for i := range order {
+		order[i] = i
+	}
+	sort.SliceStable(order, func(i, j int) bool { return sizes[order[i]] < sizes[order[j]] })
+	for i, k := range order {
+		shares[k] = min(sizes[k], budget/(len(order)-i))
+		budget -= shares[k]
+	}
+	return shares
+}
+
+func distributeDiscussionDiff(repos []discussionRepoDiff, budget int) discussionDiff {
+	needs := make([]int, len(repos))
+	for i, repo := range repos {
+		if len(repo.files) > 0 {
+			needs[i] = utf8.RuneCountInString(repo.coverage.Repository) + 2
+		}
+		for _, file := range repo.files {
+			needs[i] += utf8.RuneCountInString(file.text)
+		}
+	}
+	var out strings.Builder
+	var result discussionDiff
+	for i, limit := range discussionShares(needs, budget) {
+		repo := repos[i]
+		c := repo.coverage
+		title := c.Repository + ":\n"
+		left := max(0, limit-utf8.RuneCountInString(title))
+		// Spend the share on useful snippets, not thousands of empty headers.
+		var sizes []int
+		reserved := 0
+		for _, file := range repo.files {
+			size := utf8.RuneCountInString(file.text)
+			cost := min(size, 256)
+			if len(sizes) > 0 && reserved+cost > left {
+				break
+			}
+			sizes = append(sizes, size)
+			reserved += cost
+		}
+		shares := discussionShares(sizes, left)
+		for j, file := range repo.files {
+			size := 0
+			if j < len(shares) {
+				size = shares[j]
+			}
+			if size <= utf8.RuneCountInString(file.name)+2 {
+				if len(c.Omitted) < 20 {
+					c.Omitted = append(c.Omitted, file.name)
+				} else {
+					c.Other++
+				}
+				continue
+			}
+			if c.Included == 0 {
+				out.WriteString(title)
+			}
+			c.Included++
+			if size < sizes[j] || file.gitTruncated {
+				c.Truncated = append(c.Truncated, file.name)
+			}
+			if size < sizes[j] {
+				out.WriteString(truncateRunes(file.text, size-2) + "\n")
+			} else {
+				out.WriteString(file.text)
+			}
+		}
+		result.Coverage = append(result.Coverage, c)
+	}
+	result.Text = out.String()
+	return result
 }

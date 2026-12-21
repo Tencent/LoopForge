@@ -46,6 +46,9 @@
 .approval-discussion .ad-question { background: var(--hui-soft); padding: 10px 14px; border-radius: 10px; }
 .approval-discussion .ad-answer { margin: 16px 0 22px; }
 .approval-discussion .ad-answer strong { color: var(--hui-accent); }
+.approval-discussion .ad-coverage { margin-top: 10px; color: var(--hui-secondary); font-size: 12px; }
+.approval-discussion .ad-coverage summary { cursor: pointer; color: var(--hui-accent); }
+.approval-discussion .ad-coverage p { margin-top: 6px; overflow-wrap: anywhere; white-space: pre-line; }
 .approval-discussion form { padding: 12px 20px 14px; border-top: 1px solid var(--hui-border); }
 .approval-discussion [role=status]:not(:empty) { margin-bottom: 8px; color: var(--hui-warn); overflow-wrap: anywhere; }
 .approval-discussion [aria-busy=true] [role=status] { color: var(--hui-secondary); }

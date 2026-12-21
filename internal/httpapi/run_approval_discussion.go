@@ -110,10 +110,12 @@ func (h *runsHandlers) approvalDiscussion(c *gin.Context) {
 		}
 		defaults.Executor, defaults.Model = assistantModelEngine(model)
 	}
-	var changes string
+	var changes discussionDiff
 	if req.IncludeDiff {
 		changes = h.discussionChanges(ctx, run)
-		result["diffIncluded"] = changes != ""
+		result["diffIncluded"] = changes.Text != ""
+		result["diffCoverage"] = changes.Coverage
+		result["diffSkippedRepositories"] = changes.SkippedRepositories
 	}
 	// Bill the question to its author, not the LOOP owner. Only pass the
 	// execution target needed by the existing review-only CLI helper.
@@ -165,7 +167,7 @@ func (h *runsHandlers) discussionReport(ctx context.Context, run domain.Run, ste
 	return ""
 }
 
-func (h *runsHandlers) discussionPrompt(ctx context.Context, run domain.Run, req approvalDiscussionRequest, changes string, user domain.User) string {
+func (h *runsHandlers) discussionPrompt(ctx context.Context, run domain.Run, req approvalDiscussionRequest, changes discussionDiff, user domain.User) string {
 	type report struct{ Step, Output string }
 	var reports []report
 	// Prefer the closest completed work, not arbitrary logs, commands,
@@ -197,8 +199,14 @@ func (h *runsHandlers) discussionPrompt(ctx context.Context, run domain.Run, req
 		req.History[i].Question = truncateRunes(req.History[i].Question, 600)
 		req.History[i].Answer = truncateRunes(req.History[i].Answer, 1200)
 	}
+	var coverage []gin.H
+	for _, row := range changes.Coverage {
+		coverage = append(coverage, gin.H{"repository": row.Repository, "included": row.Included, "truncated": len(row.Truncated),
+			"omitted": len(row.Omitted) + row.Other + row.Filtered, "gitIncomplete": row.GitTruncated || row.WorkingUnavailable || row.CommittedUnavailable})
+	}
 	payload, _ := json.Marshal(gin.H{"requirement": truncateRunes(run.Input, 3200),
 		"humanNotes": truncateRunes(run.HumanContext, 1200), "repositories": repos, "stepReports": reports,
-		"partialSourceDiff": changes, "history": req.History, "question": req.Question})
+		"partialSourceDiff": changes.Text, "diffCoverage": coverage, "skippedRepositories": changes.SkippedRepositories,
+		"history": req.History, "question": req.Question})
 	return redactSOPHelperText(string(payload), user)
 }

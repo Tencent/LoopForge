@@ -95,3 +95,37 @@ test('non-approval nodes, blocked members, and stale attempts cannot use shortcu
   assert.equal(panel.querySelector('[data-edit]').hidden,true);
   assert.equal(panel.querySelector('[type=submit]').disabled,true);
 });
+
+test('each answer shows its own partial repository coverage and keeps file names out of history',async t=>{
+  const app=await fixture(t);
+  const panel=app.document.querySelector('.approval-discussion');
+  const source=panel.querySelector('[data-diff]');
+  app.router.post(discussion,({body})=>body.includeDiff?{
+    answer:'Partial review',targets,diffIncluded:true,
+    diffCoverage:[
+      {repository:'api',included:2,truncated:['service.go (working tree)']},
+      {repository:'ui',included:1,omitted:['<a>.js (committed)']},
+      {repository:'lib',included:0,workingUnavailable:true,gitTruncated:true}
+    ]
+  }:{answer:'Summary',targets});
+  async function ask(question){
+    const field=panel.querySelector('textarea');
+    field.value=question;
+    field.dispatchEvent(new app.window.Event('input'));
+    panel.querySelector('[type=submit]').click();
+    await settle();
+  }
+  source.checked=true;
+  await ask('Check changes');
+  const coverage=panel.querySelector('details.ad-coverage');
+  assert.match(coverage.querySelector('summary').textContent,/2 个仓库.*未完整覆盖/);
+  assert.match(coverage.textContent,/已截断：service.go/);
+  assert.match(coverage.textContent,/未附带：<a>.js/);
+  assert.match(coverage.textContent,/工作区差异未读取到/);
+  assert.equal(coverage.querySelector('a'),null);
+  source.checked=false;
+  await ask('Summarize');
+  assert.equal(panel.querySelectorAll('.ad-coverage').length,1);
+  const last=app.router.calls.filter(c=>c.path===discussion).at(-1);
+  assert.deepEqual(last.body.history,[{question:'Check changes',answer:'Partial review'}]);
+});

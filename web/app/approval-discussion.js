@@ -2,6 +2,36 @@
 // Scope drafts to the actor and the exact gate attempt, including across SSE repaints.
 const approvalThreads=new Map();
 
+// Keep coverage attached to the answer rather than a transient status line.
+// Repository and file names are untrusted text, never markup.
+function discussionCoverage(turn){
+  const rows=turn.coverage||[];
+  const details=document.createElement('details');
+  details.className='ad-coverage';
+  const summary=document.createElement('summary');
+  const count=rows.filter(row=>row.included>0).length;
+  const incomplete=turn.skipped||rows.some(row=>row.truncated?.length||row.omitted?.length||row.filtered||
+    row.gitTruncated||row.workingUnavailable||row.committedUnavailable);
+  summary.textContent=lfT(`已附带 ${count} 个仓库的源码差异`,`Source diffs from ${count} repositories`)+
+    (incomplete?lfT(' · 未完整覆盖',' · Partial coverage'):'');
+  details.appendChild(summary);
+  for(const row of rows){
+    const lines=[lfT(`${row.repository}：附带 ${row.included} 份文件差异`,`${row.repository}: ${row.included} file diffs included`)];
+    if(row.truncated?.length)lines.push(lfT('已截断：','Truncated: ')+row.truncated.join(', '));
+    if(row.omitted?.length)lines.push(lfT('未附带：','Omitted: ')+row.omitted.join(', '));
+    if(row.other)lines.push(lfT(`另有 ${row.other} 份未附带`,`${row.other} more omitted`));
+    if(row.filtered)lines.push(lfT(`已过滤 ${row.filtered} 份非源码或受限差异`,`${row.filtered} non-source or restricted diffs filtered`));
+    if(row.gitTruncated)lines.push(lfT('Git 返回的差异不完整','Git returned a partial patch'));
+    if(row.workingUnavailable)lines.push(lfT('工作区差异未读取到','Working tree unavailable'));
+    if(row.committedUnavailable)lines.push(lfT('已提交差异未读取到','Committed diff unavailable'));
+    const entry=document.createElement('p');
+    entry.textContent=lines.join('\n');
+    details.appendChild(entry);
+  }
+  if(turn.skipped)details.append(document.createTextNode(lfT(`另有 ${turn.skipped} 个仓库超出读取上限`,`${turn.skipped} repositories beyond the read limit`)));
+  return details;
+}
+
 function openApprovalDiscussion(opener){
   if(document.querySelector('.approval-discussion'))return;
   const {approvalDiscuss:id,gate:nodeId,attempt,reworks}=opener.dataset;
@@ -60,6 +90,7 @@ function openApprovalDiscussion(opener){
         const label=document.createElement('strong');
         label.textContent=kind==='question'?lfT('你','You'):'AI';
         entry.append(label,document.createTextNode(text));
+        if(kind==='answer'&&turn.coverage?.length)entry.appendChild(discussionCoverage(turn));
         log.appendChild(entry);
       }
     }
@@ -81,7 +112,8 @@ function openApprovalDiscussion(opener){
     try{
       const data=await api(`/api/runs/${encodeURIComponent(id)}/approval-discussion`,{
         method:'POST',silent:true,signal:controller.signal,
-        body:JSON.stringify({nodeId,expected,question,includeDiff:!!question&&diff.checked,history:question?thread.history.slice(-4):[]})
+        body:JSON.stringify({nodeId,expected,question,includeDiff:!!question&&diff.checked,
+          history:question?thread.history.slice(-4).map(({question,answer})=>({question,answer})):[]})
       });
       if(controller.signal.aborted)return;
       targets=data.targets||{};
@@ -92,7 +124,7 @@ function openApprovalDiscussion(opener){
       status.textContent='';
       if(question){
         if(!data.answer)throw new Error(lfT('未收到答复，请重试','No reply. Please retry.'));
-        thread.history.push({question,answer:data.answer});
+        thread.history.push({question,answer:data.answer,coverage:data.diffCoverage,skipped:data.diffSkippedRepositories});
         if(thread.history.length>12)thread.history.shift();
         thread.draft=input.value='';
         draw();
