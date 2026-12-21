@@ -12,6 +12,7 @@ import (
 
 	"agentflow/internal/domain"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 // CLI Runner connection store (cli-connect.md). Task state is always
@@ -684,6 +685,9 @@ func (r *RunnersRepo) ClaimRunnerTask(runnerID string, providers []string, now t
 	if len(allowed) == 0 {
 		return domain.RunnerTask{}, false, nil
 	}
+	// READ COMMITTED keeps the selected row locked without locking the
+	// dispatch index gap needed to requeue another task. Otherwise the
+	// sweep can wait on that gap while this claim waits on the lease index.
 	var claimed domain.RunnerTask
 	var found bool
 	err := r.DB.Transaction(func(tx *gorm.DB) error {
@@ -719,7 +723,7 @@ func (r *RunnersRepo) ClaimRunnerTask(runnerID string, providers []string, now t
 		claimed = runnerTaskFromRow(row)
 		found = true
 		return nil
-	})
+	}, r.admissionTxOptions()...)
 	if err != nil {
 		return domain.RunnerTask{}, false, err
 	}
@@ -869,6 +873,16 @@ func (r *RunnersRepo) CancelRunnerTask(id string, now time.Time) error {
 	})
 }
 
+// The sweep can hold lease-index locks while a claim or renewal holds the
+// task's primary key and needs that index. Skip busy rows in both scans to
+// break the cycle. The next sweep rechecks any task that still qualifies.
+func (r *RunnersRepo) lockExpiryCandidates(tx *gorm.DB) *gorm.DB {
+	if r.isMySQL() {
+		return tx.Clauses(clause.Locking{Strength: "UPDATE", Options: "SKIP LOCKED"})
+	}
+	return tx
+}
+
 // ExpireRunnerTasks recovers tasks whose lease was never renewed (runner
 // slept, crashed, or lost network), and fails queued execution tasks whose
 // assigned runner has gone offline or been removed. Retryable leased tasks go
@@ -879,7 +893,7 @@ func (r *RunnersRepo) ExpireRunnerTasks(now time.Time) ([]domain.RunnerTask, err
 	var recovered []domain.RunnerTask
 	err := r.DB.Transaction(func(tx *gorm.DB) error {
 		var rows []runnerTaskRow
-		if err := r.locking(tx).
+		if err := r.lockExpiryCandidates(tx).
 			Where("status IN ? AND lease_until IS NOT NULL AND lease_until < ?", []string{domain.RunnerTaskLeased, domain.RunnerTaskRunning}, now).
 			Find(&rows).Error; err != nil {
 			return err
@@ -914,7 +928,7 @@ func (r *RunnersRepo) ExpireRunnerTasks(now time.Time) ([]domain.RunnerTask, err
 		// past the grace period so awaitRunnerTask does not hang forever with no logs.
 		var queuedRows []runnerTaskRow
 		cutoff := now.Add(-queuedOfflineGrace)
-		if err := r.locking(tx).
+		if err := r.lockExpiryCandidates(tx).
 			Where("status = ? AND runner_id <> '' AND updated_at < ?", domain.RunnerTaskQueued, cutoff).
 			Find(&queuedRows).Error; err != nil {
 			return err
