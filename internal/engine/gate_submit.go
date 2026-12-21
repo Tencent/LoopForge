@@ -109,6 +109,10 @@ func applyGateResult(result *domain.GateResult, rejectTarget string) (error, str
 }
 
 func appendSubmitGateInstruction(lang locale.Language, prompt, rejectTarget string, retry bool) string {
+	return submitGateInstruction(lang, prompt, rejectTarget, retry, false)
+}
+
+func submitGateInstruction(lang locale.Language, prompt, rejectTarget string, retry, reviewOnly bool) string {
 	if lang == locale.English {
 		const tool = "Call submit_gate_result from the agentflow-gate MCP server. The tool may be listed as mcp__agentflow-gate__submit_gate_result, agentflow-gate_submit_gate_result, or agentflow-gate-submit_gate_result. If necessary, list the server's tools to locate it. Some CLIs load MCP configuration from HOME."
 		if retry {
@@ -118,6 +122,9 @@ func appendSubmitGateInstruction(lang locale.Language, prompt, rejectTarget stri
 		rework := "- rework: unavailable because this node has no rework target. Choose fail if the run must stop."
 		if strings.TrimSpace(rejectTarget) != "" {
 			rework = fmt.Sprintf("- rework: an upstream problem requires changes in %q. The platform reruns that node.", rejectTarget)
+			if reviewOnly {
+				rework = "- rework: describe the required changes. The platform waits for a human decision instead of rerunning development."
+			}
 		}
 		return strings.TrimRight(prompt, "\n") + fmt.Sprintf(`
 
@@ -135,8 +142,10 @@ Base the decision on what actually happened. Provide a factual reason in English
 	if retry {
 		return "刚才没有收到有效的节点终态。不要重复执行任务，也不要只输出文字；请立刻调用 MCP 服务 agentflow-gate 的工具 submit_gate_result（不同 CLI 中可能带服务前缀，如 mcp__agentflow-gate__submit_gate_result、agentflow-gate_submit_gate_result 或 Cursor 中的 agentflow-gate-submit_gate_result），提交 pass、rework、fail 或 human 之一以及具体 reason。选择 pass 或 human 时可在 route 中提交路由标签。选择 human 时还必须填写 actionRequired，明确需要人工确认什么。工具列表里没直接看到时，先列出 MCP 服务 agentflow-gate 的工具再调用；不要根据进程命令行有没有 --mcp-config 判断工具是否存在，部分 CLI 从 HOME 下的配置文件加载 MCP。只有工具调用成功才算完成本节点。"
 	}
-	reworkInstruction := "- rework：存在应由上游节点返工的问题；平台会自动打回该节点；"
-	if strings.TrimSpace(rejectTarget) == "" {
+	reworkInstruction := ""
+	if reviewOnly && strings.TrimSpace(rejectTarget) != "" {
+		reworkInstruction = "- rework：需要上游修改时说明具体问题；平台会等待人工决定，不会自动打回；"
+	} else if strings.TrimSpace(rejectTarget) == "" {
 		reworkInstruction = "- rework：本节点没有配置返工目标，不可选择；需要直接终止时请选择 fail；"
 	} else {
 		reworkInstruction = fmt.Sprintf("- rework：存在应由上游节点「%s」返工的问题；平台会自动打回；", rejectTarget)

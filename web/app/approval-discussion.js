@@ -121,8 +121,11 @@ function openApprovalDiscussion(opener){
     let accepted=false;
     try{
       const context=await afPrompt({title,multiline:true,messageData:true,
-        message:lfT(`从「${name}」重跑，复用本轮工作区，完成后仍需人工验收。只发送下方说明，不会批准或推送。`,
-          `Rerun from “${name}” in this workspace. Only the instructions below are sent. Human approval is still required.`),
+        message:modify
+          ?lfT(`从「${name}」开始，在原工作区微调并复审。复审可按流程自动返工，完成后仍需人工验收。`,
+            `Start at “${name}” in this workspace. Review may request automatic rework. Human approval is still required.`)
+          :lfT(`只重跑「${name}」。发现需要修改的问题时会停下等你决定，不自动返工。`,
+            `Rerun only “${name}”. If changes are needed, wait for your decision without automatic rework.`),
         label:modify?lfT('请核对并编辑微调要求（必填）','Check and edit the requested change (required)'):lfT('复审重点（可选）','Review focus (optional)'),
         defaultValue:modify?(input.value.trim()||thread.history.at(-1)?.answer||''):'',
         confirmText:lfT('开始执行','Start')});

@@ -395,6 +395,7 @@ func (e *Engine) Reject(runID string, req domain.RejectRequest, expected ...Node
 			}
 			nr.Status = "pending"
 			nr.Activity = ""
+			nr.ApprovalReviewOnly = false
 			nr.ResumeSessionID = ""
 			nr.GateResult = nil
 			nr.RouteDecision, nr.SkipReason = nil, ""
@@ -541,8 +542,13 @@ func (e *Engine) retryContext(ctx context.Context, runID, nodeID, reason, humanC
 	// The dialog can stay open while another reviewer makes a decision.
 	// Recheck both the gate and the frozen path under the same lock as retry.
 	approvalReplay := len(expected) > 0 && expected[0].ApprovalReplay
-	if approvalReplay && !r.ApprovalReplayTargets(expected[0].NodeID).Allows(nodeID) {
-		return fmt.Errorf("验收状态或上游步骤已变化，请刷新后重试")
+	reviewOnly := false
+	if approvalReplay {
+		targets := r.ApprovalReplayTargets(expected[0].NodeID)
+		if !targets.Allows(nodeID) {
+			return ErrNodeDecisionChanged
+		}
+		reviewOnly = nodeID == targets.ReviewID
 	}
 	explicitNode := nodeID != ""
 	if nodeID == "" {
@@ -663,7 +669,15 @@ func (e *Engine) retryContext(ctx context.Context, runID, nodeID, reason, humanC
 			break
 		}
 	}
-	note := recordHumanContext(&r, nodeID, reason, humanContext)
+	// A review focus is feedback for the reviewer, not an instruction for
+	// all later steps (notably development or delivery).
+	reviewOnly = reviewOnly || (!approvalReplay && r.Nodes[nodeID].ApprovalReviewOnly)
+	var note string
+	if reviewOnly {
+		note = composeHumanFeedback(reason, humanContext)
+	} else {
+		note = recordHumanContext(&r, nodeID, reason, humanContext)
+	}
 	var stale []string
 	for id := range reset {
 		if nr := r.Nodes[id]; nr != nil {
@@ -671,6 +685,7 @@ func (e *Engine) retryContext(ctx context.Context, runID, nodeID, reason, humanC
 				stale = append(stale, nr.ChildRunID)
 			}
 			nr.Status = "pending"
+			nr.ApprovalReviewOnly = reviewOnly && id == nodeID
 			if approvalReplay {
 				nr.Activity, nr.ResumeSessionID = "", ""
 				nr.GateResult = nil

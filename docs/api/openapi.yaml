@@ -4156,7 +4156,7 @@ paths:
                   description: User-confirmed instructions. Required for approval edits, optional for re-review.
                 fromApprovalId:
                   type: string
-                  description: Optional source approval for targeted replays. Requires expected for this approval and an eligible upstream nodeId returned by discussApproval.
+                  description: Optional source approval for targeted replays. Requires expected for this approval and an eligible upstream nodeId returned by discussApproval. The reviewId target waits for a human decision instead of starting automatic rework. The editId target keeps normal rework behavior.
                 expected:
                   type: object
                   properties:

@@ -954,6 +954,7 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 	}
 	gates := make([]verificationRun, 0)
 	effectiveNode := node
+	reviewOnly := current.Nodes[node.ID] != nil && current.Nodes[node.ID].ApprovalReviewOnly
 	maxIterations := 1
 	loopOnExhausted := "fail"
 	loopFeedback := ""
@@ -1068,7 +1069,7 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 				gates = append(gates, verificationRun{gate: domain.VerificationGate{ID: point.ID, Name: point.Name, Mode: "manual", Stage: point.Stage, Required: true}, onFailure: defaultFailure})
 			}
 		}
-		if agent.Loop.Enabled {
+		if agent.Loop.Enabled && !reviewOnly {
 			maxIterations = max(1, agent.Loop.MaxIterations)
 			loopOnExhausted = agent.Loop.OnExhausted
 		}
@@ -1124,10 +1125,17 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 				}
 			}
 			if requiresSubmit {
-				prompt = appendSubmitGateInstruction(lang, prompt, node.RejectTo, feedback == gateMissingRetryMarker)
+				prompt = submitGateInstruction(lang, prompt, node.RejectTo, feedback == gateMissingRetryMarker, reviewOnly)
 				if labels := routeLabels(wf, node.ID); len(labels) > 0 {
 					prompt += fmt.Sprintf(lang.Text("\n\n本节点负责选择下游分支。提交 pass 或 human 时，可在 route 中提交一个或多个路由标签，可选值：%s。human 的 route 会在人工批准后生效；如果打回上游则会丢弃并重新计算。",
 						"\n\nThis node selects the downstream path. With pass or human, use one or more labels in route. Allowed labels: %s. A human route takes effect after approval. Rework discards it and recalculates the route."), strings.Join(labels, ", "))
+				}
+			}
+			if reviewOnly {
+				prompt += lang.Text("\n\n本轮仅复审。检查当前代码并输出评审报告，不修改业务代码，不执行修复、提交、推送或发布。需要修改时说明问题和证据，等待人工决定。",
+					"\n\nReview only. Inspect the existing changes and produce the review report. Do not edit business code, fix, commit, push or release. Report any findings with evidence for a human decision.")
+				if resumeFeedback != "" && !strings.Contains(prompt, resumeFeedback) {
+					prompt += "\n" + resumeFeedback
 				}
 			}
 			if repositoryFallback != "" {
@@ -1512,7 +1520,11 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 			e.persistCitedKnowledgeReads(runID, node.ID, executionAttempt)
 			return
 		}
-		if failedAction == "human" {
+		// A failed verification may normally repair itself or reject upstream.
+		// Neither is authorized by a review-only request. Technical failures
+		// and missing artifacts still follow the regular failure paths.
+		reviewFinding := reviewOnly && (failedAction == "loop" || failedAction == "reject")
+		if failedAction == "human" || reviewFinding {
 			if !commitWaiting(func(r *domain.Run) {
 				nr := r.Nodes[node.ID]
 				if !shouldCommitNodeOutcome(*r, nr, executionGeneration, executionAttempt, false) {
@@ -1522,6 +1534,11 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 				nr.RecoveryState = domain.RunRecoveryForError(err)
 				markKnowledgeReadsCited(nr.KnowledgeReads, executionAttempt, output, frozen)
 				message := lang.Text("Agent 请求人工确认", "The agent requested human confirmation.")
+				if reviewFinding {
+					nr.Activity = lang.Text("复审发现问题，等待人工决定", "Review findings need a decision")
+					nr.Error = lang.Text("仅复审，未自动返工：", "Review only, no automatic rework: ") + nr.Error
+					message = nr.Activity
+				}
 				if nr.GateResult != nil && strings.TrimSpace(nr.GateResult.ActionRequired) != "" {
 					message += "：" + nr.GateResult.ActionRequired
 				} else if detail := strings.TrimSpace(nr.Error); detail != "" {
