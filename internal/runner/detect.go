@@ -222,7 +222,7 @@ func probeVersion(ctx context.Context, path string, flags []string, environments
 		line = strings.TrimSpace(line[:idx])
 	}
 	if len(line) > 128 {
-		line = line[:128]
+		line = domain.ClipUTF8(line, 128)
 	}
 	return line
 }
