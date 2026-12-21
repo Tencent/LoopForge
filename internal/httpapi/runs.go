@@ -456,7 +456,9 @@ func (h *runsHandlers) run(c *gin.Context) {
 			if rejectBlockedIssueRun(h.deps, c, id) || !h.requireRunNodeApprover(c, id, req.NodeID) {
 				return
 			}
-			respond(c, h.engine.Approve(id, req.NodeID, req.Context, decisionExpectation(req.NodeID, req.Expected)...))
+			if want, ok := approvalExpectation(c, req.NodeID, req.Expected); ok {
+				respond(c, h.engine.Approve(id, req.NodeID, req.Context, want))
+			}
 		}
 	case "/api/runs/:id/reject":
 		var req domain.RejectRequest
@@ -464,7 +466,9 @@ func (h *runsHandlers) run(c *gin.Context) {
 			if rejectBlockedIssueRun(h.deps, c, id) || !h.requireRunNodeApprover(c, id, req.NodeID) {
 				return
 			}
-			respond(c, h.engine.Reject(id, req, decisionExpectation(req.NodeID, req.Expected)...))
+			if want, ok := approvalExpectation(c, req.NodeID, req.Expected); ok {
+				respond(c, h.engine.Reject(id, req, want))
+			}
 		}
 	case "/api/runs/:id/retry":
 		var req struct {
@@ -811,6 +815,19 @@ func clipRunText(value string, n int) string {
 		}
 	}
 	return clipped + "…"
+}
+
+// Do not fill in missing fields from the current run: the user could be
+// looking at an earlier approval in another tab. Check under the engine lock.
+func approvalExpectation(c *gin.Context, nodeID string, expected *domain.NodeDecisionExpectation) (engine.NodeExpectation, bool) {
+	if expected == nil {
+		return engine.NodeExpectation{NodeID: nodeID, Status: "waiting_approval", InitialApproval: true}, true
+	}
+	if expected.Status != "waiting_approval" {
+		respond(c, engine.ErrNodeDecisionChanged)
+		return engine.NodeExpectation{}, false
+	}
+	return decisionExpectation(nodeID, expected)[0], true
 }
 
 func decisionExpectation(nodeID string, expected *domain.NodeDecisionExpectation) []engine.NodeExpectation {

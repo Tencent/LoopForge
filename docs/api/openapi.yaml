@@ -4010,8 +4010,19 @@ paths:
     post:
       tags: [Runs]
       operationId: approveRunNode
+      description: Send the displayed node's expected status, attempt and reworkCount. An unversioned decision is accepted only on the first attempt without rework. Refresh and reconfirm on HTTP 409.
       requestBody:
-        $ref: "#/components/requestBodies/NodeAction"
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [nodeId]
+              properties:
+                nodeId: {type: string}
+                context: {type: string}
+                expected:
+                  $ref: "#/components/schemas/ApprovalAttempt"
       responses:
         "200":
           $ref: "#/components/responses/Ok"
@@ -4046,6 +4057,7 @@ paths:
     post:
       tags: [Runs]
       operationId: rejectRunNode
+      description: Send the displayed node's expected status, attempt and reworkCount. An unversioned decision is accepted only on the first attempt without rework. Refresh and reconfirm on HTTP 409.
       requestBody:
         required: true
         content:
@@ -4054,6 +4066,9 @@ paths:
               type: object
               required: [nodeId, reason]
               properties:
+                expected:
+                  $ref: "#/components/schemas/ApprovalAttempt"
+                context: {type: string}
                 nodeId:
                   type: string
                 targetId:
