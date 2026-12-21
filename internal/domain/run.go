@@ -159,6 +159,12 @@ func (r *Run) UnmarshalJSON(raw []byte) error {
 const RunOutputPreviewChars = 2500
 const RunFailureTailChars = 600
 
+// AutomaticReworks preserves the existing budget for older snapshots, which
+// only recorded the total. Manual send-backs never reset or spend that budget.
+func (n NodeRun) AutomaticReworks() int {
+	return max(0, n.ReworkCount-n.ManualReworkCount)
+}
+
 type NodeRun struct {
 	KnowledgeReads  []KnowledgeRead `json:"knowledgeReads,omitempty"`
 	NodeID          string          `json:"nodeId"`
@@ -188,6 +194,9 @@ type NodeRun struct {
 	ChildRunID      string          `json:"childRunId,omitempty"`
 	StartedAt       time.Time       `json:"startedAt,omitzero"`
 	FinishedAt      time.Time       `json:"finishedAt,omitzero"`
+
+	// ReworkCount remains the total for analytics and stale decision guards.
+	ManualReworkCount int `json:"manualReworkCount,omitempty"`
 
 	// LegacyRoutingReplay marks an explicit replay of an already attempted
 	// artifact router whose original role configuration was not recorded.
