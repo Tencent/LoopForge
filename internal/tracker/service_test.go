@@ -255,9 +255,9 @@ func TestReconcileTAPDRemovesStoriesMissingFromIteration(t *testing.T) {
 		"gf-1":      {ID: "gf-1", Source: "gongfeng"},
 		"other-1":   {ID: "other-1", Source: "gongfeng"},
 	}}
-	removed := reconcileTAPDIssues(store, map[string]bool{"keep": true})
-	if removed != 1 {
-		t.Fatalf("removed=%d", removed)
+	removed := reconcileTAPDIssues(store, map[string]bool{"keep": true}, nil)
+	if removed[""] != 1 {
+		t.Fatalf("removed=%v", removed)
 	}
 	if _, ok := store.Issue("tapd-old"); ok {
 		t.Fatal("stale TAPD issue should be removed")
@@ -289,9 +289,9 @@ func TestReconcileTAPDKeepsImportedStoryOutsideIteration(t *testing.T) {
 			Clarification: domain.ClarificationAssessment{Gated: true},
 		},
 	}}
-	removed := reconcileTAPDIssues(store, map[string]bool{"keep": true})
-	if removed != 0 {
-		t.Fatalf("removed=%d", removed)
+	removed := reconcileTAPDIssues(store, map[string]bool{"keep": true}, nil)
+	if len(removed) != 0 {
+		t.Fatalf("removed=%v", removed)
 	}
 	if _, ok := store.Issue("tapd-import"); !ok {
 		t.Fatal("imported TAPD story outside the iteration must stay")
@@ -307,8 +307,8 @@ func TestReconcileTAPDClearsAllWhenIterationEmpty(t *testing.T) {
 		"tapd-b": {ID: "tapd-b", Source: "tapd", ExternalRef: &domain.ExternalRef{ExternalID: "b"}},
 		"gf-1":   {ID: "gf-1", Source: "gongfeng"},
 	}}
-	if removed := reconcileTAPDIssues(store, map[string]bool{}); removed != 2 {
-		t.Fatalf("removed=%d", removed)
+	if removed := reconcileTAPDIssues(store, map[string]bool{}, nil); removed[""] != 2 {
+		t.Fatalf("removed=%v", removed)
 	}
 	if n := len(store.Issues()); n != 1 {
 		t.Fatalf("expected only gongfeng left, got %d", n)

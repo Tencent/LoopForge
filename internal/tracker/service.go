@@ -197,16 +197,18 @@ func (s *Service) SetAuthToken(token string) {
 	s.authToken = token
 }
 
-// StartAutoSync launches a background goroutine that periodically pulls.
+// StartAutoSync launches a background goroutine that periodically pulls the
+// projects with AutoSyncEnabled. The interval is platform-wide; each project
+// decides whether it participates.
 func (s *Service) StartAutoSync(store IssueStoreAdapter) {
 	s.autoMu.Lock()
 	defer s.autoMu.Unlock()
 	s.stopAutoSyncLocked()
-	cfg := s.cfg.Get()
-	if !cfg.AutoSyncEnabled || cfg.AutoSyncIntervalSec <= 0 {
-		return
+	intervalSec := s.cfg.Get().AutoSyncIntervalSec
+	if intervalSec <= 0 {
+		intervalSec = 300
 	}
-	interval := time.Duration(cfg.AutoSyncIntervalSec) * time.Second
+	interval := time.Duration(intervalSec) * time.Second
 	if interval < 30*time.Second {
 		interval = 30 * time.Second
 	}
@@ -219,7 +221,7 @@ func (s *Service) StartAutoSync(store IssueStoreAdapter) {
 			case <-stopCh:
 				return
 			case <-ticker.C:
-				if err := s.PullAll(store); err != nil {
+				if err := s.PullAuto(store); err != nil {
 					log.Printf("auto-sync error: %v", err)
 				}
 			}
@@ -260,6 +262,23 @@ func (s *Service) Logs() []domain.SyncLog {
 	return out
 }
 
+// LogsForProject returns recent logs for one project, or all logs when
+// projectID is empty.
+func (s *Service) LogsForProject(projectID string) []domain.SyncLog {
+	logs := s.Logs()
+	projectID = strings.TrimSpace(projectID)
+	if projectID == "" {
+		return logs
+	}
+	out := make([]domain.SyncLog, 0, len(logs))
+	for _, entry := range logs {
+		if strings.TrimSpace(entry.ProjectID) == projectID {
+			out = append(out, entry)
+		}
+	}
+	return out
+}
+
 func (s *Service) addLog(l domain.SyncLog) {
 	s.logsMu.Lock()
 	defer s.logsMu.Unlock()
@@ -291,19 +310,53 @@ func (s *Service) IsSyncing() bool {
 	return s.syncing
 }
 
-// PullAll pulls both Gongfeng issues and TAPD stories into the store.
+// PullAll pulls both Gongfeng issues and TAPD stories for every project.
 func (s *Service) PullAll(store IssueStoreAdapter) error {
+	return s.pullProjects(store, nil)
+}
+
+// PullAuto pulls only the projects that opted into automatic sync.
+func (s *Service) PullAuto(store IssueStoreAdapter) error {
+	enabled := map[string]bool{}
+	for _, project := range store.Projects() {
+		if project.AutoSyncEnabled {
+			enabled[project.ID] = true
+		}
+	}
+	if len(enabled) == 0 {
+		return nil
+	}
+	return s.pullProjects(store, enabled)
+}
+
+// PullProject pulls only one project's repositories and TAPD pool.
+func (s *Service) PullProject(store IssueStoreAdapter, projectID string) error {
+	projectID = strings.TrimSpace(projectID)
+	if projectID == "" {
+		return fmt.Errorf("projectId is required")
+	}
+	if _, ok := store.Project(projectID); !ok {
+		return fmt.Errorf("项目 %s 不存在", projectID)
+	}
+	return s.pullProjects(store, map[string]bool{projectID: true})
+}
+
+// pullProjects pulls the repositories and TAPD pools whose projects are in
+// allowed. A nil allowed map means every project (explicit platform sync).
+func (s *Service) pullProjects(store IssueStoreAdapter, allowed map[string]bool) error {
 	if !s.beginSync() {
 		return fmt.Errorf("sync already in progress")
 	}
 	defer s.endSync()
 
-	cfg := s.cfg.Get()
 	var lastErr error
 	syncCount := 0
 
 	repositories := store.Repositories()
 	for _, repo := range repositories {
+		if allowed != nil && !allowed[strings.TrimSpace(repo.ProjectID)] {
+			continue
+		}
 		if repo.Provider == "github" {
 			started := time.Now().UTC()
 			n, err := s.pullGitHubIssues(store, repo)
@@ -334,7 +387,7 @@ func (s *Service) PullAll(store IssueStoreAdapter) error {
 		syncCount += n
 	}
 
-	n, err := s.pullTAPDStories(store)
+	n, err := s.pullTAPDStories(store, allowed)
 	if err != nil {
 		if lastErr == nil {
 			lastErr = err
@@ -348,7 +401,7 @@ func (s *Service) PullAll(store IssueStoreAdapter) error {
 	// Delivery transitions belong to the independent MR state sync. A tracker
 	// pull must not change local lifecycle via post-pull reconciliation either.
 
-	cfg = s.cfg.Get()
+	cfg := s.cfg.Get()
 	cfg.LastSyncAt = time.Now().UTC()
 	if lastErr != nil {
 		cfg.LastSyncStatus = "failed"
@@ -580,6 +633,7 @@ func (s *Service) CreateGongfengIssue(store IssueStoreAdapter, issue domain.Issu
 		s.addLog(domain.SyncLog{
 			ID: fmt.Sprintf("sync-%d", started.UnixNano()), Direction: "push", Source: "gongfeng",
 			Action: "create_issue", Status: "failed", Message: actionableAuthError("工蜂", err),
+			ProjectID: issue.ProjectID,
 			StartedAt: started, FinishedAt: time.Now().UTC(),
 		})
 		return issue, err
@@ -738,8 +792,9 @@ type tapdPool struct {
 }
 
 // tapdPools collects the set of TAPD pools to sync: one per project that has
-// workspace+iteration configured on the project row.
-func (s *Service) tapdPools(store IssueStoreAdapter) []tapdPool {
+// workspace+iteration configured on the project row. A non-nil allowed map
+// limits the pools to those projects.
+func (s *Service) tapdPools(store IssueStoreAdapter, allowed map[string]bool) []tapdPool {
 	var pools []tapdPool
 	seenKey := map[string]bool{}
 	add := func(projectID, ws, it string) {
@@ -756,20 +811,25 @@ func (s *Service) tapdPools(store IssueStoreAdapter) []tapdPool {
 		pools = append(pools, tapdPool{ProjectID: projectID, WorkspaceID: ws, IterationID: it})
 	}
 	for _, p := range store.Projects() {
+		if allowed != nil && !allowed[p.ID] {
+			continue
+		}
 		add(p.ID, p.TAPDWorkspaceID, p.TAPDIterationID)
 	}
 	return pools
 }
 
-func (s *Service) pullTAPDStories(store IssueStoreAdapter) (int, error) {
+func (s *Service) pullTAPDStories(store IssueStoreAdapter, allowed map[string]bool) (int, error) {
 	started := time.Now().UTC()
-	pools := s.tapdPools(store)
+	pools := s.tapdPools(store, allowed)
 	if len(pools) == 0 {
-		// No TAPD pool configured anywhere; do not reconcile (would delete all).
+		// No TAPD pool configured in scope; do not reconcile (would delete all).
 		return 0, nil
 	}
 	seen := map[string]bool{}
 	total := 0
+	poolCounts := map[string]int{}
+	poolOrder := make([]string, 0, len(pools))
 	var lastErr error
 	for _, pool := range pools {
 		client, source, err := s.trackerClientForProject("tapd", pool.ProjectID)
@@ -788,9 +848,7 @@ func (s *Service) pullTAPDStories(store IssueStoreAdapter) (int, error) {
 		total += n
 		if err != nil {
 			// Log each failing pool immediately with its project owner so the
-			// failure is only visible in that project's sync panel (an
-			// unscoped aggregate would leak one project's misconfiguration
-			// into every other project's diagnostics).
+			// failure is only visible in that project's sync panel.
 			lastErr = fmt.Errorf("项目 %s：%s", pool.ProjectID, s.authError("TAPD", source, err))
 			s.addLog(domain.SyncLog{
 				ID: fmt.Sprintf("sync-%d", started.UnixNano()), Direction: "pull", Source: "tapd",
@@ -799,14 +857,37 @@ func (s *Service) pullTAPDStories(store IssueStoreAdapter) (int, error) {
 				ProjectID: pool.ProjectID,
 				StartedAt: started, FinishedAt: time.Now().UTC(),
 			})
+			continue
 		}
+		if _, ok := poolCounts[pool.ProjectID]; !ok {
+			poolOrder = append(poolOrder, pool.ProjectID)
+		}
+		poolCounts[pool.ProjectID] += n
 	}
 
-	// Reconcile once across all pools: a local TAPD issue is stale only if it
-	// is absent from every pool we successfully queried.
-	removed := 0
+	// Reconcile once across the pools in scope: a local TAPD issue is stale
+	// only if it is absent from every pool we successfully queried. A scoped
+	// pull must leave other projects' issues untouched.
+	removedByProject := map[string]int{}
 	if lastErr == nil {
-		removed = reconcileTAPDIssues(store, seen)
+		var reconcileScope map[string]bool
+		if allowed != nil {
+			reconcileScope = map[string]bool{}
+			for _, pool := range pools {
+				reconcileScope[pool.ProjectID] = true
+			}
+		}
+		removedByProject = reconcileTAPDIssues(store, seen, reconcileScope)
+	}
+	for _, projectID := range poolOrder {
+		count := poolCounts[projectID]
+		s.addLog(domain.SyncLog{
+			ID: fmt.Sprintf("sync-%d", started.UnixNano()), Direction: "pull", Source: "tapd",
+			Action: "sync_stories", Status: "success", Count: count,
+			Message:   fmt.Sprintf("同步 TAPD 需求池：拉取 %d 条（需求+缺陷），清理 %d 条", count, removedByProject[projectID]),
+			ProjectID: projectID,
+			StartedAt: started, FinishedAt: time.Now().UTC(),
+		})
 	}
 
 	if lastErr != nil {
@@ -815,13 +896,6 @@ func (s *Service) pullTAPDStories(store IssueStoreAdapter) (int, error) {
 		// unscoped diagnostics entry.
 		return total, lastErr
 	}
-
-	s.addLog(domain.SyncLog{
-		ID: fmt.Sprintf("sync-%d", started.UnixNano()), Direction: "pull", Source: "tapd",
-		Action: "sync_stories", Status: "success", Count: total,
-		Message:   fmt.Sprintf("同步 %d 个需求池：拉取 %d 条（需求+缺陷），清理 %d 条", len(pools), total, removed),
-		StartedAt: started, FinishedAt: time.Now().UTC(),
-	})
 	return total, nil
 }
 
@@ -1476,10 +1550,13 @@ func retainImportedTAPDIssue(issue domain.Issue) bool {
 	return issue.Clarification.Gated
 }
 
-func reconcileTAPDIssues(store IssueStoreAdapter, remoteIDs map[string]bool) int {
-	removed := 0
+func reconcileTAPDIssues(store IssueStoreAdapter, remoteIDs map[string]bool, projectScope map[string]bool) map[string]int {
+	removed := map[string]int{}
 	for _, issue := range store.Issues() {
 		if issue.Source != "tapd" {
+			continue
+		}
+		if projectScope != nil && !projectScope[strings.TrimSpace(issue.ProjectID)] {
 			continue
 		}
 		if retainImportedTAPDIssue(issue) {
@@ -1492,7 +1569,7 @@ func reconcileTAPDIssues(store IssueStoreAdapter, remoteIDs map[string]bool) int
 			log.Printf("remove stale tapd issue %s: %v", issue.ID, err)
 			continue
 		}
-		removed++
+		removed[issue.ProjectID]++
 	}
 	return removed
 }

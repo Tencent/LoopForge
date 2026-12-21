@@ -569,7 +569,7 @@ func TestServiceStateAndEmptyPull(t *testing.T) {
 	if err := s.PullAll(store); err != nil {
 		t.Fatalf("empty pull = %v", err)
 	}
-	s.Configure(domain.SyncConfig{AutoSyncEnabled: true, AutoSyncIntervalSec: 1})
+	s.Configure(domain.SyncConfig{AutoSyncIntervalSec: 1})
 	s.StartAutoSync(store)
 	s.StartAutoSync(store)
 	s.StopAutoSync()

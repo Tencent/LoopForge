@@ -7,8 +7,10 @@ import (
 	"time"
 )
 
-// SyncConfig holds platform-level external sync settings. TAPD workspace/iteration
-// belong on each Project; legacy sync_config TAPD fields are migrated on startup.
+// SyncConfig holds platform-level external sync settings: tracker MCP
+// addresses, the automatic pull interval, and the latest platform sync
+// result. TAPD workspace/iteration and the automatic-sync switch belong to
+// each Project.
 type SyncConfig struct {
 	PlaybookSeedRev     int       `json:"playbookSeedRev,omitempty"`
 	GongfengProjectID   string    `json:"gongfengProjectId"`
@@ -16,7 +18,6 @@ type SyncConfig struct {
 	TAPDWorkspaceID     string    `json:"tapdWorkspaceId"`
 	TAPDIterationID     string    `json:"tapdIterationId"`
 	TAPDMCPURL          string    `json:"tapdMcpUrl"`
-	AutoSyncEnabled     bool      `json:"autoSyncEnabled"`
 	AutoSyncIntervalSec int       `json:"autoSyncIntervalSec"`
 	LastSyncAt          time.Time `json:"lastSyncAt"`
 	LastSyncStatus      string    `json:"lastSyncStatus"`

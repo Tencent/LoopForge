@@ -32,38 +32,95 @@ func (h *syncHandlers) syncConfig(c *gin.Context) {
 		cfg.LastSyncStatus = current.LastSyncStatus
 		cfg.LastSyncError = current.LastSyncError
 		cfg.PlaybookSeedRev = current.PlaybookSeedRev
-		// TAPD workspace/iteration live on projects; sync_config keeps platform MCP + auto-sync only.
+		// TAPD workspace/iteration and auto-sync enablement live on projects;
+		// sync_config keeps platform MCP addresses + the pull interval.
 		cfg.TAPDWorkspaceID = ""
 		cfg.TAPDIterationID = ""
-		h.configureSync(cfg)
-		h.sync.StartAutoSync(h.repo)
 		if err := h.repo.PutSyncConfig(cfg); err != nil {
 			respond(c, err)
 			return
 		}
+		h.configureSync(cfg)
+		h.sync.StartAutoSync(h.repo)
 		c.JSON(200, h.repo.SyncConfig())
 		return
 	}
 }
 
 func (h *syncHandlers) syncNow(c *gin.Context) {
+	projectID := strings.TrimSpace(c.GetString(syncProjectIDContextKey))
+	if projectID == "" {
+		projectID = strings.TrimSpace(c.Query("projectId"))
+	}
+	if projectID == "" && c.Request.Body != nil {
+		var body struct {
+			ProjectID string `json:"projectId"`
+		}
+		if !decodeOptional(c, &body) {
+			return
+		}
+		projectID = strings.TrimSpace(body.ProjectID)
+	}
+	if projectID != "" {
+		if _, ok := h.repo.Project(projectID); !ok {
+			c.JSON(http.StatusNotFound, map[string]string{"error": "project not found"})
+			return
+		}
+	}
 	// Reload MCP auth tokens from ~/.codebuddy/mcp.json in case they refreshed
 	cfg := h.repo.SyncConfig()
 	h.configureSync(cfg)
 	go func() {
+		if projectID != "" {
+			if err := h.sync.PullProject(h.repo, projectID); err != nil {
+				_ = err // logged in sync service
+			}
+			return
+		}
 		if err := h.sync.PullAll(h.repo); err != nil {
 			_ = err // logged in sync service
 		}
 	}()
-	c.JSON(200, map[string]any{"status": "started", "syncing": true})
+	c.JSON(200, map[string]any{"status": "started", "syncing": true, "projectId": projectID})
+}
+
+func (h *syncHandlers) visibleSyncLogs(c *gin.Context, projectID string) ([]domain.SyncLog, bool) {
+	projectID = strings.TrimSpace(projectID)
+	if projectID != "" {
+		if !h.requireProjectReader(c, projectID) {
+			return nil, false
+		}
+		return h.sync.LogsForProject(projectID), true
+	}
+	logs := h.sync.Logs()
+	allowed, restricted := h.visibleProjectIDSet(c.Request)
+	if !restricted {
+		return logs, true
+	}
+	out := make([]domain.SyncLog, 0, len(logs))
+	for _, entry := range logs {
+		pid := strings.TrimSpace(entry.ProjectID)
+		if pid == "" || allowed[pid] {
+			out = append(out, entry)
+		}
+	}
+	return out, true
 }
 
 func (h *syncHandlers) syncLogs(c *gin.Context) {
-	c.JSON(200, h.sync.Logs())
+	logs, ok := h.visibleSyncLogs(c, c.Query("projectId"))
+	if !ok {
+		return
+	}
+	c.JSON(200, logs)
 }
 
 func (h *syncHandlers) syncStatus(c *gin.Context) {
-	c.JSON(200, map[string]any{"syncing": h.sync.IsSyncing(), "config": h.repo.SyncConfig(), "logs": h.sync.Logs()})
+	logs, ok := h.visibleSyncLogs(c, c.Query("projectId"))
+	if !ok {
+		return
+	}
+	c.JSON(200, map[string]any{"syncing": h.sync.IsSyncing(), "config": h.repo.SyncConfig(), "logs": logs})
 }
 
 func (h *syncHandlers) syncCreate(c *gin.Context) {

@@ -43,7 +43,7 @@ test('platform admin panel loads metrics, searches, filters, grants, revokes, an
   assert.equal(app.evaluate(`state.currentView`), 'agents');
 });
 
-test('platform admin tabs separate all five settings sections and support keyboard navigation', async (t) => {
+test('platform admin tabs separate all settings sections and support keyboard navigation', async (t) => {
   const app = await loadApp();
   t.after(app.close);
   app.evaluate(`state.currentUser={...state.data.users[0],isGuest:false,isPlatformAdmin:true}`);
@@ -51,7 +51,8 @@ test('platform admin tabs separate all five settings sections and support keyboa
   app.router.get('/api/platform/accounts', { signupEnabled: true, accounts: [1, 2, 3].map((id) => ({ userId: id, loginName: `user${id}`, admin: id === 1, password: true, codeBuddyApiKeyConfigured: false })) });
   app.router.get(/^\/api\/platform\/codebuddy-key/, { configured: true, internetEnvironment: '', models: ['glm-5.1'], updatedBy: 'owner', catalog: [{ id: 'glm-5.1', name: 'GLM-5.1' }, { id: 'kimi-k2.6', name: 'Kimi-K2.6' }] });
   app.router.get('/api/platform/public-url', { source: 'env', value: 'https://loopforge.example.com', envValue: 'https://loopforge.example.com' });
-  app.evaluate(`renderPlatformAdminPanel()`);
+  app.router.get('/api/sync/config', { gongfengMcpUrl: 'https://mcp.example/gongfeng', tapdMcpUrl: 'https://mcp.example/tapd', autoSyncIntervalSec: 600 });
+  app.evaluate(`state.data.projects[0].autoSyncEnabled=true;renderPlatformAdminPanel()`);
   await settle(8);
   const host = app.document.querySelector('#platformAdminPanel');
   const panel = (id) => host.querySelector(`[data-platform-panel="${id}"]`);
@@ -74,6 +75,11 @@ test('platform admin tabs separate all five settings sections and support keyboa
   assert.deepEqual(shown(), ['gitHostTrust']);
   assert.ok(panel('gitHostTrust').querySelector('#platformSSHHostTrustCard'));
   arrow('ArrowRight');
+  assert.deepEqual(shown(), ['externalSync']);
+  assert.match(panel('externalSync').textContent, /外部同步连接配置/);
+  assert.equal(host.querySelector('#platformSyncForm').elements.autoSyncIntervalSec.value, '600');
+  assert.match(host.querySelector('[data-sync-config-meta]').textContent, /1 个项目/);
+  arrow('ArrowRight');
   assert.deepEqual(shown(), ['publicUrl']);
   assert.match(panel('publicUrl').textContent, /https:\/\/loopforge\.example\.com/);
   assert.equal(tab('publicUrl').getAttribute('aria-selected'), 'true');
@@ -90,6 +96,29 @@ test('platform admin tabs separate all five settings sections and support keyboa
   app.evaluate(`renderPlatformAdminPanel()`);
   await settle(6);
   assert.deepEqual(shown(), ['admins'], 'the open tab survives a re-render');
+});
+
+test('platform external sync form saves only platform connection settings', async (t) => {
+  const app = await loadApp();
+  t.after(app.close);
+  app.evaluate(`state.currentUser={...state.data.users[0],isGuest:false,isPlatformAdmin:true}`);
+  app.router.get('/api/sync/config', { gongfengProjectId: '1001', gongfengMcpUrl: 'https://mcp.example/gongfeng', tapdMcpUrl: 'https://mcp.example/tapd', autoSyncIntervalSec: 300 });
+  app.router.put('/api/sync/config', call => call.body);
+  app.evaluate(`renderPlatformAdminPanel()`);
+  await settle(8);
+  app.document.querySelector('[data-platform-tab="externalSync"]').click();
+  const form = app.document.querySelector('#platformSyncForm');
+  assert.equal(form.elements.gongfengMcpUrl.value, 'https://mcp.example/gongfeng');
+  assert.equal(form.elements.tapdMcpUrl.value, 'https://mcp.example/tapd');
+  form.elements.gongfengMcpUrl.value = 'https://mcp.example/gongfeng-v2';
+  form.elements.autoSyncIntervalSec.value = '120';
+  form.dispatchEvent(new app.window.Event('submit', { bubbles: true, cancelable: true }));
+  await settle(6);
+  const call = app.router.calls.find(c => c.method === 'PUT' && c.path === '/api/sync/config');
+  assert.equal(call.body.gongfengProjectId, '1001');
+  assert.equal(call.body.gongfengMcpUrl, 'https://mcp.example/gongfeng-v2');
+  assert.equal(call.body.autoSyncIntervalSec, 120);
+  assert.equal('autoSyncEnabled' in call.body, false);
 });
 
 test('clearing the public address requires confirmation and reports the resulting source', async (t) => {
