@@ -7,7 +7,7 @@ const approvalThreads=new Map();
 function discussionCoverage(turn){
   const rows=turn.coverage||[];
   const details=document.createElement('details');
-  details.className='ad-coverage';
+  details.className='approval-discussion-coverage';
   const summary=document.createElement('summary');
   const count=rows.filter(row=>row.included>0).length;
   const incomplete=turn.skipped||rows.some(row=>row.truncated?.length||row.omitted?.length||row.filtered||
@@ -44,15 +44,15 @@ function openApprovalDiscussion(opener){
   const panel=document.createElement('dialog');
   panel.className='approval-discussion';
   panel.setAttribute('aria-labelledby','approvalDiscussionTitle');
-  panel.innerHTML=`<div class="ad-content">
+  panel.innerHTML=`<div class="approval-discussion-content">
     <header><div><h2 id="approvalDiscussionTitle">${lfT('与 AI 讨论','Discuss with AI')}</h2>
       <p>${lfT('只读提问，不会修改代码或推进验收。讨论仅保留在当前页面。','Questions never edit code or advance approval. This conversation stays on this page.')}</p></div>
       <button type="button" class="hui-icon-btn" data-close aria-label="${lfT('关闭','Close')}">${huiIcon('close')}</button></header>
-    <div class="ad-log" role="log" aria-live="polite" data-i18n-skip></div>
+    <div class="approval-discussion-log" role="log" aria-live="polite" data-i18n-skip></div>
     <form>
       <p role="status"></p>
       <textarea rows="3" maxlength="2000" aria-label="${lfT('提问','Question')}" placeholder="${lfT('有哪些改动？还有哪些风险？','What changed? What remains unverified?')}"></textarea>
-      <div class="ad-bar"><label><input type="checkbox" data-diff>${lfT('附带部分源码差异给模型','Include partial source diffs')}</label>
+      <div class="approval-discussion-bar"><label><input type="checkbox" data-diff>${lfT('附带部分源码差异给模型','Include partial source diffs')}</label>
         <button type="submit" class="button primary">${lfT('发送','Send')}</button></div>
     </form>
     <footer hidden>
@@ -63,7 +63,7 @@ function openApprovalDiscussion(opener){
   window.AgentFlowHarnessIcons?.hydrate?.(panel);
   const find=selector=>panel.querySelector(selector);
   const form=find('form'),input=find('textarea'),diff=find('[data-diff]'),send=find('[type=submit]');
-  const log=find('.ad-log'),status=find('[role=status]'),edit=find('[data-edit]'),review=find('[data-review]');
+  const log=find('.approval-discussion-log'),status=find('[role=status]'),edit=find('[data-edit]'),review=find('[data-review]');
   const prompt=lfT('按仓库说明本次改动、测试结果和待确认项','Summarize changes, tests and outstanding questions by repository');
   input.value=thread.draft;
   let busy=false,ready=false,targets={},confirming=false;
@@ -86,7 +86,7 @@ function openApprovalDiscussion(opener){
     for(const turn of thread.history){
       for(const [kind,text] of [['question',turn.question],['answer',turn.answer]]){
         const entry=document.createElement('div');
-        entry.className='ad-'+kind;
+        entry.className='approval-discussion-'+kind;
         const label=document.createElement('strong');
         label.textContent=kind==='question'?lfT('你','You'):'AI';
         entry.append(label,document.createTextNode(text));

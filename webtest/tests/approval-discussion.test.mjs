@@ -25,6 +25,31 @@ async function fixture(t) {
   return app;
 }
 
+test('cosmetic ad filters do not collapse the approval dialog or hide its controls and replies',async t=>{
+  const app=await fixture(t);
+  t.after(app.close);
+  const filter=app.document.createElement('style');
+  filter.textContent='.ad-content,.ad-bar,[class^="ad-"],[class*=" ad-"]{display:none!important}';
+  app.document.head.appendChild(filter);
+  const panel=app.document.querySelector('.approval-discussion');
+  function visible(selector){
+    const item=panel.querySelector(selector);
+    assert.ok(item,selector);
+    for(let el=item;el&&el!==panel;el=el.parentElement){
+      assert.notEqual(app.window.getComputedStyle(el).display,'none',selector+' hidden by '+el.className);
+    }
+  }
+  for(const selector of ['h2','textarea','[data-close]','[type=submit]','[data-review]','[data-edit]'])visible(selector);
+  const input=panel.querySelector('textarea');
+  input.value='What changed?';
+  input.dispatchEvent(new app.window.Event('input'));
+  panel.querySelector('[type=submit]').click();
+  await settle();
+  visible('[role=log] > div:first-child');
+  visible('[role=log] > div:last-child');
+  assert.match(panel.querySelector('[role=log]').textContent,/boundary/);
+});
+
 test('questions use the gate attempt and bounded page-local history, never trigger a decision',async t=>{
   const app=await fixture(t);
   const panel=app.document.querySelector('.approval-discussion');
@@ -45,16 +70,16 @@ test('questions use the gate attempt and bounded page-local history, never trigg
   assert.deepEqual(calls[1].body.expected,expected);
   assert.equal(calls.at(-1).body.history.length,4);
   assert.equal(calls.at(-1).body.history[0].question,'Question 1');
-  assert.equal(panel.querySelector('.ad-log b'),null,'answers are not raw HTML');
+  assert.equal(panel.querySelector('.approval-discussion-log b'),null,'answers are not raw HTML');
   panel.querySelector('[data-close]').click();
   app.document.querySelector('[data-approval-discuss]').click();
   await settle();
-  assert.equal(app.document.querySelectorAll('.ad-answer').length,6);
+  assert.equal(app.document.querySelectorAll('.approval-discussion-answer').length,6);
   app.document.querySelector('[data-close]').click();
   app.document.querySelector('[data-approval-discuss]').dataset.attempt='4';
   app.document.querySelector('[data-approval-discuss]').click();
   await settle();
-  assert.equal(app.document.querySelectorAll('.ad-answer').length,0);
+  assert.equal(app.document.querySelectorAll('.approval-discussion-answer').length,0);
 });
 
 for(const [button,target] of [['edit','work'],['review','review']]){
@@ -117,7 +142,7 @@ test('each answer shows its own partial repository coverage and keeps file names
   }
   source.checked=true;
   await ask('Check changes');
-  const coverage=panel.querySelector('details.ad-coverage');
+  const coverage=panel.querySelector('details.approval-discussion-coverage');
   assert.match(coverage.querySelector('summary').textContent,/2 个仓库.*未完整覆盖/);
   assert.match(coverage.textContent,/已截断：service.go/);
   assert.match(coverage.textContent,/未附带：<a>.js/);
@@ -125,7 +150,7 @@ test('each answer shows its own partial repository coverage and keeps file names
   assert.equal(coverage.querySelector('a'),null);
   source.checked=false;
   await ask('Summarize');
-  assert.equal(panel.querySelectorAll('.ad-coverage').length,1);
+  assert.equal(panel.querySelectorAll('.approval-discussion-coverage').length,1);
   const last=app.router.calls.filter(c=>c.path===discussion).at(-1);
   assert.deepEqual(last.body.history,[{question:'Check changes',answer:'Partial review'}]);
 });
