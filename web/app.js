@@ -657,7 +657,13 @@ function isMarkdownArtifact(artifact, content){
 }
 
 let currentCodeEditorSave = null;
-function openCodeEditorModal({ title, subtitle, language='shell', value='', onSave }){
+// `languages` restricts the picker to the formats a caller can actually
+// persist; pass null/undefined for the full picker. When fewer than two
+// formats remain selectable the picker is hidden entirely (nothing to
+// choose), e.g. gate commands, which are always executed as shell.
+// `'plaintext'` stays a display-only option for callers that never write
+// the language back.
+function openCodeEditorModal({ title, subtitle, language='shell', languages, value='', onSave }){
   const modal=$('#codeEditorModal');
   if(!modal)return;
   currentCodeEditorSave=onSave;
@@ -666,6 +672,14 @@ function openCodeEditorModal({ title, subtitle, language='shell', value='', onSa
   $('#codeEditorSubtitle').textContent=subtitle||'编辑脚本与配置';
   const langSelect=$('#codeEditorLang');
   langSelect.value=language==='python'?'python':language==='plaintext'?'plaintext':'shell';
+  const langWrap=langSelect.closest('.code-editor-lang-select');
+  // null/undefined = every option stays available; otherwise only the listed
+  // formats can be picked (and saved) by the caller.
+  const allowed=languages==null?null:new Set([].concat(languages).map(v=>String(v).toLowerCase()));
+  const selectable=[...langSelect.options].filter(option=>allowed===null||allowed.has(option.value));
+  for(const option of langSelect.options)option.hidden=allowed!==null&&!allowed.has(option.value);
+  if(langWrap)langWrap.hidden=selectable.length<2;
+  if(selectable.length&&!selectable.some(option=>option.value===langSelect.value))langSelect.value=selectable[0].value;
   $('#codeEditorBadge').textContent=langSelect.value.toUpperCase();
 
   const textarea=$('#codeEditorTextarea');
