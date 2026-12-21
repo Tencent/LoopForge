@@ -145,3 +145,44 @@ func TestMySQLRunnerTaskExpiryDuringClaim(t *testing.T) {
 		t.Fatalf("expired task: status=%q lease=%v", other.Status, other.LeaseUntil)
 	}
 }
+
+// A locking sort can take the dispatch index and primary key in opposite
+// orders across pollers. While one lease update is paused, another runner
+// must be able to claim the next task without waiting on the first task.
+func TestMySQLRunnerTaskClaimLocksOnlySelectedTask(t *testing.T) {
+	s := openRunnerExpiryMySQL(t)
+	now := time.Now().UTC()
+	old := now.Add(-time.Second)
+	prefix := fmt.Sprintf("poll-%d-", now.UnixNano())
+	defer s.DB.Exec("DELETE FROM runner_tasks WHERE id LIKE ?", prefix+"%")
+	rows := []runnerTaskRow{
+		{ID: prefix + "a", Provider: prefix, RunnerID: prefix + "first", Status: domain.RunnerTaskQueued, Created: &old, Updated: &old},
+		{ID: prefix + "b", Provider: prefix, Status: domain.RunnerTaskQueued, Created: &now, Updated: &now},
+	}
+	if err := s.DB.Create(&rows).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	var second domain.RunnerTask
+	var secondErr error
+	polling := false
+	err := s.DB.Callback().Update().Before("gorm:update").Register("test:concurrent_claim", func(tx *gorm.DB) {
+		if polling || tx.Statement.Table != "runner_tasks" {
+			return
+		}
+		polling = true
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		second, _, secondErr = newStore(s.DB.WithContext(ctx)).ClaimRunnerTask(prefix+"second", []string{prefix}, now, time.Minute)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	first, _, err := s.ClaimRunnerTask(prefix+"first", []string{prefix}, now, time.Minute)
+	if err != nil || first.ID != rows[0].ID || first.Attempt != 1 {
+		t.Fatalf("first claim: id=%q attempt=%d err=%v", first.ID, first.Attempt, err)
+	}
+	if secondErr != nil || second.ID != rows[1].ID || second.Attempt != 1 {
+		t.Fatalf("second claim: id=%q attempt=%d err=%v", second.ID, second.Attempt, secondErr)
+	}
+}
