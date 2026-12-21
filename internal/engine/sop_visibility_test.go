@@ -45,8 +45,11 @@ func TestPrivateNestedLOOPRejectedAcrossProjects(t *testing.T) {
 	if _, err := e.StartWithRepositories(t.Context(), parent.ID, "", nil, exec); err == nil || !strings.Contains(err.Error(), "私有 LOOP") {
 		t.Fatalf("start admitted a foreign private nested LOOP: %v", err)
 	}
-	if _, err := e.StartWithRepositories(t.Context(), child.ID, "", nil, exec); err == nil || !strings.Contains(err.Error(), "私有 LOOP") {
-		t.Fatalf("start admitted a foreign private LOOP directly: %v", err)
+	// Fixed-sandbox templates such as welcome-workflow stay runnable from
+	// another project when the caller is authorized; only nested LOOP nodes are
+	// confined by the graph visibility check above.
+	if _, err := e.PreflightSOPDefinition(t.Context(), child, nil, exec); err != nil && strings.Contains(err.Error(), "私有 LOOP") {
+		t.Fatalf("direct fixed-sandbox preflight unexpectedly blocked: %v", err)
 	}
 	if runs := st.Runs(); len(runs) != 0 {
 		t.Fatalf("rejected runs were created: %d", len(runs))

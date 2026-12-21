@@ -140,11 +140,11 @@ func (e *Engine) startWorkflowDefinitionSeeded(ctx context.Context, wf domain.Wo
 			return domain.Run{}, fmt.Errorf("项目 %q 不存在，请刷新后重试", executionContext.ProjectID)
 		}
 	}
-	if !wf.Shared && !wf.Generic && strings.TrimSpace(wf.ProjectID) != "" {
-		if executionContext.ProjectID == "" && wf.AutoSelectSandbox {
+	if wf.AutoSelectSandbox && !wf.Shared && !wf.Generic && wf.ProjectID != "" {
+		if executionContext.ProjectID == "" {
 			executionContext.ProjectID = wf.ProjectID
 		}
-		if executionContext.ProjectID != "" && executionContext.ProjectID != wf.ProjectID {
+		if executionContext.ProjectID != wf.ProjectID {
 			return domain.Run{}, apperr.New(apperr.Forbidden, "只能在当前项目运行其私有 LOOP")
 		}
 	}

@@ -124,11 +124,11 @@ func (e *Engine) PreflightSOPDefinition(ctx context.Context, wf domain.WorkflowD
 	if wf.Generic && strings.TrimSpace(ec.ProjectID) == "" {
 		return out, errors.New(lang.Text("直接运行通用模板需要先选择项目", "Select a project to run a built-in template."))
 	}
-	if !wf.Shared && !wf.Generic && strings.TrimSpace(wf.ProjectID) != "" {
-		if ec.ProjectID == "" && wf.AutoSelectSandbox {
+	if wf.AutoSelectSandbox && !wf.Shared && !wf.Generic && wf.ProjectID != "" {
+		if ec.ProjectID == "" {
 			ec.ProjectID = wf.ProjectID
 		}
-		if ec.ProjectID != "" && ec.ProjectID != wf.ProjectID {
+		if ec.ProjectID != wf.ProjectID {
 			return out, errors.New(lang.Text("只能在当前项目运行其私有 LOOP", "Run this private LOOP in its own project."))
 		}
 	}
