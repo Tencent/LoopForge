@@ -14,6 +14,26 @@ const DECLINED = new Set(['declined', 'muted', 'expired', 'rejected'])
 const PROPOSAL_ANSWERS = new Set(['declined', 'muted'])
 const NATIVE_ANSWERS = new Set(['allow', 'deny'])
 
+/** Drafts that enterprise DB-backed sessions execute via `/sop-drafts/execute` instead of raw `/mcp`. */
+function isSopDraft(draft: Draft): boolean {
+  if (draft.tool === 'runs_start' || draft.tool === 'issues_dispatch') return true
+  if (draft.tool !== 'issues_save' || !draft.proposal) return false
+  const body = draft.body
+  if (body?.id) return false
+  const syncTarget = body?.syncTarget
+  return syncTarget === undefined || syncTarget === null || (typeof syncTarget === 'string' && ['', 'local'].includes(syncTarget.trim().toLowerCase()))
+}
+
+/** Runner-backed enterprise sessions require `bodyVersion` on proposal decisions. */
+function proposalBody(stored: Session | undefined, messageIndex: number, draftIndex: number, decision: string) {
+  return {
+    messageIndex,
+    draftIndex,
+    decision,
+    ...(stored?.bodyLocation === 'runner' && stored.bodyVersion !== undefined ? { bodyVersion: stored.bodyVersion } : {}),
+  }
+}
+
 // The assistant is prompted for exactly this wording after a confirmed write.
 export const continuationText = (tool: string) =>
   `已确认并执行 ${tool}。请核对这条草稿的保存回执，继续完成原始请求；不要重复刚才的写入，下一项需要确认时提交草稿，全部完成时总结实际结果。`
@@ -182,17 +202,23 @@ export class Drafts {
 
   async decideProposal(sessionId: string, messageIndex: number, draftIndex: number, decision: string, signal?: AbortSignal) {
     if (!PROPOSAL_ANSWERS.has(decision)) throw new RangeError(msg('error.proposalDecision'))
-    await this.clientOf().post(`${sessionPath(sessionId)}/proposals`, { messageIndex, draftIndex, decision }, signal)
+    const client = this.clientOf()
+    const path = sessionPath(sessionId)
+    const stored = await client.find<Session>(path, undefined, signal).catch(() => undefined)
+    await client.post(`${path}/proposals`, proposalBody(stored, messageIndex, draftIndex, decision), signal)
     return { decision }
   }
 
   /**
    * Executes one confirmed draft: accept a proposal first, refuse when the
-   * draft changed since the person saw it, run it through MCP in this
-   * conversation, then store the receipt on the draft. The receipt is merged
-   * into a freshly read session, so writes made meanwhile elsewhere survive;
-   * when storing it fails the receipt is kept and retried, and the draft
-   * cannot be confirmed again.
+   * draft changed since the person saw it, then execute via the server's
+   * protocol:
+   * - enterprise runner-backed sessions (`bodyLocation === 'runner'`): call
+   *   `/confirm-definition` (the server executes and stores the receipt);
+   * - enterprise DB-backed SOP drafts (`historyRevision` present): call
+   *   `/sop-drafts/execute`, falling back to `/mcp` on 404;
+   * - open-source and other DB-backed drafts: call `/mcp` and store the
+   *   receipt on a freshly read session (retried if storing fails).
    */
   async apply(sessionId: string, messageIndex: number, draftIndex: number, expected: Operation | undefined, signal?: AbortSignal): Promise<DraftOutcome> {
     const client = this.clientOf()
@@ -209,21 +235,50 @@ export class Drafts {
     if (draft.proposal && !draft.decision) {
       // Accept before running: once a timed-out proposal went back to the
       // assistant, accepting fails and the operation must not run.
-      stored = (await client.post<{ session: Session }>(`${path}/proposals`, { messageIndex, draftIndex, decision: 'accepted' }, signal)).session
+      stored = (await client.post<{ session: Session }>(`${path}/proposals`, proposalBody(stored, messageIndex, draftIndex, 'accepted'), signal)).session
       draft = replyOf(stored?.messages?.[messageIndex])?.drafts?.[draftIndex]
       if (!draft || draft.decision !== 'accepted') throw new PluginError('lf.conflict.proposal_done', msg('error.proposalDone'))
     }
     if (expected && !sameOperation(operation(draft), expected)) {
       throw new PluginError('lf.conflict.draft_changed', msg('error.draftChanged'))
     }
+    const label = draftLabel(draft.tool)
+    if (stored.bodyLocation === 'runner') {
+      const reply = await client.post<{ session?: Session; continue?: boolean }>(
+        `${path}/confirm-definition`,
+        { messageIndex, draftIndex, bodyVersion: stored.bodyVersion },
+        signal,
+      )
+      if (reply?.continue === false) return { tool: draft.tool, alreadyDone: true }
+      return { tool: draft.tool, label, continuation: continuationText(draft.tool), receipt: 'saved' }
+    }
     const args = {
       ...(draft.path ? { path: draft.path } : {}),
       ...(draft.query ? { query: draft.query } : {}),
       ...(draft.body ? { body: draft.body } : {}),
     }
-    const result = await client.callTool(sessionId, draft.tool, args, signal)
+    const message = stored.messages?.[messageIndex]
+    let result: unknown
+    if (isSopDraft(draft) && typeof stored.historyRevision === 'number') {
+      try {
+        result = await client.post(`${path}/sop-drafts/execute`, {
+          messageIndex,
+          draftIndex,
+          historyRevision: stored.historyRevision,
+          ...(message?.generationId ? { generationId: message.generationId } : {}),
+          ...(message?.createdAt ? { createdAt: message.createdAt } : {}),
+        }, signal)
+      } catch (error) {
+        if (error instanceof PluginError && error.code === 'lf.not_found') {
+          result = await client.callTool(sessionId, draft.tool, args, signal)
+        } else {
+          throw error
+        }
+      }
+    } else {
+      result = await client.callTool(sessionId, draft.tool, args, signal)
+    }
     const receipt: Receipt = { messageIndex, draftIndex, tool: draft.tool, result }
-    const label = draftLabel(draft.tool)
     try {
       await this.storeReceipt(sessionId, receipt)
       return { tool: draft.tool, label, continuation: continuationText(draft.tool), receipt: 'saved' }

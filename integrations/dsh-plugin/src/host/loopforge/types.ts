@@ -28,6 +28,8 @@ export interface Message {
   attachments?: (Partial<Attachment> & { id: string })[]
   model?: string
   speakerAgentId?: string
+  generationId?: string
+  createdAt?: string
   runIds?: string[]
   assets?: { kind: string; id: string; name?: string }[]
 }
@@ -62,6 +64,9 @@ export interface Session {
   workspaceRunId?: string
   ownWorkspaceRunIds?: string[]
   messages: Message[]
+  bodyLocation?: string
+  bodyVersion?: number
+  historyRevision?: number
   updatedAt?: string
   [key: string]: unknown
 }

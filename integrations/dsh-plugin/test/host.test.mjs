@@ -331,6 +331,73 @@ describe('confirming a draft', () => {
       await rm(dir, { recursive: true, force: true })
     }
   })
+
+  it('uses confirm-definition on runner-backed enterprise sessions without calling /mcp or PUT', async () => {
+    const proposalReply = { message: 'ok', drafts: [{ tool: 'runs_start', body: { workflowId: 'w' }, proposal: { timing: 'start' } }] }
+    let stored = { id: 's', bodyLocation: 'runner', bodyVersion: 3, messages: [{ role: 'assistant', content: JSON.stringify(proposalReply) }] }
+    let shouldContinue = true
+    const lf = await fakeLoopForge({
+      'GET /api/assistant/sessions/{id}/generation': () => reply(404, {}),
+      'GET /api/assistant/sessions/{id}': () => stored,
+      'POST /api/assistant/sessions/{id}/proposals': call => {
+        assert.equal(call.body.bodyVersion, stored.bodyVersion)
+        const accepted = { message: 'ok', drafts: [{ ...proposalReply.drafts[0], decision: call.body.decision }] }
+        stored = { ...stored, bodyVersion: stored.bodyVersion + 1, messages: [{ role: 'assistant', content: JSON.stringify(accepted) }] }
+        return { session: stored }
+      },
+      'POST /api/assistant/sessions/{id}/confirm-definition': call => {
+        assert.deepEqual(call.body, { messageIndex: 0, draftIndex: 0, bodyVersion: 4 })
+        return { session: stored, continue: shouldContinue }
+      },
+    })
+    try {
+      const drafts = new Drafts(() => clientFor(lf.url))
+      const first = await drafts.apply('s', 0, 0, { tool: 'runs_start', body: { workflowId: 'w' } })
+      assert.equal(first.receipt, 'saved')
+      assert.equal(first.continuation, continuationText('runs_start'))
+      shouldContinue = false
+      const repeat = await drafts.apply('s', 0, 0, undefined)
+      assert.deepEqual(repeat, { tool: 'runs_start', alreadyDone: true })
+      await drafts.decideProposal('s', 0, 0, 'declined')
+      assert.equal(lf.calls.filter(call => call.path === '/api/assistant/sessions/s/proposals').at(-1).body.bodyVersion, 4)
+      assert.equal(lf.calls.some(call => call.path === '/mcp'), false)
+      assert.equal(lf.calls.some(call => call.method === 'PUT'), false)
+    } finally {
+      await lf.close()
+    }
+  })
+
+  it('uses sop-drafts/execute on DB-backed enterprise sessions and falls back to /mcp on 404', async () => {
+    let sopStatus = 200
+    let stored = {
+      id: 's', historyRevision: 5,
+      messages: [{ role: 'assistant', generationId: 'g1', createdAt: '2026-12-21T00:00:00Z', content: JSON.stringify(drafted) }],
+    }
+    const lf = await fakeLoopForge({
+      'GET /api/assistant/sessions/{id}/generation': () => reply(404, {}),
+      'GET /api/assistant/sessions/{id}': () => stored,
+      'POST /api/assistant/sessions/{id}/sop-drafts/execute': call => {
+        assert.deepEqual(call.body, { messageIndex: 0, draftIndex: 0, historyRevision: 5, generationId: 'g1', createdAt: '2026-12-21T00:00:00Z' })
+        return sopStatus === 200 ? { id: 'run-sop' } : reply(404, { error: 'not found' })
+      },
+      'POST /mcp': () => ({ result: { structuredContent: { data: { id: 'run-mcp' } } } }),
+      'PUT /api/assistant/sessions/{id}': call => { stored = call.body; return stored },
+    })
+    try {
+      const first = await new Drafts(() => clientFor(lf.url)).apply('s', 0, 0, undefined)
+      assert.equal(first.receipt, 'saved')
+      assert.deepEqual(JSON.parse(stored.messages[0].content).drafts[0].savedResult, { id: 'run-sop' })
+      assert.equal(lf.calls.some(call => call.path === '/mcp'), false)
+
+      sopStatus = 404
+      stored = { ...stored, messages: [{ role: 'assistant', generationId: 'g1', createdAt: '2026-12-21T00:00:00Z', content: JSON.stringify(drafted) }] }
+      const fallback = await new Drafts(() => clientFor(lf.url)).apply('s', 0, 0, undefined)
+      assert.equal(fallback.receipt, 'saved')
+      assert.deepEqual(JSON.parse(stored.messages[0].content).drafts[0].savedResult, { id: 'run-mcp' })
+    } finally {
+      await lf.close()
+    }
+  })
 })
 
 describe('trace context', () => {
