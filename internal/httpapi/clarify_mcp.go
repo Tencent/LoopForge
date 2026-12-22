@@ -392,51 +392,18 @@ func clarifyGongfengReadInstruction(lang locale.Language, issue domain.Issue, go
 }
 
 func clarifyMCPWriteName(name string) bool {
-	trimmed := strings.TrimSpace(name)
-	n := strings.ToLower(trimmed)
-	if n == "" || n == "tools/list" || n == "prompts/list" || n == "resources/list" || n == "resources/read" {
+	n := strings.ToLower(strings.TrimSpace(name))
+	if n == "" || n == "tools/list" {
 		return false
 	}
-	return mcpToolNameMayWrite(trimmed)
-}
-
-// mcpToolAnnotationsMayWrite reads the MCP readOnlyHint/destructiveHint
-// annotations. known is false when the server did not declare them.
-func mcpToolAnnotationsMayWrite(raw json.RawMessage) (mayWrite, known bool) {
-	if len(raw) == 0 || strings.TrimSpace(string(raw)) == "null" {
-		return false, false
-	}
-	var hints struct {
-		ReadOnly    *bool `json:"readOnlyHint"`
-		Destructive *bool `json:"destructiveHint"`
-	}
-	if json.Unmarshal(raw, &hints) != nil {
-		return false, false
-	}
-	if hints.Destructive != nil && *hints.Destructive {
-		return true, true
-	}
-	if hints.ReadOnly != nil {
-		return !*hints.ReadOnly, true
-	}
-	return false, false
-}
-
-// clarifyMCPToolAllowed decides whether a catalog tool may be offered in a
-// clarification turn. TAPD keeps its explicit read allowlist (its proxy inner
-// tool is checked per call). Other servers use the conservative name policy;
-// MCP annotations can only tighten it, never allow a write-looking name.
-func clarifyMCPToolAllowed(kind, name string, annotations json.RawMessage) bool {
-	if kind == "tapd" {
-		return agentToolNameAllowed(AgentToolClarify, kind, name)
-	}
-	if kind == "gongfeng" && !agentToolNameAllowed(AgentToolClarify, kind, name) {
+	switch {
+	case strings.Contains(n, "create"), strings.Contains(n, "update"), strings.Contains(n, "delete"),
+		strings.Contains(n, "save"), strings.Contains(n, "write"), strings.HasPrefix(n, "add_"),
+		strings.Contains(n, "move"), strings.Contains(n, "rename"), strings.Contains(n, "copy"):
+		return true
+	default:
 		return false
 	}
-	if mayWrite, known := mcpToolAnnotationsMayWrite(annotations); known && mayWrite {
-		return false
-	}
-	return !clarifyMCPWriteName(name)
 }
 
 func normalizeClarifyTAPDTool(tool string) string {
@@ -516,13 +483,18 @@ func firstObjectArg(args map[string]any, keys ...string) map[string]any {
 }
 
 func clarifyMCPCallWrite(kind string, call assistantMCPCall) bool {
-	if kind == "tapd" {
-		inner := strings.TrimSpace(fmt.Sprint(assistantMCPCallArguments(call)["tool_name"]))
-		if inner != "" && inner != "<nil>" {
-			return clarifyMCPWriteName(normalizeClarifyTAPDTool(inner))
-		}
+	if clarifyMCPWriteName(call.Tool) {
+		return true
 	}
-	return clarifyMCPWriteName(call.Tool)
+	if kind != "tapd" {
+		return false
+	}
+	args := assistantMCPCallArguments(call)
+	inner := strings.TrimSpace(fmt.Sprint(args["tool_name"]))
+	if inner == "" {
+		return false
+	}
+	return clarifyMCPWriteName(normalizeClarifyTAPDTool(inner))
 }
 
 func (h *streamHandlers) clarifyMCPUser(issue domain.Issue, responsible domain.User) domain.User {

@@ -340,11 +340,7 @@ func (h *agentToolGateway) buildCatalog(ctx context.Context, session *AgentToolS
 			continue
 		}
 		for _, tool := range tools {
-			if session.Mode == AgentToolClarify {
-				if !clarifyMCPToolAllowed(kind, tool.Name, tool.Annotations) {
-					continue
-				}
-			} else if !agentToolNameAllowed(session.Mode, kind, tool.Name) {
+			if !agentToolNameAllowed(session.Mode, kind, tool.Name) {
 				continue
 			}
 			name := namespaceAgentTool(prefix, tool.Name)
