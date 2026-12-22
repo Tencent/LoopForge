@@ -27,8 +27,8 @@
 }
 .approval-discussion [hidden] { display: none; }
 .approval-discussion header { padding: 18px 20px 14px; align-items: flex-start; border-bottom: 1px solid var(--hui-border); }
-.approval-discussion h2 { margin: 0 0 5px; color: inherit; font-size: 17px; font-weight: 600; }
-.approval-discussion p, .approval-discussion label {
+.approval-discussion header h2 { margin: 0 0 5px; color: inherit; font-size: 17px; font-weight: 600; }
+.approval-discussion :is(header p, form p, form label, .approval-discussion-coverage p) {
   color: var(--hui-muted); font-size: 12px; line-height: 1.55; margin: 0;
 }
 .approval-discussion .approval-discussion-log {
@@ -38,14 +38,46 @@
   padding: 18px 20px;
   font-size: 14px;
   line-height: 1.65;
-  white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
 .approval-discussion .approval-discussion-log .button { height: auto; min-height: 30px; white-space: normal; text-align: start; }
-.approval-discussion .approval-discussion-log strong { display: block; margin-bottom: 4px; font-size: 12px; font-weight: 600; color: var(--hui-muted); }
-.approval-discussion .approval-discussion-question { background: var(--hui-soft); padding: 10px 14px; border-radius: 10px; }
+.approval-discussion :is(.approval-discussion-question, .approval-discussion-answer) > strong {
+  display: block; margin-bottom: 4px; font-size: 12px; font-weight: 600; color: var(--hui-muted);
+}
+.approval-discussion .approval-discussion-question {
+  width: fit-content; max-width: 94%; margin-inline-start: auto;
+  background: var(--hui-soft); padding: 10px 14px; border-radius: 10px; white-space: pre-wrap;
+}
 .approval-discussion .approval-discussion-answer { margin: 16px 0 22px; }
-.approval-discussion .approval-discussion-answer strong { color: var(--hui-accent); }
+.approval-discussion .approval-discussion-answer > strong { color: var(--hui-accent); }
+.approval-discussion .markdown-body { font: inherit; color: inherit; }
+.approval-discussion .markdown-body :is(p, ul, ol) { margin-bottom: 10px; }
+.approval-discussion .markdown-body strong { color: inherit; font-weight: 600; }
+.approval-discussion .markdown-body code:not(pre code) {
+  font-size: .9em; line-height: inherit; padding: .1em .35em;
+  background: var(--hui-soft); color: inherit; border: 0;
+}
+.approval-discussion .markdown-body table { display: block; overflow-x: auto; }
+.approval-discussion .markdown-body .md-code-block pre { white-space: pre; }
+.approval-discussion .approval-discussion-wait {
+  display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+  color: var(--hui-secondary); font-size: 13px;
+}
+.approval-discussion .approval-discussion-wait [data-elapsed] {
+  min-width: 3em; font-size: 12px; font-variant-numeric: tabular-nums; color: var(--hui-muted);
+}
+.approval-discussion .approval-discussion-dots {
+  display: inline-flex; vertical-align: middle; gap: 3px; margin-inline-start: 5px;
+}
+.approval-discussion .approval-discussion-dots i {
+  width: 4px; height: 4px; border-radius: 50%; background: var(--hui-accent);
+}
+@media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
+  .approval-discussion .approval-discussion-dots i { animation: approvalDiscussionPulse 1.2s ease-in-out infinite; }
+  .approval-discussion .approval-discussion-dots i:nth-child(2) { animation-delay: .16s; }
+  .approval-discussion .approval-discussion-dots i:nth-child(3) { animation-delay: .32s; }
+}
+@keyframes approvalDiscussionPulse { 0%, 70%, 100% { opacity: .3; } 35% { opacity: 1; } }
 .approval-discussion .approval-discussion-coverage { margin-top: 10px; color: var(--hui-secondary); font-size: 12px; }
 .approval-discussion .approval-discussion-coverage summary { cursor: pointer; color: var(--hui-accent); }
 .approval-discussion .approval-discussion-coverage p { margin-top: 6px; overflow-wrap: anywhere; white-space: pre-line; }
@@ -68,9 +100,11 @@
   color: var(--hui-text);
 }
 .approval-discussion textarea:focus { outline: 2px solid var(--hui-focus-ring); }
+.approval-discussion textarea:read-only { background: var(--hui-soft); }
 .approval-discussion .approval-discussion-bar { margin-top: 8px; }
 .approval-discussion label { display: flex; gap: 6px; align-items: center; }
 .approval-discussion .button { flex: none; }
+.approval-discussion .button:hover { transform: none; }
 .approval-discussion footer { flex-wrap: wrap; justify-content: flex-end; border-top: 1px solid var(--hui-border); padding: 12px 20px; }
 @media (max-width: 520px) {
   .approval-discussion :is(header, .approval-discussion-log, form, footer) { padding-inline: 12px; }

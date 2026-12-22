@@ -40,7 +40,6 @@ function openApprovalDiscussion(opener){
   const thread=approvalThreads.get(key)||{history:[],draft:''};
   approvalThreads.set(key,thread);
   if(approvalThreads.size>8)approvalThreads.delete(approvalThreads.keys().next().value);
-  const controller=new AbortController();
   const panel=document.createElement('dialog');
   panel.className='approval-discussion';
   panel.setAttribute('aria-labelledby','approvalDiscussionTitle');
@@ -48,7 +47,7 @@ function openApprovalDiscussion(opener){
     <header><div><h2 id="approvalDiscussionTitle">${lfT('与 AI 讨论','Discuss with AI')}</h2>
       <p>${lfT('只读提问，不会修改代码或推进验收。讨论仅保留在当前页面。','Questions never edit code or advance approval. This conversation stays on this page.')}</p></div>
       <button type="button" class="hui-icon-btn" data-close aria-label="${lfT('关闭','Close')}">${huiIcon('close')}</button></header>
-    <div class="approval-discussion-log" role="log" aria-live="polite" data-i18n-skip></div>
+    <div class="approval-discussion-log" role="log" aria-live="polite" tabindex="0" data-i18n-skip></div>
     <form>
       <p role="status"></p>
       <textarea rows="3" maxlength="2000" aria-label="${lfT('提问','Question')}" placeholder="${lfT('有哪些改动？还有哪些风险？','What changed? What remains unverified?')}"></textarea>
@@ -64,51 +63,96 @@ function openApprovalDiscussion(opener){
   const find=selector=>panel.querySelector(selector);
   const form=find('form'),input=find('textarea'),diff=find('[data-diff]'),send=find('[type=submit]');
   const log=find('.approval-discussion-log'),status=find('[role=status]'),edit=find('[data-edit]'),review=find('[data-review]');
+  const placeholder=input.placeholder;
   const prompt=lfT('按仓库说明本次改动、测试结果和待确认项','Summarize changes, tests and outstanding questions by repository');
+  const suggestion=document.createElement('button');
+  suggestion.type='button';
+  suggestion.className='button ghost small';
+  suggestion.textContent=prompt;
+  suggestion.onclick=()=>{if(!busy){thread.draft=input.value=prompt;refresh();input.focus()}};
   input.value=thread.draft;
-  let busy=false,ready=false,targets={},confirming=false;
+  let busy=false,ready=false,targets={},confirming=false,request=null;
   function refresh(){
     send.disabled=!ready||busy||!input.value.trim();
     diff.disabled=edit.disabled=review.disabled=!ready||busy;
     input.readOnly=busy&&ready;
     form.setAttribute('aria-busy',String(busy));
   }
-  function draw(){
-    log.replaceChildren();
-    if(!thread.history.length){
-      const suggestion=document.createElement('button');
-      suggestion.type='button';
-      suggestion.className='button ghost small';
-      suggestion.textContent=prompt;
-      suggestion.onclick=()=>{if(!busy){thread.draft=input.value=prompt;refresh();input.focus()}};
-      log.appendChild(suggestion);
+  function appendTurn(question){
+    suggestion.remove();
+    const pair=document.createElement('div');
+    pair.innerHTML=`<div class="approval-discussion-question"><strong>${lfT('你','You')}</strong></div>
+      <div class="approval-discussion-answer"><strong>AI</strong></div>`;
+    pair.querySelector('.approval-discussion-question').append(document.createTextNode(question));
+    log.appendChild(pair);
+    return pair;
+  }
+  function showAnswer(pair,turn){
+    const reply=pair.querySelector('.approval-discussion-answer');
+    const body=document.createElement('div');
+    body.className='markdown-body';
+    // Use the workbench's escaped Markdown, without images or artifact controls.
+    body.innerHTML=renderMarkdown(turn.answer,{copyCode:false});
+    reply.querySelector('.approval-discussion-wait')?.remove();
+    reply.appendChild(body);
+    if(turn.coverage?.length)reply.appendChild(discussionCoverage(turn));
+  }
+  function showWait(pair,controller){
+    const wait=document.createElement('div');
+    wait.className='approval-discussion-wait';
+    wait.innerHTML=`<span>${lfT('正在思考','Thinking')}<span class="approval-discussion-dots" aria-hidden="true"><i></i><i></i><i></i></span></span>
+      <span data-elapsed aria-hidden="true"></span>
+      <button type="button" class="button ghost small" data-stop>${lfT('停止等待','Stop waiting')}</button>`;
+    wait.querySelector('[data-stop]').onclick=()=>controller.abort();
+    pair.querySelector('.approval-discussion-answer').appendChild(wait);
+    const elapsed=wait.querySelector('[data-elapsed]'),start=performance.now();
+    function tick(){
+      const seconds=Math.floor((performance.now()-start)/1000);
+      elapsed.textContent=lfT(`${seconds} 秒`,`${seconds}s`);
     }
-    for(const turn of thread.history){
-      for(const [kind,text] of [['question',turn.question],['answer',turn.answer]]){
-        const entry=document.createElement('div');
-        entry.className='approval-discussion-'+kind;
-        const label=document.createElement('strong');
-        label.textContent=kind==='question'?lfT('你','You'):'AI';
-        entry.append(label,document.createTextNode(text));
-        if(kind==='answer'&&turn.coverage?.length)entry.appendChild(discussionCoverage(turn));
-        log.appendChild(entry);
-      }
-    }
-    log.scrollTop=log.scrollHeight;
+    tick();
+    return setInterval(tick,1000);
   }
   function dismiss(){
     if(confirming)return;
-    controller.abort();
     if(panel.open)panel.close();
+    request?.abort();
     panel.remove();
     window.removeEventListener('hashchange',dismiss);
     if(opener.isConnected)opener.focus();
   }
   async function ask(question){
     if(busy)return;
+    const controller=new AbortController();
+    request=controller;
     busy=true;
+    status.textContent=question?'':lfT('正在核对验收状态…','Checking approval…');
+    // Pending questions are visible immediately but never enter model history.
+    let pending,timer;
+    if(question){
+      thread.draft=input.value;
+      input.value='';
+      input.placeholder=lfT('AI 回复后可继续提问','You can ask a follow-up after the reply.');
+      pending=appendTurn(question);
+      timer=showWait(pending,controller);
+      log.scrollTop=log.scrollHeight;
+    }
     refresh();
-    status.textContent=question?lfT('正在分析本轮改动…','Reviewing this attempt…'):lfT('正在核对验收状态…','Checking approval…');
+    function finish(){
+      controller.signal.onabort=null;
+      clearInterval(timer);
+      if(pending){
+        pending.remove();
+        if(!thread.history.length)log.appendChild(suggestion);
+        input.value=thread.draft;
+      }
+      input.placeholder=placeholder;
+      request=null;
+      busy=false;
+      refresh();
+      if(panel.open&&question&&!panel.contains(document.activeElement))input.focus({preventScroll:true});
+    }
+    controller.signal.onabort=finish;
     try{
       const data=await api(`/api/runs/${encodeURIComponent(id)}/approval-discussion`,{
         method:'POST',silent:true,signal:controller.signal,
@@ -122,21 +166,28 @@ function openApprovalDiscussion(opener){
       review.hidden=!targets.reviewId;
       find('footer').hidden=edit.hidden&&review.hidden;
       status.textContent='';
-      if(question){
-        if(!data.answer)throw new Error(lfT('未收到答复，请重试','No reply. Please retry.'));
-        thread.history.push({question,answer:data.answer,coverage:data.diffCoverage,skipped:data.diffSkippedRepositories});
-        if(thread.history.length>12)thread.history.shift();
-        thread.draft=input.value='';
-        draw();
+      if(pending){
+        if(!data.answer?.trim())throw new Error(lfT('未收到答复，请重试','No reply. Please retry.'));
+        const turn={question,answer:data.answer,coverage:data.diffCoverage,skipped:data.diffSkippedRepositories};
+        const follow=log.scrollHeight-log.scrollTop-log.clientHeight<32;
+        showAnswer(pending,turn);
+        thread.history.push(turn);
+        if(thread.history.length>12){thread.history.shift();log.firstElementChild.remove()}
+        // Show the start of a long reply, unless the reader scrolled back.
+        if(follow){
+          const reply=pending.querySelector('.approval-discussion-answer');
+          log.scrollTop+=Math.max(0,reply.getBoundingClientRect().top-log.getBoundingClientRect().top-12);
+        }
+        pending=null;
+        thread.draft='';
         if(diff.checked&&!data.diffIncluded)status.textContent=lfT('未获取到可用的源码差异，本轮仅参考步骤输出。','No eligible diffs were available; this answer uses step reports.');
-      }
+      }else log.scrollTop=log.scrollHeight;
     }catch(err){
+      if(controller.signal.aborted)return;
       if(err.code==='APPROVAL_CHANGED')ready=false;
-      if(!controller.signal.aborted)status.textContent=err.message;
+      status.textContent=err.message;
     }finally{
-      busy=false;
-      refresh();
-      if(panel.open&&question)input.focus();
+      if(!controller.signal.aborted)finish();
     }
   }
   async function replay(modify){
@@ -196,7 +247,8 @@ function openApprovalDiscussion(opener){
     event.preventDefault();
     if(ready&&input.value.trim())ask(input.value.trim());
   };
-  draw();
+  if(!thread.history.length)log.appendChild(suggestion);
+  for(const turn of thread.history)showAnswer(appendTurn(turn.question),turn);
   panel.showModal();
   input.focus();
   ask('');
