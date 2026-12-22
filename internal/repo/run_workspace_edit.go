@@ -58,6 +58,9 @@ func (r *RunsRepo) withWorkspaceWriter(runID string, userID int64, mainBot bool,
 			return err
 		}
 		run := runFromRow(row)
+		if run.WorkspaceTakeover != nil {
+			return ErrWorkspaceTaken
+		}
 		allowed := run.HumanEditable()
 		if mainBot {
 			allowed = workspacePaused(row) || run.LiveWorkspace()
@@ -74,6 +77,11 @@ func (r *RunsRepo) ReleaseWorkspaceEditor(runID string, userID int64, beforeRele
 		row, err := r.takeRunForUpdate(tx, runID)
 		if err != nil {
 			return err
+		}
+		// Claiming external control already required all terminals to close.
+		// A late pagehide from an embedded IDE owns no lease here.
+		if len(row.WorkspaceTakeover) != 0 {
+			return nil
 		}
 		for _, close := range beforeRelease {
 			if err := close(runFromRow(row)); err != nil {

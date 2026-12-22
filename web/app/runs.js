@@ -502,7 +502,10 @@ function runFailurePhase(r){
   // settling when the failure is the only thing left open.
   return steps.some(node=>['running','pending_input','waiting_approval'].includes(node?.status))?'parallel':'settling';
 }
-function runControlSignature(r){return `${r?.status||''}:${Boolean(r?.pauseRequested)}:${Boolean(r?.cancelRequested)}:${r?.admissionState||''}:${runFailurePhase(r)}:${runAwaitsConfirmation(r)}:${runHasFailedStep(r)}`}
+function runControlSignature(r){
+  const active=r?.status==='running'?Object.entries(r.nodes||{}).filter(([,n])=>n?.status==='running').map(([id,n])=>id+'/'+n.attempt).join(','):'';
+  return `${r?.status||''}:${Boolean(r?.pauseRequested)}:${Boolean(r?.cancelRequested)}:${r?.admissionState||''}:${runFailurePhase(r)}:${runAwaitsConfirmation(r)}:${runHasFailedStep(r)}:${r?.workspaceTakeover?.until||''}:${r?.status==='waiting'?r.revision:active}`;
+}
 // Cancelling a running run is asynchronous: right after the request the run is
 // still running with cancelRequested set until its active steps have stopped.
 function runCancelToast(run){if(normalizeRunStatus(run?.status)==='cancelled')return run.admissionState==='unstarted'?'已取消排队':'运行已取消';return run?.cancelRequested?'正在取消运行，正在终止执行中的节点':`当前状态：${runDisplayStatus(run)}`}
@@ -517,6 +520,7 @@ async function syncRunControlState(runId){
   return run;
 }
 function runDisplayStatus(r){
+  if(r?.workspaceTakeover)return workspaceHandoffTitle(r.workspaceTakeover);
   if(r?.pauseRequested||r?.status==='paused')return '已暂停';
   if(r?.kind==='workspace')return '对话工作区';
   const failure=runFailurePhase(r);
@@ -1442,7 +1446,7 @@ function inspectorNeedsRefresh(host,r){
   const selected=state.selectedRunNode,nr=runNodeForDisplay(r,r.nodes?.[selected]);
   if((nr.status==='skipped')!==Boolean(host.querySelector('.node-skip-reason')))return true;
   if(Boolean(r.pauseRequested)!==Boolean(host.querySelector('.paused-run-callout')))return true;
-  if(r.pauseRequested){
+  if(r.pauseRequested&&!r.workspaceTakeover){
     const hasContextField=Boolean(host.querySelector('.paused-run-callout [data-human-context]'));
     if(hasContextField!==isRunPausedForAgent(r))return true;
   }
@@ -3368,6 +3372,7 @@ function renderRunDetail(r){
   if(keepPreview){const fresh=host.querySelector('iframe[data-preview-frame]');if(fresh)fresh.replaceWith(existingPreviewFrame);}
   const headerActions=host.querySelector('.run-header-actions');if(r.status==='running'&&runFailurePhase(r)!=='settling'&&headerActions)headerActions.querySelector('[data-cancel-run]')?.insertAdjacentHTML('beforebegin','<button class="button ghost small" data-pause-run>暂停运行</button>');
   const nonSOP=r.kind==='workspace'||runIsGroupMode(r);
+  if(!nonSOP&&r.status==='running'&&!r.pauseRequested)headerActions?.querySelector('[data-pause-run]')?.insertAdjacentHTML('afterend',workspaceHandoffSlot(r));
   if(nonSOP){
     host.querySelectorAll('[data-open-flow],[data-pause-run],[data-resume-run],[data-refresh-run-sop],[data-rerun-from-here],[data-pass-node],[data-approve],[data-reject],[data-retry-node],[data-decline-retry]').forEach(el=>el.remove());
     if(runIsGroupMode(r))host.querySelector('[data-cancel-run]')?.remove();
@@ -3377,7 +3382,11 @@ function renderRunDetail(r){
   const attentionId=r.status==='failed'?(r.nodes?.[selected?.id]?.status==='failed'?selected.id:failId):waitId;
   const focusNode=nodes.find(n=>n.id===attentionId)||selected;
   const focusNr=focusNode?(r.nodes?.[focusNode.id]||{}):nr;
-  if(r.status==='queued'){
+  if(r.workspaceTakeover){
+    host.querySelectorAll('[data-cancel-run],[data-refresh-run-sop],[data-rerun-from-here],[data-pause-run]').forEach(el=>el.remove());
+    host.querySelector('.run-detail-header')?.insertAdjacentHTML('afterend',workspaceHandoffPanel(r));
+    host.querySelector('.node-inspector .approval-callout')?.remove();
+  }else if(r.status==='queued'){
     host.querySelector('[data-cancel-run]')?.replaceChildren(document.createTextNode('取消排队'));
     host.querySelector('.run-detail-header')?.insertAdjacentHTML('afterend',queuedRunCalloutHTML(r));
   }else if(r.status==='failed'&&r.executionContext?.executionPool==='project-auto'&&!r.executionContext.executionMode){

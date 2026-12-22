@@ -144,7 +144,10 @@
     if (editing && busy) details.push(t('等待工作区空闲…','Waiting for the workspace…'));
     else if (editing && preparing) details.push(t('正在准备终端环境…','Preparing the terminal…'));
     const seconds = Number(currentInfo?.idleTimeoutSeconds);
-    if (seconds > 0) {
+    if (currentInfo?.workspaceTakeover && Date.parse(currentInfo.workspaceTakeover.until)>Date.now()) {
+      const until=new Date(currentInfo.workspaceTakeover.until).toLocaleString();
+      details.push(english ? 'Manual control · protected until '+until : '人工接管 · 保护至 '+until);
+    } else if (seconds > 0) {
       const [amount, unit] = seconds % 3600 === 0 ? [seconds / 3600, 'hour']
         : seconds % 60 === 0 ? [seconds / 60, 'minute'] : [seconds, 'second'];
       const idle = new Intl.NumberFormat(english ? 'en' : 'zh', { style: 'unit', unit, unitDisplay: 'long' }).format(amount);

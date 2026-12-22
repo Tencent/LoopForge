@@ -546,6 +546,10 @@ AI 助手页（`#assistantView`，路由 `#/assistant`）在设置导航「管�
 | `chatbot/src/HarnessSelect.jsx`、`harness-select-model.js`、`harness-controls.css` | 工作台的 React 下拉组件、可测试的选项 / 键盘 / 定位逻辑及样式 |
 | `web/app/sops.js`、`web/app/sop-catalog.css` | 流程模板卡片模板（`projectSOPCard`、`sharedSOPCard`、`genericSOPCard`）、徽标映射、「⋯」菜单浮层、`sopCatalogMotion` 入场 / FLIP / 退出动效 |
 
+### 原生工作区人工接管
+
+运行详情的「暂停并接管」只在单个开发或测试 Agent 执行时出现。已暂停或等待人工验收时，在原操作区显示「人工接管」。接管卡片在运行详情、待我确认和需求侧栏共用；原操作由接管人、保护期限和交还选项替代，不参与批量审批。按钮由服务端按当前用户和节点返回，沿用工作台二次确认和窄屏自动换行。参见 [接管说明](docs/workspace-handoff.md)。
+
 ## 验证与交付
 
 修改后执行与改动对应的检查：

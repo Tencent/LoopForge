@@ -1,0 +1,27 @@
+.workspace-handoff {
+  display: grid;
+  min-width: 0;
+  gap: 10px;
+  overflow-wrap: anywhere;
+  color: var(--hui-text);
+}
+.workspace-handoff :is(.callout-title-row, .workspace-handoff-actions),
+.workspace-handoff-actions {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  max-width: 100%;
+}
+.workspace-handoff-actions[hidden],
+.workspace-handoff .workspace-handoff-actions[hidden] { display: none; }
+.workspace-handoff :is(.callout-text, [role="status"]) {
+  margin: 0;
+  color: var(--hui-muted);
+  font-size: 13px;
+  line-height: 1.55;
+}
+.workspace-handoff-actions .button { white-space: normal; }
+@media (max-width: 560px) {
+  .workspace-handoff .workspace-handoff-actions .button { flex: 1 1 140px; }
+}

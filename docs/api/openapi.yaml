@@ -564,7 +564,7 @@ paths:
       description: Requires project membership. Separates execution progress, verification results and explicit delivery acceptance. Returns mode (sop or workspace), status, waitingReason, allowedActions and acceptance evidence. Workspaces and historical role-group records allow no LOOP actions.
       responses:
         "200":
-          description: Current control state
+          description: "Current control state, revision, optional workspaceTakeover (ownerId, ownerName, until, nodeId) and caller-specific workspaceHandoff (actions, machineName, nodeId, attempt, reworkCount, targets). A pending handback blocks ordinary decisions even after protection expires."
         "403":
           $ref: "#/components/responses/Forbidden"
         "404":
@@ -3791,6 +3791,41 @@ paths:
           $ref: "#/components/responses/Unauthorized"
         "404":
           $ref: "#/components/responses/NotFound"
+  /api/runs/{id}/workspace/handoff:
+    parameters:
+      - {name: id, in: path, required: true, schema: {type: string}}
+    post:
+      tags: [Runs]
+      operationId: handoffRunWorkspace
+      summary: Protect a native checkout or hand it back to the same LOOP
+      description: |
+        Read getRunControl first. Use only a returned workspaceHandoff action after
+        explicit human confirmation. Requires project write, native path and node rights.
+        pause_claim interrupts a single development or test agent first; a timeout
+        may leave the run paused but unclaimed. claim restores an archived checkout
+        if necessary. renew resets the eight-hour window. return requires a matching
+        snapshot fingerprint. review runs only review, develop runs development then
+        review. resume continues an interrupted step. None of these actions approves a gate.
+        On timeouts or conflicts refresh control state before any new confirmation.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [action, revision, confirm]
+              properties:
+                action: {type: string, enum: [pause_claim, claim, renew, return, review, develop, resume]}
+                revision: {type: integer, minimum: 1}
+                confirm: {type: boolean, const: true}
+                context: {type: string, description: "Required for develop; optional for review and resume. Maximum 7600 UTF-8 bytes."}
+            example: {action: claim, revision: 42, confirm: true}
+      responses:
+        "200": {description: Action accepted. Read getRunControl again for the new revision and choices.}
+        "400": {description: Missing confirmation or invalid body}
+        "403": {description: Not authorized or no safe handoff path}
+        "404": {description: Run not found}
+        "409": {description: Busy or changed run, unavailable workspace, or changed files on return}
   /api/runs/{runId}/workspace/restore:
     parameters:
       - $ref: "#/components/parameters/RunId"

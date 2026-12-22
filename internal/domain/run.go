@@ -20,6 +20,7 @@ type Run struct {
 	WorkspaceEditorID  int64              `json:"workspaceEditorId,omitempty"`
 	WorkspaceEditUntil time.Time          `json:"workspaceEditUntil,omitempty"`
 	WorkspaceRoot      string             `json:"workspaceRoot,omitempty"`
+	WorkspaceTakeover  *WorkspaceTakeover `json:"workspaceTakeover"`
 	WorkspaceCleanedAt time.Time          `json:"workspaceCleanedAt,omitempty"`
 	// WorkspaceCleanupNotBefore delays terminal workspace deletion while a
 	// preview finalizer still needs the run directory. Zero means no hold.
@@ -83,7 +84,7 @@ func (r Run) LiveWorkspace() bool {
 // an AI IDE they edit at any time, also while LOOP agents run: nothing pauses,
 // expectedSha256 catches conflicting writes and agents re-read what changed.
 func (r Run) HumanEditable() bool {
-	if !r.WorkspaceCleanedAt.IsZero() {
+	if !r.WorkspaceCleanedAt.IsZero() || r.WorkspaceTakeover != nil {
 		return false
 	}
 	switch r.Status {

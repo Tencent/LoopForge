@@ -4,6 +4,7 @@ import (
 	"errors"
 
 	"agentflow/internal/domain"
+	"agentflow/internal/repo"
 )
 
 var ErrNodeDecisionChanged = errors.New("本轮节点状态已变化，请刷新页面或查看最新消息后再操作")
@@ -18,9 +19,22 @@ type NodeExpectation struct {
 	// Old clients don't send a snapshot. They can decide the initial
 	// attempt only, never a later attempt of the same node.
 	InitialApproval bool
+	// Constructed only by the handback path, never decoded from a request.
+	handback *repo.HandbackGuard
 }
 
 func checkNodeExpectation(run domain.Run, expected []NodeExpectation) error {
+	if run.WorkspaceTakeover != nil {
+		if len(expected) == 0 || expected[0].handback == nil {
+			return repo.ErrWorkspaceTaken
+		}
+		g := expected[0].handback
+		if g.Revision != run.Revision || g.ActorID != run.WorkspaceTakeover.OwnerID || run.WorkspaceTakeover.NodeID != expected[0].NodeID {
+			return ErrNodeDecisionChanged
+		}
+	} else if len(expected) > 0 && expected[0].handback != nil {
+		return ErrNodeDecisionChanged
+	}
 	if len(expected) == 0 {
 		return nil
 	}

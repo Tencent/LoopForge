@@ -1505,6 +1505,7 @@ async function reopenDeliveredIssue(issueId){
   }catch(err){toast(err.message)}
 }
 function canRerunFromNode(r){
+  if(r?.workspaceTakeover)return false;
   if(!r||gongfengIssueClosed(runContext(r).issue))return false;
   return ['waiting','failed','cancelled','succeeded'].includes(r.status)&&
     !Object.values(r.nodes||{}).some(n=>['running','pending_input'].includes(n?.status))&&

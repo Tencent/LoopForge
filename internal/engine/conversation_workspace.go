@@ -417,6 +417,9 @@ func (e *Engine) noteConversationWorkspaceRebound(id, message string) {
 // claimIdleConversationWorkspace returns managed=true even on save failure, so
 // legacy immediate cleanup can never delete files that were not persisted.
 func (e *Engine) claimIdleConversationWorkspace(run domain.Run, now time.Time) (managed, claimed bool, release func(), err error) {
+	if run.WorkspaceTakeover.Protected(now) {
+		return true, false, nil, nil
+	}
 	if sharesWorkspace(run) {
 		return false, false, nil, nil
 	}
