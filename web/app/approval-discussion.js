@@ -2,6 +2,71 @@
 // Scope drafts to the actor and the exact gate attempt, including across SSE repaints.
 const approvalThreads=new Map();
 
+function approvalStepContent(icon,title,hint){
+  return `<span class="approval-step-title">${huiIcon(icon)}${escapeHTML(title)}</span>
+    <span class="approval-step-hint">${escapeHTML(hint)}</span>`;
+}
+
+// These IDs come from the server's allowed path. Use the frozen run's labels,
+// not the current template or the display order of its steps.
+function approvalStepPrompt({runId,steps,title,message,confirmText,required=false,value='',icon,label,placeholder}){
+  const snapshot=[cachedRun(runId),...(state.approvalItems||[])].find(run=>
+    run?.id===runId&&run.workflowSnapshot?.nodes?.length)?.workflowSnapshot;
+  const names=steps.filter(Boolean).map(id=>{
+    const node=snapshot?.nodes.find(n=>n.id===id);
+    return node?workflowStepDisplayName(snapshot,node):id;
+  });
+  return afOpenDialog(()=>{
+    const field=$('#confirmPromptMultiline'),wrap=$('#confirmPromptWrap'),ok=$('#confirmOkBtn');
+    $('#confirmTitle').textContent=title;
+    $('#confirmMessage').textContent=message;
+    setConfirmIcon('info',icon||(required?'edit':'review'));
+    const path=document.createElement('div');
+    path.className='approval-step-path';
+    path.setAttribute('data-i18n-skip','');
+    path.textContent=names.join(' → ');
+    path.hidden=!names.length;
+    wrap.before(path);
+    wrap.hidden=false;
+    $('#confirmPromptInput').hidden=true;
+    $('#confirmPromptLabel').htmlFor=field.id;
+    $('#confirmPromptLabel').textContent=label||(required
+      ?lfT('修改要求（必填）','Change instructions (required)'):lfT('评审重点（选填）','Review focus (optional)'));
+    field.hidden=false;
+    field.required=required;
+    field.placeholder=placeholder||(required
+      ?lfT('说明要修改的内容和需要保留的行为','Describe what to change and what to preserve')
+      :lfT('例如：重点检查是否影响原有功能','For example, check for regressions in existing features'));
+    field.value=value;
+    field.setSelectionRange(0,0);
+    field.scrollTop=0;
+    const warning=document.createElement('span');
+    warning.className='approval-step-warning';
+    warning.setAttribute('role','status');
+    wrap.appendChild(warning);
+    ok.textContent=confirmText;
+    ok.className='button primary';
+    $('#confirmCancelBtn').textContent=lfT('取消','Cancel');
+    function validate(){
+      const text=field.value.trim(),long=new TextEncoder().encode(text).length>7600;
+      warning.textContent=long?lfT('内容过长，请精简至 7600 字节以内。','Shorten the instructions to 7,600 bytes.'):'';
+      ok.disabled=long||(required&&!text);
+    }
+    field.addEventListener('input',validate);
+    validate();
+    return {focus:field,value:confirmed=>{
+      validate();
+      const result=confirmed&&!ok.disabled?field.value.trim():null;
+      field.removeEventListener('input',validate);
+      field.required=ok.disabled=false;
+      field.value=field.placeholder='';
+      warning.remove();
+      path.remove();
+      return result;
+    }};
+  });
+}
+
 // Use only the checkouts returned by the authorized gate check. Keep the
 // selection (including "none") with this page's thread, not across approvals.
 function discussionDiffPicker(scope,thread,{diffRepositories:repos=[],diffRepositoryLimit}){
@@ -86,7 +151,7 @@ function openApprovalDiscussion(opener){
     <div class="approval-discussion-log" role="log" aria-live="polite" tabindex="0" data-i18n-skip></div>
     <form>
       <p role="status"></p>
-      <textarea rows="3" maxlength="2000" aria-label="${lfT('提问','Question')}" placeholder="${lfT('有哪些改动？还有哪些风险？','What changed? What remains unverified?')}"></textarea>
+      <textarea rows="2" maxlength="2000" aria-label="${lfT('提问','Question')}" placeholder="${lfT('有哪些改动？还有哪些风险？','What changed? What remains unverified?')}"></textarea>
       <div class="approval-discussion-bar">
         <div class="approval-discussion-sources" hidden>
           <label><input type="checkbox" data-diff>${lfT('附带部分源码差异给模型','Include partial source diffs')}<span data-diff-count></span></label>
@@ -95,8 +160,11 @@ function openApprovalDiscussion(opener){
         <button type="submit" class="button primary">${lfT('发送','Send')}</button></div>
     </form>
     <footer hidden>
-      <button type="button" class="button ghost" data-review hidden>${lfT('重新评审','Review again')}</button>
-      <button type="button" class="button hui-btn-soft" data-edit hidden>${lfT('微调并复审','Refine and review')}</button>
+      <span>${lfT('下一步（可选）','Next steps (optional)')}</span>
+      <div class="approval-discussion-choices">
+        <button type="button" class="approval-step-choice" data-review hidden>${approvalStepContent('review',lfT('仅重新评审','Review only'),lfT('检查代码，不自动返工','Check code without rework.'))}</button>
+        <button type="button" class="approval-step-choice" data-edit hidden>${approvalStepContent('edit',lfT('修改代码并复审','Edit and review'),lfT('按要求修改、自测和评审','Make changes, test and review.'))}</button>
+      </div>
     </footer></div>`;
   document.body.appendChild(panel);
   window.AgentFlowHarnessIcons?.hydrate?.(panel);
@@ -115,6 +183,10 @@ function openApprovalDiscussion(opener){
   function refresh(){
     send.disabled=!ready||busy||!input.value.trim();
     edit.disabled=review.disabled=!ready||busy;
+    for(const action of log.querySelectorAll('[data-use-answer]')){
+      action.hidden=!targets.editId;
+      action.disabled=edit.disabled;
+    }
     for(const check of sources.querySelectorAll('input'))check.disabled=!ready||busy;
     input.readOnly=busy&&ready;
     form.setAttribute('aria-busy',String(busy));
@@ -137,6 +209,21 @@ function openApprovalDiscussion(opener){
     reply.querySelector('.approval-discussion-wait')?.remove();
     reply.appendChild(body);
     if(turn.coverage?.length)reply.appendChild(discussionCoverage(turn));
+    const tools=document.createElement('div');
+    tools.className='approval-discussion-tools';
+    tools.innerHTML=`<button type="button" data-copy-answer>${huiIcon('copy')}<span aria-live="polite">${lfT('复制回答','Copy answer')}</span></button>
+      <button type="button" data-use-answer hidden>${lfT('用作修改要求','Use as instructions')}${huiIcon('arrow-right')}</button>`;
+    const copy=tools.querySelector('[data-copy-answer]'),label=copy.querySelector('span');
+    let reset;
+    copy.onclick=async()=>{
+      const copied=await writeClipboardText(turn.answer,panel);
+      clearTimeout(reset);
+      label.textContent=copied?lfT('已复制','Copied'):lfT('复制失败，请手动复制','Copy failed. Copy manually.');
+      reset=setTimeout(()=>{label.textContent=lfT('复制回答','Copy answer')},2200);
+    };
+    tools.querySelector('[data-use-answer]').onclick=event=>replay(true,event.currentTarget,turn.answer);
+    reply.appendChild(tools);
+    window.AgentFlowHarnessIcons?.hydrate?.(tools);
   }
   function showWait(pair,controller){
     const wait=document.createElement('div');
@@ -236,7 +323,7 @@ function openApprovalDiscussion(opener){
       if(!controller.signal.aborted)finish();
     }
   }
-  async function replay(modify){
+  async function replay(modify,trigger,value=''){
     const target=modify?targets.editId:targets.reviewId;
     if(!ready||busy||!target)return;
     busy=confirming=true;
@@ -244,23 +331,18 @@ function openApprovalDiscussion(opener){
     // Use the workbench's standard confirmation surface. Never send the
     // transcript to the coding agent, only the instructions the user reviewed.
     panel.close();
-    const run=cachedRun(id);
-    const name=run?.workflowSnapshot?.nodes?.find(n=>n.id===target)?.name||target;
-    const title=modify?lfT('微调并复审','Refine and review'):lfT('重新评审','Review again');
     let accepted=false;
     try{
-      const context=await afPrompt({title,multiline:true,messageData:true,
+      const context=await approvalStepPrompt({
+        runId:id,steps:[modify&&targets.editId,targets.reviewId,nodeId],required:modify,value,
+        title:modify?lfT('修改代码并复审','Edit and review'):lfT('重新评审现有代码','Review current code'),
         message:modify
-          ?lfT(`从「${name}」开始，在原工作区微调并复审。复审可按流程自动返工，完成后仍需人工验收。`,
-            `Start at “${name}” in this workspace. Review may request automatic rework. Human approval is still required.`)
-          :lfT(`只重跑「${name}」。发现需要修改的问题时会停下等你决定，不自动返工。`,
-            `Rerun only “${name}”. If changes are needed, wait for your decision without automatic rework.`),
-        label:modify?lfT('请核对并编辑微调要求（必填）','Check and edit the requested change (required)'):lfT('复审重点（可选）','Review focus (optional)'),
-        defaultValue:modify?(input.value.trim()||thread.history.at(-1)?.answer||''):'',
-        confirmText:lfT('开始执行','Start')});
+          ?lfT('在原工作区修改并自测，复审可按流程自动返工。完成后仍需人工验收，不直接推送。\n讨论时勾选的仓库不限制修改范围，请写明要改的仓库。',
+            'Edit and test in this workspace. Review may trigger rework. Human approval is still required before push.\nDiff selection does not limit edits. Specify which repositories to change.')
+          :lfT('评审发现问题时等你决定，不自动返工。',
+            'Rerun only the review. If changes are needed, wait for your decision without automatic rework.'),
+        confirmText:modify?lfT('开始修改','Start editing'):lfT('开始评审','Start review')});
       if(context==null)return;
-      if(modify&&!context.trim()){status.textContent=lfT('请先填写要修改的内容。','Enter a change request first.');return}
-      if(new TextEncoder().encode(context).length>7600){status.textContent=lfT('说明太长，请精简到 7600 字节以内。','Shorten the instructions to 7,600 bytes.');return}
       status.textContent=lfT('正在提交，请稍候…','Submitting…');
       panel.showModal();
       await requestRunActivation(id,'retry',{nodeId:target,fromApprovalId:nodeId,expected,context:context.trim()});
@@ -276,15 +358,15 @@ function openApprovalDiscussion(opener){
     }finally{
       busy=confirming=false;
       if(accepted)dismiss();
-      else{if(!panel.open)panel.showModal();refresh();input.focus()}
+      else{if(!panel.open)panel.showModal();refresh();(ready?trigger:input).focus({preventScroll:true})}
     }
   }
   find('[data-close]').onclick=dismiss;
   panel.oncancel=event=>{event.preventDefault();dismiss()};
   panel.onclick=event=>{if(event.target===panel)dismiss()};
   window.addEventListener('hashchange',dismiss);
-  edit.onclick=()=>replay(true);
-  review.onclick=()=>replay(false);
+  edit.onclick=()=>replay(true,edit);
+  review.onclick=()=>replay(false,review);
   input.oninput=()=>{thread.draft=input.value;refresh()};
   input.onkeydown=event=>{
     if(event.key==='Enter'&&(event.ctrlKey||event.metaKey)&&!event.isComposing){event.preventDefault();form.requestSubmit()}

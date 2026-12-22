@@ -1,7 +1,7 @@
 /* Approval questions share one surface across the run, issue and approval views. */
 .approval-discussion {
   padding: 0;
-  width: min(620px, calc(100vw - 24px));
+  width: min(660px, calc(100vw - 24px));
   max-width: none;
   max-height: none;
   border: 1px solid var(--hui-border);
@@ -15,11 +15,11 @@
 .approval-discussion .approval-discussion-content {
   display: flex;
   flex-direction: column;
-  height: min(680px, calc(100dvh - 40px));
+  height: min(740px, calc(100dvh - 32px));
   overflow-y: auto;
   overscroll-behavior: contain;
 }
-.approval-discussion :is(header, .approval-discussion-bar, footer) {
+.approval-discussion :is(header, .approval-discussion-bar) {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -81,6 +81,14 @@
 .approval-discussion .approval-discussion-coverage { margin-top: 10px; color: var(--hui-secondary); font-size: 12px; }
 .approval-discussion .approval-discussion-coverage summary { cursor: pointer; color: var(--hui-accent); }
 .approval-discussion .approval-discussion-coverage p { margin-top: 6px; overflow-wrap: anywhere; white-space: pre-line; }
+.approval-discussion .approval-discussion-tools { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 12px; margin-top: 8px; }
+.approval-discussion .approval-discussion-tools button {
+  display: inline-flex; gap: 5px; align-items: center; min-height: 28px; padding: 2px 4px;
+  color: var(--hui-muted); font-size: 12px; border: none; border-radius: 5px; background: transparent; cursor: pointer;
+}
+.approval-discussion .approval-discussion-tools button[hidden] { display: none; }
+.approval-discussion .approval-discussion-tools [data-use-answer] { color: var(--hui-accent); }
+.approval-discussion .approval-discussion-tools button:hover:not(:disabled) { background: var(--hui-soft); color: var(--hui-accent-hover); }
 .approval-discussion form { padding: 12px 20px 14px; border-top: 1px solid var(--hui-border); }
 .approval-discussion [role=status]:not(:empty) { margin-bottom: 8px; color: var(--hui-warn); overflow-wrap: anywhere; }
 .approval-discussion [aria-busy=true] [role=status] { color: var(--hui-secondary); }
@@ -115,8 +123,40 @@
 .approval-discussion label { display: flex; gap: 6px; align-items: center; }
 .approval-discussion .button { flex: none; }
 .approval-discussion .button:hover { transform: none; }
-.approval-discussion footer { flex-wrap: wrap; justify-content: flex-end; border-top: 1px solid var(--hui-border); padding: 12px 20px; }
+.approval-discussion footer {
+  border-top: 1px solid var(--hui-border); padding: 12px 20px 16px;
+  color: var(--hui-muted); font-size: 12px;
+}
+.approval-discussion-choices { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 10px; margin-top: 8px; }
+.approval-step-choice {
+  display: flex; flex-direction: column; justify-content: flex-start; gap: 4px;
+  text-align: start; background: var(--hui-surface); color: var(--hui-text);
+  padding: 10px 12px; border: 1px solid var(--hui-border-strong); border-radius: 9px;
+  white-space: normal; overflow-wrap: anywhere; cursor: pointer;
+}
+.approval-step-title { display: flex; align-items: center; gap: 7px; font: 600 13px/1.5 var(--hui-sans); }
+.approval-step-title .harness-icon { flex: none; color: var(--hui-accent); }
+.approval-step-hint { color: var(--hui-secondary); font: 400 12px/1.5 var(--hui-sans); }
+.approval-step-choice:hover:not(:disabled) { background: var(--hui-accent-soft); border-color: var(--hui-accent); }
+.approval-step-choice:focus-visible, .approval-discussion-tools button:focus-visible {
+  outline: 2px solid var(--hui-accent); outline-offset: 2px;
+}
+#confirmModal .approval-step-path:not([hidden]) {
+  margin-top: 14px; padding: 9px 12px; border-radius: 8px;
+  background: var(--hui-soft); color: var(--hui-text); font: 500 13px/1.6 var(--hui-sans);
+  overflow-wrap: anywhere;
+}
+#confirmModal .approval-step-warning { color: var(--hui-error); font-size: 12px; }
+#confirmModal .approval-step-warning:empty { display: none; }
 @media (max-width: 520px) {
   .approval-discussion :is(header, .approval-discussion-log, form, footer) { padding-inline: 12px; }
   .approval-discussion textarea { font-size: 16px; }
+  .approval-discussion-choices { gap: 6px; }
+  .approval-discussion .approval-step-choice { padding: 8px; }
+  .approval-discussion .approval-step-title { gap: 4px; }
+}
+@media (max-height: 660px) {
+  .approval-discussion :is(header, form, footer) { padding-block: 8px; }
+  .approval-discussion .approval-discussion-log { padding-block: 10px; }
+  .approval-discussion .approval-step-choice { padding-block: 6px; }
 }

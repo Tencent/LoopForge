@@ -35,6 +35,12 @@ function submit(app,question){
   panel.querySelector('[type=submit]').click();
 }
 
+function editPrompt(app,text){
+  const field=app.document.querySelector('#confirmPromptMultiline');
+  field.value=text;
+  field.dispatchEvent(new app.window.Event('input'));
+}
+
 test('the picker defaults to all checkouts, sends only checked keys and remembers the choice per approval',async t=>{
   const repos=[{key:'1:a',name:'api'},{key:'2:b',name:'ui'},{key:'3:c',name:'<img src=x>'}];
   const app=await fixture(t,repos);
@@ -130,7 +136,7 @@ test('a pending question appears immediately and is answered in place without re
   assert.match(panel.querySelector('[role=log]').textContent,/Two/);
   assert.equal(panel.querySelector('textarea').value,'');
   assert.equal(panel.querySelector('form').getAttribute('aria-busy'),'true');
-  for(const selector of ['[type=submit]','[data-edit]','[data-review]','[data-diff]']){
+  for(const selector of ['[type=submit]','[data-edit]','[data-use-answer]','[data-review]','[data-diff]']){
     assert.ok(panel.querySelector(selector).disabled);
   }
   const reply=pending.closest('.approval-discussion-answer');
@@ -237,8 +243,17 @@ for(const [button,target] of [['edit','work'],['review','review']]){
     app.evaluate('syncRunControlState=async()=>({status:"running"})');
     const {document}=app;
     const click=()=>document.querySelector('[data-'+button+']').click();
+    submit(app,'A question, not instructions');
+    await settle();
     click();
     await settle();
+    const modify=button==='edit';
+    assert.equal(document.querySelector('#confirmTitle').textContent,modify?'修改代码并复审':'重新评审现有代码');
+    assert.equal(document.querySelector('#confirmOkBtn').textContent,modify?'开始修改':'开始评审');
+    assert.equal(document.querySelector('.approval-step-path').textContent,modify?'开发 → 评审 → 验收':'评审 → 验收');
+    assert.equal(document.querySelector('#confirmPromptMultiline').value,'');
+    assert.equal(document.querySelector('#confirmOkBtn').disabled,modify);
+    assert.match(document.querySelector('#confirmMessage').textContent,modify?/不限制修改范围/:/不自动返工/);
     document.querySelector('#confirmCancelBtn').click();
     await settle();
     const writes=()=>app.router.calls.filter(c=>c.path.endsWith('/retry'));
@@ -246,7 +261,7 @@ for(const [button,target] of [['edit','work'],['review','review']]){
     assert.ok(document.querySelector('.approval-discussion').open);
     click();
     await settle();
-    document.querySelector('#confirmPromptMultiline').value='Only this';
+    editPrompt(app,'Only this');
     document.querySelector('#confirmOkBtn').click();
     await settle();
     assert.equal(writes().length,1);
@@ -255,6 +270,72 @@ for(const [button,target] of [['edit','work'],['review','review']]){
     assert.ok(!app.router.calls.some(c=>c.path.endsWith('/approve')||c.path.endsWith('/reject')));
   });
 }
+
+test('copy and edit use the chosen reply, never the last answer, coverage or an unsent draft',async t=>{
+  const app=await fixture(t);
+  const {document}=app;
+  const answer='**First**: simplify `parse()`.';
+  app.router.post(discussion,({body})=>({targets,answer:body.question==='one'?answer:'Second',diffIncluded:true,
+    diffCoverage:[{repository:'project',included:1}]}));
+  for(const q of ['one','two']){submit(app,q);await settle()}
+  const field=document.querySelector('.approval-discussion textarea');
+  field.value='Keep my question';
+  field.dispatchEvent(new app.window.Event('input'));
+  const first=document.querySelector('.approval-discussion-answer');
+  let copied;
+  Object.defineProperty(app.window,'isSecureContext',{value:true});
+  app.window.navigator.clipboard.writeText=async text=>{copied=text};
+  await first.querySelector('[data-copy-answer]').onclick();
+  assert.equal(copied,answer);
+  app.window.navigator.clipboard.writeText=async()=>{throw new Error('blocked')};
+  document.execCommand=command=>{
+    copied=document.querySelector('dialog[open] textarea[readonly]').value;
+    return command==='copy';
+  };
+  await first.querySelector('[data-copy-answer]').onclick();
+  assert.equal(copied,answer);
+  assert.equal(document.querySelector('.approval-discussion textarea[readonly]'),null);
+  const use=first.querySelector('[data-use-answer]');
+  use.click();await settle();
+  assert.equal(document.querySelector('#confirmPromptMultiline').value,answer);
+  editPrompt(app,'界'.repeat(2600));
+  assert.ok(document.querySelector('#confirmOkBtn').disabled);
+  assert.match(document.querySelector('.approval-step-warning').textContent,/7600/);
+  editPrompt(app,'   ');
+  assert.ok(document.querySelector('#confirmOkBtn').disabled);
+  document.querySelector('#confirmCancelBtn').click();await settle();
+  assert.equal(field.value,'Keep my question');
+  assert.equal(document.activeElement,use);
+  assert.equal(document.querySelector('.approval-step-path'),null);
+  assert.equal(document.querySelector('#confirmOkBtn').disabled,false);
+  const writes=()=>app.router.calls.filter(c=>c.path.endsWith('/retry'));
+  assert.equal(writes().length,0);
+  app.evaluate('syncRunControlState=async()=>({status:"running"})');
+  use.click();await settle();
+  editPrompt(app,'  Confirmed instructions  ');
+  document.querySelector('#confirmOkBtn').click();await settle();
+  assert.deepEqual(writes().map(c=>c.body),[{nodeId:'work',fromApprovalId:'gate',expected,context:'Confirmed instructions'}]);
+});
+
+test('reopened answers honor current targets and approval-list step names',async t=>{
+  const app=await fixture(t);
+  const {document}=app;
+  submit(app,'Check this');await settle();
+  document.querySelector('.approval-discussion [data-close]').click();
+  app.evaluate(`state.approvalItems=[state.activeRun];state.activeRun=null;`);
+  app.router.post(discussion,{targets:{reviewId:'review'}});
+  document.querySelector('[data-approval-discuss]').click();await settle();
+  assert.ok(document.querySelector('[data-use-answer]').hidden);
+  assert.ok(document.querySelector('.approval-discussion [data-edit]').hidden);
+  assert.ok(!document.querySelector('[data-copy-answer]').hidden);
+  document.querySelector('.approval-discussion [data-review]').click();await settle();
+  assert.equal(document.querySelector('.approval-step-path').textContent,'评审 → 验收');
+  document.querySelector('#confirmCancelBtn').click();await settle();
+  app.router.post(discussion,{error:'changed',code:'APPROVAL_CHANGED'},409);
+  submit(app,'More');await settle();
+  assert.ok(document.querySelector('.approval-discussion [data-review]').disabled);
+  assert.ok(!app.router.calls.some(c=>c.path.endsWith('/retry')));
+});
 
 test('non-approval nodes, blocked members, and stale attempts cannot use shortcuts',async t=>{
   const app=await fixture(t);
