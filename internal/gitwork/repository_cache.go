@@ -155,7 +155,12 @@ func replaceLockedCache(ctx context.Context, dir, remote string, watch procwatch
 }
 
 func requireEmptyCloneDirectory(dir string) error {
-	entries, err := os.ReadDir(dir)
+	root, err := openCloneDirectory(dir)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	entries, err := fs.ReadDir(root.FS(), ".")
 	if err != nil {
 		return err
 	}
@@ -169,29 +174,11 @@ func requireEmptyCloneDirectory(dir string) error {
 // inode a sandbox may have bound. Children are removed through os.Root so a
 // replaced path cannot escape the opened directory.
 func emptyDirectory(dir string) error {
-	cleaned := filepath.Clean(strings.TrimSpace(dir))
-	if cleaned == "" || cleaned == "." || cleaned == filepath.Dir(cleaned) {
-		return fmt.Errorf("refuse to empty directory %q", dir)
-	}
-	info, err := os.Lstat(cleaned)
-	if err != nil {
-		return err
-	}
-	if !info.IsDir() {
-		return fmt.Errorf("not a directory: %s", cleaned)
-	}
-	root, err := os.OpenRoot(cleaned)
+	root, err := openCloneDirectory(dir)
 	if err != nil {
 		return err
 	}
 	defer root.Close()
-	opened, err := root.Stat(".")
-	if err != nil {
-		return err
-	}
-	if !os.SameFile(info, opened) {
-		return fmt.Errorf("%s was replaced while it was being emptied", cleaned)
-	}
 	entries, err := fs.ReadDir(root.FS(), ".")
 	if err != nil {
 		return err
@@ -206,6 +193,37 @@ func emptyDirectory(dir string) error {
 		}
 	}
 	return nil
+}
+
+// openCloneDirectory pins dir to a real absolute directory. Relative paths,
+// filesystem roots and symlink roots are rejected so clone and rollback stay
+// on the same inode a sandbox may have bound.
+func openCloneDirectory(dir string) (*os.Root, error) {
+	cleaned := filepath.Clean(strings.TrimSpace(dir))
+	if !filepath.IsAbs(cleaned) || cleaned == filepath.Dir(cleaned) {
+		return nil, fmt.Errorf("refuse to use clone directory %q", dir)
+	}
+	info, err := os.Lstat(cleaned)
+	if err != nil {
+		return nil, err
+	}
+	if !info.IsDir() {
+		return nil, fmt.Errorf("not a directory: %s", cleaned)
+	}
+	root, err := os.OpenRoot(cleaned)
+	if err != nil {
+		return nil, err
+	}
+	opened, err := root.Stat(".")
+	if err != nil {
+		_ = root.Close()
+		return nil, err
+	}
+	if !os.SameFile(info, opened) {
+		_ = root.Close()
+		return nil, fmt.Errorf("%s was replaced while it was being opened", cleaned)
+	}
+	return root, nil
 }
 
 func localGit(ctx context.Context, dirOption, dir string, args ...string) error {

@@ -151,6 +151,22 @@ func TestCloneFromRepositoryCacheReplacesABrokenCache(t *testing.T) {
 	if content, err := os.ReadFile(file); err != nil || string(content) != "keep" {
 		t.Fatalf("existing workspace file was changed: %q %v", content, err)
 	}
+
+	target := t.TempDir()
+	link := filepath.Join(t.TempDir(), "workspace")
+	if err := os.Symlink(target, link); err != nil {
+		t.Fatal(err)
+	}
+	if err := CloneFromRepositoryCache(context.Background(), root, "service", "file://"+origin, "main", link, CloneOptions{}, procwatch.Options{}); err == nil {
+		t.Fatal("symlink workspace accepted for clone")
+	}
+	entries, err := os.ReadDir(target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 0 {
+		t.Fatalf("clone wrote through the workspace symlink: %v", entries)
+	}
 }
 
 func TestRepositoryCacheRefreshFollowsRemoteDefaultBranch(t *testing.T) {
@@ -288,16 +304,79 @@ func TestEmptyDirectoryDoesNotFollowSymlinkOutside(t *testing.T) {
 }
 
 func TestEmptyDirectoryRejectsUnsafeRoots(t *testing.T) {
-	for _, dir := range []string{"", ".", string(filepath.Separator)} {
+	parent := t.TempDir()
+	outside := filepath.Join(parent, "outside")
+	workspace := filepath.Join(parent, "ws")
+	if err := os.Mkdir(outside, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(workspace, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	keepOutside := filepath.Join(outside, "keep.txt")
+	keepParent := filepath.Join(parent, "keep.txt")
+	if err := os.WriteFile(keepOutside, []byte("outside"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(keepParent, []byte("parent"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	cwd, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chdir(cwd) })
+	if err := os.Chdir(workspace); err != nil {
+		t.Fatal(err)
+	}
+
+	relOutside, err := filepath.Rel(workspace, outside)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, dir := range []string{"", ".", "..", relOutside, "relative", string(filepath.Separator)} {
 		if err := emptyDirectory(dir); err == nil {
 			t.Fatalf("emptyDirectory(%q) succeeded", dir)
 		}
+		if err := requireEmptyCloneDirectory(dir); err == nil {
+			t.Fatalf("requireEmptyCloneDirectory(%q) succeeded", dir)
+		}
 	}
-	file := filepath.Join(t.TempDir(), "file")
+	if content, err := os.ReadFile(keepParent); err != nil || string(content) != "parent" {
+		t.Fatalf("parent directory was emptied: %q %v", content, err)
+	}
+	if content, err := os.ReadFile(keepOutside); err != nil || string(content) != "outside" {
+		t.Fatalf("escaped directory was emptied: %q %v", content, err)
+	}
+
+	file := filepath.Join(parent, "file")
 	if err := os.WriteFile(file, []byte("x"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if err := emptyDirectory(file); err == nil {
 		t.Fatal("emptyDirectory accepted a file")
+	}
+
+	target := filepath.Join(parent, "target")
+	link := filepath.Join(parent, "link")
+	if err := os.Mkdir(target, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	keepTarget := filepath.Join(target, "keep.txt")
+	if err := os.WriteFile(keepTarget, []byte("target"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, link); err != nil {
+		t.Fatal(err)
+	}
+	if err := emptyDirectory(link); err == nil {
+		t.Fatal("emptyDirectory accepted a symlink root")
+	}
+	if err := requireEmptyCloneDirectory(link); err == nil {
+		t.Fatal("requireEmptyCloneDirectory accepted a symlink root")
+	}
+	if content, err := os.ReadFile(keepTarget); err != nil || string(content) != "target" {
+		t.Fatalf("symlink target was changed: %q %v", content, err)
 	}
 }
