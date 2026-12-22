@@ -335,7 +335,7 @@ func (e *Engine) ensureConversationWorkspace(ctx context.Context, id, token stri
 			return contentErr
 		}
 		if hasContent {
-			if err = e.verifyStoredCheckpoint(ctx, id); err != nil {
+			if err = e.verifySurvivingWorkspace(ctx, run); err != nil {
 				return err
 			}
 			return e.repo.RestoreCheckpointWorkspaceBinding(id, token, e.workspaceHost, e.sandboxes.Root(), time.Now().UTC())
@@ -594,11 +594,13 @@ func (e *Engine) restoreCheckpointBeforeExecution(ctx context.Context, run domai
 func (e *Engine) cancelQueuedRunnerWorkspaceCleanup(runID string) error {
 	task, _ := e.repo.RunnerTask("rt-cleanup-" + safeRunnerPath(runID))
 	if task.Status == domain.RunnerTaskQueued {
-		if err := e.repo.CancelRunnerTask(task.ID, time.Now().UTC()); err != nil {
+		if task.RunID != runID || task.Action != domain.RunnerTaskActionCleanupRun {
+			return repo.ErrWorkspaceInUse
+		}
+		if err := e.repo.RetractQueuedCleanup(task.ID, time.Now().UTC()); err != nil {
 			return err
 		}
-		// Cancellation may only have requested a stop if the Runner took the
-		// task in the meantime. Wait for that cleanup to settle before use.
+		// A replacement cleanup must not have started in the meantime.
 		task, _ = e.repo.RunnerTask(task.ID)
 	}
 	if task.Status == domain.RunnerTaskLeased || task.Status == domain.RunnerTaskRunning {

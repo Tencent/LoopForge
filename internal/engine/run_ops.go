@@ -709,6 +709,7 @@ func (e *Engine) retryContext(ctx context.Context, runID, nodeID, reason, humanC
 				stale = append(stale, nr.ChildRunID)
 			}
 			nr.Status = "pending"
+			nr.HandbackCancelled = false
 			nr.ApprovalReviewOnly = reviewOnly && id == nodeID
 			if approvalReplay {
 				nr.Activity, nr.ResumeSessionID = "", ""
@@ -950,6 +951,12 @@ func (e *Engine) resumePaused(runID, humanContext string, expected ...NodeExpect
 		if !isScriptNode(nodes[id]) {
 			nr.Feedback = strings.TrimSpace(restoredFeedback + "\n" + note)
 			nr.ResumeSessionID = strings.TrimSpace(nr.SessionID)
+			if len(expected) > 0 && expected[0].handback != nil && expected[0].handback.Modified {
+				nr.SessionID, nr.ResumeSessionID = "", ""
+				nr.GateResult, nr.RouteDecision = nil, nil
+				nr.Output = ""
+				nr.Feedback = strings.TrimSpace(handoffRescan + "\n" + nr.Feedback)
+			}
 		}
 	}
 	r.CancelRequested = false

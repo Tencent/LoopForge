@@ -109,6 +109,13 @@ func (p *CheckpointTransfers) handle(ctx context.Context, root string, req domai
 	p.Sweep(time.Now())
 	op := req.Operation
 	info := req.CheckpointTransfer
+	if op == domain.RunnerWorkspaceOperationCheckpointExport && req.CheckpointFingerprintOnly {
+		digest, err := WorkspaceContentFingerprint(ctx, root)
+		if err != nil {
+			return nil, err
+		}
+		return map[string]string{"contentFingerprint": digest}, nil
+	}
 	if op == domain.RunnerWorkspaceOperationCheckpointExport || op == domain.RunnerWorkspaceOperationCheckpointUpload {
 		if op == domain.RunnerWorkspaceOperationCheckpointUpload {
 			if info == nil || info.Size <= 0 || info.Size > WorkspaceCheckpointArchiveMaxBytes || len(info.SHA256) != 64 {

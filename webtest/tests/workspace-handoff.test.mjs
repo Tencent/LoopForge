@@ -87,3 +87,18 @@ test('pause and claim never targets a different attempt after confirmation',asyn
   await settle();
   assert.equal(calls().length,0);
 });
+
+test('recovery cancellation works without native access but requires two explicit confirmations',async t=>{
+  const {app,root,calls}=await fixture(t,{taken:true,actions:['cancel']});
+  assert.equal(root.querySelector('[data-handoff=copy]'),null);
+  const click=async selector=>{app.document.querySelector(selector).click();await settle()};
+  await click('[data-handoff=cancel]');
+  await click('#confirmOkBtn');
+  await click('#confirmCancelBtn');
+  assert.equal(calls().length,0);
+  await click('[data-handoff=cancel]');
+  await click('#confirmOkBtn');
+  assert.equal(calls().length,0);
+  await click('#confirmOkBtn');
+  assert.deepEqual(calls().map(c=>c.body),[{action:'cancel',revision:5,confirm:true,context:'',confirmCancel:true}]);
+});

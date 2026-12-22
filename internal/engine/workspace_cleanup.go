@@ -182,6 +182,11 @@ func (e *Engine) cleanupRunWorkspace(runID string) {
 }
 
 func (e *Engine) cleanupWorkspace(run domain.Run, now time.Time) {
+	// Emergency cancellation deliberately keeps the last checkpoint and any
+	// surviving files until an explicit retry or deletion of the run record.
+	if run.RetainsCancelledWorkspace() {
+		return
+	}
 	if run.Status == "running" || run.Status == "queued" {
 		return
 	}
@@ -194,10 +199,22 @@ func (e *Engine) cleanupWorkspace(run domain.Run, now time.Time) {
 		}
 		if runnerID != "" {
 			task, exists := e.repo.RunnerTask("rt-cleanup-" + safeRunnerPath(run.ID))
+			// A queued cleanup may have been retracted for a restore which
+			// subsequently found conflicting files. Never replace that snapshot.
+			if run.Status == "waiting" && task.Status == domain.RunnerTaskCanceled && e.hasSavedWorkspaceCheckpoint(run.ID) {
+				e.releaseCleanedRunAdmission(run, "")
+				return
+			}
 			_, runnerExists := e.repo.Runner(runnerID)
 			// Deregistration removes the workspace itself. A registered Runner
 			// with a missing or failed cleanup task needs another cleanup pass.
 			if !exists && runnerExists || task.Status == domain.RunnerTaskFailed || task.Status == domain.RunnerTaskCanceled {
+				if run.Status == "cancelled" && run.Nodes == nil {
+					full, err := e.repo.RunWithNodes(run.ID)
+					if err != nil || full.RetainsCancelledWorkspace() {
+						return
+					}
+				}
 				if err := e.repo.ResetSettledRunWorkspaceCleanup(run.ID, run.WorkspaceCleanedAt, now); err != nil {
 					log.Printf("reset failed Runner workspace cleanup %s: %v", run.ID, err)
 				}
@@ -420,7 +437,9 @@ func (e *Engine) liveSandboxRunIDs() []string {
 	}
 	for _, id := range e.repo.CheckpointWorkspaceRunIDs() {
 		if !seen[id] {
-			if run, ok := e.repo.RunState(id); ok && run.WorkspaceCleanedAt.IsZero() {
+			// Editors may recreate files after an idle reclaim. Do not let
+			// the orphan sweep erase them while the conflict is unresolved.
+			if run, err := e.repo.RunWithNodes(id); err == nil && run.ID != "" && (run.WorkspaceCleanedAt.IsZero() || run.Status == "waiting" && !run.IsWorkspace() || run.RetainsCancelledWorkspace()) {
 				ids = append(ids, id)
 				seen[id] = true
 			}

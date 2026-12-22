@@ -1124,6 +1124,9 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 					prompt += lang.Text("\n\n操作员补充了以下信息，请结合它继续：\n\n", "\n\nContinue using the operator’s additional information:\n\n") + resumeFeedback
 				}
 			}
+			if strings.HasPrefix(resumeFeedback, handoffRescan) && !strings.Contains(prompt, resumeFeedback) {
+				prompt += "\n\n" + resumeFeedback
+			}
 			if requiresSubmit {
 				prompt = submitGateInstruction(lang, prompt, node.RejectTo, feedback == gateMissingRetryMarker, reviewOnly)
 				if labels := routeLabels(wf, node.ID); len(labels) > 0 {

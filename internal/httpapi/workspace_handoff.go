@@ -47,26 +47,47 @@ func (h *runsHandlers) addWorkspaceHandoffControl(c *gin.Context, r domain.Run, 
 	if r.Status != "waiting" && r.Status != "running" {
 		return
 	}
-	if p, ok := h.handoffPlan(c, r); ok && len(p.Actions) > 0 {
+	p, _ := h.handoffPlan(c, r)
+	if _, _, allowed := h.canCancelHandoff(c, r); allowed {
+		p.Actions = append(p.Actions, "cancel")
+		p.NodeID = r.WorkspaceTakeover.NodeID
+	}
+	if len(p.Actions) > 0 {
 		payload["workspaceHandoff"] = p
 		actions, _ := payload["allowedActions"].([]string)
 		payload["allowedActions"] = append(actions, "runs_workspace_handoff")
 	}
 }
 
+// Cancellation is a separate, non-executing recovery path. It must remain
+// available when Runner access was revoked or its host is no longer online.
+func (h *runsHandlers) canCancelHandoff(c *gin.Context, run domain.Run) (int64, bool, bool) {
+	if run.WorkspaceTakeover == nil || run.Status != "waiting" {
+		return 0, false, false
+	}
+	user, ok := h.requestUser(c.Request, true)
+	if !ok || user.ID <= 0 || user.IsGuest {
+		return 0, false, false
+	}
+	admin := h.isPlatformAdmin(c.Request)
+	return user.ID, admin, admin || (user.ID == run.WorkspaceTakeover.OwnerID && h.projectWriterAllowed(c, run.ExecutionContext.ProjectID, user.ID))
+}
+
 // The old /workspace/takeover and /workspace/release endpoints are used by
 // older IDE clients. Closing a browser tab must never end an external edit.
 func (h *runsHandlers) workspaceHandoff(c *gin.Context) {
 	c.Header("Cache-Control", "no-store")
-	run, actor, ok := h.workspaceEditActor(c)
-	if !ok {
+	run, err := h.repo.RunWithNodes(c.Param("id"))
+	if err != nil || run.ID == "" {
+		c.JSON(http.StatusNotFound, gin.H{"error": "运行不存在"})
 		return
 	}
 	var req struct {
-		Action   string `json:"action"`
-		Context  string `json:"context"`
-		Revision int    `json:"revision"`
-		Confirm  bool   `json:"confirm"`
+		Action        string `json:"action"`
+		Context       string `json:"context"`
+		Revision      int    `json:"revision"`
+		Confirm       bool   `json:"confirm"`
+		ConfirmCancel bool   `json:"confirmCancel"`
 	}
 	if !decodeLimit(c, &req, 32<<10) {
 		return
@@ -78,6 +99,23 @@ func (h *runsHandlers) workspaceHandoff(c *gin.Context) {
 	}
 	if run.Revision != req.Revision {
 		respond(c, engine.ErrNodeDecisionChanged)
+		return
+	}
+	if req.Action == "cancel" {
+		actor, admin, ok := h.canCancelHandoff(c, run)
+		if !ok {
+			c.JSON(403, gin.H{"error": "仅接管人或平台管理员可以结束接管并取消运行"})
+			return
+		}
+		if !req.ConfirmCancel {
+			c.JSON(400, gin.H{"error": "取消运行需要再次确认"})
+			return
+		}
+		if err = h.engine.CancelWorkspaceTakeover(run.ID, req.Revision, actor, admin); err != nil {
+			c.JSON(409, gin.H{"error": err.Error(), "code": "HANDOFF_CONFLICT"})
+			return
+		}
+		c.JSON(200, gin.H{"ok": true, "action": req.Action})
 		return
 	}
 	p, allowed := h.handoffPlan(c, run)
@@ -102,7 +140,7 @@ func (h *runsHandlers) workspaceHandoff(c *gin.Context) {
 		}
 	}
 	u, signedIn := h.requestUser(c.Request, true)
-	if !signedIn || u.ID != actor {
+	if !signedIn || u.ID <= 0 {
 		c.JSON(http.StatusForbidden, gin.H{"error": "登录身份已变化，请重新确认"})
 		return
 	}
@@ -110,7 +148,7 @@ func (h *runsHandlers) workspaceHandoff(c *gin.Context) {
 	if name == "" {
 		name = u.LoginName
 	}
-	if err := h.engine.HandoffWorkspace(c.Request.Context(), run.ID, req.Revision, actor, name, req.Action, req.Context); err != nil {
+	if err := h.engine.HandoffWorkspace(c.Request.Context(), run.ID, req.Revision, u.ID, name, req.Action, req.Context); err != nil {
 		c.JSON(http.StatusConflict, gin.H{"error": err.Error(), "code": "HANDOFF_CONFLICT"})
 		return
 	}

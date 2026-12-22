@@ -2,12 +2,13 @@ package engine
 
 import (
 	"context"
-	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"slices"
+	"strings"
 	"time"
 
 	"agentflow/internal/domain"
@@ -24,6 +25,19 @@ type WorkspaceHandoff struct {
 	ReworkCount int                          `json:"reworkCount"`
 	Actions     []string                     `json:"actions"`
 	Targets     domain.ApprovalReplayTargets `json:"targets"`
+}
+
+// An interrupted agent can have already read now-stale source code. Give
+// its replacement a fresh prompt even when the workflow omits {{feedback}}.
+const handoffRescan = "人工接管期间文件已变化。先重新读取各仓库当前代码、提交和 Git 差异（暂存、未暂存、新增），保留人工修改。以当前现场为准，重新核实相关测试和结论，不沿用旧结论。"
+
+func (e *Engine) CancelWorkspaceTakeover(id string, revision int, actor int64, admin bool) error {
+	if err := e.repo.CancelWorkspaceTakeover(id, revision, actor, admin); err != nil {
+		return err
+	}
+	e.publish(id)
+	e.PromoteQueuedRunsAsync()
+	return nil
 }
 
 func WorkspaceHandoffFor(r domain.Run, actor int64, now time.Time) WorkspaceHandoff {
@@ -90,54 +104,80 @@ func WorkspaceHandoffFor(r domain.Run, actor int64, now time.Time) WorkspaceHand
 	return plan
 }
 
-// Compare the complete checkpoint, not git diff HEAD or the list of dirty
-// files. This includes previously staged edits, binaries, untracked files,
-// commits, index and branch refs across all repositories. A metadata-only
-// change can conservatively require review. Never download a chunked archive
-// from a Runner just to compare it; the existing export manifest has its SHA.
+// Reuse the bounded, checksum-verified checkpoint stream on existing Runners.
+// Do not buffer an archive in memory, extract into the checkout or persist it.
 func (e *Engine) takeoverFingerprint(ctx context.Context, r domain.Run) (string, error) {
-	if e.defaultExecutionRunner(r) != "" || e.foreignWorkspaceBind(r) {
-		res, err := e.beginCheckpointExport(ctx, r)
-		if err != nil {
-			return "", err
+	if e.defaultExecutionRunner(r) == "" && !e.foreignWorkspaceBind(r) {
+		root, reason := e.LocalRunWorkspace(r)
+		if reason != "" {
+			return "", errors.New(reason)
 		}
-		if err = workspaceCheckpointResponseError(res); err != nil {
-			return "", err
-		}
-		var m struct {
-			domain.WorkspaceCheckpointTransfer
-			Checkpoint []byte `json:"checkpoint"`
-		}
-		if err = json.Unmarshal(res.Payload, &m); err != nil {
-			return "", err
-		}
-		if m.ID != "" {
-			defer e.closeCheckpointTransfer(ctx, r, m.ID)
-			if _, err = hex.DecodeString(m.SHA256); err == nil && len(m.SHA256) == 64 && m.Size > 0 && m.Size <= runtime.WorkspaceCheckpointArchiveMaxBytes {
-				return m.SHA256, nil
-			}
-		} else if len(m.Checkpoint) > 0 && len(m.Checkpoint) <= runtime.WorkspaceCheckpointMaxBytes {
-			sum := sha256.Sum256(m.Checkpoint)
-			return hex.EncodeToString(sum[:]), nil
-		}
-		return "", errors.New("执行机器未返回有效工作区摘要")
+		return runtime.WorkspaceContentFingerprint(ctx, root)
 	}
-	root, reason := e.LocalRunWorkspace(r)
-	if reason != "" {
-		return "", errors.New(reason)
-	}
-	ok, err := runtime.WorkspaceDirHasContent(root)
+	response, err := e.requestCheckpointExport(ctx, r, true)
 	if err != nil {
 		return "", err
 	}
-	if !ok {
-		return "", errors.New("未找到已有工作区文件，请先检查工作区")
-	}
-	digest := sha256.New()
-	if err = runtime.CreateWorkspaceCheckpointToContext(ctx, root, digest); err != nil {
+	if err = workspaceCheckpointResponseError(response); err != nil {
 		return "", err
 	}
-	return hex.EncodeToString(digest.Sum(nil)), nil
+	var result struct {
+		Digest string `json:"contentFingerprint"`
+	}
+	if err = json.Unmarshal(response.Payload, &result); err != nil {
+		return "", err
+	}
+	if result.Digest != "" {
+		raw, ok := strings.CutPrefix(result.Digest, "content-v1:")
+		if _, err := hex.DecodeString(raw); !ok || err != nil || len(raw) != 64 {
+			return "", errors.New("执行机器返回无效工作区摘要")
+		}
+		return result.Digest, nil
+	}
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	reader, writer := io.Pipe()
+	done := make(chan error, 1)
+	go func() {
+		err := e.readCheckpointExport(ctx, r, response, writer)
+		_ = writer.CloseWithError(err)
+		done <- err
+	}()
+	fingerprint, err := runtime.CheckpointContentFingerprint(ctx, reader)
+	_ = reader.CloseWithError(err)
+	if err != nil {
+		cancel()
+	}
+	if transferErr := <-done; err == nil && transferErr != nil {
+		return "", transferErr
+	}
+	return fingerprint, err
+}
+
+// A non-empty directory can be an interrupted restore, or just a file an
+// external editor recreated after reclamation. Never unmark a partial checkout.
+// Existing completed conversation restores still preserve subsequent edits.
+func (e *Engine) verifySurvivingWorkspace(ctx context.Context, r domain.Run) error {
+	if (r.Status != "waiting" && !r.RetainsCancelledWorkspace()) || r.IsWorkspace() || sharesWorkspace(r) {
+		return e.verifyStoredCheckpoint(ctx, r.ID)
+	}
+	source, err := e.repo.OpenWorkspaceCheckpointArchive(r.ID)
+	if err != nil {
+		return err
+	}
+	defer source.Close()
+	expected, err := runtime.CheckpointContentFingerprint(ctx, workspaceCheckpointContextReader{ctx, source})
+	if err != nil {
+		return err
+	}
+	current, err := e.takeoverFingerprint(ctx, r)
+	if err != nil {
+		return err
+	}
+	if expected != current {
+		return errors.New("工作区残留文件与已保存快照不一致，已保留快照和原目录。请先将残留目录移出工作区，再重试恢复")
+	}
+	return nil
 }
 
 func (e *Engine) pauseForHandoff(ctx context.Context, r domain.Run, node string, actor int64) (domain.Run, error) {
@@ -207,6 +247,13 @@ func (e *Engine) HandoffWorkspace(ctx context.Context, runID string, revision in
 	if current, found := e.repo.RunRevision(runID); !found || current != revision {
 		return ErrNodeDecisionChanged
 	}
+	if !r.WorkspaceCleanedAt.IsZero() && action == "claim" && e.defaultExecutionRunner(r) != "" && e.hasSavedWorkspaceCheckpoint(runID) {
+		// Only retract a queued cleanup for this exact checkout. Other tasks
+		// (including a cleanup already taken by the Runner) remain a fence.
+		if err = e.cancelQueuedRunnerWorkspaceCleanup(runID); err != nil {
+			return err
+		}
+	}
 	if !e.sopWorkspaceTreeIdle(r) || e.conversationGenerationRunning(r) {
 		return errors.New("工作区仍在使用中，请关闭平台终端，等待执行机器停止后再试")
 	}
@@ -245,6 +292,10 @@ func (e *Engine) HandoffWorkspace(ctx context.Context, runID string, revision in
 	n := r.Nodes[plan.NodeID]
 	expected := NodeExpectation{NodeID: plan.NodeID, Status: n.Status, Attempt: n.Attempt, ReworkCount: n.ReworkCount, handback: &g}
 	if action == "resume" {
+		g.Modified, err = e.repo.HandoffChanged(runID, g, fingerprint)
+		if err != nil {
+			return err
+		}
 		err = e.ResumePausedContext(ctx, runID, note, expected)
 	} else {
 		expected.ApprovalReplay = true

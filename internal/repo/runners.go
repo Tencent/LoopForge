@@ -843,6 +843,16 @@ func scrubRunnerTaskCredentials(task *domain.RunnerTask) {
 // CancelRunnerTask asks for cancellation. Queued tasks are canceled outright;
 // live tasks are flagged and the flag reaches the runner on lease renewal.
 func (r *RunnersRepo) CancelRunnerTask(id string, now time.Time) error {
+	return r.cancelRunnerTask(id, now, false)
+}
+
+// Never interrupt an in-flight deletion: the caller must wait for it to
+// finish before writing restored files into the same directory.
+func (r *RunnersRepo) RetractQueuedCleanup(id string, now time.Time) error {
+	return r.cancelRunnerTask(id, now, true)
+}
+
+func (r *RunnersRepo) cancelRunnerTask(id string, now time.Time, queuedOnly bool) error {
 	return r.DB.Transaction(func(tx *gorm.DB) error {
 		res := tx.Model(&runnerTaskRow{}).
 			Where("id = ? AND status = ?", id, domain.RunnerTaskQueued).
@@ -862,6 +872,9 @@ func (r *RunnersRepo) CancelRunnerTask(id string, now time.Time) error {
 				}).Error
 			}
 			return nil
+		}
+		if queuedOnly {
+			return ErrWorkspaceInUse
 		}
 		return tx.Model(&runnerTaskRow{}).
 			Where("id = ? AND status IN ?", id, []string{domain.RunnerTaskLeased, domain.RunnerTaskRunning}).

@@ -22,6 +22,7 @@
   line-height: 1.55;
 }
 .workspace-handoff-actions .button { white-space: normal; }
+.workspace-handoff-actions [data-handoff="cancel"] { margin-inline-start: auto; }
 @media (max-width: 560px) {
   .workspace-handoff .workspace-handoff-actions .button { flex: 1 1 140px; }
 }

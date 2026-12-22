@@ -80,6 +80,9 @@ type RunnerWorkspaceRequest struct {
 	// opens terminals beside running tasks instead of waiting for their fence.
 	ConcurrentEdit     bool                         `json:"concurrentEdit,omitempty"`
 	CheckpointTransfer *WorkspaceCheckpointTransfer `json:"checkpointTransfer,omitempty"`
+	// A digest-only export uses the existing exclusive checkpoint gate.
+	// Older agents ignore this preference and return a normal export.
+	CheckpointFingerprintOnly bool `json:"checkpointFingerprintOnly,omitempty"`
 	// Only the control plane may allow a clean checkout to be refreshed, before
 	// any non-preparation node has run. Later nodes keep their frozen baseline.
 	RefreshCleanRepositories bool `json:"refreshCleanRepositories,omitempty"`

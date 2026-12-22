@@ -3805,7 +3805,10 @@ paths:
         may leave the run paused but unclaimed. claim restores an archived checkout
         if necessary. renew resets the eight-hour window. return requires a matching
         snapshot fingerprint. review runs only review, develop runs development then
-        review. resume continues an interrupted step. None of these actions approves a gate.
+        review. resume continues an interrupted step in a fresh session if files changed.
+        cancel ends a takeover without access to the execution machine, requires separate
+        confirmation (confirmCancel=true) by the holder or platform admin, and retains
+        existing files and snapshots without creating a backup. None of these actions approves a gate.
         On timeouts or conflicts refresh control state before any new confirmation.
       requestBody:
         required: true
@@ -3815,7 +3818,8 @@ paths:
               type: object
               required: [action, revision, confirm]
               properties:
-                action: {type: string, enum: [pause_claim, claim, renew, return, review, develop, resume]}
+                action: {type: string, enum: [pause_claim, claim, renew, return, review, develop, resume, cancel]}
+                confirmCancel: {type: boolean, description: "Only for cancel. Must be true after a separate confirmation."}
                 revision: {type: integer, minimum: 1}
                 confirm: {type: boolean, const: true}
                 context: {type: string, description: "Required for develop; optional for review and resume. Maximum 7600 UTF-8 bytes."}

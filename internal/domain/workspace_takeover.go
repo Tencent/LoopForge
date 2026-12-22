@@ -15,3 +15,20 @@ type WorkspaceTakeover struct {
 func (t *WorkspaceTakeover) Protected(now time.Time) bool {
 	return t != nil && now.Before(t.Until)
 }
+
+func (r Run) CardRetired(nodeID string, attempt int) bool {
+	n := r.Nodes[nodeID]
+	return r.WorkspaceTakeover != nil || n != nil && n.RetiredCardAttempt != nil && *n.RetiredCardAttempt == attempt
+}
+
+func (r Run) RetainsCancelledWorkspace() bool {
+	if r.Status != "cancelled" {
+		return false
+	}
+	for _, n := range r.Nodes {
+		if n != nil && n.HandbackCancelled {
+			return true
+		}
+	}
+	return false
+}

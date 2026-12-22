@@ -156,7 +156,11 @@ func (e *Engine) checkpointTransferRequest(ctx context.Context, run domain.Run, 
 	return result, nil
 }
 func (e *Engine) beginCheckpointExport(ctx context.Context, run domain.Run) (domain.RunnerWorkspaceResponse, error) {
-	response, err := e.requestWorkspaceCheckpoint(ctx, run, domain.RunnerWorkspaceRequest{RunID: run.ID, RunStatus: run.Status, WorkspaceLayout: run.ExecutionContext.RunnerWorkspaceLayout, Operation: domain.RunnerWorkspaceOperationCheckpointExport})
+	return e.requestCheckpointExport(ctx, run, false)
+}
+
+func (e *Engine) requestCheckpointExport(ctx context.Context, run domain.Run, fingerprintOnly bool) (domain.RunnerWorkspaceResponse, error) {
+	response, err := e.requestWorkspaceCheckpoint(ctx, run, domain.RunnerWorkspaceRequest{RunID: run.ID, RunStatus: run.Status, WorkspaceLayout: run.ExecutionContext.RunnerWorkspaceLayout, Operation: domain.RunnerWorkspaceOperationCheckpointExport, CheckpointFingerprintOnly: fingerprintOnly})
 	if err != nil {
 		return response, err
 	}
@@ -192,21 +196,24 @@ func (e *Engine) downloadConversationCheckpoint(ctx context.Context, run domain.
 		}
 		return err
 	}
+	return e.readCheckpointExport(ctx, run, response, destination)
+}
+func (e *Engine) readCheckpointExport(ctx context.Context, run domain.Run, response domain.RunnerWorkspaceResponse, destination io.Writer) error {
 	var manifest domain.WorkspaceCheckpointTransfer
-	if err = json.Unmarshal(response.Payload, &manifest); err != nil {
+	if err := json.Unmarshal(response.Payload, &manifest); err != nil {
 		return err
 	}
 	if manifest.ID == "" {
 		var legacy struct {
 			Checkpoint []byte `json:"checkpoint"`
 		}
-		if err = json.Unmarshal(response.Payload, &legacy); err != nil {
+		if err := json.Unmarshal(response.Payload, &legacy); err != nil {
 			return err
 		}
 		if len(legacy.Checkpoint) == 0 || len(legacy.Checkpoint) > runtime.WorkspaceCheckpointMaxBytes {
 			return fmt.Errorf("执行机器返回无效工作区快照；请更新执行器以支持分块快照")
 		}
-		_, err = destination.Write(legacy.Checkpoint)
+		_, err := destination.Write(legacy.Checkpoint)
 		return err
 	}
 	defer e.closeCheckpointTransfer(ctx, run, manifest.ID)
@@ -289,7 +296,7 @@ func (e *Engine) restoreOrReuseRemoteConversationCheckpoint(ctx context.Context,
 		}
 	}
 	if err == nil {
-		return e.verifyStoredCheckpoint(ctx, run.ID)
+		return e.verifySurvivingWorkspace(ctx, run)
 	}
 	if !errors.Is(err, os.ErrNotExist) {
 		return err

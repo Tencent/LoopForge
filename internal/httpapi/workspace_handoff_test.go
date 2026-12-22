@@ -101,3 +101,42 @@ func TestWorkspaceHandoffMCPManifest(t *testing.T) {
 		t.Fatalf("missing operations: %d", found)
 	}
 }
+
+func TestWorkspaceHandoffCancelRequiresOwnerAndSecondConfirmation(t *testing.T) {
+	f, r := discussionFixture(t)
+	r.ExecutionContext.ExecutionMode = domain.ExecutionModeCloud
+	r.WorkflowSnapshot.SandboxSnapshot = &domain.RunnerSandboxSpec{Profile: domain.SandboxProfile{ID: "native", Driver: "native"}}
+	if err := f.store.PutRun(r); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.store.SetUserPlatformRole(f.designated.ID, domain.PlatformRoleAdmin); err != nil {
+		t.Fatal(err)
+	}
+	e := engine.New(f.store, runtime.NewManager(t.TempDir()))
+	e.ConfigureExecution("", "", 0, false)
+	f.api = New(f.store, e, tracker.NewService(), "", "")
+	root := e.RunWorkspace(r.ID)
+	if err := os.MkdirAll(root, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "file"), []byte("content"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	r, _ = f.store.RunState(r.ID)
+	path := "/api/runs/" + r.ID + "/workspace/handoff"
+	requestJSONAuthed[map[string]any](t, f.api, f.designated, "POST", path, map[string]any{"action": "claim", "revision": r.Revision, "confirm": true}, 200)
+	r, _ = f.store.RunState(r.ID)
+	if err := os.Rename(root, root+"-missing"); err != nil {
+		t.Fatal(err)
+	}
+	body := map[string]any{"action": "cancel", "revision": r.Revision, "confirm": true}
+	requestJSONAuthed[map[string]any](t, f.api, f.designated, "POST", path, body, 400)
+	body["confirmCancel"] = true
+	requestJSONAuthed[map[string]any](t, f.api, f.bystander, "POST", path, body, 403)
+	requestJSONAuthed[map[string]any](t, f.api, f.designated, "POST", path, body, 200)
+	requestJSONAuthed[map[string]any](t, f.api, f.designated, "POST", path, body, 409)
+	got, _ := f.store.RunState(r.ID)
+	if got.Status != "cancelled" || got.Nodes["deliver"].Attempt != 0 || got.WorkspaceTakeover != nil {
+		t.Fatal("not safely stopped")
+	}
+}

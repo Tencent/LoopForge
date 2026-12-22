@@ -19,6 +19,7 @@ type NodeExpectation struct {
 	// Old clients don't send a snapshot. They can decide the initial
 	// attempt only, never a later attempt of the same node.
 	InitialApproval bool
+	FromCard        bool
 	// Constructed only by the handback path, never decoded from a request.
 	handback *repo.HandbackGuard
 }
@@ -39,6 +40,9 @@ func checkNodeExpectation(run domain.Run, expected []NodeExpectation) error {
 		return nil
 	}
 	want := expected[0]
+	if want.FromCard && run.CardRetired(want.NodeID, want.Attempt) {
+		return ErrNodeDecisionChanged
+	}
 	node := run.Nodes[want.NodeID]
 	if want.InitialApproval && node != nil && node.Status == "waiting_approval" && node.Attempt <= 1 && node.ReworkCount == 0 {
 		return nil

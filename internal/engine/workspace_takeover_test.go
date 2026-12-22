@@ -2,7 +2,6 @@ package engine
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"os"
 	"os/exec"
@@ -309,23 +308,21 @@ func TestTakeoverRunnerUsesExistingExportAndFailsClosed(t *testing.T) {
 	e, r, _ := takeoverFixture(t, false)
 	r.ExecutionContext = domain.TelemetryContext{ExecutionMode: domain.ExecutionModeRunner, ExecutionRunnerID: "r1", ExecutionPinned: true}
 	cvEPutRun(t, e, r)
+	root := t.TempDir()
+	writeSOPIdleFile(t, root)
+	transfers := new(runtime.CheckpointTransfers)
+	t.Cleanup(transfers.Close)
 	calls := 0
 	e.WorkspaceCheckpointTransport = func(ctx context.Context, run domain.Run, req domain.RunnerWorkspaceRequest) (domain.RunnerWorkspaceResponse, error) {
 		calls++
-		switch req.Operation {
-		case domain.RunnerWorkspaceOperationCheckpointExport:
-			data, _ := json.Marshal(domain.WorkspaceCheckpointTransfer{ID: "export", Size: 1234, SHA256: strings.Repeat("a", 64)})
-			return domain.RunnerWorkspaceResponse{Status: 200, Payload: data}, nil
-		case domain.RunnerWorkspaceOperationCheckpointClose:
-			return domain.RunnerWorkspaceResponse{Status: 200}, nil
-		default:
-			t.Fatalf("unexpected operation %s", req.Operation)
-			return domain.RunnerWorkspaceResponse{}, nil
+		if req.Operation != domain.RunnerWorkspaceOperationCheckpointExport || !req.CheckpointFingerprintOnly {
+			return domain.RunnerWorkspaceResponse{}, errors.New("expected digest-only export")
 		}
+		return transfers.Handle(ctx, root, req), nil
 	}
 	r = takeAction(t, e, r.ID, "claim")
-	if calls != 2 {
-		t.Fatalf("export + close: %d", calls)
+	if calls != 1 || transfers.Active() {
+		t.Fatalf("digest-only export: %d", calls)
 	}
 	e.WorkspaceCheckpointTransport = func(context.Context, domain.Run, domain.RunnerWorkspaceRequest) (domain.RunnerWorkspaceResponse, error) {
 		return domain.RunnerWorkspaceResponse{}, errors.New("offline")

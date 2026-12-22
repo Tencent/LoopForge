@@ -161,6 +161,11 @@ const RunOutputPreviewChars = 2500
 const RunFailureTailChars = 600
 
 type NodeRun struct {
+	// Acquiring a workspace retires the notification for this exact attempt
+	// even on a no-change handback. Do not fabricate an attempt or a rework.
+	RetiredCardAttempt *int `json:"retiredCardAttempt,omitempty"`
+	HandbackCancelled  bool `json:"handbackCancelled,omitempty"`
+
 	KnowledgeReads  []KnowledgeRead `json:"knowledgeReads,omitempty"`
 	NodeID          string          `json:"nodeId"`
 	Status          string          `json:"status"`
