@@ -22,7 +22,23 @@
   line-height: 1.55;
 }
 .workspace-handoff-actions .button { white-space: normal; }
+.workspace-handoff-actions .button:hover { transform: none; }
+.workspace-handoff .workspace-handoff-actions { min-width: 0; width: 100%; }
+.workspace-handoff-choices {
+  display: flex;
+  flex-wrap: wrap;
+  flex: 0 0 100%;
+  min-width: 0;
+  gap: 10px;
+  margin-bottom: 4px;
+}
+.workspace-handoff-choices .approval-step-choice {
+  flex: 1 1 220px;
+  min-width: 0;
+}
 .workspace-handoff-actions [data-handoff="cancel"] { margin-inline-start: auto; }
 @media (max-width: 560px) {
-  .workspace-handoff .workspace-handoff-actions .button { flex: 1 1 140px; }
+  .workspace-handoff-choices { gap: 6px; }
+  .workspace-handoff .workspace-handoff-actions .button { flex: 1 1 auto; }
+  .workspace-handoff .workspace-handoff-actions [data-handoff="cancel"] { flex-basis: 100%; }
 }
