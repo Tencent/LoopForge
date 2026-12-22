@@ -26,10 +26,23 @@ func checkNodeExpectation(run domain.Run, expected []NodeExpectation) error {
 	}
 	want := expected[0]
 	node := run.Nodes[want.NodeID]
-	if want.InitialApproval && node != nil && node.Status == "waiting_approval" && node.Attempt <= 1 && node.ReworkCount == 0 {
+	if want.InitialApproval {
+		// No displayed snapshot: an ineligible node is a bad request, not
+		// a stale approval. Never infer a later attempt for a legacy client.
+		if node == nil || node.Status != "waiting_approval" {
+			return errors.New("node is not waiting for approval")
+		}
+		if node.Attempt > 1 || node.ReworkCount != 0 {
+			return ErrNodeDecisionChanged
+		}
 		return nil
 	}
 	if node == nil || node.Status != want.Status || node.Attempt != want.Attempt || node.ReworkCount != want.ReworkCount {
+		// Failed-script overrides and other non-approval requests keep
+		// their existing validation error rather than APPROVAL_CHANGED.
+		if want.Status != "waiting_approval" {
+			return errors.New("通知对应的节点状态已变化，请查看最新消息")
+		}
 		return ErrNodeDecisionChanged
 	}
 	return nil
