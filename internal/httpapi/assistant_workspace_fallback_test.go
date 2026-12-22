@@ -26,8 +26,11 @@ func TestConversationWorkspaceStartupRecovery(t *testing.T) {
 		fromHandoff   bool
 		runnerVersion string
 		wantFailure   string
+		wantNotice    string
 	}{
 		{name: "Docker mount failure during handoff on an older runner", startError: "docker start: invalid mount configuration", fromHandoff: true},
+		{name: "unsupported host gateway", startError: `docker create: invalid IP address in add-host: "host-gateway" /private/runner-path`, errorCode: domain.WorkspaceErrorConversationSetup, wantNotice: "host-gateway"},
+		{name: "missing Docker init on older runner", startError: "docker start: docker-init not found /private/runner-path", fromHandoff: true, wantNotice: "docker-init"},
 		{name: "CLI install timeout in saved workspace", startError: "准备 codebuddy 原生CLI失败：context deadline exceeded", errorCode: domain.WorkspaceErrorConversationSetup},
 		{name: "runner upgrade required", runnerVersion: domain.RunnerVersionConversationWorkspace, wantFailure: "EXECUTION_MACHINE_UPDATE_REQUIRED"},
 		{name: "shared runner process setup failure", startError: "原生工具审批需要 Python3", errorCode: domain.WorkspaceErrorConversationProcess, wantFailure: "GENERATION_FAILED"},
@@ -132,7 +135,8 @@ func TestConversationWorkspaceStartupRecovery(t *testing.T) {
 				t.Fatalf("generation did not continue in platform mode: %+v", g)
 			}
 			if !slices.ContainsFunc(g.Events, func(event domain.AssistantGenerationEvent) bool {
-				return bytes.Contains(event.Data, []byte(assistantWorkspaceFallbackStatus))
+				return bytes.Contains(event.Data, []byte(assistantWorkspaceFallbackStatus)) &&
+					bytes.Contains(event.Data, []byte(tc.wantNotice)) && !bytes.Contains(event.Data, []byte("/private/runner-path"))
 			}) {
 				t.Fatal("missing fallback notice in the generation stream")
 			}

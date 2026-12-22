@@ -28,6 +28,7 @@ type dockerSandbox struct {
 	mu                   sync.Mutex
 	browserMu            sync.Mutex
 	started              bool
+	withoutInit          bool
 	gitToolsRoot         string
 	gitDistributionReady bool
 	mappedUserReady      bool
@@ -289,7 +290,9 @@ func (s *dockerSandbox) execNetworkIsolated(ctx context.Context, command Command
 	if err != nil {
 		return "", fmt.Errorf("%w: sandbox workspace: %w", errProcessNotStarted, err)
 	}
+	s.mu.Lock()
 	image := strings.TrimSpace(s.builtImage)
+	s.mu.Unlock()
 	var release func()
 	if image == "" {
 		image, release, err = s.imageCache.acquire(ctx, workspace, s.dockerfile)
@@ -326,7 +329,7 @@ func (s *dockerSandbox) execNetworkIsolated(ctx context.Context, command Command
 		}
 	}
 	gateName := dockerGateContainerName(s.id)
-	args := dockerNetworkIsolatedRunArgs(gateName, workspace, image, s.profile, s.limits, skipStorage, userSpec, command)
+	args := s.networkIsolatedRunArgs(gateName, workspace, image, skipStorage, userSpec, command)
 	cmd := exec.CommandContext(ctx, "docker", args...)
 	cmd.Stdin = command.Stdin
 	out, runErr := runCommand(cmd, sink, command)
@@ -344,17 +347,13 @@ func dockerGateContainerName(sandboxID string) string {
 	return fmt.Sprintf("%sgate-%s-%d", dockerSandboxPrefix, base, time.Now().UTC().UnixNano()%1_000_000)
 }
 
-func dockerNetworkIsolatedRunArgs(
+func (s *dockerSandbox) networkIsolatedRunArgs(
 	containerName, workspace, image string,
-	profile domain.SandboxProfile,
-	limits dockerSandboxLimits,
 	skipStorage bool,
 	userSpec string,
 	command CommandSpec,
 ) []string {
-	args := []string{
-		"run", "--rm", "--init",
-	}
+	args := s.dockerRunArgs("--rm")
 	if strings.TrimSpace(containerName) != "" {
 		args = append(args, "--name", strings.TrimSpace(containerName))
 	}
@@ -365,17 +364,17 @@ func dockerNetworkIsolatedRunArgs(
 		"--security-opt", "no-new-privileges",
 		"-v", workspace+":/workspace",
 	)
-	args = append(args, limits.createArgs(skipStorage)...)
+	args = append(args, s.limits.createArgs(skipStorage)...)
 	if strings.TrimSpace(userSpec) != "" {
 		args = append(args, "--user", userSpec)
 	}
-	if profile.ReadOnlyRootFS {
+	if s.profile.ReadOnlyRootFS {
 		args = append(args, "--read-only", "--tmpfs", "/tmp:rw,noexec,nosuid,size=256m")
 	}
 	if command.Stdin != nil {
 		args = append(args, "-i")
 	}
-	for _, envLine := range appendEnvironment(nil, profile.Environment, command.environment) {
+	for _, envLine := range appendEnvironment(nil, s.profile.Environment, command.environment) {
 		name, _, _ := strings.Cut(envLine, "=")
 		if _, secret := command.projectCredentialEnv[name]; secret {
 			continue
@@ -646,13 +645,15 @@ type dockerWorkspaceInspection struct {
 	dependencyCache string
 	imageID         string
 	privileged      bool
+	initEnabled     bool
 	cgroupnsMode    string
 	limitsLabel     string
 	limits          dockerHostLimits
 }
 
 func inspectDockerWorkspace(ctx context.Context, name string) (*dockerWorkspaceInspection, error) {
-	const format = `{"mounts":{{json .Mounts}},"imageID":{{json .Image}},"user":{{json .Config.User}},"privileged":{{.HostConfig.Privileged}},"cgroupnsMode":{{json .HostConfig.CgroupnsMode}},"limitsLabel":{{json (index .Config.Labels "` + dockerSandboxLimitsLabel + `")}},"limits":{"NanoCpus":{{.HostConfig.NanoCpus}},"Memory":{{.HostConfig.Memory}},"PidsLimit":{{json .HostConfig.PidsLimit}},"StorageOpt":{{json (index .HostConfig "StorageOpt")}}}}`
+	// Older daemons omit optional HostConfig keys such as CgroupnsMode.
+	const format = `{"mounts":{{json .Mounts}},"imageID":{{json .Image}},"user":{{json .Config.User}},"privileged":{{.HostConfig.Privileged}},"init":{{json (index .HostConfig "Init")}},"cgroupnsMode":{{json (index .HostConfig "CgroupnsMode")}},"limitsLabel":{{json (index .Config.Labels "` + dockerSandboxLimitsLabel + `")}},"limits":{"NanoCpus":{{.HostConfig.NanoCpus}},"Memory":{{.HostConfig.Memory}},"PidsLimit":{{json .HostConfig.PidsLimit}},"StorageOpt":{{json (index .HostConfig "StorageOpt")}}}}`
 	out, err := exec.CommandContext(ctx, "docker", "inspect", "--type", "container", "--format", format, name).CombinedOutput()
 	if dockerObjectGone(string(out), err) {
 		return nil, nil
@@ -668,6 +669,7 @@ func inspectDockerWorkspace(ctx context.Context, name string) (*dockerWorkspaceI
 		User         string
 		ImageID      string
 		Privileged   bool
+		Init         bool
 		CgroupnsMode string
 		LimitsLabel  string
 		Limits       dockerHostLimits
@@ -675,7 +677,11 @@ func inspectDockerWorkspace(ctx context.Context, name string) (*dockerWorkspaceI
 	if err := json.Unmarshal(out, &config); err != nil {
 		return nil, fmt.Errorf("decode Docker workspace for %s: %w", name, err)
 	}
-	workspace := &dockerWorkspaceInspection{user: config.User, imageID: config.ImageID, privileged: config.Privileged, cgroupnsMode: config.CgroupnsMode, limitsLabel: config.LimitsLabel, limits: config.Limits}
+	workspace := &dockerWorkspaceInspection{
+		user: config.User, imageID: config.ImageID, initEnabled: config.Init,
+		privileged: config.Privileged, cgroupnsMode: config.CgroupnsMode,
+		limitsLabel: config.LimitsLabel, limits: config.Limits,
+	}
 	for _, mount := range config.Mounts {
 		switch mount.Destination {
 		case "/workspace":
@@ -965,7 +971,7 @@ func (s *dockerSandbox) start(ctx context.Context, mode dockerStartMode) error {
 		if !dockerBindMatchesWorkspace(container.source, workspace) {
 			return fmt.Errorf("docker sandbox %s is bound to %s, not %s", name, container.source, workspace)
 		}
-		mustRecreate = mustRecreate || container.privileged != p.Privileged || p.Privileged && container.cgroupnsMode == "host" || container.legacyMasks || !s.limits.matches(container)
+		mustRecreate = mustRecreate || container.privileged != p.Privileged || p.Privileged && container.cgroupnsMode != "private" || container.legacyMasks || !s.limits.matches(container)
 		recreate = mustRecreate
 		if container.dependencyCache != "" && !s.matchesDependencyCacheMount(container.dependencyCache, container.imageID) {
 			recreate = true
@@ -987,6 +993,7 @@ func (s *dockerSandbox) start(ctx context.Context, mode dockerStartMode) error {
 	s.mappedUserReady = false
 	s.dependencyCacheReady = false
 	reuse := func() {
+		s.withoutInit = !container.initEnabled
 		if hasGitTools {
 			s.gitToolsRoot = gitTools
 		}
@@ -1034,7 +1041,7 @@ func (s *dockerSandbox) start(ctx context.Context, mode dockerStartMode) error {
 	}
 	defer release()
 	image := built
-	args := []string{"--init"}
+	var args []string
 	if p.Privileged {
 		args = append(args, "--privileged", "--cgroupns=private")
 	} else {
@@ -1072,18 +1079,19 @@ func (s *dockerSandbox) start(ctx context.Context, mode dockerStartMode) error {
 			}
 		}
 	}
+	var relayHost string
 	network := strings.TrimSpace(os.Getenv("AGENTFLOW_DOCKER_NETWORK"))
 	if s.profile.NetworkDisabled {
 		network = "none"
 	} else if s.requirements.ConversationRoot != "" || s.requirements.RunnerLoginRelay {
-		_, relayNetwork, err := conversationDockerAccess(ctx)
+		host, relayNetwork, err := conversationDockerAccess(ctx)
 		if err != nil {
 			return err
 		}
 		if relayNetwork != "" {
 			network = relayNetwork
 		}
-		args = append(args, "--add-host", "host.docker.internal:host-gateway")
+		relayHost = host
 	}
 	if network != "" {
 		args = append(args, "--network", network)
@@ -1124,42 +1132,11 @@ func (s *dockerSandbox) start(ctx context.Context, mode dockerStartMode) error {
 	}
 	s.builtImage = built
 	cachePath := s.dependencyCacheDirectory(ctx, image)
-	createArgs := args
-	if cachePath != "" {
-		createArgs = append([]string{"--mount", "type=bind,src=" + cachePath + ",dst=" + dependencyCacheMount}, args...)
-	}
-	if err := s.limits.createContainer(ctx, name, createArgs, skipStorage); err != nil {
-		// A Docker daemon may not share the local cache path. Preserve normal
-		// sandbox behavior when only this optional bind cannot be created.
-		if cachePath != "" && ctx.Err() == nil {
-			cachePath = ""
-			err = s.limits.createContainer(ctx, name, args, skipStorage)
-		}
-		if err != nil {
-			dropEphemeralDockerImage(s.builtImage)
-			s.builtImage = ""
-			return err
-		}
-	}
-	if s.limits != (dockerSandboxLimits{}) {
-		created, err := inspectDockerWorkspace(ctx, name)
-		if err == nil && !s.limits.matches(created) {
-			err = fmt.Errorf("Docker daemon did not apply the configured sandbox resource limits")
-		}
-		if err != nil {
-			cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), dockerTeardownTimeout)
-			cleanupErr := removeDockerContainer(cleanupCtx, name)
-			cancel()
-			dropEphemeralDockerImage(s.builtImage)
-			s.builtImage = ""
-			return errors.Join(err, cleanupErr)
-		}
-	}
-	if out, err := exec.CommandContext(ctx, "docker", "start", name).CombinedOutput(); err != nil {
-		_ = exec.CommandContext(ctx, "docker", "rm", "-f", name).Run()
+	cacheMounted, err := s.createAndStartWorkspace(ctx, args, relayHost, cachePath, skipStorage)
+	if err != nil {
 		dropEphemeralDockerImage(s.builtImage)
 		s.builtImage = ""
-		return fmt.Errorf("docker start: %w: %s", err, out)
+		return err
 	}
 	if err := waitDockerWorkspaceReady(ctx, name); err != nil {
 		_ = exec.Command("docker", "rm", "-f", name).Run()
@@ -1178,7 +1155,7 @@ func (s *dockerSandbox) start(ctx context.Context, mode dockerStartMode) error {
 	s.started = true
 	s.gitToolsRoot = gitTools
 	s.mappedUserReady = true
-	s.dependencyCacheReady = cachePath != "" && s.probeDependencyCache(ctx)
+	s.dependencyCacheReady = cacheMounted && s.probeDependencyCache(ctx)
 	return nil
 }
 
