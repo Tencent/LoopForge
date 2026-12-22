@@ -6,10 +6,12 @@ const discussion='/api/runs/discuss/approval-discussion';
 const targets={editId:'work',reviewId:'review'};
 const expected={status:'waiting_approval',attempt:3,reworkCount:1};
 
-async function fixture(t) {
+async function fixture(t,diffRepositories=[{key:'1:api',name:'api'}]) {
   const app=await loadApp();
   t.after(app.close);
-  app.router.post(discussion,({body})=>({targets,answer:body.question?'Check <b>this</b> boundary':undefined}));
+  app.router.post(discussion,({body})=>body.question
+    ? {targets,answer:'Check <b>this</b> boundary',diffIncluded:!!body.diffRepositoryKeys?.length}
+    : {targets,diffRepositories,diffRepositoryLimit:12});
   app.evaluate(`
     state.activeRun={id:'discuss',status:'waiting',executionContext:{projectId:'project-1'},
       workflowSnapshot:{nodes:[{id:'work',name:'开发',type:'agent'},{id:'review',name:'评审',type:'agent'},
@@ -32,6 +34,60 @@ function submit(app,question){
   input.dispatchEvent(new app.window.Event('input'));
   panel.querySelector('[type=submit]').click();
 }
+
+test('the picker defaults to all checkouts, sends only checked keys and remembers the choice per approval',async t=>{
+  const repos=[{key:'1:a',name:'api'},{key:'2:b',name:'ui'},{key:'3:c',name:'<img src=x>'}];
+  const app=await fixture(t,repos);
+  const {document}=app;
+  const checks=()=>[...document.querySelectorAll('.approval-discussion [data-diff-list] input')];
+  const all=()=>document.querySelector('.approval-discussion [data-diff]');
+  const body=()=>app.router.calls.filter(c=>c.path===discussion).at(-1).body;
+  assert.deepEqual(body().diffRepositoryKeys,[],'opening never reads patches');
+  assert.equal(document.querySelector('[data-diff-list] img'),null);
+  assert.deepEqual(checks().map(c=>c.checked),[true,true,true]);
+  assert.ok(all().checked);
+  submit(app,'All');
+  assert.ok(checks().every(c=>c.disabled));
+  await settle();
+  assert.deepEqual(body().diffRepositoryKeys,['1:a','2:b','3:c']);
+  checks()[0].click();
+  checks()[2].click();
+  assert.ok(all().indeterminate);
+  assert.equal(document.querySelector('[data-diff-count]').textContent,'1/3');
+  submit(app,'UI only');
+  await settle();
+  assert.deepEqual(body().diffRepositoryKeys,['2:b']);
+  assert.ok(!body().includeDiff,'old servers must not send all diffs for a subset');
+  async function reopen(attempt){
+    document.querySelector('.approval-discussion [data-close]').click();
+    const opener=document.querySelector('[data-approval-discuss]');
+    opener.dataset.attempt=attempt;
+    opener.click();
+    await settle();
+  }
+  await reopen('3');
+  assert.deepEqual(checks().map(c=>c.checked),[false,true,false]);
+  all().click();
+  assert.ok(checks().every(c=>c.checked));
+  all().click();
+  assert.ok(checks().every(c=>!c.checked));
+  submit(app,'No patches');
+  await settle();
+  assert.deepEqual(body().diffRepositoryKeys,[]);
+  await reopen('3');
+  assert.ok(!all().checked&&!all().indeterminate);
+  await reopen('4');
+  assert.ok(all().checked);
+});
+
+test('no checkouts hides the picker without disabling questions',async t=>{
+  const app=await fixture(t,[]);
+  assert.ok(app.document.querySelector('.approval-discussion-sources').hidden);
+  submit(app,'Summary');
+  await settle();
+  assert.deepEqual(app.router.calls.filter(c=>c.path===discussion).at(-1).body.diffRepositoryKeys,[]);
+  assert.ok(app.document.querySelector('.approval-discussion-answer'));
+});
 
 test('only replies render Markdown; questions and history keep their original text',async t=>{
   const app=await fixture(t);
@@ -61,7 +117,6 @@ test('a pending question appears immediately and is answered in place without re
   const app=await fixture(t);
   app.router.post(discussion,{targets,answer:'First',diffIncluded:true,diffCoverage:[{repository:'app',included:1}]});
   const panel=app.document.querySelector('.approval-discussion');
-  panel.querySelector('[data-diff]').checked=true;
   submit(app,'One');
   await settle();
   const coverage=panel.querySelector('details');
@@ -146,7 +201,8 @@ test('questions use the gate attempt and bounded page-local history, never trigg
   const app=await fixture(t);
   const panel=app.document.querySelector('.approval-discussion');
   assert.ok(panel.open);
-  assert.equal(panel.querySelector('[data-diff]').checked,false);
+  assert.equal(panel.querySelector('[data-diff]').checked,true);
+  assert.ok(panel.querySelector('[data-diff-list]').hidden);
   assert.equal(panel.querySelector('[data-edit]').hidden,false);
   for(let i=0;i<13;i++){
     submit(app,'Question '+i);
@@ -156,6 +212,8 @@ test('questions use the gate attempt and bounded page-local history, never trigg
   assert.equal(calls.length,14);
   assert.ok(calls.every(c=>c.path===discussion&&!c.body.includeDiff));
   assert.equal(calls[0].body.question,'');
+  assert.deepEqual(calls[0].body.diffRepositoryKeys,[]);
+  assert.deepEqual(calls[1].body.diffRepositoryKeys,['1:api']);
   assert.deepEqual(calls[1].body.expected,expected);
   assert.equal(calls.at(-1).body.history.length,4);
   assert.equal(calls.at(-1).body.history[0].question,'Question 8');
@@ -213,10 +271,10 @@ test('non-approval nodes, blocked members, and stale attempts cannot use shortcu
 });
 
 test('each answer shows its own partial repository coverage and keeps file names out of history',async t=>{
-  const app=await fixture(t);
+  const app=await fixture(t,['api','ui','lib'].map(name=>({key:name,name})));
   const panel=app.document.querySelector('.approval-discussion');
   const source=panel.querySelector('[data-diff]');
-  app.router.post(discussion,({body})=>body.includeDiff?{
+  app.router.post(discussion,({body})=>body.diffRepositoryKeys.length?{
     answer:'Partial review',targets,diffIncluded:true,
     diffCoverage:[
       {repository:'api',included:2,truncated:['service.go (working tree)']},
@@ -224,7 +282,6 @@ test('each answer shows its own partial repository coverage and keeps file names
       {repository:'lib',included:0,workingUnavailable:true,gitTruncated:true}
     ]
   }:{answer:'Summary',targets});
-  source.checked=true;
   submit(app,'Check changes');
   await settle();
   const coverage=panel.querySelector('details.approval-discussion-coverage');
@@ -233,10 +290,11 @@ test('each answer shows its own partial repository coverage and keeps file names
   assert.match(coverage.textContent,/未附带：<a>.js/);
   assert.match(coverage.textContent,/工作区差异未读取到/);
   assert.equal(coverage.querySelector('a'),null);
-  source.checked=false;
+  source.click();
   submit(app,'Summarize');
   await settle();
   assert.equal(panel.querySelectorAll('.approval-discussion-coverage').length,1);
   const last=app.router.calls.filter(c=>c.path===discussion).at(-1);
+  assert.deepEqual(last.body.diffRepositoryKeys,[]);
   assert.deepEqual(last.body.history,[{question:'Check changes',answer:'Partial review'}]);
 });

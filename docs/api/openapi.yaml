@@ -4091,7 +4091,7 @@ paths:
       tags: [Runs]
       operationId: discussApproval
       summary: Ask about one pending human approval without deciding or replaying it
-      description: Requires a signed-in project writer permitted to decide this approval. Omit question to check available targets without invoking a model. Each question uses the caller's review-only assistant, current agent summaries and bounded Markdown reports. No shell, workbench actions or stored transcript. Code diffs are opt-in.
+      description: Requires a signed-in project writer permitted to decide this approval. Omit question to list available targets and repository choices without reading Git or invoking a model. Each question uses the caller's review-only assistant, current agent summaries and bounded Markdown reports. No shell, workbench actions or stored transcript. The UI initially selects all run repositories. The API attaches no diffs unless requested.
       requestBody:
         required: true
         content:
@@ -4104,7 +4104,12 @@ paths:
                 expected:
                   $ref: "#/components/schemas/ApprovalAttempt"
                 question: {type: string, maxLength: 2000}
-                includeDiff: {type: boolean, default: false}
+                diffRepositoryKeys:
+                  type: array
+                  uniqueItems: true
+                  items: {type: string}
+                  description: Opaque keys from diffRepositories for this run. Selects Git diffs only, not reports or discussion history. An empty array selects none. Unknown or duplicate keys are rejected.
+                includeDiff: {type: boolean, default: false, description: Legacy all-repository switch. Used only when diffRepositoryKeys is omitted.}
                 history:
                   type: array
                   maxItems: 4
@@ -4115,7 +4120,7 @@ paths:
                       answer: {type: string}
       responses:
         "200":
-          description: targets contains the eligible editId and/or reviewId. Questions also return answer. With includeDiff, diffIncluded and diffCoverage report per-repository coverage of the shared 12000-character budget, truncated and omitted file names, filtered counts and incomplete Git reads. diffSkippedRepositories counts repositories beyond the first 12. Patch text is not returned.
+          description: targets contains the eligible editId and/or reviewId. Without a question, diffRepositories lists key and name for each checkout in run order and diffRepositoryLimit reports the read limit. Questions return answer. When diffs are requested, diffIncluded and diffCoverage report the selected repositories' shared 12000-character budget, truncated and omitted file names, filtered counts and incomplete Git reads. diffSkippedRepositories counts selected repositories beyond the first 12 in run order. Patch text is not returned.
         "400":
           $ref: "#/components/responses/BadRequest"
         "401":

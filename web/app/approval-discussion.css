@@ -102,6 +102,16 @@
 .approval-discussion textarea:focus { outline: 2px solid var(--hui-focus-ring); }
 .approval-discussion textarea:read-only { background: var(--hui-soft); }
 .approval-discussion .approval-discussion-bar { margin-top: 8px; }
+.approval-discussion .approval-discussion-bar .button { margin-inline-start: auto; }
+.approval-discussion .approval-discussion-sources { min-width: 0; }
+.approval-discussion .approval-discussion-sources label { cursor: pointer; overflow-wrap: anywhere; }
+.approval-discussion [data-diff-count] { font-variant-numeric: tabular-nums; }
+.approval-discussion [data-diff-list]:not([hidden]) {
+  display: flex; flex-wrap: wrap; gap: 7px 16px;
+  max-height: 80px; margin: 5px -4px 0; padding: 4px;
+  overflow-y: auto; overscroll-behavior: contain;
+}
+.approval-discussion [data-diff-list] label { min-width: 0; color: var(--hui-text); }
 .approval-discussion label { display: flex; gap: 6px; align-items: center; }
 .approval-discussion .button { flex: none; }
 .approval-discussion .button:hover { transform: none; }

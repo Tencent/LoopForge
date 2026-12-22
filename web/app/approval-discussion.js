@@ -2,6 +2,42 @@
 // Scope drafts to the actor and the exact gate attempt, including across SSE repaints.
 const approvalThreads=new Map();
 
+// Use only the checkouts returned by the authorized gate check. Keep the
+// selection (including "none") with this page's thread, not across approvals.
+function discussionDiffPicker(scope,thread,{diffRepositories:repos=[],diffRepositoryLimit}){
+  const all=scope.querySelector('[data-diff]'),count=scope.querySelector('[data-diff-count]');
+  const list=scope.querySelector('[data-diff-list]');
+  scope.hidden=!repos.length;
+  list.hidden=repos.length<2;
+  const previous=thread.diffRepositoryKeys;
+  const names=new Set(repos.map(repo=>repo.name));
+  const checks=repos.map(({key,name},index)=>{
+    const check=list.hidden?all:document.createElement('input');
+    check.type='checkbox';
+    check.value=key;
+    check.checked=previous===undefined||previous.includes(key);
+    if(!list.hidden){
+      const label=document.createElement('label'),text=document.createElement('span');
+      text.textContent=name||lfT(`仓库 ${index+1}`,`Repository ${index+1}`);
+      if(names.size<repos.length)text.prepend(`${index+1}. `);
+      label.append(check,text);
+      list.appendChild(label);
+    }
+    return check;
+  });
+  function sync(event){
+    if(event?.target===all)for(const check of checks)check.checked=all.checked;
+    thread.diffRepositoryKeys=checks.filter(check=>check.checked).map(check=>check.value);
+    const n=thread.diffRepositoryKeys.length;
+    all.checked=n===checks.length&&n>0;
+    all.indeterminate=n>0&&!all.checked;
+    count.textContent=list.hidden?'':`${n}/${checks.length}`;
+    if(n>diffRepositoryLimit)count.textContent+=lfT(` · 仅读前 ${diffRepositoryLimit} 个`,` · First ${diffRepositoryLimit} only`);
+  }
+  scope.onchange=sync;
+  sync();
+}
+
 // Keep coverage attached to the answer rather than a transient status line.
 // Repository and file names are untrusted text, never markup.
 function discussionCoverage(turn){
@@ -51,7 +87,11 @@ function openApprovalDiscussion(opener){
     <form>
       <p role="status"></p>
       <textarea rows="3" maxlength="2000" aria-label="${lfT('提问','Question')}" placeholder="${lfT('有哪些改动？还有哪些风险？','What changed? What remains unverified?')}"></textarea>
-      <div class="approval-discussion-bar"><label><input type="checkbox" data-diff>${lfT('附带部分源码差异给模型','Include partial source diffs')}</label>
+      <div class="approval-discussion-bar">
+        <div class="approval-discussion-sources" hidden>
+          <label><input type="checkbox" data-diff>${lfT('附带部分源码差异给模型','Include partial source diffs')}<span data-diff-count></span></label>
+          <div data-diff-list role="group" aria-label="${lfT('选择附带差异的仓库','Repositories to include')}" data-i18n-skip></div>
+        </div>
         <button type="submit" class="button primary">${lfT('发送','Send')}</button></div>
     </form>
     <footer hidden>
@@ -61,7 +101,7 @@ function openApprovalDiscussion(opener){
   document.body.appendChild(panel);
   window.AgentFlowHarnessIcons?.hydrate?.(panel);
   const find=selector=>panel.querySelector(selector);
-  const form=find('form'),input=find('textarea'),diff=find('[data-diff]'),send=find('[type=submit]');
+  const form=find('form'),input=find('textarea'),sources=find('.approval-discussion-sources'),send=find('[type=submit]');
   const log=find('.approval-discussion-log'),status=find('[role=status]'),edit=find('[data-edit]'),review=find('[data-review]');
   const placeholder=input.placeholder;
   const prompt=lfT('按仓库说明本次改动、测试结果和待确认项','Summarize changes, tests and outstanding questions by repository');
@@ -74,7 +114,8 @@ function openApprovalDiscussion(opener){
   let busy=false,ready=false,targets={},confirming=false,request=null;
   function refresh(){
     send.disabled=!ready||busy||!input.value.trim();
-    diff.disabled=edit.disabled=review.disabled=!ready||busy;
+    edit.disabled=review.disabled=!ready||busy;
+    for(const check of sources.querySelectorAll('input'))check.disabled=!ready||busy;
     input.readOnly=busy&&ready;
     form.setAttribute('aria-busy',String(busy));
   }
@@ -125,6 +166,8 @@ function openApprovalDiscussion(opener){
     if(busy)return;
     const controller=new AbortController();
     request=controller;
+    // Never send the legacy all-repositories flag for a scoped request.
+    const diffRepositoryKeys=question?thread.diffRepositoryKeys:[];
     busy=true;
     status.textContent=question?'':lfT('正在核对验收状态…','Checking approval…');
     // Pending questions are visible immediately but never enter model history.
@@ -156,7 +199,7 @@ function openApprovalDiscussion(opener){
     try{
       const data=await api(`/api/runs/${encodeURIComponent(id)}/approval-discussion`,{
         method:'POST',silent:true,signal:controller.signal,
-        body:JSON.stringify({nodeId,expected,question,includeDiff:!!question&&diff.checked,
+        body:JSON.stringify({nodeId,expected,question,diffRepositoryKeys,
           history:question?thread.history.slice(-4).map(({question,answer})=>({question,answer})):[]})
       });
       if(controller.signal.aborted)return;
@@ -180,8 +223,11 @@ function openApprovalDiscussion(opener){
         }
         pending=null;
         thread.draft='';
-        if(diff.checked&&!data.diffIncluded)status.textContent=lfT('未获取到可用的源码差异，本轮仅参考步骤输出。','No eligible diffs were available; this answer uses step reports.');
-      }else log.scrollTop=log.scrollHeight;
+        if(diffRepositoryKeys.length&&!data.diffIncluded)status.textContent=lfT('所选仓库没有可用的源码差异，本轮未附带代码。','No eligible source diffs were available from the selected repositories.');
+      }else{
+        discussionDiffPicker(sources,thread,data);
+        log.scrollTop=log.scrollHeight;
+      }
     }catch(err){
       if(controller.signal.aborted)return;
       if(err.code==='APPROVAL_CHANGED')ready=false;
