@@ -52,6 +52,24 @@ func discussionFixture(t *testing.T) (approverFixture, domain.Run) {
 	return f, r
 }
 
+func TestApprovalDiscussionPreviewsCallerModel(t *testing.T) {
+	f, r := discussionFixture(t)
+	route := "/api/runs/" + r.ID + "/approval-discussion"
+	req := approvalDiscussionRequest{NodeID: "gate", Expected: &domain.NodeDecisionExpectation{Status: "waiting_approval", Attempt: 1}}
+	if _, err := f.store.UpdateUserCredentials(f.designated.ID, repo.UserCredentialUpdate{
+		CodexAPIKey: "test-only", AssistantDefaults: &domain.AssistantDefaults{
+			Executor: "codex", Model: "review-model", Effort: "high",
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	meta := requestJSONAuthed[struct{ DiscussionModel map[string]string }](t, f.api, f.designated, http.MethodPost, route, req, 200)
+	m := meta.DiscussionModel
+	if len(m) != 3 || m["executor"] != "Codex" || m["model"] != "review-model" || m["effort"] != "high" {
+		t.Fatal("expected only the caller's executor, model and effort")
+	}
+}
+
 func TestApprovalDiscussionReadsOnlyAndChecksGate(t *testing.T) {
 	f, r := discussionFixture(t)
 	route := "/api/runs/" + r.ID + "/approval-discussion"

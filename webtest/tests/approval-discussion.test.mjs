@@ -6,12 +6,12 @@ const discussion='/api/runs/discuss/approval-discussion';
 const targets={editId:'work',reviewId:'review'};
 const expected={status:'waiting_approval',attempt:3,reworkCount:1};
 
-async function fixture(t,diffRepositories=[{key:'1:api',name:'api'}]) {
+async function fixture(t,diffRepositories=[{key:'1:api',name:'api'}],discussionModel) {
   const app=await loadApp();
   t.after(app.close);
   app.router.post(discussion,({body})=>body.question
     ? {targets,answer:'Check <b>this</b> boundary',diffIncluded:!!body.diffRepositoryKeys?.length}
-    : {targets,diffRepositories,diffRepositoryLimit:12});
+    : {targets,diffRepositories,diffRepositoryLimit:12,discussionModel});
   app.evaluate(`
     state.activeRun={id:'discuss',status:'waiting',executionContext:{projectId:'project-1'},
       workflowSnapshot:{nodes:[{id:'work',name:'开发',type:'agent'},{id:'review',name:'评审',type:'agent'},
@@ -40,6 +40,21 @@ function editPrompt(app,text){
   field.value=text;
   field.dispatchEvent(new app.window.Event('input'));
 }
+
+test('discussion shows caller model as text and refreshes it without a model override',async t=>{
+  const app=await fixture(t,[],{executor:'Codex',model:'test-model',effort:'high'});
+  const meta=app.document.querySelector('.approval-discussion header [data-discussion-model]');
+  assert.equal(meta.hidden,false);
+  assert.equal(meta.textContent,'Codex · test-model · 高');
+  app.router.post(discussion,{targets,answer:'Done',discussionModel:{executor:'Claude Code',model:'<b>other</b>'}});
+  submit(app,'Why?');
+  await settle();
+  assert.equal(meta.textContent,'Claude Code · <b>other</b>');
+  assert.equal(meta.childElementCount,0);
+  const calls=app.router.calls.filter(c=>c.path===discussion);
+  assert.equal(calls.length,2);
+  assert.ok(calls.every(c=>!('model' in c.body||'executor' in c.body||'effort' in c.body)));
+});
 
 test('the picker defaults to all checkouts, sends only checked keys and remembers the choice per approval',async t=>{
   const repos=[{key:'1:a',name:'api'},{key:'2:b',name:'ui'},{key:'3:c',name:'<img src=x>'}];
@@ -88,6 +103,7 @@ test('the picker defaults to all checkouts, sends only checked keys and remember
 
 test('no checkouts hides the picker without disabling questions',async t=>{
   const app=await fixture(t,[]);
+  assert.ok(app.document.querySelector('[data-discussion-model]').hidden);
   assert.ok(app.document.querySelector('.approval-discussion-sources').hidden);
   submit(app,'Summary');
   await settle();

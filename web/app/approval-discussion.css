@@ -31,6 +31,9 @@
 .approval-discussion :is(header p, form p, form label, .approval-discussion-coverage p) {
   color: var(--hui-muted); font-size: 12px; line-height: 1.55; margin: 0;
 }
+.approval-discussion header [data-discussion-model] {
+  margin-bottom: 3px; color: var(--hui-secondary); font-weight: 500; overflow-wrap: anywhere;
+}
 .approval-discussion .approval-discussion-log {
   flex: 1 0 110px;
   overflow-y: auto;

@@ -90,6 +90,22 @@ func (h *runsHandlers) approvalDiscussion(c *gin.Context) {
 		return
 	}
 	result := gin.H{"targets": run.ApprovalReplayTargets(req.NodeID)}
+	// Preview the same caller defaults used for a question. Missing credentials
+	// must not prevent opening the panel for review or refinement.
+	defaults := user.AssistantDefaults
+	var modelErr error
+	if defaults.Executor == "" {
+		var model string
+		model, modelErr = resolveFeatureModel(user, "")
+		if modelErr == nil {
+			defaults.Executor, defaults.Model = assistantModelEngine(model)
+		}
+	}
+	if defaults.Executor != "" {
+		result["discussionModel"] = gin.H{
+			"executor": assistantEngineLabel(defaults.Executor), "model": defaults.Model, "effort": defaults.Effort,
+		}
+	}
 	// Opening the panel checks authorization and available routes for free.
 	req.Question = strings.TrimSpace(req.Question)
 	if req.Question == "" {
@@ -108,17 +124,12 @@ func (h *runsHandlers) approvalDiscussion(c *gin.Context) {
 			"源码差异的仓库选择无效，请重新打开讨论。", "Invalid repository selection. Reopen the discussion.")})
 		return
 	}
+	if modelErr != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": modelErr.Error()})
+		return
+	}
 	ctx, cancel := context.WithTimeout(c.Request.Context(), 2*time.Minute)
 	defer cancel()
-	defaults := user.AssistantDefaults
-	if defaults.Executor == "" {
-		model, err := resolveFeatureModel(user, "")
-		if err != nil {
-			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
-			return
-		}
-		defaults.Executor, defaults.Model = assistantModelEngine(model)
-	}
 	var changes discussionDiff
 	if len(selected) > 0 {
 		changes = h.discussionChanges(ctx, run, selected)
