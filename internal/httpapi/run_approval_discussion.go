@@ -22,11 +22,12 @@ type discussionExchange struct {
 }
 
 type approvalDiscussionRequest struct {
-	NodeID      string                          `json:"nodeId"`
-	Expected    *domain.NodeDecisionExpectation `json:"expected"`
-	Question    string                          `json:"question"`
-	History     []discussionExchange            `json:"history"`
-	IncludeDiff bool                            `json:"includeDiff"`
+	NodeID             string                          `json:"nodeId"`
+	Expected           *domain.NodeDecisionExpectation `json:"expected"`
+	Question           string                          `json:"question"`
+	History            []discussionExchange            `json:"history"`
+	IncludeDiff        bool                            `json:"includeDiff"`
+	DiffRepositoryKeys []string                        `json:"diffRepositoryKeys"`
 }
 
 // Bind questions and follow-up actions to the approval the user actually saw.
@@ -92,11 +93,19 @@ func (h *runsHandlers) approvalDiscussion(c *gin.Context) {
 	// Opening the panel checks authorization and available routes for free.
 	req.Question = strings.TrimSpace(req.Question)
 	if req.Question == "" {
+		result["diffRepositories"] = discussionRepoOptions(run.RepositoryContexts())
+		result["diffRepositoryLimit"] = discussionRepoLimit
 		c.JSON(http.StatusOK, result)
 		return
 	}
 	if utf8.RuneCountInString(req.Question) > 2000 || len(req.History) > 4 {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "每次提问限 2000 字，最多附带最近 4 轮讨论"})
+		return
+	}
+	selected, valid := req.selectedRepos(run.RepositoryContexts())
+	if !valid {
+		c.JSON(http.StatusBadRequest, gin.H{"error": locale.Request(c.Request).Text(
+			"源码差异的仓库选择无效，请重新打开讨论。", "Invalid repository selection. Reopen the discussion.")})
 		return
 	}
 	ctx, cancel := context.WithTimeout(c.Request.Context(), 2*time.Minute)
@@ -111,8 +120,8 @@ func (h *runsHandlers) approvalDiscussion(c *gin.Context) {
 		defaults.Executor, defaults.Model = assistantModelEngine(model)
 	}
 	var changes discussionDiff
-	if req.IncludeDiff {
-		changes = h.discussionChanges(ctx, run)
+	if len(selected) > 0 {
+		changes = h.discussionChanges(ctx, run, selected)
 		result["diffIncluded"] = changes.Text != ""
 		result["diffCoverage"] = changes.Coverage
 		result["diffSkippedRepositories"] = changes.SkippedRepositories

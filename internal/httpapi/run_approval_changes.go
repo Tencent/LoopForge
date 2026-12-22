@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"path"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -16,6 +17,46 @@ import (
 
 const discussionDiffBudget = 12000 // Unicode code points, including repository and file headers
 const discussionRepoLimit = 12
+
+// The checkout order is frozen on the run. Include the position because older
+// runs can have missing IDs and more than one checkout can have the same name.
+type discussionRepoOption struct {
+	Key  string `json:"key"`
+	Name string `json:"name"`
+}
+
+func discussionRepoOptions(repos []domain.RepositoryContext) []discussionRepoOption {
+	options := make([]discussionRepoOption, len(repos))
+	for i, repo := range repos {
+		options[i] = discussionRepoOption{
+			Key:  strconv.Itoa(i+1) + ":" + repo.RepositoryID,
+			Name: truncateRunes(repo.Name, 100),
+		}
+	}
+	return options
+}
+
+// Resolve only against this approval's checkouts, before any Git or Runner
+// reads. An explicit empty selection must never fall back to the legacy flag.
+func (req approvalDiscussionRequest) selectedRepos(repos []domain.RepositoryContext) ([]domain.RepositoryContext, bool) {
+	if req.DiffRepositoryKeys == nil && req.IncludeDiff {
+		return repos, true
+	}
+	if len(req.DiffRepositoryKeys) == 0 {
+		return nil, true
+	}
+	wanted := make(map[string]bool, len(req.DiffRepositoryKeys))
+	for _, key := range req.DiffRepositoryKeys {
+		wanted[key] = true
+	}
+	var selected []domain.RepositoryContext
+	for i, option := range discussionRepoOptions(repos) {
+		if wanted[option.Key] {
+			selected = append(selected, repos[i])
+		}
+	}
+	return selected, len(selected) == len(req.DiffRepositoryKeys)
+}
 
 // Coverage contains only names and counts, never the patch text.
 type discussionDiffCoverage struct {
@@ -48,9 +89,8 @@ type discussionPatch struct {
 
 // Read each checkout separately: a combined Runner diff has no repository
 // boundaries and the recorded diff would otherwise share a single Git cap.
-func (h *runsHandlers) discussionChanges(ctx context.Context, run domain.Run) discussionDiff {
+func (h *runsHandlers) discussionChanges(ctx context.Context, run domain.Run, repos []domain.RepositoryContext) discussionDiff {
 	owner, ok := h.workspaceOwner(run)
-	repos := run.RepositoryContexts()
 	if !ok || !owner.WorkspaceCleanedAt.IsZero() || len(repos) == 0 {
 		return discussionDiff{}
 	}

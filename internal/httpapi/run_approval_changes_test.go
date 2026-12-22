@@ -68,6 +68,36 @@ func TestApprovalDiscussionGroupsWorkingAndCommittedFiles(t *testing.T) {
 	}
 }
 
+func TestApprovalDiscussionRepositorySelection(t *testing.T) {
+	repos := []domain.RepositoryContext{{Name: "app", WorkspaceDir: "one"}, {Name: "app", WorkspaceDir: "two"}}
+	options := discussionRepoOptions(repos)
+	if options[0].Key == options[1].Key {
+		t.Fatal("ambiguous keys for legacy checkouts")
+	}
+	for _, tc := range []struct {
+		name   string
+		legacy bool
+		keys   []string
+		valid  bool
+		count  int
+	}{
+		{"omitted", false, nil, true, 0},
+		{"legacy all", true, nil, true, 2},
+		{"explicit none", true, []string{}, true, 0},
+		{"narrow", true, []string{options[1].Key}, true, 1},
+		{"unknown", false, []string{options[0].Key, "other"}, false, 0},
+		{"duplicate", true, []string{options[0].Key, options[0].Key}, false, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			req := approvalDiscussionRequest{IncludeDiff: tc.legacy, DiffRepositoryKeys: tc.keys}
+			got, ok := req.selectedRepos(repos)
+			if ok != tc.valid || ok && (len(got) != tc.count || tc.count == 1 && got[0].WorkspaceDir != "two") {
+				t.Fatalf("unexpected selection: %v, valid=%v", got, ok)
+			}
+		})
+	}
+}
+
 func TestApprovalDiscussionRunnerSeparatesRepositories(t *testing.T) {
 	f, r := discussionFixture(t)
 	hub := quietRunnerHub()
@@ -79,10 +109,18 @@ func TestApprovalDiscussionRunnerSeparatesRepositories(t *testing.T) {
 	h := runsHandlers{deps: &deps{repo: f.store, engine: engine.New(f.store, runtime.NewManager(t.TempDir()))}, runnerControls: hub}
 	r.ExecutionContext.ExecutionMode = domain.ExecutionModeRunner
 	r.ExecutionContext.ExecutionRunnerID = conn.runnerID
-	r.Repositories = []domain.RepositoryContext{{Name: "api", WorkspaceDir: "api"}, {Name: "ui", WorkspaceDir: "ui"}, {Name: "lib", WorkspaceDir: "lib"}}
+	// An unchecked checkout must never reach the Runner or use up its read limit.
+	wanted := []domain.RepositoryContext{{Name: "api", WorkspaceDir: "api"}, {Name: "ui", WorkspaceDir: "ui"}, {Name: "lib", WorkspaceDir: "lib"}}
+	r.Repositories = append(make([]domain.RepositoryContext, discussionRepoLimit), wanted...)
+	options := discussionRepoOptions(r.Repositories)[discussionRepoLimit:]
+	req := approvalDiscussionRequest{DiffRepositoryKeys: []string{options[2].Key, options[1].Key, options[0].Key}}
+	selected, ok := req.selectedRepos(r.Repositories)
+	if !ok {
+		t.Fatal("valid repository selection rejected")
+	}
 	done := make(chan discussionDiff, 1)
-	go func() { done <- h.discussionChanges(t.Context(), r) }()
-	for range 2 * len(r.Repositories) {
+	go func() { done <- h.discussionChanges(t.Context(), r, selected) }()
+	for range 2 * len(wanted) {
 		select {
 		case message := <-conn.send:
 			req := message.WorkspaceRequest
@@ -90,6 +128,9 @@ func TestApprovalDiscussionRunnerSeparatesRepositories(t *testing.T) {
 				t.Fatalf("unlabelled multi-repository request: %+v", req)
 			}
 			name := req.Repositories[0].Name
+			if name == "" {
+				t.Fatal("read an unchecked checkout")
+			}
 			patch := gitwork.ReviewDiff{Repository: name, Diff: discussionPatchForTest(name+".ts", strings.Repeat("x", 15000))}
 			var value any = patch
 			if req.Operation == domain.RunnerWorkspaceOperationReviewDiff {
@@ -105,10 +146,10 @@ func TestApprovalDiscussionRunnerSeparatesRepositories(t *testing.T) {
 		}
 	}
 	got := <-done
-	if len(got.Coverage) != len(r.Repositories) {
+	if len(got.Coverage) != len(wanted) || got.SkippedRepositories != 0 {
 		t.Fatalf("missing diff: %+v", got.Coverage)
 	}
-	for i, repo := range r.Repositories {
+	for i, repo := range wanted {
 		row := got.Coverage[i]
 		if row.Repository != repo.Name || !row.CommittedUnavailable || row.Included != 1 || len(row.Truncated) != 1 || !strings.Contains(got.Text, repo.Name+".ts") {
 			t.Fatalf("incomplete or out-of-order report: %+v", row)

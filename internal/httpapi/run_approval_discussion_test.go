@@ -57,10 +57,22 @@ func TestApprovalDiscussionReadsOnlyAndChecksGate(t *testing.T) {
 	route := "/api/runs/" + r.ID + "/approval-discussion"
 	req := approvalDiscussionRequest{NodeID: "gate", Expected: &domain.NodeDecisionExpectation{Status: "waiting_approval", Attempt: 1}}
 	requestJSONAuthed[map[string]any](t, f.api, f.bystander, http.MethodPost, route, req, 403)
-	meta := requestJSONAuthed[struct{ Targets domain.ApprovalReplayTargets }](t, f.api, f.designated, http.MethodPost, route, req, 200)
+	meta := requestJSONAuthed[struct {
+		Targets             domain.ApprovalReplayTargets
+		DiffRepositories    []map[string]string
+		DiffRepositoryLimit int
+	}](t, f.api, f.designated, http.MethodPost, route, req, 200)
 	if meta.Targets.EditID != "build" || meta.Targets.ReviewID != "review" {
 		t.Fatalf("targets=%+v", meta.Targets)
 	}
+	if meta.DiffRepositoryLimit != discussionRepoLimit || len(meta.DiffRepositories) != 1 ||
+		len(meta.DiffRepositories[0]) != 2 || meta.DiffRepositories[0]["name"] != "lib" || meta.DiffRepositories[0]["key"] == "" {
+		t.Fatalf("expected only checkout keys and names: %+v", meta)
+	}
+	req.Question = "Check the change"
+	req.DiffRepositoryKeys = []string{"unrelated"}
+	requestJSONAuthed[map[string]any](t, f.api, f.designated, http.MethodPost, route, req, 400)
+	req.DiffRepositoryKeys = nil
 	req.Expected.Attempt = 0
 	requestJSONAuthed[map[string]any](t, f.api, f.designated, http.MethodPost, route, req, 409)
 	req.Expected.Attempt = 1
@@ -149,22 +161,41 @@ func TestApprovalDiscussionReadsStagedAndWorkingChanges(t *testing.T) {
 	sandbox := runtime.NewManager(t.TempDir())
 	h := runsHandlers{deps: &deps{repo: f.store, engine: engine.New(f.store, sandbox)}}
 	r.ExecutionContext.ExecutionMode = domain.ExecutionModeCloud
-	root := sandbox.RunWorkspace(r.ID)
-	if err := os.MkdirAll(root, 0700); err != nil {
-		t.Fatal(err)
+	r.Repositories = []domain.RepositoryContext{
+		{Name: "other", RepositoryID: "repo-other", WorkspaceDir: "other"},
+		{Name: "lib", RepositoryID: "repo-lib", WorkspaceDir: "lib"},
 	}
-	mustRunWorkspaceGit(t, root, "init", "-q")
-	mustRunWorkspaceGit(t, root, "-c", "user.name=Reviewer", "-c", "user.email=review@example.com", "commit", "--allow-empty", "-qm", "base")
-	for _, name := range []string{"staged.go", "working.js", "private.env", "untracked.go"} {
+	for _, checkout := range r.Repositories {
+		dir := filepath.Join(sandbox.RunWorkspace(r.ID), checkout.WorkspaceDir)
+		if err := os.MkdirAll(dir, 0700); err != nil {
+			t.Fatal(err)
+		}
+		mustRunWorkspaceGit(t, dir, "init", "-q")
+		mustRunWorkspaceGit(t, dir, "-c", "user.name=Reviewer", "-c", "user.email=review@example.com", "commit", "--allow-empty", "-qm", "base")
+		if err := os.WriteFile(filepath.Join(dir, "staged.go"), []byte("change-"+checkout.Name+"\n"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		mustRunWorkspaceGit(t, dir, "add", "staged.go")
+	}
+	root := filepath.Join(sandbox.RunWorkspace(r.ID), "lib")
+	for _, name := range []string{"working.js", "private.env", "untracked.go"} {
 		if err := os.WriteFile(filepath.Join(root, name), []byte("change-"+name+"\n"), 0600); err != nil {
 			t.Fatal(err)
 		}
 	}
-	mustRunWorkspaceGit(t, root, "add", "staged.go", "private.env")
+	mustRunWorkspaceGit(t, root, "add", "private.env")
 	mustRunWorkspaceGit(t, root, "add", "-N", "working.js")
-	got := h.discussionChanges(t.Context(), r).Text
-	if !strings.Contains(got, "change-staged.go") || !strings.Contains(got, "change-working.js") || strings.Contains(got, "private.env") || strings.Contains(got, "untracked.go") {
-		t.Fatalf("unexpected diff: %s", got)
+	req := approvalDiscussionRequest{DiffRepositoryKeys: []string{discussionRepoOptions(r.Repositories)[1].Key}}
+	selected, ok := req.selectedRepos(r.RepositoryContexts())
+	if !ok {
+		t.Fatal("selection rejected")
+	}
+	changes := h.discussionChanges(t.Context(), r, selected)
+	got := h.discussionPrompt(t.Context(), r, req, changes, f.designated)
+	if len(changes.Coverage) != 1 || changes.Coverage[0].Repository != "lib" ||
+		!strings.Contains(got, "change-lib") || !strings.Contains(got, "change-working.js") ||
+		strings.Contains(got, "change-other") || strings.Contains(got, "private.env") || strings.Contains(got, "untracked.go") {
+		t.Fatal("model input did not respect repository selection or source filters")
 	}
 }
 
