@@ -146,6 +146,7 @@ function openApprovalDiscussion(opener){
   panel.setAttribute('aria-labelledby','approvalDiscussionTitle');
   panel.innerHTML=`<div class="approval-discussion-content">
     <header><div><h2 id="approvalDiscussionTitle">${lfT('与 AI 讨论','Discuss with AI')}</h2>
+      <p data-discussion-model data-i18n-skip hidden></p>
       <p>${lfT('只读提问，不会修改代码或推进验收。讨论仅保留在当前页面。','Questions never edit code or advance approval. This conversation stays on this page.')}</p></div>
       <button type="button" class="hui-icon-btn" data-close aria-label="${lfT('关闭','Close')}">${huiIcon('close')}</button></header>
     <div class="approval-discussion-log" role="log" aria-live="polite" tabindex="0" data-i18n-skip></div>
@@ -290,6 +291,11 @@ function openApprovalDiscussion(opener){
           history:question?thread.history.slice(-4).map(({question,answer})=>({question,answer})):[]})
       });
       if(controller.signal.aborted)return;
+      const meta=find('[data-discussion-model]'),{executor,model,effort}=data.discussionModel||{};
+      meta.hidden=!executor;
+      const modelName=model&&model!=='default'?model:lfT('默认模型','Default model');
+      const level=effort?lfT(DEFAULT_EFFORT_LABELS[effort]||effort,effort):'';
+      meta.textContent=executor?[executor,modelName,level].filter(Boolean).join(' · '):'';
       targets=data.targets||{};
       ready=true;
       edit.hidden=!targets.editId;
