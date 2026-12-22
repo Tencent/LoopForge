@@ -32,6 +32,24 @@ func TestMySQLReservedSandboxIDUsesCatalogCollation(t *testing.T) {
 	}
 }
 
+func TestConversationSandboxLegacyDockerfileReference(t *testing.T) {
+	s, err := OpenTest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	payload := `{"id":"legacy","projectId":"p","driver":"docker","dockerfileId":"old-recipe"}`
+	if err := s.DB.Table("sandboxes").Create(map[string]any{"id": "legacy", "name": "Legacy", "payload": payload}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.ConversationSandbox("p", "legacy"); err == nil || !strings.Contains(err.Error(), "041_native_sandbox_inline_assets.sql") {
+		t.Fatalf("expected a migration hint, got %v", err)
+	}
+	if _, err := s.ConversationSandbox("other", "legacy"); err == nil || strings.Contains(err.Error(), "041") {
+		t.Fatalf("another project must not see sandbox details, got %v", err)
+	}
+}
+
 func TestDefaultSandboxWithoutSeedDoesNotWriteRows(t *testing.T) {
 	s, err := OpenTest()
 	if err != nil {

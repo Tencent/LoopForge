@@ -113,8 +113,8 @@ func (r *runEnvironment) Detach() error {
 // resolveSandbox is the runner spec a stored profile runs as. A docker
 // sandbox cannot run without its Dockerfile.
 func resolveSandbox(profile domain.SandboxProfile) (*domain.RunnerSandboxSpec, error) {
-	if strings.TrimSpace(profile.Driver) == domain.SandboxDriverDocker && (profile.Dockerfile == nil || strings.TrimSpace(profile.Dockerfile.Content) == "") {
-		return nil, fmt.Errorf("docker sandbox %q has no Dockerfile", profile.ID)
+	if err := profile.ValidateStoredDockerfile(); err != nil {
+		return nil, err
 	}
 	return domain.RunnerSandbox(profile), nil
 }

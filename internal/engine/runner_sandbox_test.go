@@ -11,6 +11,18 @@ import (
 	"agentflow/internal/runtime"
 )
 
+func TestResolveSandboxLegacyDockerfileReference(t *testing.T) {
+	profile := domain.SandboxProfile{ID: "legacy", Driver: "docker", DockerfileID: "old-recipe"}
+	_, err := resolveSandbox(profile)
+	if err == nil || !strings.Contains(err.Error(), "dockerfileId") || !strings.Contains(err.Error(), "041_native_sandbox_inline_assets.sql") {
+		t.Fatalf("expected a migration hint for the legacy reference, got %v", err)
+	}
+	profile.DockerfileID = ""
+	if _, err := resolveSandbox(profile); err == nil || strings.Contains(err.Error(), "041") {
+		t.Fatalf("an ordinary empty Dockerfile should be a configuration error, got %v", err)
+	}
+}
+
 func TestRunnerSandboxSpecCarriesResolvedDockerAssets(t *testing.T) {
 	t.Parallel()
 	s, err := repo.OpenTest()
