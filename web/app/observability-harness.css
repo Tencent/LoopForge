@@ -171,6 +171,14 @@
   box-shadow: var(--hui-panel-shadow);
 }
 #observabilityView .obs-fbar-row { gap: 8px; }
+#observabilityView .obs-coverage-warning {
+  padding: 10px 14px;
+  border-left: 3px solid var(--hui-warn);
+  background: color-mix(in srgb, var(--hui-warn) 8%, var(--hui-surface));
+  color: var(--hui-text);
+  font: 400 13px/1.5 var(--hui-sans);
+  overflow-wrap: anywhere;
+}
 
 /* ---------- Harness Cards, KPIs, Delivery & Tables ---------- */
 #observabilityView .obs-card2,

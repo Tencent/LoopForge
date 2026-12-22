@@ -587,6 +587,15 @@ function obsEnhanceSelects(root,panelHost){
 let obsCardBuilders={};
 let obsExpandState=null;
 function obsChartFormatters(theme,reduced){return {theme,reduced,fmtTokens:formatTokens,fmtCost:v=>'¥'+Number(v||0).toFixed(2),label:obsTrendLabel}}
+function obsCoverageWarning(column){
+  if(!column)return '';
+  const migration='migrations/001_run_obs_generated_columns.sql';
+  const message=lfT(
+    `MySQL 缺少生成列 ${column}，无法统计遥测来源和日志级别。请管理员核对 ${migration}，只执行缺失列对应的语句。`,
+    `MySQL is missing ${column}. Telemetry adapter and log level counts are unavailable. Ask an administrator to review ${migration} and apply only the statements for missing columns.`
+  );
+  return `<div class="obs-coverage-warning" role="alert">${escapeHTML(message)}</div>`;
+}
 function renderObservability(){
   ensureObsUserFilter();
   renderObsTabs();
@@ -609,7 +618,8 @@ function renderObservability(){
   {
     const ready=compatible&&state.analytics&&(tab!=='delivery'||state.obsAnalyticsFull);
     const html=state.obsAnalyticsError||!ready?`<div class="detail-empty"${state.obsAnalyticsError?' role="alert"':''}>${escapeHTML(state.obsAnalyticsError||(state.obsAnalyticsLoading?lfT('正在加载统计数据…','Loading analytics…'):lfT('暂无统计数据','No analytics available')))}</div>`:(tab==='delivery'?obsDelivery():obsOverview());
-    host.innerHTML=`<div class="obs-pane active">${obsFilterBar()}${html}</div>`;
+    const warning=ready&&!state.obsAnalyticsError?obsCoverageWarning(state.analytics.coverage?.missingGeneratedColumn):'';
+    host.innerHTML=`<div class="obs-pane active">${obsFilterBar()}${warning}${html}</div>`;
     state.obsSelects=obsEnhanceSelects(host);
     host.querySelectorAll('[data-obs-scope]').forEach(b=>b.onclick=()=>setObsScope(b.dataset.obsScope));
     host.querySelectorAll('[data-obs-grain]').forEach(b=>b.onclick=()=>setObsTrendGrain(b.dataset.obsGrain));
