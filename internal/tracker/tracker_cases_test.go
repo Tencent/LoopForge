@@ -480,8 +480,8 @@ func TestIssueHelpers(t *testing.T) {
 	if tapdExternalType(domain.Issue{ID: "tapd-task-9"}) != "task" || tapdExternalType(domain.Issue{Kind: "bug"}) != "bug" {
 		t.Fatal("external types")
 	}
-	gf := domain.Issue{ID: "gf-repo-4", Source: "gongfeng", RepositoryID: "repo", ExternalRef: &domain.ExternalRef{ExternalIID: 4}}
-	if externalIssueKey(gf) != "gongfeng:repo:4" {
+	gf := domain.Issue{ID: "gf-repo-4", ProjectID: "p", Source: "gongfeng", RepositoryID: "repo", ExternalRef: &domain.ExternalRef{ExternalIID: 4}}
+	if externalIssueKey(gf) != "gongfeng:p:repo:4" {
 		t.Fatalf("key = %s", externalIssueKey(gf))
 	}
 	if got := gongfengProjectPathFromURL("https://git.example/group/repo/-/issues/4"); got != "group/repo" {

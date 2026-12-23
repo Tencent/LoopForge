@@ -1,6 +1,7 @@
 package tracker
 
 import (
+	"errors"
 	"testing"
 
 	"agentflow/internal/domain"
@@ -108,5 +109,125 @@ func TestReconcileTAPDStaysWithinProjectScope(t *testing.T) {
 	}
 	if _, ok := store.Issue("tapd-off"); !ok {
 		t.Fatal("scoped reconcile must not remove another project's TAPD issue")
+	}
+}
+
+func sharedTAPDProjects() map[string]domain.Project {
+	return map[string]domain.Project{
+		"on":  {ID: "on", TAPDWorkspaceID: "10000000", TAPDIterationID: "it"},
+		"off": {ID: "off", TAPDWorkspaceID: "10000000", TAPDIterationID: "it"},
+	}
+}
+
+func TestPullProjectIsolatesSharedTAPDPool(t *testing.T) {
+	gateway := cvSTrackerGateway(t)
+	defer gateway.Close()
+	svc := NewService()
+	svc.Configure(domain.SyncConfig{TAPDMCPURL: gateway.URL})
+	store := &memIssueStore{
+		issues: map[string]domain.Issue{
+			"tapd-100": {
+				ID: "tapd-100", ProjectID: "off", Title: "B story", Source: "tapd",
+				ExternalRef: &domain.ExternalRef{Source: "tapd", ExternalID: "100", ExternalType: "story", ExternalURL: tapdWorkItemURL("10000000", "story", "100")},
+			},
+			"tapd-200": {
+				ID: "tapd-200", ProjectID: "off", Title: "B bug", Source: "tapd",
+				ExternalRef: &domain.ExternalRef{Source: "tapd", ExternalID: "200", ExternalType: "bug", ExternalURL: tapdWorkItemURL("10000000", "bug", "200")},
+			},
+		},
+		projects: sharedTAPDProjects(),
+	}
+	if err := svc.PullProject(store, "on"); err != nil {
+		t.Fatal(err)
+	}
+	for id, want := range map[string]string{"tapd-100": "B story", "tapd-200": "B bug"} {
+		issue, ok := store.Issue(id)
+		if !ok || issue.Title != want || issue.ProjectID != "off" {
+			t.Fatalf("other project issue %s was changed: %+v", id, issue)
+		}
+	}
+	onIssues := 0
+	for _, issue := range store.Issues() {
+		if issue.ProjectID == "on" {
+			onIssues++
+			if issue.Title != "Story" && issue.Title != "Bug" {
+				t.Fatalf("unexpected pulled issue: %+v", issue)
+			}
+		}
+	}
+	if onIssues != 2 || len(store.Issues()) != 4 {
+		t.Fatalf("project isolation failed: on=%d all=%+v", onIssues, store.Issues())
+	}
+}
+
+func TestPullAllIsolatesProjectsSharingTAPDPool(t *testing.T) {
+	gateway := cvSTrackerGateway(t)
+	defer gateway.Close()
+	svc := NewService()
+	svc.Configure(domain.SyncConfig{TAPDMCPURL: gateway.URL})
+	store := &memIssueStore{issues: map[string]domain.Issue{}, projects: sharedTAPDProjects()}
+	if err := svc.PullAll(store); err != nil {
+		t.Fatal(err)
+	}
+	counts := map[string]int{}
+	for _, issue := range store.Issues() {
+		counts[issue.ProjectID]++
+	}
+	if counts["on"] != 2 || counts["off"] != 2 {
+		t.Fatalf("shared TAPD pool counts = %v, issues=%+v", counts, store.Issues())
+	}
+}
+
+func TestPullProjectDoesNotPruneOtherProjectIssues(t *testing.T) {
+	store := &memIssueStore{
+		issues: map[string]domain.Issue{
+			"b-1": {
+				ID: "b-1", ProjectID: "off", Source: "tapd",
+				ExternalRef: &domain.ExternalRef{Source: "tapd", ExternalID: "100", ExternalType: "story", ExternalURL: tapdWorkItemURL("10000000", "story", "100")},
+			},
+			"b-2": {
+				ID: "b-2", ProjectID: "off", Source: "tapd",
+				ExternalRef: &domain.ExternalRef{Source: "tapd", ExternalID: "100", ExternalType: "story", ExternalURL: tapdWorkItemURL("10000000", "story", "100")},
+			},
+		},
+		projects: map[string]domain.Project{"on": {ID: "on"}, "off": {ID: "off"}},
+	}
+	svc := NewService()
+	if err := svc.PullProject(store, "on"); err != nil {
+		t.Fatal(err)
+	}
+	if len(store.Issues()) != 2 {
+		t.Fatalf("scoped pull pruned another project: %+v", store.Issues())
+	}
+}
+
+func TestPruneDuplicateExternalIssuesIsProjectScoped(t *testing.T) {
+	ref := func() *domain.ExternalRef {
+		return &domain.ExternalRef{Source: "tapd", ExternalID: "100", ExternalType: "story", ExternalURL: tapdWorkItemURL("10000000", "story", "100")}
+	}
+	store := &memIssueStore{issues: map[string]domain.Issue{
+		"off-1": {ID: "off-1", ProjectID: "off", Source: "tapd", ExternalRef: ref()},
+		"off-2": {ID: "off-2", ProjectID: "off", Source: "tapd", ExternalRef: ref()},
+		"on-1":  {ID: "on-1", ProjectID: "on", Source: "tapd", ExternalRef: ref()},
+	}}
+	pruneDuplicateExternalIssues(store, map[string]bool{"on": true})
+	if len(store.Issues()) != 3 {
+		t.Fatalf("scoped prune changed another project: %+v", store.Issues())
+	}
+	pruneDuplicateExternalIssues(store, nil)
+	if len(store.Issues()) != 2 {
+		t.Fatalf("project-aware prune merged across projects: %+v", store.Issues())
+	}
+}
+
+func TestStartPullRejectsBusyRequest(t *testing.T) {
+	svc := NewService()
+	store := projectScopeStore()
+	if !svc.beginSync() {
+		t.Fatal("could not reserve sync lock")
+	}
+	defer svc.endSync()
+	if err := svc.StartPull(store, "on"); !errors.Is(err, ErrSyncInProgress) {
+		t.Fatalf("StartPull busy error = %v", err)
 	}
 }

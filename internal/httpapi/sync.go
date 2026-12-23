@@ -1,10 +1,13 @@
 package httpapi
 
 import (
+	"errors"
 	"net/http"
 	"strings"
+	"time"
 
 	"agentflow/internal/domain"
+	"agentflow/internal/tracker"
 
 	"github.com/gin-gonic/gin"
 )
@@ -16,7 +19,11 @@ type syncHandlers struct {
 
 func (h *syncHandlers) syncConfig(c *gin.Context) {
 	if c.Request.Method == http.MethodGet {
-		c.JSON(200, h.repo.SyncConfig())
+		cfg := h.repo.SyncConfig()
+		if _, restricted := h.visibleProjectIDSet(c.Request); restricted {
+			cfg.LastSyncError = ""
+		}
+		c.JSON(200, cfg)
 		return
 	}
 	if c.Request.Method == http.MethodPut || c.Request.Method == http.MethodPost {
@@ -70,17 +77,14 @@ func (h *syncHandlers) syncNow(c *gin.Context) {
 	// Reload MCP auth tokens from ~/.codebuddy/mcp.json in case they refreshed
 	cfg := h.repo.SyncConfig()
 	h.configureSync(cfg)
-	go func() {
-		if projectID != "" {
-			if err := h.sync.PullProject(h.repo, projectID); err != nil {
-				_ = err // logged in sync service
-			}
+	if err := h.sync.StartPull(h.repo, projectID); err != nil {
+		if errors.Is(err, tracker.ErrSyncInProgress) {
+			c.JSON(http.StatusConflict, map[string]string{"error": err.Error()})
 			return
 		}
-		if err := h.sync.PullAll(h.repo); err != nil {
-			_ = err // logged in sync service
-		}
-	}()
+		respond(c, err)
+		return
+	}
 	c.JSON(200, map[string]any{"status": "started", "syncing": true, "projectId": projectID})
 }
 
@@ -116,11 +120,41 @@ func (h *syncHandlers) syncLogs(c *gin.Context) {
 }
 
 func (h *syncHandlers) syncStatus(c *gin.Context) {
-	logs, ok := h.visibleSyncLogs(c, c.Query("projectId"))
+	projectID := strings.TrimSpace(c.Query("projectId"))
+	logs, ok := h.visibleSyncLogs(c, projectID)
 	if !ok {
 		return
 	}
-	c.JSON(200, map[string]any{"syncing": h.sync.IsSyncing(), "config": h.repo.SyncConfig(), "logs": logs})
+	c.JSON(200, map[string]any{"syncing": h.sync.IsSyncing(), "config": h.visibleSyncConfig(c, projectID, logs), "logs": logs})
+}
+
+// visibleSyncConfig scopes the last-sync summary to the requested project and
+// keeps global diagnostics out of configuration readable by restricted users.
+func (h *syncHandlers) visibleSyncConfig(c *gin.Context, projectID string, logs []domain.SyncLog) domain.SyncConfig {
+	cfg := h.repo.SyncConfig()
+	projectID = strings.TrimSpace(projectID)
+	if projectID != "" {
+		cfg.LastSyncAt = time.Time{}
+		cfg.LastSyncStatus = ""
+		cfg.LastSyncError = ""
+		if len(logs) == 0 {
+			return cfg
+		}
+		latest := logs[0]
+		cfg.LastSyncAt = latest.FinishedAt
+		if cfg.LastSyncAt.IsZero() {
+			cfg.LastSyncAt = latest.StartedAt
+		}
+		cfg.LastSyncStatus = latest.Status
+		if latest.Status == "failed" {
+			cfg.LastSyncError = latest.Message
+		}
+		return cfg
+	}
+	if _, restricted := h.visibleProjectIDSet(c.Request); restricted {
+		cfg.LastSyncError = ""
+	}
+	return cfg
 }
 
 func (h *syncHandlers) syncCreate(c *gin.Context) {

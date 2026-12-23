@@ -115,7 +115,7 @@ func TestPruneDuplicateExternalIssuesKeepsLegacy(t *testing.T) {
 		"gf-skillhub-5": {ID: "gf-skillhub-5", Source: "gongfeng", RepositoryID: "skillhub", CreatedAt: time.Unix(2, 0).UTC(), ExternalRef: &domain.ExternalRef{Source: "gongfeng", ExternalIID: 5}},
 		"tapd-1001":     {ID: "tapd-1001", Source: "tapd", ExternalRef: &domain.ExternalRef{Source: "tapd", ExternalID: "1001"}},
 	}}
-	pruneDuplicateExternalIssues(store)
+	pruneDuplicateExternalIssues(store, nil)
 	if _, ok := store.Issue("gf-skillhub-5"); ok {
 		t.Fatal("duplicate gongfeng issue was not removed")
 	}
@@ -143,7 +143,7 @@ func TestPruneDuplicateExternalIssuesKeepsDeliveryFields(t *testing.T) {
 			ExternalRef:       &domain.ExternalRef{Source: "gongfeng", ExternalIID: 5},
 		},
 	}}
-	pruneDuplicateExternalIssues(store)
+	pruneDuplicateExternalIssues(store, nil)
 	keeper, ok := store.Issue("gf-5")
 	if !ok || keeper.DeliveryState != "merged" || keeper.DeliveryMRState != "merged" {
 		t.Fatalf("keeper lost delivery fields: %+v", keeper)
@@ -155,7 +155,7 @@ func TestPruneDuplicateExternalIssuesKeepsSameIIDAcrossRepos(t *testing.T) {
 		"gf-1":              {ID: "gf-1", Source: "gongfeng", RepositoryID: "skillhub", LatestTaskID: "task-1", ExternalRef: &domain.ExternalRef{Source: "gongfeng", ExternalIID: 1, ExternalURL: "https://git.example.com/example/team-project/issues/1"}},
 		"gf-repo-gslbweb-1": {ID: "gf-repo-gslbweb-1", Source: "gongfeng", RepositoryID: "repo-gslbweb", ExternalRef: &domain.ExternalRef{Source: "gongfeng", ExternalIID: 1, ExternalURL: "https://git.example.com/gslb/gslbweb/issues/1"}},
 	}}
-	pruneDuplicateExternalIssues(store)
+	pruneDuplicateExternalIssues(store, nil)
 	if _, ok := store.Issue("gf-1"); !ok {
 		t.Fatal("SkillHub #1 should stay")
 	}

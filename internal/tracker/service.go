@@ -2,6 +2,7 @@ package tracker
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"maps"
@@ -14,6 +15,9 @@ import (
 
 	"agentflow/internal/domain"
 )
+
+// ErrSyncInProgress reports that another tracker pull owns the sync lock.
+var ErrSyncInProgress = errors.New("sync already in progress")
 
 // Service orchestrates bidirectional sync between the local store and external
 // issue trackers (Gongfeng issues + TAPD stories).
@@ -345,10 +349,37 @@ func (s *Service) PullProject(store IssueStoreAdapter, projectID string) error {
 // allowed. A nil allowed map means every project (explicit platform sync).
 func (s *Service) pullProjects(store IssueStoreAdapter, allowed map[string]bool) error {
 	if !s.beginSync() {
-		return fmt.Errorf("sync already in progress")
+		return ErrSyncInProgress
 	}
 	defer s.endSync()
+	return s.pullProjectsLocked(store, allowed)
+}
 
+// StartPull reserves the sync lock before returning and runs the requested
+// pull in the background. Callers can report a busy conflict instead of
+// accepting a request that would be discarded.
+func (s *Service) StartPull(store IssueStoreAdapter, projectID string) error {
+	projectID = strings.TrimSpace(projectID)
+	var allowed map[string]bool
+	if projectID != "" {
+		if _, ok := store.Project(projectID); !ok {
+			return fmt.Errorf("项目 %s 不存在", projectID)
+		}
+		allowed = map[string]bool{projectID: true}
+	}
+	if !s.beginSync() {
+		return ErrSyncInProgress
+	}
+	go func() {
+		defer s.endSync()
+		if err := s.pullProjectsLocked(store, allowed); err != nil {
+			log.Printf("pull sync: %v", err)
+		}
+	}()
+	return nil
+}
+
+func (s *Service) pullProjectsLocked(store IssueStoreAdapter, allowed map[string]bool) error {
 	var lastErr error
 	syncCount := 0
 
@@ -397,7 +428,7 @@ func (s *Service) pullProjects(store IssueStoreAdapter, allowed map[string]bool)
 	}
 	syncCount += n
 
-	pruneDuplicateExternalIssues(store)
+	pruneDuplicateExternalIssues(store, allowed)
 	// Delivery transitions belong to the independent MR state sync. A tracker
 	// pull must not change local lifecycle via post-pull reconciliation either.
 
@@ -418,7 +449,7 @@ func (s *Service) pullProjects(store IssueStoreAdapter, allowed map[string]bool)
 
 func (s *Service) PullScheduleJob(store IssueStoreAdapter, job domain.ScheduleJob) (int, []string, error) {
 	if !s.beginSync() {
-		return 0, nil, fmt.Errorf("sync already in progress")
+		return 0, nil, ErrSyncInProgress
 	}
 	defer s.endSync()
 	switch strings.ToLower(strings.TrimSpace(job.Source)) {
@@ -803,7 +834,7 @@ func (s *Service) tapdPools(store IssueStoreAdapter, allowed map[string]bool) []
 		if ws == "" || it == "" {
 			return
 		}
-		key := ws + "|" + it
+		key := strings.TrimSpace(projectID) + "|" + ws + "|" + it
 		if seenKey[key] {
 			return
 		}
@@ -826,12 +857,15 @@ func (s *Service) pullTAPDStories(store IssueStoreAdapter, allowed map[string]bo
 		// No TAPD pool configured in scope; do not reconcile (would delete all).
 		return 0, nil
 	}
-	seen := map[string]bool{}
+	seenByProject := map[string]map[string]bool{}
 	total := 0
 	poolCounts := map[string]int{}
 	poolOrder := make([]string, 0, len(pools))
 	var lastErr error
 	for _, pool := range pools {
+		if seenByProject[pool.ProjectID] == nil {
+			seenByProject[pool.ProjectID] = map[string]bool{}
+		}
 		client, source, err := s.trackerClientForProject("tapd", pool.ProjectID)
 		if err != nil {
 			lastErr = err
@@ -844,7 +878,7 @@ func (s *Service) pullTAPDStories(store IssueStoreAdapter, allowed map[string]bo
 			})
 			continue
 		}
-		n, err := s.pullTAPDPool(client, store, pool, seen)
+		n, err := s.pullTAPDPool(client, store, pool, seenByProject[pool.ProjectID])
 		total += n
 		if err != nil {
 			// Log each failing pool immediately with its project owner so the
@@ -865,19 +899,27 @@ func (s *Service) pullTAPDStories(store IssueStoreAdapter, allowed map[string]bo
 		poolCounts[pool.ProjectID] += n
 	}
 
-	// Reconcile once across the pools in scope: a local TAPD issue is stale
-	// only if it is absent from every pool we successfully queried. A scoped
-	// pull must leave other projects' issues untouched.
+	// Reconcile each project against the IDs its own pools returned. A scoped
+	// pull must leave other projects' issues untouched. Platform-wide pulls
+	// still reconcile legacy unscoped TAPD issues against the union.
 	removedByProject := map[string]int{}
 	if lastErr == nil {
-		var reconcileScope map[string]bool
-		if allowed != nil {
-			reconcileScope = map[string]bool{}
-			for _, pool := range pools {
-				reconcileScope[pool.ProjectID] = true
+		if allowed == nil {
+			allSeen := map[string]bool{}
+			for _, seen := range seenByProject {
+				for id := range seen {
+					allSeen[id] = true
+				}
+			}
+			removedByProject = reconcileTAPDIssues(store, allSeen, nil)
+		} else {
+			for projectID, seen := range seenByProject {
+				removed := reconcileTAPDIssues(store, seen, map[string]bool{projectID: true})
+				for pid, count := range removed {
+					removedByProject[pid] += count
+				}
 			}
 		}
-		removedByProject = reconcileTAPDIssues(store, seen, reconcileScope)
 	}
 	for _, projectID := range poolOrder {
 		count := poolCounts[projectID]
@@ -925,7 +967,7 @@ func (s *Service) pullScheduledTAPDPool(store IssueStoreAdapter, job domain.Sche
 func scheduledTAPDIssueIDs(store IssueStoreAdapter, projectID string, seen map[string]bool) []string {
 	issueIDs := make([]string, 0, len(seen))
 	for storyID := range seen {
-		if issue, ok := findTAPDIssue(store, storyID); ok && issue.ProjectID == projectID {
+		if issue, ok := findTAPDIssue(store, projectID, storyID); ok {
 			issueIDs = append(issueIDs, issue.ID)
 		}
 	}
@@ -1239,7 +1281,7 @@ func (s *Service) upsertTAPDRecord(store IssueStoreAdapter, projectID, workspace
 		status = tapdTaskStatusToStatus(st.Status)
 		priority = tapdTaskPriority(st.PriorityLabel)
 	}
-	existing, found := findTAPDRecord(store, st.ID, externalType, workspaceID)
+	existing, found := findTAPDRecord(store, projectID, st.ID, externalType, workspaceID)
 	issueID := fmt.Sprintf("tapd-%s", st.ID)
 	if externalType == "task" {
 		issueID = "tapd-task-" + st.ID
@@ -1247,9 +1289,12 @@ func (s *Service) upsertTAPDRecord(store IssueStoreAdapter, projectID, workspace
 	if found {
 		issueID = existing.ID
 	} else if _, occupied := store.Issue(issueID); occupied {
-		// Preserve historic IDs while allowing another workspace or record
-		// type to use the same numeric TAPD ID without overwriting it.
+		// Preserve historic IDs while allowing another workspace, project or
+		// record type to use the same numeric TAPD ID without overwriting it.
 		issueID = fmt.Sprintf("tapd-%s-%s-%s", workspaceID, externalType, st.ID)
+		if _, occupied := store.Issue(issueID); occupied {
+			issueID = fmt.Sprintf("tapd-%s-%s-%s-%s", strings.TrimSpace(projectID), workspaceID, externalType, st.ID)
+		}
 		if _, occupied := store.Issue(issueID); occupied {
 			return domain.Issue{}, fmt.Errorf("TAPD 工作项 %s 的本地 ID 已被占用", st.ID)
 		}
@@ -1890,17 +1935,18 @@ func tapdIssueIsTask(issue domain.Issue) bool {
 	return tapdExternalType(issue) == "task"
 }
 
-func findTAPDIssue(store IssueStoreAdapter, storyID string) (domain.Issue, bool) {
-	return findTAPDRecord(store, storyID, "", "")
+func findTAPDIssue(store IssueStoreAdapter, projectID, storyID string) (domain.Issue, bool) {
+	return findTAPDRecord(store, projectID, storyID, "", "")
 }
 
-func findTAPDRecord(store IssueStoreAdapter, recordID, kind, workspaceID string) (domain.Issue, bool) {
+func findTAPDRecord(store IssueStoreAdapter, projectID, recordID, kind, workspaceID string) (domain.Issue, bool) {
+	projectID = strings.TrimSpace(projectID)
 	stableID := "tapd-" + recordID
 	if kind == "task" {
 		stableID = "tapd-task-" + recordID
 	}
 	matches := func(issue domain.Issue) bool {
-		if issue.Source != "tapd" || tapdExternalID(issue) != recordID {
+		if issue.Source != "tapd" || strings.TrimSpace(issue.ProjectID) != projectID || tapdExternalID(issue) != recordID {
 			return false
 		}
 		if kind != "" && tapdExternalType(issue) != kind {
@@ -1985,9 +2031,12 @@ func applyExistingIssue(dst *domain.Issue, existing domain.Issue) {
 	dst.ExecutionRunnerID = existing.ExecutionRunnerID
 }
 
-func pruneDuplicateExternalIssues(store IssueStoreAdapter) {
+func pruneDuplicateExternalIssues(store IssueStoreAdapter, allowed map[string]bool) {
 	groups := map[string][]domain.Issue{}
 	for _, issue := range store.Issues() {
+		if allowed != nil && !allowed[strings.TrimSpace(issue.ProjectID)] {
+			continue
+		}
 		key := externalIssueKey(issue)
 		if key == "" {
 			continue
@@ -2011,6 +2060,7 @@ func pruneDuplicateExternalIssues(store IssueStoreAdapter) {
 }
 
 func externalIssueKey(issue domain.Issue) string {
+	projectID := strings.TrimSpace(issue.ProjectID)
 	if issue.Source == "gongfeng" {
 		iid := 0
 		if issue.ExternalRef != nil {
@@ -2026,7 +2076,7 @@ func externalIssueKey(issue domain.Issue) string {
 		if scope == "" {
 			return ""
 		}
-		return fmt.Sprintf("gongfeng:%s:%d", scope, iid)
+		return fmt.Sprintf("gongfeng:%s:%s:%d", projectID, scope, iid)
 	}
 	if issue.Source == "tapd" {
 		id := tapdExternalID(issue)
@@ -2037,7 +2087,7 @@ func externalIssueKey(issue domain.Issue) string {
 		if issue.ExternalRef != nil {
 			workspaceID = tapdWorkspaceFromURL(issue.ExternalRef.ExternalURL)
 		}
-		return fmt.Sprintf("tapd:%s:%s:%s", workspaceID, tapdExternalType(issue), id)
+		return fmt.Sprintf("tapd:%s:%s:%s:%s", projectID, workspaceID, tapdExternalType(issue), id)
 	}
 	return ""
 }

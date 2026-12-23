@@ -146,7 +146,7 @@ func TestTAPDRecordIdentityIncludesWorkspaceAndType(t *testing.T) {
 	if len(store.Issues()) != 5 || !strings.Contains(updated.ExternalRef.ExternalURL, "/10132092/task/detail/") {
 		t.Fatalf("task refresh matched a different identity: %+v", updated)
 	}
-	pruneDuplicateExternalIssues(store)
+	pruneDuplicateExternalIssues(store, nil)
 	if got := len(store.Issues()); got != 5 {
 		t.Fatalf("deduplication merged different TAPD identities, got %d issues", got)
 	}

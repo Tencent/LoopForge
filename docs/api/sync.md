@@ -33,7 +33,7 @@ TAPD 的 workspace/iteration 和自动同步开关在各项目上（`Project.tap
 
 ### `GET /api/sync/config`
 
-返回平台级配置，`200`。
+返回平台级配置，`200`。受限用户（非平台管理员）返回的配置不包含全局 `lastSyncError` 详情。
 
 ### `POST|PUT /api/sync/config`
 
@@ -63,7 +63,7 @@ curl -u "$AGENTFLOW_USER:$AGENTFLOW_PASS" -X PUT \
 {"status":"started","syncing":true,"projectId":"project-1"}
 ```
 
-正常状态码 `200`。它是异步长任务启动接口：`200` 只表示 goroutine 已启动，不表示同步成功，也不返回任务 ID。用 `/api/sync/status?projectId=` 轮询 `syncing` 和最近日志；也可查看 `/api/sync/logs?projectId=`。无权限 `403`，指定项目不存在 `404`。
+正常状态码 `200`。它是异步长任务启动接口：`200` 只表示任务已被接受并启动，不表示同步成功，也不返回任务 ID。用 `/api/sync/status?projectId=` 轮询 `syncing` 和最近日志；也可查看 `/api/sync/logs?projectId=`。无权限 `403`，指定项目不存在 `404`，已有同步正在运行时返回 `409`。
 
 ```bash
 curl -u "$AGENTFLOW_USER:$AGENTFLOW_PASS" -X POST \
@@ -72,8 +72,6 @@ curl -u "$AGENTFLOW_USER:$AGENTFLOW_PASS" -X POST \
 curl -u "$AGENTFLOW_USER:$AGENTFLOW_PASS" \
   "$AGENTFLOW_URL/api/sync/status?projectId=project-1"
 ```
-
-当前实现不会因另一次同步已在运行而改变 HTTP 响应；同步服务内部负责并发互斥。
 
 ## 状态与日志
 
@@ -89,7 +87,7 @@ curl -u "$AGENTFLOW_USER:$AGENTFLOW_PASS" \
 }
 ```
 
-`logs` 为最近同步记录，格式同下。`syncing` 仍表示全局同步锁是否占用。
+`logs` 为最近同步记录，格式同下。`syncing` 仍表示全局同步锁是否占用。传入 `projectId` 时，`config` 中的 `lastSyncAt`、`lastSyncStatus`、`lastSyncError` 只反映该项目自己的最近结果；不传时，受限用户看到的 `config.lastSyncError` 为空。
 
 ### `GET /api/sync/logs`
 
