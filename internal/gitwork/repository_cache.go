@@ -72,12 +72,17 @@ func CloneFromRepositoryCache(ctx context.Context, root, repositoryID, remote, b
 		if err := refreshLockedCache(ctx, dir, remote, watch); err != nil {
 			return err
 		}
-		if err := requireEmptyCloneDirectory(workspace); err != nil {
+		root, err := openEmptyCloneDirectory(workspace)
+		if err != nil {
 			return err
 		}
+		defer root.Close()
+		// Keep the checked directory pinned through the clone so rollback can
+		// only clear the directory whose emptiness was verified, never a new
+		// directory that was moved to the same path afterwards.
 		defer func() {
 			if err != nil {
-				_ = emptyDirectory(workspace)
+				_ = emptyOpenDirectory(root)
 			}
 		}()
 
@@ -155,19 +160,30 @@ func replaceLockedCache(ctx context.Context, dir, remote string, watch procwatch
 }
 
 func requireEmptyCloneDirectory(dir string) error {
+	root, err := openEmptyCloneDirectory(dir)
+	if err != nil {
+		return err
+	}
+	return root.Close()
+}
+
+// openEmptyCloneDirectory opens a pinned directory handle whose contents are
+// empty. The caller owns the returned Root and must close it.
+func openEmptyCloneDirectory(dir string) (*os.Root, error) {
 	root, err := openCloneDirectory(dir)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	defer root.Close()
 	entries, err := fs.ReadDir(root.FS(), ".")
 	if err != nil {
-		return err
+		_ = root.Close()
+		return nil, err
 	}
 	if len(entries) != 0 {
-		return fmt.Errorf("repository checkout directory is not empty")
+		_ = root.Close()
+		return nil, fmt.Errorf("repository checkout directory is not empty")
 	}
-	return nil
+	return root, nil
 }
 
 // emptyDirectory removes the contents of dir but keeps dir itself, whose
@@ -179,6 +195,12 @@ func emptyDirectory(dir string) error {
 		return err
 	}
 	defer root.Close()
+	return emptyOpenDirectory(root)
+}
+
+// emptyOpenDirectory removes the contents of an already pinned directory
+// handle. It never resolves the original path again.
+func emptyOpenDirectory(root *os.Root) error {
 	entries, err := fs.ReadDir(root.FS(), ".")
 	if err != nil {
 		return err
@@ -196,10 +218,13 @@ func emptyDirectory(dir string) error {
 }
 
 // openCloneDirectory pins dir to a real absolute directory. Relative paths,
-// filesystem roots and symlink roots are rejected so clone and rollback stay
-// on the same inode a sandbox may have bound.
+// filesystem roots, paths with leading/trailing whitespace and symlink roots
+// are rejected so clone and rollback always address the same directory name.
 func openCloneDirectory(dir string) (*os.Root, error) {
-	cleaned := filepath.Clean(strings.TrimSpace(dir))
+	if dir == "" || strings.TrimSpace(dir) != dir {
+		return nil, fmt.Errorf("refuse to use clone directory %q", dir)
+	}
+	cleaned := filepath.Clean(dir)
 	if !filepath.IsAbs(cleaned) || cleaned == filepath.Dir(cleaned) {
 		return nil, fmt.Errorf("refuse to use clone directory %q", dir)
 	}

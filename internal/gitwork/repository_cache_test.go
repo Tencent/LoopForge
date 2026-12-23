@@ -380,3 +380,82 @@ func TestEmptyDirectoryRejectsUnsafeRoots(t *testing.T) {
 		t.Fatalf("symlink target was changed: %q %v", content, err)
 	}
 }
+
+func TestCloneDirectoryRejectsLeadingOrTrailingWhitespace(t *testing.T) {
+	parent := t.TempDir()
+	plain := filepath.Join(parent, "repo")
+	spaced := filepath.Join(parent, "repo ")
+	for _, dir := range []string{plain, spaced} {
+		if err := os.Mkdir(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "keep.txt"), []byte(filepath.Base(dir)), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, dir := range []string{spaced, " " + plain, plain + "\n"} {
+		if err := emptyDirectory(dir); err == nil {
+			t.Fatalf("emptyDirectory(%q) succeeded", dir)
+		}
+		if err := requireEmptyCloneDirectory(dir); err == nil {
+			t.Fatalf("requireEmptyCloneDirectory(%q) succeeded", dir)
+		}
+	}
+	for _, dir := range []string{plain, spaced} {
+		if _, err := os.Stat(filepath.Join(dir, "keep.txt")); err != nil {
+			t.Fatalf("directory %q was changed: %v", dir, err)
+		}
+	}
+}
+
+func TestCloneFromRepositoryCacheRollbackOnlyEmptiesPinnedDirectory(t *testing.T) {
+	origin := t.TempDir()
+	cacheTestGit(t, origin, "init", "-q", "-b", "main")
+	cacheTestCommit(t, origin, "a.txt")
+	remote := "file://" + origin
+	root := filepath.Join(t.TempDir(), "cache")
+	if err := CloneFromRepositoryCache(context.Background(), root, "service", remote, "main", t.TempDir(), CloneOptions{}, procwatch.Options{}); err != nil {
+		t.Fatal(err)
+	}
+
+	git, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	bin := t.TempDir()
+	script := `#!/bin/sh
+if [ "$1" = "-C" ] && [ "$3" = "clone" ]; then
+  case "$*" in
+    *"--branch missing"*)
+      mv "$2" "$2.moved" || exit 1
+      mkdir -p "$2" || exit 1
+      echo keep > "$2/marker" || exit 1
+      echo "fatal: Remote branch missing not found" >&2
+      exit 128
+      ;;
+  esac
+fi
+exec "$LOOPFORGE_TEST_REAL_GIT" "$@"
+`
+	if err := os.WriteFile(filepath.Join(bin, "git"), []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("LOOPFORGE_TEST_REAL_GIT", git)
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+	parent := t.TempDir()
+	workspace := filepath.Join(parent, "workspace")
+	if err := os.Mkdir(workspace, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := CloneFromRepositoryCache(context.Background(), root, "service", remote, "missing", workspace, CloneOptions{}, procwatch.Options{}); err == nil {
+		t.Fatal("missing branch clone succeeded")
+	}
+	marker := filepath.Join(workspace, "marker")
+	if content, err := os.ReadFile(marker); err != nil || string(content) != "keep\n" {
+		t.Fatalf("rollback cleared the replacement workspace: %q %v", content, err)
+	}
+	if entries, err := os.ReadDir(workspace + ".moved"); err != nil || len(entries) != 0 {
+		t.Fatalf("pinned directory was not emptied: %v %v", entries, err)
+	}
+}
