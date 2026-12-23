@@ -197,8 +197,8 @@ function setConfirmIcon(tone,name){
     window.AgentFlowHarnessIcons?.hydrate?.(icon);
   }
 }
-// setup(modal) fills the dialog and returns {focus, value(isOk)}; the promise
-// resolves with value(isOk), or isOk when no value() is given.
+// setup(modal) returns {focus, value(isOk)}. An optional async beforeConfirm
+// can return false to keep the dialog and its input open for another try.
 function afOpenDialog(setup){
   return new Promise(resolve=>{
     afDialogQueue.push({setup,resolve});
@@ -231,7 +231,16 @@ function afNextDialog(){
   const focus=opened.focus||okBtn;
   focus.focus();
   if(opened.select)focus.select?.();
-  confirmPromiseResolve=isOk=>{
+  let submitting=false;
+  confirmPromiseResolve=async isOk=>{
+    if(submitting)return;
+    if(isOk&&opened.beforeConfirm){
+      submitting=true;
+      try{
+        const accepted=await opened.beforeConfirm();
+        if(!accepted&&modal.classList.contains('open'))return;
+      }finally{submitting=false}
+    }
     const result=opened.value?opened.value(!!isOk):!!isOk;
     modal.classList.remove('open');
     confirmPromiseResolve=null;

@@ -1562,7 +1562,7 @@ function runNodeChoices(r){
   return out;
 }
 function runNodeAllowsContext(node){return !!node?.type&&!isScriptWorkflowNode(node)}
-function afRerunFromNode(run,nodeId){
+function afRerunFromNode(run,nodeId,submit){
   const fields=$('#rerunFromNodeFields');
   const context=$('#rerunFromNodeContext');
   const contextFields=$('#rerunFromNodeContextFields');
@@ -1570,43 +1570,105 @@ function afRerunFromNode(run,nodeId){
   if(!$('#confirmModal')||!fields||!context||!contextFields||!hint)return Promise.resolve(null);
   const node=runNodeChoices(run).find(n=>n.id===nodeId);
   if(!node){toast('这个节点现在不能从这里重跑');return Promise.resolve(null)}
-  return afOpenDialog(()=>{
-    $('#confirmTitle').textContent='从这里重跑';
-    $('#confirmMessage').textContent=`从「${node.name}」及其下游重跑，上游已完成的步骤会保留。${run.workspaceCleanedAt&&!String(run.workspaceCleanedAt).startsWith('0001-')?'工作区已回收：优先恢复已有快照；没有快照时重新准备仓库和已归档的上游产物，未保存的历史文件无法恢复。':''}`;
+  return afOpenDialog(modal=>{
+    $('#confirmTitle').textContent=lfT('从这里重跑','Rerun from here');
+    const cleaned=run.workspaceCleanedAt&&!String(run.workspaceCleanedAt).startsWith('0001-');
+    $('#confirmMessage').textContent=lfT(`从「${node.name}」及其下游重跑，上游已完成的步骤会保留。`,`Rerun “${node.name}” and its downstream steps. Completed upstream steps are kept.`)+
+      (cleaned?lfT('工作区已回收：优先恢复已有快照；没有快照时重新准备仓库和已归档的上游产物，未保存的历史文件无法恢复。',' The workspace was reclaimed. Without a snapshot, only repositories and archived upstream artifacts can be restored.'):'');
     fields.hidden=false;
     context.value='';
     const allowsContext=runNodeAllowsContext(node);
     contextFields.hidden=!allowsContext;
-    hint.textContent=allowsContext?'补充说明会写进这次执行的上下文。':'脚本节点不接收补充上下文。';
-    const okBtn=$('#confirmOkBtn');
-    okBtn.textContent='开始重跑';
+    hint.textContent=allowsContext?lfT('补充说明会写进这次执行的上下文。','Your notes will be included in this attempt.'):lfT('脚本节点不接收补充上下文。','Script steps do not accept additional context.');
+    const okBtn=$('#confirmOkBtn'),cancelBtn=$('#confirmCancelBtn');
+    const progress=$('#rerunFromNodeProgress');
+    const status=progress.querySelector('[role=status]'),elapsed=progress.querySelector('.rerun-node-elapsed');
+    const choice=()=>({nodeId,context:allowsContext?context.value.trim():''});
+    okBtn.textContent=lfT('开始重跑','Start rerun');
     okBtn.className='button primary';
-    $('#confirmCancelBtn').textContent='取消';
+    cancelBtn.textContent=lfT('取消','Cancel');
     setConfirmIcon('info','refresh');
+    const phases={
+      submitting:lfT('正在提交重跑请求…','Submitting rerun…'),
+      restoring:lfT('正在恢复工作区，请保持页面打开以自动重跑。','Restoring workspace. Keep this page open for the rerun to start.'),
+      starting:lfT('工作区已恢复，正在启动节点…','Workspace restored. Starting the step…'),
+    };
+    const showPhase=(phase,retry,limit)=>{
+      status.textContent=phase==='busy'
+        ?lfT(`工作区正在使用或保存，稍后自动重试（${retry}/${limit}）…`,`Workspace busy. Retrying shortly (${retry}/${limit})…`)
+        :phases[phase];
+    };
     return {
       focus:allowsContext?context:okBtn,
+      async beforeConfirm(){
+        if(!submit)return true;
+        const started=Date.now();
+        const tick=()=>{
+          const seconds=Math.floor((Date.now()-started)/1000);
+          elapsed.textContent=lfT(`已用 ${seconds} 秒`,`${seconds}s elapsed`);
+        };
+        progress.hidden=false;
+        progress.classList.remove('is-error');
+        context.readOnly=okBtn.disabled=cancelBtn.disabled=true;
+        okBtn.textContent=lfT('处理中…','Working…');
+        okBtn.setAttribute('aria-busy','true');
+        setConfirmIcon('info','arc-spinner');
+        modal.querySelector('#confirmIcon svg')?.setAttribute('data-icon-motion','busy');
+        showPhase('submitting');
+        progress.tabIndex=0;
+        progress.focus();
+        tick();
+        const timer=setInterval(tick,1000);
+        try{
+          await submit(choice(),showPhase);
+          return true;
+        }catch(err){
+          setConfirmIcon('danger','warning');
+          progress.classList.add('is-error');
+          status.textContent=err.message||lfT('重跑失败，请重试。','Rerun failed. Try again.');
+          okBtn.textContent=lfT('重试','Retry');
+          return false;
+        }finally{
+          clearInterval(timer);
+          elapsed.textContent='';
+          progress.removeAttribute('tabindex');
+          context.readOnly=okBtn.disabled=cancelBtn.disabled=false;
+          okBtn.removeAttribute('aria-busy');
+          if(progress.classList.contains('is-error'))(allowsContext?context:okBtn).focus();
+        }
+      },
       value:isOk=>{
-        fields.hidden=true;
-        return isOk?{nodeId,context:allowsContext?context.value.trim():''}:null;
+        fields.hidden=progress.hidden=true;
+        status.textContent='';
+        return isOk?choice():null;
       },
     };
   });
 }
+const nodeRerunDialogs=new Set();
 async function openRerunFromNode(run,nodeId){
-  if(!run?.id)return;
+  if(!run?.id||nodeRerunDialogs.has(run.id)||runActivationRequests.has(run.id))return;
   if(!canRerunFromHere(run,nodeId))return toast('这个节点现在不能从这里重跑');
-  const choice=await afRerunFromNode(run,nodeId);
-  if(!choice?.nodeId)return;
+  const node=run.nodes[nodeId];
+  const expected={status:node.status,attempt:node.attempt||0,reworkCount:node.reworkCount||0};
   const issueId=run.executionContext?.issueId||issueIdForRun(run.id);
-  const issue=(state.data.issues||[]).find(i=>i.id===issueId);
-  if(issueTrackerClosed(issue))return toast('外部工作项已关闭，请先在外部系统重新打开');
-  if(issueManuallyClosed(issue))return toast('请先重新打开该需求，再从这里重跑');
+  nodeRerunDialogs.add(run.id);
   try{
-    if(deliveryLocked(issue))await reopenDeliveredIssueSilent(issue.id);
-    await requestRunActivation(run.id,'retry',{nodeId:choice.nodeId,reason:'从指定节点重跑',context:choice.context||''});
-    const next=await syncRunControlState(run.id);
-    toast(runControlToast(next,'已从该节点重跑，上游完成步骤会保留'));
+    const choice=await afRerunFromNode(run,nodeId,async({context},onProgress)=>{
+      const issue=(state.data.issues||[]).find(i=>i.id===issueId);
+      if(issueTrackerClosed(issue))throw new Error(lfT('外部工作项已关闭，请先在外部系统重新打开','Reopen the work item in its external tracker first.'));
+      if(issueManuallyClosed(issue))throw new Error(lfT('请先重新打开该需求，再从这里重跑','Reopen the requirement before rerunning this step.'));
+      if(deliveryLocked(issue))await reopenDeliveredIssueSilent(issue.id);
+      await requestRunActivation(run.id,'retry',{nodeId,reason:'从指定节点重跑',context,expected},{onProgress,busyLimit:4});
+    });
+    if(!choice)return;
+    // A failed refresh after acceptance is not a failed submission.
+    try{
+      const next=await syncRunControlState(run.id);
+      toast(runControlToast(next,'已从该节点重跑，上游完成步骤会保留'),'ok');
+    }catch{
+      toast(lfT('重跑请求已受理，状态刷新失败，请刷新页面查看进度。','Rerun accepted. Refresh the page to check progress.'),'warn');
+    }
     Promise.all([refreshIssues(),refreshRuns(true)]).catch(()=>{});
-
-  }catch(err){toast(err.message,'err')}
+  }finally{nodeRerunDialogs.delete(run.id)}
 }

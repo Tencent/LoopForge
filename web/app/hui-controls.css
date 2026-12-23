@@ -247,6 +247,21 @@ input[type="checkbox"]:is([role="switch"], .hui-switch):not(.pa-switch-wrap > in
 #confirmModal .confirm-prompt-wrap :is(input, textarea):focus { border-color: var(--hui-accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--hui-accent) 14%, transparent); }
 #confirmModal .confirm-prompt-wrap :is(input, textarea)::placeholder { color: var(--hui-tertiary); }
 #confirmModal .rerun-node-hint { color: var(--hui-muted); font-size: 12.5px; }
+#confirmModal .rerun-node-progress:not([hidden]) {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin-top: 12px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--hui-canvas);
+  color: var(--hui-secondary);
+  font: 400 13px/1.5 var(--hui-sans);
+  overflow-wrap: anywhere;
+}
+#confirmModal .rerun-node-progress:focus-visible { outline: 1px solid var(--hui-border-strong); }
+#confirmModal .rerun-node-progress.is-error { color: var(--hui-error); }
+#confirmModal .rerun-node-elapsed { margin-left: auto; white-space: nowrap; font-variant-numeric: tabular-nums; }
 #confirmModal .confirm-modal-footer { display: flex; justify-content: flex-end; gap: 8px; margin-top: 18px; }
 #confirmModal .confirm-modal-footer .button {
   box-sizing: border-box;

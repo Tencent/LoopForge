@@ -1483,6 +1483,10 @@
           <label for="rerunFromNodeContext">给这次重跑的说明</label>
           <textarea id="rerunFromNodeContext" class="input" rows="4" placeholder="例如：第二步输出偏了，请按验收标准重做，并带上某某约束"></textarea>
         </div>
+        <div id="rerunFromNodeProgress" class="rerun-node-progress" hidden>
+          <span role="status"></span>
+          <span class="rerun-node-elapsed"></span>
+        </div>
       </div>
       <div class="confirm-modal-footer">
         <button type="button" class="button ghost" id="confirmCancelBtn">取消</button>

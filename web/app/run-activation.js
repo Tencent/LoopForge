@@ -3,12 +3,19 @@
 const runActivationRequests=new Map();
 
 function paintRunActivationProgress(id){
-  const host=$('#runDetail');
-  if(!host||host.dataset.runId!==id)return;
   const activation=runActivationRequests.get(id);
   const workspace=state.runWorkspace;
   const restoring=workspace?.runId===id&&workspace.restoring;
   const pending=activation||restoring;
+  const lock=button=>{
+    if(pending&&!button.disabled){button.dataset.activationDisabled='true';button.disabled=true}
+    else if(!pending&&button.dataset.activationDisabled){delete button.dataset.activationDisabled;button.disabled=false}
+  };
+  $('#issueDetailBody')?.querySelectorAll('[data-rerun-from-here]').forEach(button=>{
+    if((button.dataset.run||state.issueDetailData?.run?.id)===id)lock(button);
+  });
+  const host=$('#runDetail');
+  if(!host||host.dataset.runId!==id)return;
   let notice=host.querySelector('[data-run-activation-status]');
   if(activation||(restoring&&state.runDetailTab!=='workspace')){
     if(!notice){
@@ -23,10 +30,7 @@ function paintRunActivationProgress(id){
       ? (activation.restoring?'正在恢复工作区，完成后继续执行，请稍候…':'正在提交执行请求，请稍候…')
       : '正在后台恢复工作区，完成后可继续操作，请稍候…';
   }else notice?.remove();
-  host.querySelectorAll('[data-rerun-from-here],[data-resume-run],[data-retry-node],[data-resume-paused]').forEach(button=>{
-    if(pending&&!button.disabled){button.dataset.activationDisabled='true';button.disabled=true}
-    else if(!pending&&button.dataset.activationDisabled){delete button.dataset.activationDisabled;button.disabled=false}
-  });
+  host.querySelectorAll('[data-rerun-from-here],[data-resume-run],[data-retry-node],[data-resume-paused]').forEach(lock);
 }
 
 async function waitForRunWorkspaceRestore(id, isCurrent=()=>true){
@@ -40,7 +44,7 @@ async function waitForRunWorkspaceRestore(id, isCurrent=()=>true){
   }
 }
 
-function requestRunActivation(id,action,body={}){
+function requestRunActivation(id,action,body={},{onProgress,busyLimit=0}={}){
   const intent=JSON.stringify({action,body});
   const existing=runActivationRequests.get(id);
   if(existing)return existing.intent===intent?existing.promise:Promise.reject(new Error(typeof lfT==='function'?lfT('已有执行请求正在处理，请等待完成后再操作','An execution request is already in progress. Wait for it to finish before trying again.'):'已有执行请求正在处理，请等待完成后再操作'));
@@ -49,16 +53,32 @@ function requestRunActivation(id,action,body={}){
   const node=body.nodeId?cachedRun(id)?.nodes?.[body.nodeId]:null;
   if(action==='retry'&&node&&!body.expected)body={...body,expected:{status:node.status,attempt:node.attempt||0,reworkCount:node.reworkCount||0}};
   const pending={restoring:false,promise:null,intent};
+  const payload=JSON.stringify(body);
   runActivationRequests.set(id,pending);
   paintRunActivationProgress(id);
   pending.promise=(async()=>{
+    let busyRetries=0;
     for(;;){
-      const result=await api(`/api/runs/${encodeURIComponent(id)}/${action}`,{method:'POST',headers:{'Content-Type':'application/json','Prefer':'respond-async'},body:JSON.stringify(body)});
+      let result;
+      try{
+        result=await api(`/api/runs/${encodeURIComponent(id)}/${action}`,{method:'POST',headers:{'Content-Type':'application/json','Prefer':'respond-async'},body:payload});
+      }catch(err){
+        // Only a pre-activation workspace_busy is safe to replay. Never
+        // auto-retry a transport error or a changed decision/attempt.
+        if(err.code!=='workspace_busy'||busyRetries>=busyLimit)throw err;
+        busyRetries++;
+        onProgress?.('busy',busyRetries,busyLimit);
+        await new Promise(resolve=>setTimeout(resolve,1000));
+        onProgress?.('submitting');
+        continue;
+      }
       if(result.workspaceRestore?.status!=='restoring')return result;
       pending.restoring=true;
+      onProgress?.('restoring');
       paintRunActivationProgress(id);
       await waitForRunWorkspaceRestore(id);
       pending.restoring=false;
+      onProgress?.('starting');
       paintRunActivationProgress(id);
     }
   })().finally(()=>{
