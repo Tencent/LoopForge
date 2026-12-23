@@ -19,6 +19,7 @@ func TestRoomManualOwnerUsesPrivateDefault(t *testing.T) {
 	}
 	const p = "sample"
 	check(f.s.PutProject(domain.Project{ID: p, Name: p, OwnerID: f.user.ID}))
+	setTestDispatchRepository(t, f.s, p)
 	m := domain.Runner{ID: "personal", OwnerUserID: f.user.ID, RunnerVersion: domain.RunnerVersionConversationCLI, Status: domain.RunnerStatusOnline, OS: "darwin", NativeSandboxAvailable: true}
 	check(f.s.PutRunner(m))
 	check(f.s.SetProjectDefaultRunner(f.user.ID, p, m.ID))
