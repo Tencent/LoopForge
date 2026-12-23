@@ -171,6 +171,68 @@ func TestDockerBrowserImageAndSidecarWithFakeCLI(t *testing.T) {
 	}
 }
 
+func TestDockerBrowserCPULimit(t *testing.T) {
+	const key = "AGENTFLOW_DOCKER_BROWSER_CPU_MILLICORES"
+	for _, tc := range []struct {
+		name, limit, existing, want string
+		updateFails, wantErr        bool
+	}{
+		{name: "default"},
+		{name: "fractional", limit: "750", want: "--cpus 0.750"},
+		{name: "minimum", limit: "10", want: "--cpus 0.010"},
+		{name: "disabled", limit: "0", existing: "500000000"},
+		{name: "unchanged", limit: "1250", existing: "1250000000"},
+		{name: "update", limit: "1250", existing: "0", want: "update --cpus 1.250 sidecar-id"},
+		{name: "update failed", limit: "500", existing: "1000000000", updateFails: true, wantErr: true, want: "update --cpus 0.500 sidecar-id"},
+		{name: "below minimum", limit: "9", wantErr: true},
+		{name: "malformed", limit: "0.5", wantErr: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			workspace := t.TempDir()
+			cvRInstallFakeDocker(t, workspace)
+			logPath := filepath.Join(t.TempDir(), "docker.log")
+			t.Setenv("CVR_DOCKER_IMAGE_LOG", logPath)
+			t.Setenv("AGENTFLOW_BROWSER_IMAGE", "browser-test")
+			t.Setenv("AGENTFLOW_DOCKER_SANDBOX_CPU_MILLICORES", "250")
+			t.Setenv(key, tc.limit)
+			if tc.existing != "" {
+				t.Setenv("CVR_DOCKER_BROWSER_INSPECT", "true|browser-test|run|sidecar-id|"+tc.existing)
+			}
+			if tc.updateFails {
+				t.Setenv("CVR_DOCKER_UPDATE_FAIL", "1")
+			}
+			sb := &dockerSandbox{name: "box", workspace: workspace, started: true}
+			_, err := sb.ensureBrowser(context.Background(), "run", nil)
+			if (err != nil) != tc.wantErr {
+				t.Fatalf("ensureBrowser error = %v", err)
+			}
+			if tc.wantErr && !tc.updateFails {
+				if !strings.Contains(err.Error(), key) {
+					t.Fatalf("missing setting name in %v", err)
+				}
+				if _, err := os.Stat(logPath); !os.IsNotExist(err) {
+					t.Fatal("invalid CPU limit reached Docker")
+				}
+				return
+			}
+			data, err := os.ReadFile(logPath)
+			if err != nil {
+				t.Fatal(err)
+			}
+			calls := "\n" + string(data)
+			if tc.existing != "" && (strings.Contains(calls, "\nrm ") || strings.Contains(calls, "\nrun ")) {
+				t.Fatalf("replaced a running browser: %s", calls)
+			}
+			if tc.existing == "" && !strings.Contains(calls, "\nrun -d --name box-browser ") {
+				t.Fatalf("missing sidecar: %s", calls)
+			}
+			if tc.want == "" && strings.Contains(calls, "--cpus") || !strings.Contains(calls, tc.want) {
+				t.Fatalf("want CPU flags %q, got %s", tc.want, calls)
+			}
+		})
+	}
+}
+
 func TestDockerCDPPipeTransport(t *testing.T) {
 	bin := t.TempDir()
 	docker := filepath.Join(bin, "docker")
