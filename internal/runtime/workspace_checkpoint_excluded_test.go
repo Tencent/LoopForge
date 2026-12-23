@@ -16,6 +16,13 @@ func TestCheckpointExclusionNames(t *testing.T) {
 		{".zvec-grep/index", true, false},
 		{"deep/.zvec-grep", true, false},
 		{"app/.next/server/chunk.js", true, false},
+		{"web/src/.umi/core/routes.ts", true, false},
+		{"web/src/.umi-production/umi.ts", true, false},
+		{"web/.mfsu/mf-dep____vendor.js", true, false},
+		{"web/.nuxt/dist/server.mjs", true, false},
+		{".turbo/cache/abc.tar.zst", true, false},
+		{"web/.vite/deps/react.js", true, false},
+		{"web/.parcel-cache/data", true, false},
 		{".cache2/file", false, false},
 		{"my_node_modules/a", false, false},
 		{"docs/.agentflow.md", false, false},
@@ -31,7 +38,7 @@ func TestCheckpointExclusionNames(t *testing.T) {
 }
 
 func TestCheckpointExcludedNamesDoNotAliasRestoreNames(t *testing.T) {
-	if len(checkpointRestoreExcludedNames) != 1 || len(checkpointExcludedNames) != 6 {
+	if len(checkpointRestoreExcludedNames) != 1 || len(checkpointExcludedNames) != 13 {
 		t.Fatalf("unexpected exclusion lists: restore=%v capture=%v", checkpointRestoreExcludedNames, checkpointExcludedNames)
 	}
 }
