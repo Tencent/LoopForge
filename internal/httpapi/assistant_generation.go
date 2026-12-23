@@ -35,7 +35,8 @@ func (h *assistantHandlers) startGeneration(c *gin.Context) {
 	}
 	var body struct {
 		assistantRequest
-		ClientRequestID string `json:"clientRequestId"`
+		ClientRequestID          string     `json:"clientRequestId"`
+		ExpectedSessionUpdatedAt *time.Time `json:"expectedSessionUpdatedAt"`
 	}
 	if !decodeLimit(c, &body, assistantRequestBodyLimit) {
 		return
@@ -79,6 +80,10 @@ func (h *assistantHandlers) startGeneration(c *gin.Context) {
 		return
 	}
 	old, _ := h.repo.AssistantSession(ownerID, req.SessionID)
+	if expected := body.ExpectedSessionUpdatedAt; expected != nil && (old.ID == "" || !old.UpdatedAt.Equal(*expected)) {
+		c.JSON(409, gin.H{"error": "会话已更新，请重新打开后发送"})
+		return
+	}
 	if !restoreAssistantActivities(req.Messages, old.Messages) {
 		c.JSON(409, gin.H{"error": "会话执行记录已更新，请重新打开后发送"})
 		return
@@ -212,7 +217,7 @@ func (h *assistantHandlers) startGeneration(c *gin.Context) {
 		}
 		req.workspaceToken = token
 	}
-	beginErr := h.repo.BeginAssistantGeneration(g, pending)
+	beginErr := h.repo.BeginAssistantGenerationAtVersion(g, body.ExpectedSessionUpdatedAt, pending)
 	if err := beginErr; err != nil {
 		if req.workspaceToken != "" {
 			_ = h.repo.FinishWorkspaceUse(req.RunID, req.workspaceToken, time.Now().UTC(), nil, "")
@@ -721,6 +726,9 @@ func (h *assistantHandlers) commitTurnTranscript(g domain.AssistantGeneration, s
 	if !changed {
 		return nil
 	}
+	// A stopped reply or a steer is a new transcript, not the snapshot
+	// we read above. Advance its version just like a completed reply.
+	session.UpdatedAt = time.Time{}
 	if session.Shared {
 		return h.repo.CommitAssistantTranscript(g.UserID, g.ID, session)
 	}

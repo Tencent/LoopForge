@@ -10,6 +10,7 @@ import (
 	"io/fs"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -120,37 +121,47 @@ func recoverMisplacedArtifacts(workspace, hostLocalPath string, node domain.Work
 	if normalizeExecutionScope(node.ExecutionScope) == domain.ExecutionScopeRepositories {
 		return nil
 	}
+	root, err := os.OpenRoot(workspace)
+	if err != nil {
+		return nil
+	}
+	defer root.Close()
 	var recovered []string
 	for _, contract := range node.ArtifactOutputs {
 		clean := filepath.Clean(contract.Path)
 		if clean == "." || filepath.IsAbs(clean) || strings.HasPrefix(clean, "..") {
 			continue
 		}
+		rel := filepath.ToSlash(clean)
+		if !fs.ValidPath(rel) {
+			continue
+		}
 		dest := filepath.Join(workspace, clean)
-		if _, err := os.Stat(dest); err == nil {
+		if _, err := root.Lstat(rel); err == nil {
+			continue
+		} else if !errors.Is(err, fs.ErrNotExist) {
 			continue
 		}
 		base := filepath.Base(clean)
-		candidates := []string{findNamedFile(workspace, base, 4)}
+		type recoverySource struct{ base, path string }
+		candidates := []recoverySource{{workspace, findNamedFile(workspace, base, 4)}}
 		if host := strings.TrimSpace(hostLocalPath); host != "" {
-			candidates = append(candidates, filepath.Join(host, clean), filepath.Join(host, base), findNamedFile(host, base, 2))
+			candidates = append(candidates,
+				recoverySource{host, filepath.Join(host, clean)},
+				recoverySource{host, filepath.Join(host, base)},
+				recoverySource{host, findNamedFile(host, base, 2)},
+			)
 		}
-		for _, src := range candidates {
-			if src == "" || src == dest {
+		for _, candidate := range candidates {
+			src := candidate.path
+			if src == "" || candidate.base == "" || src == dest {
 				continue
 			}
-			info, err := os.Stat(src)
-			if err != nil || !info.Mode().IsRegular() || info.Size() > domain.MaxSOPArtifactBytes {
+			data, ok := readRegularSource(candidate.base, src, domain.MaxSOPArtifactBytes)
+			if !ok {
 				continue
 			}
-			data, err := os.ReadFile(src)
-			if err != nil {
-				continue
-			}
-			if err := os.MkdirAll(filepath.Dir(dest), 0o755); err != nil {
-				continue
-			}
-			if err := os.WriteFile(dest, data, 0o644); err != nil {
+			if err := writeRecoveredArtifact(root, rel, data); err != nil {
 				continue
 			}
 			recovered = append(recovered, contract.Path+" ← "+src)
@@ -159,6 +170,79 @@ func recoverMisplacedArtifacts(workspace, hostLocalPath string, node domain.Work
 		}
 	}
 	return recovered
+}
+
+// readRegularSource reads candidate beneath base only when every path
+// component is a real directory/file, never a symbolic link. This prevents a
+// host checkout directory symlink from exposing files outside the checkout.
+func readRegularSource(base, candidate string, limit int64) ([]byte, bool) {
+	base, candidate = strings.TrimSpace(base), strings.TrimSpace(candidate)
+	if base == "" || candidate == "" {
+		return nil, false
+	}
+	rel, err := filepath.Rel(base, candidate)
+	if err != nil || rel == "." || rel == ".." || filepath.IsAbs(rel) || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return nil, false
+	}
+	rel = filepath.ToSlash(rel)
+	if !fs.ValidPath(rel) {
+		return nil, false
+	}
+	root, err := os.OpenRoot(base)
+	if err != nil {
+		return nil, false
+	}
+	defer root.Close()
+	parts := strings.Split(rel, "/")
+	prefix := ""
+	for i, part := range parts {
+		if prefix == "" {
+			prefix = part
+		} else {
+			prefix += "/" + part
+		}
+		info, err := root.Lstat(prefix)
+		if err != nil || info.Mode()&os.ModeSymlink != 0 {
+			return nil, false
+		}
+		if i < len(parts)-1 {
+			if !info.IsDir() {
+				return nil, false
+			}
+		} else if !info.Mode().IsRegular() || info.Size() > limit {
+			return nil, false
+		}
+	}
+	file, err := root.Open(rel)
+	if err != nil {
+		return nil, false
+	}
+	defer file.Close()
+	data, err := io.ReadAll(io.LimitReader(file, limit+1))
+	if err != nil || int64(len(data)) > limit {
+		return nil, false
+	}
+	return data, true
+}
+
+// writeRecoveredArtifact writes rel beneath the workspace root without
+// following a symlink out of it. os.Root rejects path escapes through links,
+// and O_EXCL refuses a file that appeared after the Lstat check.
+func writeRecoveredArtifact(root *os.Root, rel string, data []byte) error {
+	if dir := path.Dir(rel); dir != "." {
+		if err := root.MkdirAll(dir, 0o755); err != nil {
+			return err
+		}
+	}
+	file, err := root.OpenFile(rel, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+	if err != nil {
+		return err
+	}
+	if _, err := file.Write(data); err != nil {
+		_ = file.Close()
+		return err
+	}
+	return file.Close()
 }
 
 func findNamedFile(root, name string, maxDepth int) string {

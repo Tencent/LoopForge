@@ -4,11 +4,13 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
+	"reflect"
 	"sort"
 	"strconv"
 	"strings"
@@ -437,6 +439,14 @@ func (h *assistantHandlers) session(c *gin.Context) {
 			return
 		}
 		conv := body.assistantConversation
+		// A metadata-only bind can use the latest history, but a version
+		// from an existing session must never create a new one after deletion.
+		legacy := conv.Messages != nil && conv.UpdatedAt.IsZero()
+		stale := !conv.UpdatedAt.IsZero() && (existing.ID == "" || conv.Messages != nil && !conv.UpdatedAt.Equal(existing.UpdatedAt))
+		if stale || legacy && len(conv.Messages) < len(existing.Messages) {
+			assistantSessionVersionConflict(c)
+			return
+		}
 		if !restoreAssistantActivities(conv.Messages, existing.Messages) {
 			c.JSON(409, gin.H{"error": "会话执行记录已更新，请重新打开后保存"})
 			return
@@ -532,7 +542,6 @@ func (h *assistantHandlers) session(c *gin.Context) {
 			if existing.Shared {
 				conv.Title = existing.Title
 			}
-			conv.UpdatedAt = time.Time{}
 		}
 		conv.UpdatedAt = time.Time{}
 		if conv.Title == "" {
@@ -570,6 +579,10 @@ func (h *assistantHandlers) session(c *gin.Context) {
 				conv.Messages[i].AuthorName = current.LoginName
 			}
 		}
+		if legacy && !shared && legacyAssistantReceiptConflict(existing.Messages, conv.Messages) {
+			assistantSessionVersionConflict(c)
+			return
+		}
 		if conv.Model == "" {
 			conv.Model = existing.Model
 		}
@@ -592,9 +605,13 @@ func (h *assistantHandlers) session(c *gin.Context) {
 		if shared {
 			saveErr = h.repo.PutSharedAssistantReceipt(ownerID, conv, existing)
 		} else {
-			saveErr = saveAssistantConversation(h.repo, ownerID, conv)
+			saveErr = h.repo.PutAssistantSessionAtVersion(ownerID, prepareAssistantConversation(conv), &existing)
 		}
 		if saveErr != nil {
+			if errors.Is(saveErr, repo.ErrAssistantSessionVersion) {
+				assistantSessionVersionConflict(c)
+				return
+			}
 			if errors.Is(saveErr, repo.ErrAssistantExecutionLocked) || errors.Is(saveErr, repo.ErrAssistantPersonalWorkspaceProject) {
 				c.JSON(409, gin.H{"error": saveErr.Error()})
 				return
@@ -628,6 +645,79 @@ func (h *assistantHandlers) session(c *gin.Context) {
 	default:
 		c.JSON(405, gin.H{"error": "method not allowed"})
 	}
+}
+
+func assistantSessionVersionConflict(c *gin.Context) {
+	c.JSON(409, gin.H{"error": repo.ErrAssistantSessionVersion.Error(), "code": "session_version_conflict"})
+}
+
+// Without a version, a new receipt must match the stored history except for
+// the receipt fields themselves. Ordinary legacy history saves (including
+// ones carrying earlier, unchanged receipts) are not receipt submissions.
+func legacyAssistantReceiptConflict(stored, incoming []assistantMessage) bool {
+	receipt, changed := false, false
+	for i, message := range incoming {
+		var old assistantMessage
+		if i < len(stored) {
+			old = stored[i]
+		}
+		if message.Role == "user" && message.Content != old.Content && strings.HasPrefix(message.Content, "已通过 MCP 执行 ") {
+			receipt = true
+			if i >= len(stored) {
+				continue
+			}
+		}
+		if message.Role == "assistant" && (old.Role != message.Role || old.Content != message.Content) {
+			if saved, matches := legacyDraftReceipt(old.Content, message.Content); saved {
+				if !matches {
+					return true
+				}
+				receipt = true
+				message.Content = old.Content
+			}
+		}
+		if !reflect.DeepEqual(old, message) {
+			changed = true
+		}
+	}
+	return receipt && (changed || len(stored) == 0)
+}
+
+func legacyDraftReceipt(before, after string) (receipt, matches bool) {
+	parse := func(content string) (map[string]any, []any) {
+		var reply map[string]any
+		decoder := json.NewDecoder(strings.NewReader(content))
+		decoder.UseNumber()
+		if decoder.Decode(&reply) != nil {
+			return nil, nil
+		}
+		drafts, _ := reply["drafts"].([]any)
+		return reply, drafts
+	}
+	saved := func(d map[string]any) bool {
+		return d["saved"] == true || d["savedId"] != nil || d["savedResult"] != nil
+	}
+	old, previous := parse(before)
+	next, drafts := parse(after)
+	for i, raw := range drafts {
+		draft, _ := raw.(map[string]any)
+		if !saved(draft) {
+			continue
+		}
+		receipt = true
+		if i >= len(previous) {
+			return true, false
+		}
+		original, _ := previous[i].(map[string]any)
+		// An already recorded result is part of the history, not editable.
+		if !saved(original) {
+			for _, key := range []string{"saved", "savedId", "savedResult"} {
+				delete(draft, key)
+				delete(original, key)
+			}
+		}
+	}
+	return receipt, receipt && reflect.DeepEqual(old, next)
 }
 
 func assistantSessionBase() string {
@@ -696,6 +786,10 @@ func saveAssistantConversation(st *repo.Store, userID int64, conv assistantConve
 	if st == nil {
 		return os.ErrInvalid
 	}
+	return st.PutAssistantSession(userID, prepareAssistantConversation(conv))
+}
+
+func prepareAssistantConversation(conv assistantConversation) assistantConversation {
 	if conv.ID == "" {
 		conv.ID = newAssistantSessionID()
 	}
@@ -713,7 +807,7 @@ func saveAssistantConversation(st *repo.Store, userID int64, conv assistantConve
 	if runes := []rune(conv.Title); len(runes) > 36 {
 		conv.Title = string(runes[:36]) + "…"
 	}
-	return st.PutAssistantSession(userID, conv)
+	return conv
 }
 
 func loadAssistantConversation(st *repo.Store, userID int64, id string) (assistantConversation, error) {

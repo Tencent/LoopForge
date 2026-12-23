@@ -76,6 +76,7 @@ printf '{"type":"result","result":"{\\"sandboxProfileId\\":\\"%s\\"}"}\n' "$id"
 				"workflowId": wf.ID, "projectId": project.id, "input": "Validate toolchain. " + key,
 			}, http.StatusCreated)
 		} else {
+			setTestDispatchRepository(t, store, project.id)
 			issue := domain.Issue{ID: "auto-sandbox-issue", ProjectID: project.id, Title: "Validate toolchain", Description: key, WorkflowID: wf.ID, AssigneeUserID: 1}
 			if err := store.PutIssue(issue); err != nil {
 				t.Fatal(err)

@@ -81,6 +81,7 @@ func TestConversationClarificationReachesDownstreamNodes(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(st.Close)
+	setTestDispatchRepository(t, st, "platform")
 	role := domain.AgentDefinition{ID: "conversation-clarification-reader", Name: "Reader", ExecutorID: "mock", Prompt: "Work on the requirement."}
 	if err := st.PutAgent(role); err != nil {
 		t.Fatal(err)
@@ -125,6 +126,7 @@ func TestDispatchedClarificationReachesRunnerAndRetry(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(st.Close)
+	setTestDispatchRepository(t, st, "platform")
 	role := domain.AgentDefinition{ID: "clarification-reader", Name: "Clarification reader", ExecutorID: "mock", Prompt: "Review the requirement."}
 	if err := st.PutAgent(role); err != nil {
 		t.Fatal(err)

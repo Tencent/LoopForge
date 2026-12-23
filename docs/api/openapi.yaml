@@ -2559,6 +2559,7 @@ paths:
     post:
       tags: [Issues, Tasks]
       operationId: dispatchIssue
+      description: Dispatch a LOOP for an issue. The issue's bound repositories take precedence over the project's default repository. If neither is set, returns 409 with code `issue_dispatch_repository_required` without creating a Task or Run.
       requestBody:
         content:
           application/json:
@@ -2589,7 +2590,7 @@ paths:
     post:
       tags: [Issues, Runs]
       operationId: preflightIssueDispatch
-      description: Check the selected LOOP, effective repositories, and execution requirements for an issue without creating a task or run.
+      description: Check the selected LOOP, effective repositories, and execution requirements for an issue without creating a task or run. If neither the issue nor the project supplies a repository, the preflight response reports this in its `blocker` field.
       requestBody:
         content:
           application/json:

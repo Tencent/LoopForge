@@ -11,7 +11,7 @@
 #
 # 可选参数：
 #   --name <名称>          机器显示名（默认主机名）
-#   --concurrency <N>      最大并发任务数（默认 1）
+#   --concurrency <N>      平台机器或旧服务端的备用任务并发数（默认 1）。个人机器跟随「最多同时运行」
 #   --workspace <目录>     工作区根目录（绝对路径，默认 ~/.agentflow-runner/workspace）
 #   --bin-dir <目录>       二进制安装目录（默认 ~/.local/bin）
 #   --from <文件>          使用本地已编译的 agentflow-runner 二进制
@@ -33,7 +33,7 @@ set -euo pipefail
 SERVER=""
 TOKEN=""
 NAME=""
-CONCURRENCY="1"
+CONCURRENCY=""
 WORKSPACE_ROOT=""
 BIN_DIR="${HOME}/.local/bin"
 LOCAL_BINARY=""
@@ -941,10 +941,12 @@ cat > "$ENV_FILE" <<EOF
 AGENTFLOW_SERVER_URL=${SERVER}
 AGENTFLOW_RUNNER_BOOTSTRAP_TOKEN=${TOKEN}
 AGENTFLOW_RUNNER_NAME=${NAME:-$(hostname)}
-AGENTFLOW_RUNNER_CONCURRENCY=${CONCURRENCY}
 AGENTFLOW_GATE_MCP_BINARY=${GATE_BINARY_PATTERN}
 AGENTFLOW_RUNNER_BINARY=${AGENTFLOW_RUNNER_BINARY:-}
 EOF
+if [[ -n "$CONCURRENCY" ]]; then
+  printf 'AGENTFLOW_RUNNER_CONCURRENCY=%s\n' "$CONCURRENCY" >> "$ENV_FILE"
+fi
 if [[ -n "$WORKSPACE_ROOT" ]]; then
   printf 'AGENTFLOW_RUNNER_WORKSPACE=%s\n' "$WORKSPACE_ROOT" >> "$ENV_FILE"
 fi
@@ -953,7 +955,10 @@ info "配置已写入 ${ENV_FILE}（权限 600）"
 export AGENTFLOW_GATE_MCP_BINARY="$GATE_BINARY_PATTERN"
 
 # ---------- 3. 注册 / 启动 ----------
-RUN_ARGS=(-server "$SERVER" -token "$TOKEN" -name "${NAME:-$(hostname)}" -concurrency "$CONCURRENCY" -state "$STATE_FILE")
+RUN_ARGS=(-server "$SERVER" -token "$TOKEN" -name "${NAME:-$(hostname)}" -state "$STATE_FILE")
+if [[ -n "$CONCURRENCY" ]]; then
+  RUN_ARGS+=(-concurrency "$CONCURRENCY")
+fi
 if [[ -n "$WORKSPACE_ROOT" ]]; then
   RUN_ARGS+=(--workspace "$WORKSPACE_ROOT")
 fi

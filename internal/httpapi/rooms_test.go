@@ -41,10 +41,9 @@ func TestRoomDispatchesGenericTemplate(t *testing.T) {
 	if got.Issue.WorkflowID != "room-generic" || got.Message.WorkflowID != "room-generic" {
 		t.Fatalf("generic template should be accepted as the dispatch target: %+v", got)
 	}
-	if got.DispatchError != "" || got.Message.RunID == "" {
-		t.Fatalf("generic dispatch without a repository should start: %+v", got)
+	if got.DispatchError == "" || got.Message.DispatchError == "" || got.Message.RunID != "" || got.Task != nil || len(s.Tasks()) != 0 || len(s.Runs()) != 0 {
+		t.Fatalf("generic issue dispatch without a repository should be blocked: %+v", got)
 	}
-	_ = e.Cancel(got.Message.RunID)
 }
 
 func TestRoomCreatesIssueAndDispatchesSOP(t *testing.T) {
@@ -55,6 +54,7 @@ func TestRoomCreatesIssueAndDispatchesSOP(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { s.Close() })
+	setTestDispatchRepository(t, s, "platform")
 	if err := s.PutWorkflow(domain.WorkflowDefinition{
 		ID: "room-sop", Name: "群聊交付", Version: 1, ProjectID: "platform", Status: "published",
 		SandboxProfileID: "test-native",

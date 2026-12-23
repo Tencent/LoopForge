@@ -27,6 +27,15 @@ func OpenRemoteSandbox(ctx context.Context, id, workspace string, profile domain
 	return createDriverSandbox(ctx, "runner sandbox", id, workspace, profile, requirements, resources.Dockerfile)
 }
 
+// ExecRunnerCommand waits for process cleanup before returning to the daemon.
+// A missing Docker acknowledgement is never inferred from a CLI exit code.
+func ExecRunnerCommand(ctx context.Context, sandbox Sandbox, command CommandSpec, sink EventSink) (output, dockerExit string, err error) {
+	command.OwnProcessGroup = true
+	command.runnerDockerExit = &dockerExit
+	output, err = sandbox.Exec(ctx, command, sink)
+	return
+}
+
 // WithCommandEnvironment adds task-scoped environment values to a prepared
 // command without exposing CommandSpec's internal execution fields.
 func WithCommandEnvironment(command CommandSpec, values map[string]string) CommandSpec {
