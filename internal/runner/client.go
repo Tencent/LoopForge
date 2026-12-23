@@ -141,6 +141,7 @@ type RegisterRequest struct {
 type RegisterResponse struct {
 	RunnerID          string    `json:"runnerId"`
 	SessionToken      string    `json:"sessionToken"`
+	RunLimit          *int      `json:"runLimit,omitempty"`
 	ExpiresAt         time.Time `json:"expiresAt"`
 	HeartbeatInterval int       `json:"heartbeatInterval"`
 	LeaseTTL          int       `json:"leaseTTL"`
@@ -175,24 +176,24 @@ func (c *Client) Register(ctx context.Context, bootstrapToken string, req Regist
 	return &out, nil
 }
 
-type HeartbeatRequest struct {
-	Status                 string                 `json:"status"`
-	RunningTasks           int                    `json:"runningTasks"`
-	Version                string                 `json:"version,omitempty"`
-	Runtimes               []domain.RunnerRuntime `json:"runtimes,omitempty"`
-	NativeSandboxAvailable bool                   `json:"nativeSandboxAvailable"`
-}
+type HeartbeatRequest = domain.RunnerHeartbeat
 
 type HeartbeatResponse struct {
 	ExpiresAt time.Time `json:"expiresAt"`
+	RunLimit  *int      `json:"runLimit,omitempty"`
 }
 
 func (c *Client) Heartbeat(ctx context.Context, req HeartbeatRequest) (*HeartbeatResponse, error) {
-	var out HeartbeatResponse
+	var out *HeartbeatResponse
 	if err := c.do(ctx, http.MethodPost, "/runners/heartbeat", req, &out); err != nil {
 		return nil, err
 	}
-	return &out, nil
+	// An empty or null body cannot confirm that the server uses the old
+	// protocol. A legacy heartbeat still returns a JSON object.
+	if out == nil {
+		return nil, errors.New("empty runner heartbeat response")
+	}
+	return out, nil
 }
 
 func (c *Client) privilegedSandboxSetting(ctx context.Context) (bool, error) {

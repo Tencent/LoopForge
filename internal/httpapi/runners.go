@@ -480,6 +480,11 @@ func (h *runnersHandlers) runnerRunLimitSet(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, map[string]string{"error": err.Error()})
 		return
 	}
+	// Wake the daemon to fetch the committed value. A missed notification is
+	// harmless because every periodic heartbeat also refreshes the limit.
+	if h.runnerControls != nil && runner.RunLimit != *input.RunLimit {
+		h.runnerControls.sendMessage(runner.ID, runnerControlMessage{Type: "heartbeat.request"})
+	}
 	if h.engine != nil && (*input.RunLimit == 0 || (runner.RunLimit > 0 && *input.RunLimit > runner.RunLimit)) {
 		h.engine.PromoteQueuedRunsAsync()
 	}
@@ -900,13 +905,22 @@ func (h *runnersHandlers) runnerRegister(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, map[string]string{"error": err.Error()})
 		return
 	}
-	c.JSON(http.StatusOK, map[string]any{
+	response := map[string]any{
 		"runnerId":          runner.ID,
 		"sessionToken":      plain,
 		"expiresAt":         expires,
 		"heartbeatInterval": 30 * time.Second,
 		"leaseTTL":          runnerTaskLeaseTTL,
-	})
+	}
+	// The platform quota is shared across machines. Only personal runners
+	// receive a per-machine task limit, including an explicit zero.
+	if owner > 0 {
+		response["runLimit"] = domain.DefaultRunnerRunLimit
+		if renew {
+			response["runLimit"] = existing.RunLimit
+		}
+	}
+	c.JSON(http.StatusOK, response)
 }
 
 func normalizeRunnerRuntimes(reported, existing []domain.RunnerRuntime) []domain.RunnerRuntime {
@@ -943,23 +957,21 @@ func (h *runnersHandlers) runnerHeartbeat(c *gin.Context) {
 	if !ok {
 		return
 	}
-	var input struct {
-		Status                 string                 `json:"status"`
-		RunningTasks           int                    `json:"runningTasks"`
-		Version                string                 `json:"version"`
-		Runtimes               []domain.RunnerRuntime `json:"runtimes"`
-		NativeSandboxAvailable bool                   `json:"nativeSandboxAvailable"`
-	}
+	var input domain.RunnerHeartbeat
 	if !decode(c, &input) {
 		return
 	}
 	now := time.Now().UTC()
 	expires := now.Add(runnerSessionTTL)
-	if err := h.repo.RunnerHeartbeat(runner.ID, input.Runtimes, strings.TrimSpace(input.Version), input.NativeSandboxAvailable, now, expires); err != nil {
+	if err := h.repo.RunnerHeartbeat(runner.ID, input, now, expires); err != nil {
 		c.JSON(http.StatusInternalServerError, map[string]string{"error": err.Error()})
 		return
 	}
-	c.JSON(http.StatusOK, map[string]any{"ok": true, "serverTime": now, "expiresAt": expires})
+	response := map[string]any{"ok": true, "serverTime": now, "expiresAt": expires}
+	if runner.OwnerUserID > 0 {
+		response["runLimit"] = runner.RunLimit
+	}
+	c.JSON(http.StatusOK, response)
 }
 
 // ---------- task collection (management) ----------

@@ -420,7 +420,8 @@ func (r *RunnersRepo) RunnerSessionByHash(hash string) (domain.Runner, bool) {
 // RunnerHeartbeat records liveness and the latest runtime inventory. The
 // server-side disabled flag survives: a CLI disabled from the 执行器 page
 // stays disabled even though the daemon keeps reporting it online.
-func (r *RunnersRepo) RunnerHeartbeat(id string, runtimes []domain.RunnerRuntime, version string, nativeSandboxAvailable bool, now, sessionExpiresAt time.Time) error {
+func (r *RunnersRepo) RunnerHeartbeat(id string, report domain.RunnerHeartbeat, now, sessionExpiresAt time.Time) error {
+	runtimes := report.Runtimes
 	current, ok := r.runnerRow(id)
 	disabled := map[string]bool{}
 	authModes := map[string]string{}
@@ -453,12 +454,16 @@ func (r *RunnersRepo) RunnerHeartbeat(id string, runtimes []domain.RunnerRuntime
 		return err
 	}
 	updates := map[string]any{
-		"native_sandbox_available": nativeSandboxAvailable,
+		"native_sandbox_available": report.NativeSandboxAvailable,
 		"status":                   domain.RunnerStatusOnline, "last_seen_at": now, "runtimes": string(raw),
 		"session_expires_at": sessionExpiresAt, "updated_at": now,
 	}
-	if version = strings.TrimSpace(version); version != "" {
+	if version := strings.TrimSpace(report.Version); version != "" {
 		updates["runner_version"] = version
+	}
+	// The daemon can only report its applied capacity, never change run_limit.
+	if report.MaxConcurrency != nil && *report.MaxConcurrency >= 0 {
+		updates["max_concurrency"] = *report.MaxConcurrency
 	}
 	res := r.DB.Model(&runnerRow{}).Where("id = ?", id).Updates(updates)
 	if res.Error != nil {
@@ -574,6 +579,10 @@ func (r *RunnersRepo) MarkRunnerOffline(id string, now time.Time) error {
 // ---------- Runner tasks ----------
 
 func (r *RunnersRepo) PutRunnerTask(v domain.RunnerTask) error {
+	return r.putRunnerTask(r.DB, v)
+}
+
+func (r *RunnersRepo) putRunnerTask(tx *gorm.DB, v domain.RunnerTask) error {
 	if strings.TrimSpace(v.ID) == "" {
 		return fmt.Errorf("runner task id is required")
 	}
@@ -591,7 +600,7 @@ func (r *RunnersRepo) PutRunnerTask(v domain.RunnerTask) error {
 		v.MaxAttempts = 1
 	}
 	v.UpdatedAt = now
-	return upsert(r.DB, "runner_tasks", runnerTaskRowValues(v))
+	return upsert(tx, "runner_tasks", runnerTaskRowValues(v))
 }
 
 func (r *RunnersRepo) RunnerTask(id string) (domain.RunnerTask, bool) {
@@ -721,7 +730,9 @@ func (r *RunnersRepo) ClaimRunnerTask(runnerID string, providers []string, now t
 func (r *RunnersRepo) StartRunnerTask(id, runnerID string, now time.Time) error {
 	return r.DB.Transaction(func(tx *gorm.DB) error {
 		row, ok := r.takeRunnerTaskForLease(tx, id, runnerID)
-		if !ok {
+		// Preparing the sandbox may take longer than a cancellation. Keep
+		// the lease for completion, but do not authorize a late launch.
+		if !ok || row.DesiredState == domain.RunnerTaskDesiredCancel {
 			return ErrRunnerTaskLeaseLost
 		}
 		task := runnerTaskFromRow(row)
@@ -875,11 +886,17 @@ func (r *RunnersRepo) ExpireRunnerTasks(now time.Time) ([]domain.RunnerTask, err
 		}
 		for _, row := range rows {
 			task := runnerTaskFromRow(row)
-			if task.Attempt < task.MaxAttempts {
+			stopping := task.DesiredState == domain.RunnerTaskDesiredCancel
+			startedNode := task.RunID != "" && task.NodeID != "" && task.Action == "" && task.StartedAt != nil
+			if !stopping && !startedNode && task.Attempt < task.MaxAttempts {
 				task.Status = domain.RunnerTaskQueued
 			} else {
 				task.Status = domain.RunnerTaskFailed
-				task.Error = "lease expired"
+				task.Error = domain.RunnerTaskLeaseExpired
+				// An expired lease is not proof that a running process exited.
+				if stopping && row.Status == domain.RunnerTaskLeased {
+					task.Status, task.Error = domain.RunnerTaskCanceled, ""
+				}
 				completed := now
 				task.CompletedAt = &completed
 				scrubRunnerTaskCredentials(&task)
@@ -1107,13 +1124,40 @@ func (r *RunnersRepo) ActiveRunnerTasksForRun(runID string) ([]domain.RunnerTask
 		return nil, nil
 	}
 	var rows []runnerTaskRow
-	if err := r.DB.Where("status IN ?", []string{domain.RunnerTaskQueued, domain.RunnerTaskLeased, domain.RunnerTaskRunning}).Find(&rows).Error; err != nil {
+	if err := r.DB.Where("status IN ?", []string{domain.RunnerTaskQueued, domain.RunnerTaskLeased, domain.RunnerTaskRunning}).
+		Where(r.sqlJSONText("$.runId")+" = ?", "$.runId", runID).Find(&rows).Error; err != nil {
 		return nil, err
 	}
 	out := make([]domain.RunnerTask, 0, len(rows))
 	for _, row := range rows {
 		task := runnerTaskFromRow(row)
 		if task.RunID == runID {
+			out = append(out, task)
+		}
+	}
+	return out, nil
+}
+
+// UnconfirmedRunnerExits only looks back at interrupted node attempts, not
+// previous retries in the same workspace. Dispatch and node start timestamps
+// come from the same scheduler; MySQL stores created_at at millisecond precision.
+func (r *RunnersRepo) UnconfirmedRunnerExits(runID string, starts map[string]time.Time) ([]domain.RunnerTask, error) {
+	if len(starts) == 0 {
+		return nil, nil
+	}
+	var rows []runnerTaskRow
+	if err := r.DB.Where("status IN ? OR (status = ? AND desired_state = ?)",
+		[]string{domain.RunnerTaskCanceled, domain.RunnerTaskFailed}, domain.RunnerTaskSuccess, domain.RunnerTaskDesiredCancel).
+		Where(r.sqlJSONText("$.runId")+" = ?", "$.runId", runID).
+		Where(r.sqlPayloadJSONText("nodeId")+" IN ?", slices.Collect(maps.Keys(starts))).
+		Find(&rows).Error; err != nil {
+		return nil, err
+	}
+	var out []domain.RunnerTask
+	for _, row := range rows {
+		task := runnerTaskFromRow(row)
+		start, ok := starts[task.NodeID]
+		if ok && task.RunID == runID && !task.CreatedAt.Before(start.Truncate(time.Millisecond)) && task.ExitUnconfirmed() {
 			out = append(out, task)
 		}
 	}

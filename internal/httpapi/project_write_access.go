@@ -467,7 +467,11 @@ func (d deps) allowAssetWrite(c *gin.Context, path string) bool {
 		ID        string `json:"id"`
 		ProjectID string `json:"projectId"`
 	}
-	if !peekJSON(c, &body) {
+	limit := int64(defaultJSONBodyLimit)
+	if kind == "skills" {
+		limit = skillJSONWireLimit
+	}
+	if !peekJSONLimit(c, &body, limit) {
 		return false
 	}
 	id, project := strings.TrimSpace(body.ID), strings.TrimSpace(body.ProjectID)
@@ -510,10 +514,14 @@ func (d deps) requireAssetWriter(c *gin.Context, project string, global bool) bo
 
 // peekJSON bounds the body before authorization and replays it for the handler.
 func peekJSON(c *gin.Context, v any) bool {
+	return peekJSONLimit(c, v, defaultJSONBodyLimit)
+}
+
+func peekJSONLimit(c *gin.Context, v any, maxBytes int64) bool {
 	if c.Request.Body == nil {
 		c.Request.Body = http.NoBody
 	}
-	raw, err := io.ReadAll(http.MaxBytesReader(c.Writer, c.Request.Body, defaultJSONBodyLimit))
+	raw, err := io.ReadAll(http.MaxBytesReader(c.Writer, c.Request.Body, maxBytes))
 	if err != nil {
 		var limit *http.MaxBytesError
 		if errors.As(err, &limit) {
