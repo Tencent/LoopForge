@@ -10,6 +10,7 @@ const clone = v => v==null ? v : JSON.parse(JSON.stringify(v));
 const state = {
   data:null, currentUser:null, authRequired:false, currentView:'', analytics:null, workflow:null, workflowSaved:null, workflowDirty:false, selectedNode:null, connectFrom:null, connectCursor:null, activeRun:null,
   selectedAgent:null, selectedRun:null, selectedRunNode:null, runFilter:'all', runQuery:'', runWorkflowFilter:'',
+  nodeRerunDialogs:new Set(),
   selectedIssue:null, projectFilter:'', projectDraft:null, requirementIssueId:null, sourceFilter:'',
   projectAdminDetailId:null, projectAdminTab:'basic', projectAdminQuery:'', projectAdminFilter:'', projectDraftFor:'', projectDraftBase:null, projectIdentCustom:false, projectIdentSeed:'', projectAdminErrors:{},
   sopScope:'project', agentScope:'project', ruleScope:'project', skillScope:'project', sandboxScope:'project',
@@ -83,7 +84,7 @@ function bindPager(root){
 
 let apiInflight=0, toastTimer=null;
 async function api(path, options={}) {
-  const {silent, ...fetchOpts}=options;
+  const {silent, withStatus, ...fetchOpts}=options;
   const bar=$('#globalProgress');
   if(!silent){
     apiInflight++;
@@ -97,12 +98,13 @@ async function api(path, options={}) {
     }
     const res = await fetch(path, request);
     const body = await res.json().catch(()=>({}));
+    request.signal?.throwIfAborted();
     if (!res.ok) {
-      const err=new Error(body.error || `HTTP ${res.status}`);err.code=body.code||'';
-      if(body.code==='repository_required'&&body.error)toastActions.set(body.error,{label:lfT('绑定仓库','Add repository'),run:()=>typeof openRepositoryModal==='function'&&openRepositoryModal()});
+      const err=new Error(body?.error || `HTTP ${res.status}`);err.code=body?.code||'';err.status=res.status;
+      if(err.code==='repository_required'&&body.error)toastActions.set(body.error,{label:lfT('绑定仓库','Add repository'),run:()=>typeof openRepositoryModal==='function'&&openRepositoryModal()});
       throw err;
     }
-    return body;
+    return withStatus?{status:res.status,body}:body;
   } finally {
     if(!silent){
       apiInflight=Math.max(0, apiInflight-1);
@@ -232,13 +234,19 @@ function afNextDialog(){
   focus.focus();
   if(opened.select)focus.select?.();
   let submitting=false;
-  confirmPromiseResolve=async isOk=>{
-    if(submitting)return;
+  confirmPromiseResolve=async (isOk,explicitCancel=false)=>{
+    if(submitting){
+      if(explicitCancel)opened.stopWaiting?.();
+      return;
+    }
     if(isOk&&opened.beforeConfirm){
       submitting=true;
       try{
         const accepted=await opened.beforeConfirm();
-        if(!accepted&&modal.classList.contains('open'))return;
+        if(!accepted){
+          if(modal.classList.contains('open'))return;
+          isOk=false;
+        }
       }finally{submitting=false}
     }
     const result=opened.value?opened.value(!!isOk):!!isOk;
@@ -258,7 +266,7 @@ function bindConfirmModal(modal){
   if(!modal||modal.dataset.dialogBound)return;
   modal.dataset.dialogBound='1';
   $('#confirmOkBtn')?.addEventListener('click',()=>confirmPromiseResolve?.(true));
-  $('#confirmCancelBtn')?.addEventListener('click',()=>confirmPromiseResolve?.(false));
+  $('#confirmCancelBtn')?.addEventListener('click',()=>confirmPromiseResolve?.(false,true));
   modal.addEventListener('click',e=>{if(e.target===modal)confirmPromiseResolve?.(false)});
   // Anything else that drops .open (generic modal handlers) still settles the
   // pending call, otherwise the queue would never open another dialog.
@@ -270,7 +278,7 @@ function bindConfirmModal(modal){
   // Escape handlers close an underlying modal or drawer.
   document.addEventListener('keydown',e=>{
     if(!confirmPromiseResolve||!modal.classList.contains('open')||e.isComposing||e.defaultPrevented)return;
-    if(e.key==='Escape'){e.preventDefault();e.stopPropagation();confirmPromiseResolve(false);return}
+    if(e.key==='Escape'){e.preventDefault();e.stopPropagation();confirmPromiseResolve(false,true);return}
     if(e.key==='Tab'&&!modal.contains(document.activeElement)){
       const items=afDialogFocusables(modal);
       if(items.length){e.preventDefault();items[e.shiftKey?items.length-1:0].focus()}

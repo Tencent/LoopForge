@@ -507,8 +507,9 @@ function runControlSignature(r){return `${r?.status||''}:${Boolean(r?.pauseReque
 // still running with cancelRequested set until its active steps have stopped.
 function runCancelToast(run){if(normalizeRunStatus(run?.status)==='cancelled')return run.admissionState==='unstarted'?'已取消排队':'运行已取消';return run?.cancelRequested?'正在取消运行，正在终止执行中的节点':`当前状态：${runDisplayStatus(run)}`}
 function runControlToast(run,message){return run?.status==='queued'?'已进入项目排队，获得名额后自动启动':run?.status==='running'?message:`当前状态：${runDisplayStatus(run)}`}
-async function syncRunControlState(runId){
-  const run=await api(`/api/runs/${encodeURIComponent(runId)}`,{silent:true});
+async function syncRunControlState(runId,signal){
+  const run=await api(`/api/runs/${encodeURIComponent(runId)}`,{silent:true,signal});
+  if(run?.id!==runId||!run.status)throw new Error(lfT('未能读取最新运行状态','Could not read the latest run status'));
   patchCachedRun(runId,run);
   if(!(state.data.runs||[]).some(r=>r.id===runId))state.data.runs=sortRunsDescending([run,...(state.data.runs||[])]);
   const relevant=state.selectedRun===runId||(state.drawerOpen&&state.issueDetailData?.run?.id===runId);

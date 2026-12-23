@@ -36,7 +36,7 @@ async function fixture(t, type = 'agent') {
     waits.shift()();
     await settle();
   };
-  return { ...app, open, posts, advance, el, modal: el('confirmModal'), ok: el('confirmOkBtn'),
+  return { ...app, run, open, posts, advance, el, modal: el('confirmModal'), ok: el('confirmOkBtn'),
     cancel: el('confirmCancelBtn'), notes: el('rerunFromNodeContext'), progress: el('rerunFromNodeProgress') };
 }
 
@@ -53,7 +53,8 @@ test('node rerun stays open across busy, restore and activation, locking all ent
   const pending = app.open();
   notes.value = '  keep shared behavior  ';
   ok.click();
-  assert.ok(ok.disabled && cancel.disabled && notes.readOnly);
+  assert.ok(ok.disabled && !cancel.disabled && notes.readOnly);
+  assert.equal(cancel.textContent, '停止等待');
   assert.ok(drawer.disabled && detail.disabled && !other.disabled);
   assert.match(progress.textContent, /正在提交/);
   await settle();
@@ -62,7 +63,6 @@ test('node rerun stays open across busy, restore and activation, locking all ent
   ok.click();
   notes.dispatchEvent(new app.window.KeyboardEvent('keydown', { key:'Enter', ctrlKey:true, bubbles:true }));
   modal.click();
-  app.document.dispatchEvent(new app.window.KeyboardEvent('keydown', { key:'Escape', bubbles:true }));
   await app.open();
   assert.ok(modal.classList.contains('open'));
   assert.equal(posts().length, 1);
@@ -115,7 +115,7 @@ test('failed restoration preserves editable notes and retry does not reopen the 
   assert.ok(!modal.classList.contains('open'));
 });
 
-test('bounded contention retries, stale decisions and transport errors never silently resubmit', async t => {
+test('bounded contention retries and a changed attempt require explicit reconfirmation', async t => {
   const app = await fixture(t);
   const { modal, ok, cancel, notes, progress, posts } = app;
   app.router.post(retry, busy);
@@ -130,12 +130,27 @@ test('bounded contention retries, stale decisions and transport errors never sil
   ok.click();
   await settle();
   assert.equal(posts().length, 6);
-  assert.equal(progress.textContent.trim(), 'stale');
+  assert.match(progress.textContent, /节点状态已变化/);
+  assert.equal(ok.textContent, '刷新状态');
+  ok.click();
+  await settle();
+  assert.equal(posts().length, 6, 'refresh may only read the current run');
+  assert.match(progress.textContent, /暂不能/);
+  assert.equal(ok.textContent, '刷新状态');
+  app.router.get(path, { ...app.run, nodes: { work: { status:'failed', attempt:4, reworkCount:2 } } });
+  ok.click();
+  await settle();
+  assert.equal(posts().length, 6);
+  assert.match(progress.textContent, /第 4 次执行/);
+  assert.equal(notes.value, 'keep');
+  assert.equal(ok.textContent, '确认重跑');
   app.router.post(retry, () => { throw new TypeError('network lost'); });
   ok.click();
   await settle();
   assert.equal(posts().length, 7);
-  assert.match(progress.textContent,/network lost/);
+  assert.deepEqual(posts()[6].body.expected, {status:'failed', attempt:4, reworkCount:2});
+  assert.match(progress.textContent,/无法确认重跑结果/);
+  assert.equal(ok.textContent, '刷新状态');
   assert.equal(notes.value, 'keep');
   const next = app.evaluate("afConfirm('Next dialog')");
   cancel.click();
@@ -144,6 +159,162 @@ test('bounded contention retries, stale decisions and transport errors never sil
   assert.equal(app.el('confirmMessage').textContent, 'Next dialog');
   cancel.click();
   assert.equal(await next,false);
+});
+
+test('stopping a restore poll releases the dialog without replaying the POST or losing notes', async t => {
+  const app = await fixture(t);
+  app.router.post(retry, restoring);
+  let poll;
+  app.router.get(restore, ({ options }) => new Promise((resolve,reject) => {
+    poll = options.signal;
+    poll.addEventListener('abort', () => reject(poll.reason), {once:true});
+  }));
+  const pending = app.open();
+  app.notes.value = 'keep me';
+  app.ok.click();
+  await settle();
+  await app.advance();
+  assert.equal(poll.aborted, false);
+  app.cancel.click();
+  await settle();
+  assert.equal(poll.aborted, true);
+  assert.match(app.progress.textContent, /已停止等待/);
+  assert.equal(app.notes.value, 'keep me');
+  assert.equal(app.notes.readOnly, false);
+  assert.equal(app.ok.textContent, '重试');
+  assert.equal(app.cancel.textContent, '取消');
+  assert.equal(app.posts().length, 1);
+  assert.equal(app.evaluate('runActivationRequests.size'), 0);
+  app.cancel.click();
+  await pending;
+  assert.equal(app.evaluate('state.nodeRerunDialogs.size'), 0);
+});
+
+test('Escape during busy backoff stops further submissions, even if the timer fires late', async t => {
+  const app = await fixture(t);
+  app.router.post(retry, busy);
+  const pending = app.open();
+  app.ok.click();
+  await settle();
+  app.document.dispatchEvent(new app.window.KeyboardEvent('keydown', {key:'Escape',bubbles:true}));
+  await app.advance();
+  assert.equal(app.posts().length, 1);
+  assert.match(app.progress.textContent, /已停止等待/);
+  assert.equal(app.ok.disabled, false);
+  app.cancel.click();
+  await pending;
+});
+
+test('invalid activation receipts never close the dialog, poll or resubmit', async t => {
+  const app = await fixture(t);
+  for (const response of [
+    {status:202, body:'{"workspaceRestore":'},
+    {status:202, body:{ok:true}},
+    {status:200, body:{}},
+    {status:200, body:{ok:false}},
+    {status:200, body:restoring.body},
+    {status:200, body:'<html>Sign in</html>'},
+    {status:503, body:{code:'workspace_busy'}},
+  ]) {
+    app.router.post(retry, response);
+    const n = app.posts().length;
+    const pending = app.open();
+    app.notes.value = 'notes';
+    app.ok.click();
+    await settle();
+    assert.equal(app.posts().length, n + 1);
+    assert.equal(app.notes.value, 'notes');
+    assert.equal(app.ok.textContent, '刷新状态');
+    assert.match(app.progress.textContent, /无法确认重跑结果/);
+    assert.ok(app.modal.classList.contains('open'));
+    app.cancel.click();
+    await pending;
+  }
+  assert.ok(!app.router.calls.some(c => c.path === restore));
+});
+
+test('a timed-out POST requires checking status, not another POST', async t => {
+  const app = await fixture(t);
+  const timeout = app.window.AbortSignal.timeout.bind(app.window.AbortSignal);
+  app.window.AbortSignal.timeout = ms => timeout(ms === 30000 ? 1 : ms);
+  app.router.post(retry, ({options}) => new Promise((_,reject) =>
+    options.signal.addEventListener('abort', () => reject(options.signal.reason), {once:true})));
+  const pending = app.open();
+  app.notes.value = 'no duplicate';
+  app.ok.click();
+  await settle(8);
+  assert.equal(app.posts().length, 1);
+  assert.equal(app.ok.textContent,'刷新状态');
+  assert.match(app.progress.textContent,/等待超时/);
+  assert.equal(app.notes.value,'no duplicate');
+  assert.equal(app.cancel.disabled,false);
+  app.cancel.click();
+  await pending;
+});
+
+test('stop during a POST reports uncertainty and never repeats the request', async t => {
+  const app = await fixture(t);
+  app.router.post(retry, ({options}) => new Promise((_,reject) =>
+    options.signal.addEventListener('abort', () => reject(options.signal.reason), { once:true })));
+  const pending = app.open();
+  app.ok.click();
+  await settle();
+  app.cancel.click();
+  await settle();
+  assert.match(app.progress.textContent,/已停止等待.*无法确认重跑结果/);
+  assert.equal(app.ok.textContent,'刷新状态');
+  app.ok.click();
+  await settle();
+  assert.equal(app.posts().length,1);
+  assert.match(app.progress.textContent,/当前运行暂不能/);
+  app.cancel.click();
+  await pending;
+});
+
+test('a timeout after acceptance unlocks the entry without submitting again', async t => {
+  const app = await fixture(t);
+  const timeout = app.window.AbortSignal.timeout.bind(app.window.AbortSignal);
+  const button = app.document.querySelector('#issueDetailBody [data-rerun-from-here]');
+  app.router.post(retry, () => {
+    app.window.AbortSignal.timeout = () => timeout(1);
+    return {ok:true};
+  });
+  app.router.get(path, ({options}) => new Promise((_,reject) =>
+    options.signal.addEventListener('abort', () => reject(options.signal.reason), { once:true })));
+  const pending = app.open();
+  app.ok.click();
+  await pending;
+  assert.equal(button.disabled,false);
+  assert.equal(app.posts().length,1);
+  assert.match(app.el('toastContainer').textContent,/已受理/);
+});
+
+test('the drawer stays locked across redraws and slow post-acceptance refresh', async t => {
+  const app = await fixture(t);
+  const accepted = Promise.withResolvers(), refreshed = Promise.withResolvers();
+  app.router.post(retry, () => accepted.promise);
+  app.router.get(path, () => refreshed.promise);
+  const redraw = () => app.evaluate(`
+    state.issueDetailTab='sop';
+    state.issueDetailData={issue:{...state.data.issues[0],workflowId:'flow'},run:state.data.runs[0],
+      requirement:{lanes:[{workflowId:'flow',latestRunId:'replay',started:true,stages:[{nodeId:'work',name:'Implement',status:'succeeded'}]}]}};
+    renderIssueDetailTab();
+  `);
+  const button = () => app.document.querySelector('#issueDetailBody [data-rerun-from-here="work"]');
+  const pending = app.open();
+  app.ok.click();
+  redraw();
+  assert.equal(button().disabled,true);
+  accepted.resolve({ok:true});
+  await settle();
+  assert.ok(!app.modal.classList.contains('open'));
+  redraw();
+  assert.equal(button().disabled,true);
+  button().click();
+  assert.equal(app.posts().length,1);
+  refreshed.resolve({ ...app.run, status:'failed' });
+  await pending;
+  assert.equal(button().disabled,false);
 });
 
 test('a failed poll never triggers activation and the user can cancel without losing the dialog queue', async t => {
