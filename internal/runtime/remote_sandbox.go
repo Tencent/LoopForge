@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"agentflow/internal/domain"
+	"agentflow/internal/observability"
 )
 
 // OpenRemoteSandbox creates a sandbox at an existing runner task workspace.
@@ -54,25 +55,45 @@ func WithCommandEnvironment(command CommandSpec, values map[string]string) Comma
 func CommandEnvironment(command CommandSpec) map[string]string {
 	env := mergeEnvironmentMaps(nil, command.environment)
 	bindRunnerTelemetryEnvironment(env, command)
+	if command.Telemetry != nil && strings.TrimSpace(env["OTEL_EXPORTER_OTLP_TRACES_ENDPOINT"]) == "" {
+		env["OTEL_EXPORTER_OTLP_TRACES_ENDPOINT"] = resolvedTracesEndpoint()
+	}
 	return env
 }
 
-// bindRunnerTelemetryEnvironment binds telemetry for Runner commands while
-// preserving an explicitly configured OTLP traces endpoint. The platform
-// default points at the control-plane loopback address, which is not
-// reachable from remote Runner hosts or containers.
+// CommandEnvironmentForSandbox is CommandEnvironment for a command that will
+// run inside a sandbox whose profile environment is applied after the command
+// environment. An endpoint explicitly configured on the sandbox wins, so the
+// default is only added when neither the command nor the sandbox sets one.
+func CommandEnvironmentForSandbox(command CommandSpec, sandboxEnvironment map[string]string) map[string]string {
+	env := mergeEnvironmentMaps(nil, command.environment)
+	bindRunnerTelemetryEnvironment(env, command)
+	if command.Telemetry != nil && strings.TrimSpace(env["OTEL_EXPORTER_OTLP_TRACES_ENDPOINT"]) == "" &&
+		strings.TrimSpace(sandboxEnvironment["OTEL_EXPORTER_OTLP_TRACES_ENDPOINT"]) == "" {
+		env["OTEL_EXPORTER_OTLP_TRACES_ENDPOINT"] = resolvedTracesEndpoint()
+	}
+	return env
+}
+
+// bindRunnerTelemetryEnvironment binds telemetry fields for Runner commands
+// while preserving any endpoint already present in env. Endpoint resolution is
+// deferred until the sandbox and host environment layers are known.
 func bindRunnerTelemetryEnvironment(env map[string]string, command CommandSpec) {
 	if command.Telemetry == nil {
 		return
 	}
 	endpoint := strings.TrimSpace(env["OTEL_EXPORTER_OTLP_TRACES_ENDPOINT"])
-	if endpoint == "" {
-		endpoint = runnerExplicitTracesEndpoint()
-	}
-	bindTelemetryEnvironment(env, command.Telemetry, command.Provider)
+	bindTelemetryFields(env, command.Telemetry, command.Provider)
 	if endpoint != "" {
 		env["OTEL_EXPORTER_OTLP_TRACES_ENDPOINT"] = endpoint
 	}
+}
+
+func resolvedTracesEndpoint() string {
+	if endpoint := runnerExplicitTracesEndpoint(); endpoint != "" {
+		return endpoint
+	}
+	return observability.CollectorTracesURL()
 }
 
 // runnerExplicitTracesEndpoint returns the traces endpoint configured on the

@@ -3,6 +3,7 @@ package runtime
 import (
 	"os"
 	"os/exec"
+	"strings"
 	"testing"
 
 	"agentflow/internal/domain"
@@ -85,19 +86,41 @@ func TestRunnerTelemetryEnvironmentKeepsExplicitStandardOTLPEndpoint(t *testing.
 		Provider:  "codebuddy",
 		Telemetry: &InvocationOptions{RunID: "run-5", NodeID: "node-e"},
 	}
-	for name, env := range map[string]map[string]string{
-		"CommandEnvironment":     CommandEnvironment(command),
-		"WithCommandEnvironment": WithCommandEnvironment(command, nil).environment,
-	} {
-		cmd := exec.Command(command.Argv[0], command.Argv[1:]...)
-		cmd.Env = appendEnvironment(os.Environ(), env)
-		out, err := cmd.CombinedOutput()
-		if err != nil {
-			t.Fatalf("%s child failed: %v: %s", name, err, out)
-		}
-		if got, want := string(out), "http://runner-collector.test/v1/traces|run-5"; got != want {
-			t.Fatalf("%s child env = %q, want %q", name, got, want)
-		}
+	cmd := exec.Command(command.Argv[0], command.Argv[1:]...)
+	cmd.Env = appendEnvironment(os.Environ(), CommandEnvironment(command))
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("runner child failed: %v: %s", err, out)
+	}
+	if got, want := string(out), "http://runner-collector.test/v1/traces|run-5"; got != want {
+		t.Fatalf("runner child env = %q, want %q", got, want)
+	}
+}
+
+func TestRunnerSandboxTelemetryEnvironmentKeepsSandboxEndpoint(t *testing.T) {
+	t.Setenv("AGENTFLOW_OTEL_TRACES_ENDPOINT", "")
+	t.Setenv("AGENTFLOW_OTEL_ENDPOINT", "")
+	t.Setenv("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT", "")
+	const sandboxEndpoint = "http://sandbox-collector.test/v1/traces"
+	command := CommandSpec{
+		Argv:      []string{"sh", "-c", `printf '%s|%s' "$OTEL_EXPORTER_OTLP_TRACES_ENDPOINT" "$AGENTFLOW_RUN_ID"`},
+		Provider:  "codebuddy",
+		Telemetry: &InvocationOptions{RunID: "run-6", NodeID: "node-f"},
+	}
+	command = WithCommandEnvironment(command, nil)
+	sandboxEnv := map[string]string{"OTEL_EXPORTER_OTLP_TRACES_ENDPOINT": sandboxEndpoint}
+	env := CommandEnvironmentForSandbox(command, sandboxEnv)
+	if _, set := env["OTEL_EXPORTER_OTLP_TRACES_ENDPOINT"]; set {
+		t.Fatalf("sandbox command env overrode the sandbox endpoint: %#v", env)
+	}
+	command = WithCommandEnvironment(command, env)
+	sandbox := &localSandbox{id: "telemetry-sandbox", workspace: t.TempDir(), environment: sandboxEnv}
+	out, err := sandbox.Exec(t.Context(), command, nil)
+	if err != nil {
+		t.Fatalf("sandbox child failed: %v: %s", err, out)
+	}
+	if got, want := strings.TrimSpace(string(out)), sandboxEndpoint+"|run-6"; got != want {
+		t.Fatalf("sandbox child env = %q, want %q", got, want)
 	}
 }
 
