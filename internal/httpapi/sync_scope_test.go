@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"agentflow/internal/domain"
 	"agentflow/internal/engine"
@@ -82,5 +83,21 @@ func TestSyncReadsHideOtherProjectErrorsFromRestrictedUsers(t *testing.T) {
 	w = request(admin, http.MethodGet, "/api/sync/config")
 	if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &adminConfig) != nil || adminConfig.LastSyncError != secret {
 		t.Fatalf("platform admin config = %d %s", w.Code, w.Body.String())
+	}
+}
+
+func TestSummarizeSyncLogsAggregatesLatestProjectRound(t *testing.T) {
+	now := time.Now().UTC()
+	logs := []domain.SyncLog{
+		{Status: "success", StartedAt: now, FinishedAt: now.Add(time.Second)},
+		{Status: "failed", Message: "项目 p1：工蜂认证失败", StartedAt: now.Add(-time.Second), FinishedAt: now},
+		{Status: "failed", Message: "旧一轮失败", StartedAt: now.Add(-time.Hour), FinishedAt: now.Add(-time.Hour)},
+	}
+	at, status, message := summarizeSyncLogs(logs)
+	if !at.Equal(now.Add(time.Second)) || status != "failed" || message != "项目 p1：工蜂认证失败" {
+		t.Fatalf("summary = %v %q %q", at, status, message)
+	}
+	if at, status, message := summarizeSyncLogs(nil); !at.IsZero() || status != "" || message != "" {
+		t.Fatalf("empty summary = %v %q %q", at, status, message)
 	}
 }

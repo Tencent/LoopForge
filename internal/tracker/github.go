@@ -28,12 +28,12 @@ func (s *Service) githubClient(project string) (*githubClient, error) {
 		return nil, fmt.Errorf("invalid GitHub repository")
 	}
 	var token string
-	if s.projectAuth != nil {
-		for _, repo := range s.projectAuth.Repositories() {
+	if auth := s.projectAuthStore(); auth != nil {
+		for _, repo := range auth.Repositories() {
 			if repo.Provider != "github" || repo.GongfengProjectID != project {
 				continue
 			}
-			if p, found := s.projectAuth.Project(repo.ProjectID); found {
+			if p, found := auth.Project(repo.ProjectID); found {
 				token = s.githubTokenForUser(p.OwnerID)
 			}
 			break
@@ -60,15 +60,16 @@ func (s *Service) githubClientForRun(project, localProjectID, gitToken string) (
 		return g, "本轮责任人的 Git Token", nil
 	}
 	local := strings.TrimSpace(localProjectID)
-	if s.projectAuth == nil || local == "" {
+	auth := s.projectAuthStore()
+	if auth == nil || local == "" {
 		return g, "首个绑定该仓库的项目 Owner 的 Git Token", nil
 	}
-	for _, repo := range s.projectAuth.Repositories() {
+	for _, repo := range auth.Repositories() {
 		if repo.Provider != "github" || repo.GongfengProjectID != project || repo.ProjectID != local {
 			continue
 		}
 		g.token = ""
-		if p, found := s.projectAuth.Project(local); found {
+		if p, found := auth.Project(local); found {
 			g.token = s.githubTokenForUser(p.OwnerID)
 		}
 		return g, "项目 " + local + " Owner 的 Git Token", nil
@@ -77,7 +78,7 @@ func (s *Service) githubClientForRun(project, localProjectID, gitToken string) (
 }
 
 func (s *Service) githubTokenForUser(userID int64) string {
-	if credentials, ok := s.projectAuth.(GitHTTPCredentialStore); ok {
+	if credentials, ok := s.projectAuthStore().(GitHTTPCredentialStore); ok {
 		if credential, ok := credentials.GitHTTPCredentialForHost(context.Background(), userID, "github.com"); ok {
 			return credential.Token
 		}

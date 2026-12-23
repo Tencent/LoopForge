@@ -74,10 +74,11 @@ func (h *syncHandlers) syncNow(c *gin.Context) {
 			return
 		}
 	}
-	// Reload MCP auth tokens from ~/.codebuddy/mcp.json in case they refreshed
+	// Reload MCP auth tokens from ~/.codebuddy/mcp.json in case they refreshed.
+	// Refresh the shared client configuration only after this request owns the
+	// sync slot, so rejected concurrent requests cannot race the active pull.
 	cfg := h.repo.SyncConfig()
-	h.configureSync(cfg)
-	if err := h.sync.StartPull(h.repo, projectID); err != nil {
+	if err := h.sync.StartPull(h.repo, projectID, func() { h.configureSync(cfg) }); err != nil {
 		if errors.Is(err, tracker.ErrSyncInProgress) {
 			c.JSON(http.StatusConflict, map[string]string{"error": err.Error()})
 			return
@@ -134,27 +135,55 @@ func (h *syncHandlers) visibleSyncConfig(c *gin.Context, projectID string, logs 
 	cfg := h.repo.SyncConfig()
 	projectID = strings.TrimSpace(projectID)
 	if projectID != "" {
-		cfg.LastSyncAt = time.Time{}
-		cfg.LastSyncStatus = ""
-		cfg.LastSyncError = ""
-		if len(logs) == 0 {
-			return cfg
-		}
-		latest := logs[0]
-		cfg.LastSyncAt = latest.FinishedAt
-		if cfg.LastSyncAt.IsZero() {
-			cfg.LastSyncAt = latest.StartedAt
-		}
-		cfg.LastSyncStatus = latest.Status
-		if latest.Status == "failed" {
-			cfg.LastSyncError = latest.Message
-		}
+		cfg.LastSyncAt, cfg.LastSyncStatus, cfg.LastSyncError = summarizeSyncLogs(logs)
 		return cfg
 	}
 	if _, restricted := h.visibleProjectIDSet(c.Request); restricted {
 		cfg.LastSyncError = ""
 	}
 	return cfg
+}
+
+// summarizeSyncLogs reports one project's latest sync round: any failed source
+// marks the round failed and its messages become the project-scoped error.
+func summarizeSyncLogs(logs []domain.SyncLog) (time.Time, string, string) {
+	if len(logs) == 0 {
+		return time.Time{}, "", ""
+	}
+	latest := logs[0]
+	at := latest.FinishedAt
+	if at.IsZero() {
+		at = latest.StartedAt
+	}
+	status := latest.Status
+	round := []domain.SyncLog{latest}
+	cutoff := latest.StartedAt
+	for _, entry := range logs[1:] {
+		if entry.StartedAt.IsZero() {
+			continue
+		}
+		if cutoff.Sub(entry.StartedAt) > 15*time.Minute {
+			break
+		}
+		round = append(round, entry)
+		cutoff = entry.StartedAt
+	}
+	var failures []string
+	seen := map[string]bool{}
+	for _, entry := range round {
+		if entry.Status != "failed" {
+			continue
+		}
+		status = "failed"
+		if message := strings.TrimSpace(entry.Message); message != "" && !seen[message] {
+			seen[message] = true
+			failures = append(failures, message)
+		}
+	}
+	if status == "failed" {
+		return at, status, strings.Join(failures, "；")
+	}
+	return at, status, ""
 }
 
 func (h *syncHandlers) syncCreate(c *gin.Context) {
