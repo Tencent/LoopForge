@@ -1,6 +1,10 @@
 package runtime
 
-import "testing"
+import (
+	"testing"
+
+	"agentflow/internal/domain"
+)
 
 func TestBindTelemetryEnvironmentNilLeavesEnvUntouched(t *testing.T) {
 	env := map[string]string{"KEEP": "1"}
@@ -50,5 +54,41 @@ func TestBindCommandAppliesTelemetryEnvironment(t *testing.T) {
 	}
 	if traced.environment["AGENTFLOW_RUN_ID"] != "run-2" || traced.environment["AGENTFLOW_NODE_ID"] != "node-b" || traced.environment["OTEL_EXPORTER_OTLP_TRACES_ENDPOINT"] != "http://collector.test/v1/traces" {
 		t.Fatalf("telemetry env not applied: %#v", traced.environment)
+	}
+}
+
+func TestRunnerCommandEnvironmentAppliesTelemetryEnvironment(t *testing.T) {
+	t.Setenv("AGENTFLOW_OTEL_TRACES_ENDPOINT", "http://collector.test/v1/traces")
+	command := CommandSpec{Argv: []string{"true"}, Provider: "codebuddy", Telemetry: &InvocationOptions{RunID: "run-3", NodeID: "node-c"}}
+	env := CommandEnvironment(command)
+	if env["AGENTFLOW_RUN_ID"] != "run-3" || env["AGENTFLOW_NODE_ID"] != "node-c" ||
+		env["CODEBUDDY_CODE_ENABLE_TELEMETRY"] != "1" || env["OTEL_EXPORTER_OTLP_TRACES_ENDPOINT"] != "http://collector.test/v1/traces" {
+		t.Fatalf("CommandEnvironment missed telemetry: %#v", env)
+	}
+	if _, ok := command.environment["AGENTFLOW_RUN_ID"]; ok {
+		t.Fatalf("CommandEnvironment mutated command: %#v", command.environment)
+	}
+	withEnv := WithCommandEnvironment(command, map[string]string{"EXTRA": "1"})
+	if withEnv.environment["EXTRA"] != "1" || withEnv.environment["AGENTFLOW_RUN_ID"] != "run-3" || withEnv.environment["AGENTFLOW_NODE_ID"] != "node-c" {
+		t.Fatalf("WithCommandEnvironment missed telemetry: %#v", withEnv.environment)
+	}
+}
+
+func TestPrepareRemoteCodeBuddyKeepsRunIDForRunnerCommands(t *testing.T) {
+	t.Setenv("AGENTFLOW_OTEL_TRACES_ENDPOINT", "http://collector.test/v1/traces")
+	prepared, err := NewExecutorRunner().PrepareRemote(t.TempDir(), RemoteInvocation{
+		InvocationID: "sop-node",
+		Executor:     domain.ExecutorDefinition{Kind: "codebuddy", Binary: "codebuddy", Protocol: "stream-json"},
+		Agent:        domain.AgentDefinition{ID: "agent", Name: "Agent"},
+		Prompt:       "do work",
+		Options:      InvocationOptions{RunID: "run-4", NodeID: "node-d"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	env := CommandEnvironment(prepared.Command)
+	if env["AGENTFLOW_RUN_ID"] != "run-4" || env["AGENTFLOW_NODE_ID"] != "node-d" ||
+		env["CODEBUDDY_CODE_ENABLE_TELEMETRY"] != "1" {
+		t.Fatalf("prepared runner command missed telemetry: %#v", env)
 	}
 }

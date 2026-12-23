@@ -41,6 +41,10 @@ func ExecRunnerCommand(ctx context.Context, sandbox Sandbox, command CommandSpec
 func WithCommandEnvironment(command CommandSpec, values map[string]string) CommandSpec {
 	bound := command
 	bound.environment = mergeEnvironmentMaps(command.environment, values)
+	// Runner commands bypass managedSandbox.Exec, which is where bindCommand
+	// normally applies telemetry. Bind it here so prepared commands keep the
+	// run/node tags in every execution path.
+	bindTelemetryEnvironment(bound.environment, command.Telemetry, command.Provider)
 	return bindRunnerLoginLease(bound)
 }
 
@@ -48,7 +52,9 @@ func WithCommandEnvironment(command CommandSpec, values map[string]string) Comma
 // runner daemons that spawn a prepared remote command without a Sandbox.Exec
 // binding layer.
 func CommandEnvironment(command CommandSpec) map[string]string {
-	return mergeEnvironmentMaps(nil, command.environment)
+	env := mergeEnvironmentMaps(nil, command.environment)
+	bindTelemetryEnvironment(env, command.Telemetry, command.Provider)
+	return env
 }
 
 // WithSandboxCredentials binds only explicitly requested command credentials to
