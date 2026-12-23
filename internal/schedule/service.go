@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"agentflow/internal/apperr"
 	"agentflow/internal/cronexpr"
 	"agentflow/internal/domain"
 	"agentflow/internal/repo"
@@ -413,6 +414,7 @@ func (s *Service) executeJob(job domain.ScheduleJob, triggerOrigin string, exec 
 		}
 	}
 	dispatched := 0
+	var missingRepository error
 	limit := job.DispatchLimit()
 	for _, issue := range eligible {
 		if dispatched >= limit {
@@ -423,6 +425,13 @@ func (s *Service) executeJob(job domain.ScheduleJob, triggerOrigin string, exec 
 		}
 		runID, err := s.dispatchIssue(job, issue, triggerOrigin)
 		if err != nil {
+			if e, ok := apperr.As(err); ok && e.Fields["code"] == domain.IssueDispatchRepositoryRequiredCode {
+				// Report the first missing binding without starving the rest of the batch.
+				if missingRepository == nil {
+					missingRepository = fmt.Errorf("%s: %w", issue.ID, err)
+				}
+				continue
+			}
 			if strings.Contains(err.Error(), "已经跑过") || strings.Contains(err.Error(), "澄清未达标") {
 				continue
 			}
@@ -438,6 +447,12 @@ func (s *Service) executeJob(job domain.ScheduleJob, triggerOrigin string, exec 
 		dispatched++
 	}
 	job.LastDispatched = dispatched
+	if missingRepository != nil {
+		job.LastStatus = "failed"
+		job.LastError = missingRepository.Error()
+		job.Blockers = mergeBlockers(job.Blockers, blocked, time.Now().UTC())
+		return finish(job, missingRepository)
+	}
 	if len(blocked) > 0 {
 		job.LastStatus = "waiting"
 		job.LastError = joinBlockReasons(blocked)

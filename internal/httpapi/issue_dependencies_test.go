@@ -39,6 +39,7 @@ func TestRequirementBreakdownBlocksAndStartsDependents(t *testing.T) {
 	if err := st.PutProject(domain.Project{ID: "breakdown", Name: "Breakdown", OwnerID: 1, WorkflowID: "breakdown-flow"}); err != nil {
 		t.Fatal(err)
 	}
+	setTestDispatchRepository(t, st, "breakdown")
 	e := engine.New(st, runtime.NewManager(filepath.Join(t.TempDir(), "workspaces")))
 	h := New(st, e, tracker.NewService(), "", "")
 	create := func(body map[string]any) domain.Issue {

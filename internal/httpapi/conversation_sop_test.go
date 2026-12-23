@@ -28,6 +28,9 @@ func TestConversationSOPDispatchUsesBoundWorkspace(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			h, user, _ := chatSandboxFixture(t)
 			h.engine.ConfigureExecution("api", "api", 30*time.Second, false)
+			if tc.path != "/api/runs" {
+				setTestDispatchRepository(t, h.repo, "workbench")
+			}
 			wf := domain.WorkflowDefinition{
 				ID: "handoff-sop", Name: "LOOP", ProjectID: "workbench", SandboxProfileID: repo.TestNativeSandboxID,
 				Nodes: []domain.WorkflowNode{{ID: "check", Name: "Check", Type: "command", Command: "true"}},
@@ -39,7 +42,7 @@ func TestConversationSOPDispatchUsesBoundWorkspace(t *testing.T) {
 			if err := h.repo.PutIssue(issue); err != nil {
 				t.Fatal(err)
 			}
-			runner := domain.Runner{ID: "conversation-machine", OwnerUserID: user.ID, Status: domain.RunnerStatusOnline, RunnerVersion: "0.12.0"}
+			runner := domain.Runner{ID: "conversation-machine", OwnerUserID: user.ID, Status: domain.RunnerStatusOnline, RunnerVersion: domain.RunnerVersionConversationSOPWorkspace}
 			if err := h.repo.PutRunner(runner); err != nil {
 				t.Fatal(err)
 			}
