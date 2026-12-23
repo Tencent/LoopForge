@@ -98,6 +98,9 @@ func CloneFromRepositoryCache(ctx context.Context, root, repositoryID, remote, b
 		if err != nil {
 			return fmt.Errorf("git clone from repository cache: %w (%s)", err, tail)
 		}
+		if !cloneDirectoryStillPinned(workspace, root) {
+			return fmt.Errorf("clone directory %s was replaced during checkout", workspace)
+		}
 		return localGit(ctx, "-C", workspace, "remote", "set-url", "origin", remote)
 	})
 }
@@ -196,6 +199,21 @@ func emptyDirectory(dir string) error {
 	}
 	defer root.Close()
 	return emptyOpenDirectory(root)
+}
+
+// cloneDirectoryStillPinned reports whether the path still resolves to the
+// directory handle opened before checkout, so later path-based commands do not
+// run against a replacement directory.
+func cloneDirectoryStillPinned(dir string, root *os.Root) bool {
+	pathInfo, err := os.Lstat(dir)
+	if err != nil {
+		return false
+	}
+	opened, err := root.Stat(".")
+	if err != nil {
+		return false
+	}
+	return os.SameFile(pathInfo, opened)
 }
 
 // emptyOpenDirectory removes the contents of an already pinned directory
