@@ -18,6 +18,7 @@ func TestRunnerDispatchDenialLeavesIssueUntouched(t *testing.T) {
 		}
 	}
 	const p = "approver-project"
+	setTestDispatchRepository(t, s, p)
 	m := domain.Runner{ID: "personal", OwnerUserID: f.owner.ID, RunnerVersion: domain.RunnerVersionConversationCLI, Status: domain.RunnerStatusOnline}
 	check(s.PutRunner(m))
 	check(s.SetRunnerSharing(m.ID, f.owner.ID, nil, map[string][]int64{p: {f.designated.ID}}))
