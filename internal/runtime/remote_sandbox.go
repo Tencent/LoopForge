@@ -44,7 +44,7 @@ func WithCommandEnvironment(command CommandSpec, values map[string]string) Comma
 	// Runner commands bypass managedSandbox.Exec, which is where bindCommand
 	// normally applies telemetry. Bind it here so prepared commands keep the
 	// run/node tags in every execution path.
-	bindTelemetryEnvironment(bound.environment, command.Telemetry, command.Provider)
+	bindRunnerTelemetryEnvironment(bound.environment, command)
 	return bindRunnerLoginLease(bound)
 }
 
@@ -53,8 +53,42 @@ func WithCommandEnvironment(command CommandSpec, values map[string]string) Comma
 // binding layer.
 func CommandEnvironment(command CommandSpec) map[string]string {
 	env := mergeEnvironmentMaps(nil, command.environment)
-	bindTelemetryEnvironment(env, command.Telemetry, command.Provider)
+	bindRunnerTelemetryEnvironment(env, command)
 	return env
+}
+
+// bindRunnerTelemetryEnvironment binds telemetry for Runner commands while
+// preserving an explicitly configured OTLP traces endpoint. The platform
+// default points at the control-plane loopback address, which is not
+// reachable from remote Runner hosts or containers.
+func bindRunnerTelemetryEnvironment(env map[string]string, command CommandSpec) {
+	if command.Telemetry == nil {
+		return
+	}
+	endpoint := strings.TrimSpace(env["OTEL_EXPORTER_OTLP_TRACES_ENDPOINT"])
+	if endpoint == "" {
+		endpoint = runnerExplicitTracesEndpoint()
+	}
+	bindTelemetryEnvironment(env, command.Telemetry, command.Provider)
+	if endpoint != "" {
+		env["OTEL_EXPORTER_OTLP_TRACES_ENDPOINT"] = endpoint
+	}
+}
+
+// runnerExplicitTracesEndpoint returns the traces endpoint configured on the
+// Runner, if any. Precedence: AgentFlow-specific endpoint, explicit standard
+// OTLP endpoint inherited by the Runner process, then AGENTFLOW_OTEL_ENDPOINT.
+func runnerExplicitTracesEndpoint() string {
+	if v := strings.TrimSpace(os.Getenv("AGENTFLOW_OTEL_TRACES_ENDPOINT")); v != "" {
+		return v
+	}
+	if v := strings.TrimSpace(os.Getenv("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT")); v != "" {
+		return v
+	}
+	if base := strings.TrimSpace(os.Getenv("AGENTFLOW_OTEL_ENDPOINT")); base != "" {
+		return strings.TrimRight(base, "/") + "/v1/traces"
+	}
+	return ""
 }
 
 // WithSandboxCredentials binds only explicitly requested command credentials to

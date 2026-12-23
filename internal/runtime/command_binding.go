@@ -211,7 +211,9 @@ func bindTelemetryEnvironment(env map[string]string, telemetry *InvocationOption
 	}
 	env["OTEL_TRACES_EXPORTER"] = "otlp"
 	env["OTEL_EXPORTER_OTLP_PROTOCOL"] = "http/protobuf"
-	env["OTEL_EXPORTER_OTLP_TRACES_ENDPOINT"] = observability.CollectorTracesURL()
+	if strings.TrimSpace(env["OTEL_EXPORTER_OTLP_TRACES_ENDPOINT"]) == "" {
+		env["OTEL_EXPORTER_OTLP_TRACES_ENDPOINT"] = observability.CollectorTracesURL()
+	}
 	env["OTEL_LOG_TOOL_DETAILS"] = "1"
 	attributes := fmt.Sprintf("agentflow.run_id=%s,agentflow.node_id=%s", runID, nodeID)
 	if provider == "" {

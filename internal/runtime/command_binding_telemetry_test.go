@@ -1,6 +1,8 @@
 package runtime
 
 import (
+	"os"
+	"os/exec"
 	"testing"
 
 	"agentflow/internal/domain"
@@ -71,6 +73,31 @@ func TestRunnerCommandEnvironmentAppliesTelemetryEnvironment(t *testing.T) {
 	withEnv := WithCommandEnvironment(command, map[string]string{"EXTRA": "1"})
 	if withEnv.environment["EXTRA"] != "1" || withEnv.environment["AGENTFLOW_RUN_ID"] != "run-3" || withEnv.environment["AGENTFLOW_NODE_ID"] != "node-c" {
 		t.Fatalf("WithCommandEnvironment missed telemetry: %#v", withEnv.environment)
+	}
+}
+
+func TestRunnerTelemetryEnvironmentKeepsExplicitStandardOTLPEndpoint(t *testing.T) {
+	t.Setenv("AGENTFLOW_OTEL_TRACES_ENDPOINT", "")
+	t.Setenv("AGENTFLOW_OTEL_ENDPOINT", "")
+	t.Setenv("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT", "http://runner-collector.test/v1/traces")
+	command := CommandSpec{
+		Argv:      []string{"sh", "-c", `printf '%s|%s' "$OTEL_EXPORTER_OTLP_TRACES_ENDPOINT" "$AGENTFLOW_RUN_ID"`},
+		Provider:  "codebuddy",
+		Telemetry: &InvocationOptions{RunID: "run-5", NodeID: "node-e"},
+	}
+	for name, env := range map[string]map[string]string{
+		"CommandEnvironment":     CommandEnvironment(command),
+		"WithCommandEnvironment": WithCommandEnvironment(command, nil).environment,
+	} {
+		cmd := exec.Command(command.Argv[0], command.Argv[1:]...)
+		cmd.Env = appendEnvironment(os.Environ(), env)
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("%s child failed: %v: %s", name, err, out)
+		}
+		if got, want := string(out), "http://runner-collector.test/v1/traces|run-5"; got != want {
+			t.Fatalf("%s child env = %q, want %q", name, got, want)
+		}
 	}
 }
 
