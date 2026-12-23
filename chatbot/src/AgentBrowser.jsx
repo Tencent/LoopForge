@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from "react";
 import HarnessIcon from "./HarnessIcon";
 import { api } from "./api";
 import { uiText } from "./display-copy.js";
-import { devServerAddress, devServerLabel, devServerOrigin, devServerTarget, devServerURL } from "./agent-browser-links.js";
+import { devServerAddress, devServerFrameURL, devServerLabel, devServerOrigin, devServerTarget, devServerURL } from "./agent-browser-links.js";
 import { elementLabel, elementReference, inspectionReference } from "./element-context.js";
 import "./agent-browser.css";
 
@@ -112,16 +112,20 @@ function DevServerFrame({ runId, port, path, onOpen, onScreencast, onAddElement 
   };
   const reload = () => {
     setLoading(true);
+    const location = current();
+    const target = devServerFrameURL(runId, port, location, src);
     try {
-      frameRef.current.contentWindow.location.reload();
+      if (location && location.href === target) {
+        frameRef.current.contentWindow.location.reload();
+        return;
+      }
     } catch {
-      frameRef.current.src = src;
+      /* cross-origin page: fall back to reassigning src */
     }
+    frameRef.current.src = target;
   };
   const openWindow = () => {
-    const location = current();
-    const href = location && location.href !== "about:blank" ? location.href : src;
-    window.open(href, "_blank", "noopener");
+    window.open(devServerFrameURL(runId, port, current(), src), "_blank", "noopener");
   };
   const button = (icon, label, onClick, extra = "") => (
     <button type="button" className={`agent-browser-btn${extra}`} title={label} aria-label={label} onClick={onClick}>
