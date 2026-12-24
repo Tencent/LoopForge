@@ -125,8 +125,8 @@ test('requirement composer: create and clarify opens the chat with the requireme
 
 test('run detail: tabs render and a waiting approval is approved from the UI', async ({ page }) => {
   const wf = await createWorkflow('ui-approval', [
-    script('prep', 'mkdir -p out && echo "# UI E2E" > out/result.md && echo UI_PREP', {
-      artifactOutputs: [{ name: 'result', path: 'out/result.md', mediaType: 'text/markdown', required: true }],
+    script('prep', 'mkdir -p out && echo "# UI E2E" > out/test-report.md && echo UI_PREP', {
+      artifactOutputs: [{ name: 'result', path: 'out/test-report.md', mediaType: 'text/markdown', required: true }],
     }),
     approval('gate', 'prep'),
     script('finish', 'echo UI_FINISH'),
@@ -143,11 +143,18 @@ test('run detail: tabs render and a waiting approval is approved from the UI', a
   await expect(page.locator('.graph-legend')).toContainText('待确认');
   await expect(gate).toContainText('待确认');
   await expect(page.locator('.node-inspector-status')).toContainText('待确认');
-  const preview = page.locator('.approval-callout').getByRole('button', { name: 'result', exact: true });
+  const preview = page.locator('.approval-callout').getByRole('button', { name: 'test-report.md', exact: true });
   await preview.click();
-  const dialog = page.getByRole('dialog', { name: 'result' });
+  const dialog = page.getByRole('dialog', { name: 'test-report.md', exact: true });
   await expect(dialog.getByRole('button', { name: '关闭', exact: true })).toBeFocused();
   await expect(page.locator('#artifactPreview')).toContainText('UI E2E');
+  const title = dialog.locator('#artifactPreviewTitle');
+  await title.hover();
+  await expect(dialog.getByRole('tooltip')).toHaveText('out/test-report.md');
+  const viewport = page.viewportSize();
+  await page.setViewportSize({ width: 360, height: 780 });
+  await expect.poll(() => title.evaluate(el => el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight)).toBe(true);
+  await page.setViewportSize(viewport);
   await page.context().grantPermissions(['clipboard-write']);
   await dialog.getByRole('button', { name: /复制内容/ }).click();
   const feedback = dialog.getByRole('status').filter({ hasText: '产物内容已复制到剪贴板' });
@@ -203,9 +210,9 @@ test('approvals queue: approve a waiting run with context from the sidebar', asy
   });
   await expect(card).toBeVisible();
   await expect(card).toContainText('E2E ui-approval-queue');
-  const preview = card.getByRole('button', { name: 'review', exact: true });
+  const preview = card.getByRole('button', { name: 'review.md', exact: true });
   await preview.click();
-  const dialog = page.getByRole('dialog', { name: 'review' });
+  const dialog = page.getByRole('dialog', { name: 'review.md', exact: true });
   const close = dialog.getByRole('button', { name: '关闭', exact: true });
   const newWindow = dialog.getByRole('link', { name: /在新窗口打开/ });
   await expect(close).toBeFocused();

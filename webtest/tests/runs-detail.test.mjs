@@ -43,6 +43,47 @@ test('a workflow card opens only its waiting runs and keeps delivered artifacts 
       name:'artifact.published',attributes:{artifactId:'final'}})`),/data-review-artifact="final"/);
 });
 
+test('duplicate deliverables show their source without renaming unrelated files or changing preview IDs', async t => {
+  const app = await loadApp();
+  t.after(app.close);
+  const run = {
+    id:'run-qa',
+    workflowSnapshot:{nodes:[{id:'qa',name:'测试验证'},{id:'accept',name:'人工验收'}],edges:[{source:'qa',target:'accept'}]},
+    nodes:{qa:{status:'succeeded',attempt:2}},
+    artifacts:[
+      {id:'android',path:'android/report.md'},
+      {id:'ios',path:'ios/report.md'},
+      {id:'api',repositoryDir:'api',path:'out/test-report.md'},
+      {id:'web',repositoryDir:'web',path:'out/test-report.md'},
+      {id:'unique',repositoryDir:'web',path:'out/readme.md'},
+      {id:'previous',repositoryDir:'api',path:'out/readme.md',attempt:1,stale:true},
+    ].map(a=>({nodeId:'qa',attempt:2,name:'test',...a})),
+  };
+  app.window.qaRun = run;
+  const host = app.document.createElement('div');
+  host.innerHTML = app.evaluate('artifactsPane({run:qaRun}) + approvalArtifactLinksHTML(qaRun,qaRun.workflowSnapshot.nodes[1])');
+  for (const [id,label] of Object.entries({android:'android/report.md',ios:'ios/report.md',api:'api/out/test-report.md',web:'web/out/test-report.md',unique:'readme.md'})) {
+    assert.equal(host.querySelector(`[data-artifact="${id}"] b`).textContent,label);
+    assert.equal(host.querySelector(`[data-review-artifact="${id}"]`).textContent.trim(),label);
+  }
+  assert.equal(host.querySelector('[data-review-artifact="unique"]').title,'web/out/readme.md');
+  assert.equal(host.querySelector('[data-review-artifact="previous"]'),null);
+  app.router.get('/api/runs/run-qa/artifacts/api','# API');
+  await app.evaluate("previewArtifact(qaRun,'api')");
+  assert.equal(app.document.querySelector('#artifactPreviewTitle').textContent,'api/out/test-report.md');
+  assert.match(app.document.querySelector('#artifactPreview').textContent,/API/);
+  app.router.get('/api/runs/run-qa/artifacts/unique','# Current');
+  await app.evaluate("previewArtifact(qaRun,'unique')");
+  assert.equal(app.document.querySelector('#artifactPreviewTitle').textContent,'readme.md');
+  const proto = {name:'proto',nodeId:'qa',path:'mock/index.html',mediaType:'text/html'};
+  run.artifacts = [{...proto,id:'first',attempt:1},{...proto,id:'second',attempt:2}];
+  host.innerHTML = app.evaluate('runHtmlPrototypePreviewHTML(qaRun,qaRun.artifacts,1)');
+  const tabs = [...host.querySelectorAll('[data-select-node-proto]')];
+  assert.match(tabs[0].textContent,/第 1 次执行.*index\.html/);
+  assert.match(tabs[1].textContent,/第 2 次执行.*index\.html/);
+  assert.equal(host.querySelector('.issue-proto-title b').textContent,'index.html');
+});
+
 test('a failed step beside a gate stays visible after a sibling step finishes', async t => {
   const app = await loadApp();
   t.after(app.close);

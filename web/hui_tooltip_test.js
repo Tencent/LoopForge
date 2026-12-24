@@ -102,5 +102,17 @@ const { createDOM } = require('./hui_fake_dom');
   assert.ok(tip().hidden);
   assert.strictEqual(copy.getAttribute('title'), '已复制', 'and leaves the title intact for re-insertion');
 
+  const dialog = dom.html('<dialog open><h2 title="out/report.md">report.md</h2></dialog>');
+  const heading = dialog.querySelector('h2');
+  over(heading);
+  dom.advance(400);
+  assert.strictEqual(tip().parentNode, heading.closest('dialog'), 'a dialog tooltip stays in the top layer');
+  assert.strictEqual(tip().textContent, 'out/report.md');
+  heading.closest('dialog').dispatchEvent(dom.event('close', { bubbles: false }));
+  assert.ok(tip().hidden, 'closing a dialog clears its tooltip');
+  assert.strictEqual(heading.getAttribute('title'), 'out/report.md');
+  over(root.querySelector('#inner'));
+  dom.advance(400);
+  assert.strictEqual(tip().parentNode, document.body, 'ordinary tooltips return to the page');
   console.log('hui tooltip ok');
 })().catch(err => { console.error(err); process.exit(1); });

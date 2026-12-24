@@ -3246,6 +3246,30 @@ function artifactDeliveryName(artifact){
   const basename=value=>String(value||'').trim().split(/[\\/]/).filter(Boolean).at(-1);
   return basename(artifact.path)||basename(artifact.name)||lfT('交付文件','Deliverable');
 }
+function artifactDeliveryPath(artifact){
+  const repo=String(artifact.repositoryDir||'').replaceAll('\\','/').replace(/\/+$/,'');
+  const path=String(artifact.path||'').trim().replaceAll('\\','/')||artifactDeliveryName(artifact);
+  return repo?repo+'/'+path:path;
+}
+// Qualify only collisions in the visible group. Approvals and prototype tabs
+// can mix nodes and attempts; node cards already show those separately.
+function artifactLabels(artifacts){
+  const pathsByName=new Map(),counts=new Map();
+  for(const a of artifacts){
+    const name=artifactDeliveryName(a),path=artifactDeliveryPath(a);
+    if(!pathsByName.has(name))pathsByName.set(name,new Set());
+    pathsByName.get(name).add(path);
+    counts.set(path,(counts.get(path)||0)+1);
+  }
+  return (a,run)=>{
+    const name=artifactDeliveryName(a),path=artifactDeliveryPath(a);
+    const label=pathsByName.get(name).size>1?path:name;
+    if(!run||counts.get(path)===1)return label;
+    const step=run.workflowSnapshot?.nodes?.find(n=>n.id===a.nodeId)?.name||a.nodeId;
+    const attempt=a.attempt?lfT(`第 ${a.attempt} 次执行`,`Attempt ${a.attempt}`):'';
+    return [step,attempt,label].filter(Boolean).join(' · ');
+  };
+}
 function isRunRetrospectiveArtifact(artifact){
   return artifact.name==='loop-retro'||/^\.agentflow\/loop-retro-[^/]+\.md$/.test(String(artifact.path||'').replaceAll('\\','/'));
 }
@@ -3273,11 +3297,10 @@ function nodeArtifactGroups(artifacts,node){
   const newestFirst=(a,b)=>(Date.parse(b.createdAt)||0)-(Date.parse(a.createdAt)||0)||Number(b.attempt||0)-Number(a.attempt||0);
   return {current:[...current.values()],history:history.sort(newestFirst),retrospectives:retrospectives.sort(newestFirst)};
 }
-function nodeArtifactCardHTML(artifact,final=false){
-  const name=artifactDeliveryName(artifact);
+function nodeArtifactCardHTML(artifact,final=false,name=artifactDeliveryName(artifact)){
   const isHtml=typeof isHTMLArtifact==='function'&&isHTMLArtifact(artifact);
   const extension=isHtml?'HTML':(String(artifact.path||artifact.name||'').match(/\.([a-z0-9]{1,6})$/i)?.[1]||'').toUpperCase();
-  return `<button type="button" class="node-artifact-card" data-artifact="${escapeHTML(artifact.id)}" title="${escapeHTML(artifact.path||name)}">
+  return `<button type="button" class="node-artifact-card" data-artifact="${escapeHTML(artifact.id)}" title="${escapeHTML(artifactDeliveryPath(artifact))}" data-i18n-skip-attrs="title">
     <span class="artifact-file-icon${isHtml?' is-html':''}" aria-hidden="true">${escapeHTML(extension||'FILE')}</span>
     <span class="node-artifact-info"><b data-i18n-data>${escapeHTML(name)}</b>
       <small data-i18n-data>${final?lfT('最终版','Final')+' · ':''}${artifact.attempt?lfT('第 '+artifact.attempt+' 次执行','Attempt '+artifact.attempt)+' · ':''}${Math.max(1,Math.ceil((artifact.size||0)/1024))} KB</small>
@@ -3288,8 +3311,12 @@ function nodeArtifactCardHTML(artifact,final=false){
 function nodeArtifactsHTML(artifacts,node){
   if(!artifacts.length)return `<div class="empty-inline"><p>${lfT('此节点还没有登记交付物','This step has no deliverables yet')}</p></div>`;
   const {current,history,retrospectives}=nodeArtifactGroups(artifacts,node);
-  const disclosure=(group,label,items)=>items.length?`<details class="node-artifact-history" data-artifact-group="${group}"><summary data-i18n-data>${label} · ${items.length}</summary><div class="node-artifact-list">${items.map(artifact=>nodeArtifactCardHTML(artifact)).join('')}</div></details>`:'';
-  const deliverables=current.length?`<div class="node-artifact-list" data-artifact-group="current">${current.map(artifact=>nodeArtifactCardHTML(artifact,node.status==='succeeded')).join('')}</div>`:'';
+  const cards=(items,final=false)=>{
+    const label=artifactLabels(items);
+    return items.map(a=>nodeArtifactCardHTML(a,final,label(a))).join('');
+  };
+  const disclosure=(group,label,items)=>items.length?`<details class="node-artifact-history" data-artifact-group="${group}"><summary data-i18n-data>${label} · ${items.length}</summary><div class="node-artifact-list">${cards(items)}</div></details>`:'';
+  const deliverables=current.length?`<div class="node-artifact-list" data-artifact-group="current">${cards(current,node.status==='succeeded')}</div>`:'';
   return deliverables+disclosure('history',lfT('历史快照','Historical snapshots'),history)+disclosure('retrospectives',lfT('执行复盘','Execution retrospectives'),retrospectives);
 }
 function renderNodeArtifactList(list,run,nodeId){
@@ -4018,7 +4045,9 @@ function openArtifactPreview({title,titlePath,icon,details,url,action,download=f
       </div>
     </div>
     <div class="artifact-preview-head-actions">
-      ${url?`<a class="button ghost small" href="${escapeHTML(url)}" ${download?'download':'target="_blank" rel="noopener noreferrer"'}>${escapeHTML(action)}</a>`:''}
+      ${url?`<a class="button ghost small" href="${escapeHTML(url)}" ${download?'download':'target="_blank" rel="noopener noreferrer"'} aria-label="${escapeHTML(action)}">
+        <span>${escapeHTML(action)}</span><span class="artifact-action-icon" aria-hidden="true">${download?huiIcon('download'):'↗'}</span>
+      </a>`:''}
     </div>`;
   $('#artifactPreview').innerHTML=`<div class="artifact-loading" role="status">${escapeHTML(loading)}</div>`;
   if(!modal.open){
@@ -4084,15 +4113,15 @@ function runHtmlPrototypePreviewHTML(run,artifacts,activeIdx,opts={}){
   if(!htmlList.length||!run?.id)return '';
   const idx=Math.min(Math.max(Number(activeIdx)||0,0),htmlList.length-1);
   const active=htmlList[idx];
-  const activeName=artifactDeliveryName(active);
+  const labelFor=artifactLabels(htmlList);
+  const activeName=labelFor(active);
   const wf=run.workflowSnapshot;
   const nodeName=opts.showNodeName?(wf?.nodes?.find(n=>n.id===active.nodeId)?.name||active.nodeId||''):'';
   const previewUrl=runArtifactURL(run.id,active.id);
   const downloadUrl=runArtifactURL(run.id,active.id,{download:'1'});
   const selectAttr=opts.selectAttr||'data-select-node-proto';
   const tabs=htmlList.length>1?`<div class="issue-proto-tabs">${htmlList.map((a,i)=>{
-    const label=artifactDeliveryName(a);
-    return `<button type="button" class="button quiet small${i===idx?' is-active':''}" ${selectAttr}="${i}" title="${escapeHTML(a.path||label)}" data-i18n-data>${escapeHTML(label)}</button>`;
+    return `<button type="button" class="button quiet small${i===idx?' is-active':''}" ${selectAttr}="${i}" title="${escapeHTML(artifactDeliveryPath(a))}" data-i18n-data>${escapeHTML(labelFor(a,run))}</button>`;
   }).join('')}</div>`:'';
   const sizeKB=Math.max(1,Math.ceil((active.size||0)/1024));
   const extraClass=opts.className?` ${opts.className}`:'';
@@ -4100,7 +4129,7 @@ function runHtmlPrototypePreviewHTML(run,artifacts,activeIdx,opts={}){
     <div class="issue-proto-head">
       <div class="issue-proto-title">
         <span class="req-asset-kind-pill" data-kind="html">HTML 原型</span>
-        <b title="${escapeHTML(active.path||activeName)}" data-i18n-data>${escapeHTML(activeName)}</b>
+        <b title="${escapeHTML(artifactDeliveryPath(active))}" data-i18n-data>${escapeHTML(activeName)}</b>
         ${nodeName?`<span class="req-asset-size">${escapeHTML(nodeName)}</span>`:''}
         <span class="req-asset-size">attempt ${active.attempt||1} · ${sizeKB} KB</span>
       </div>
@@ -4133,10 +4162,11 @@ async function previewArtifact(run,artifactId,opener){
   const host=$('#artifactPreview');
   const url=runArtifactURL(run.id,artifactId);
   const declaredHtml=isHTMLArtifact(artifact);
-  const title=artifactDeliveryName(artifact);
+  const siblings=run.artifacts.filter(a=>a.nodeId===artifact.nodeId&&a.attempt===artifact.attempt);
+  const title=artifactLabels(siblings)(artifact);
   const nodeName=run.workflowSnapshot?.nodes?.find(n=>n.id===artifact.nodeId)?.name;
   const signal=openArtifactPreview({
-    title,titlePath:artifact.path,icon:declaredHtml?'HTML':(isMarkdownArtifact(artifact)?'MD':'{}'),
+    title,titlePath:artifactDeliveryPath(artifact),icon:declaredHtml?'HTML':(isMarkdownArtifact(artifact)?'MD':'{}'),
     details:[nodeName,artifact.attempt?lfT(`第 ${artifact.attempt} 次执行`,`Attempt ${artifact.attempt}`):''].filter(Boolean),
     url,action:declaredHtml?lfT('下载 HTML','Download HTML'):'在新窗口打开 ↗',download:declaredHtml,loading:'正在加载交付物…',opener,
   });
