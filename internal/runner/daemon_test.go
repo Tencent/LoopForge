@@ -609,6 +609,7 @@ func TestDaemonRestartImmediatelyRestoresPresence(t *testing.T) {
 	cfg := Config{
 		ServerURL: server.URL, BootstrapToken: "boot-secret",
 		StatePath:         filepath.Join(t.TempDir(), "state.json"),
+		MaxConcurrency:    3,
 		HeartbeatInterval: time.Hour,
 	}
 	first, err := New(cfg)
@@ -617,6 +618,9 @@ func TestDaemonRestartImmediatelyRestoresPresence(t *testing.T) {
 	}
 	if err := first.ensureRegistered(context.Background()); err != nil {
 		t.Fatal(err)
+	}
+	if first.taskConcurrency() != 3 {
+		t.Fatal("platform registration must preserve the local concurrency")
 	}
 	first.disconnect(context.Background())
 	before, _ := s.Runner(first.runnerID())
@@ -632,8 +636,7 @@ func TestDaemonRestartImmediatelyRestoresPresence(t *testing.T) {
 		t.Fatal(err)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	done := make(chan struct{})
-	go func() { defer close(done); restarted.heartbeatLoop(ctx) }()
+	done := restarted.startHeartbeats(ctx)
 	t.Cleanup(func() { cancel(); <-done })
 	waitFor(t, 2*time.Second, "immediate restart heartbeat", func() bool {
 		current, _ := s.Runner(first.runnerID())
@@ -641,6 +644,9 @@ func TestDaemonRestartImmediatelyRestoresPresence(t *testing.T) {
 	})
 	if restarted.runnerID() != first.runnerID() || restarted.clientSession() != first.clientSession() || len(s.Runners()) != 1 {
 		t.Fatal("restart must retain the runner identity and session")
+	}
+	if restarted.taskConcurrency() != 3 {
+		t.Fatal("platform heartbeat must preserve the local concurrency")
 	}
 }
 

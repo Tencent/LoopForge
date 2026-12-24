@@ -69,7 +69,7 @@ New installations save generated secrets, data paths and explicit overrides in `
 
 Run it as the installation owner, including an ordinary Linux user. If that user cannot access Docker directly, the installer validates sudo and uses `sudo -n docker` consistently for Compose, schema installation and seeds. Before each operation it checks whether sudo credentials expired during a long build, prompting again in a terminal or failing with instructions in unattended mode. It does not require adding the user to the Docker group or logging out. For unattended installations run `sudo -v` first; `LOOPFORGE_YES=1` accepts installation prompts but does not bypass operating-system permissions. Without sudo or Docker access it fails immediately with instructions. Rootless Docker uses its active context's Unix socket; remote Docker contexts need a separately configured deployment because sandbox workspaces are local bind mounts.
 
-`compose.yaml` is the published-image stack and never builds: `./start.sh`, `scripts/install.sh` and a plain `docker compose --profile platform up` all pull the GHCR release pinned there (currently `ghcr.io/tencent/loopforge:0.4.5`). The pin matches the checkout's migrations and seeds, so check out a release tag when you install. Set `LOOPFORGE_IMAGE` (for example to an `@sha256:` digest) only to override it; a value saved in `.env` takes precedence over later pin changes.
+`compose.yaml` is the published-image stack and never builds: `./start.sh`, `scripts/install.sh` and a plain `docker compose --profile platform up` all pull the GHCR release pinned there (currently `ghcr.io/tencent/loopforge:0.4.6`). The pin matches the checkout's migrations and seeds, so check out a release tag when you install. Set `LOOPFORGE_IMAGE` (for example to an `@sha256:` digest) only to override it; a value saved in `.env` takes precedence over later pin changes.
 
 To upgrade, update the checkout first, apply any manual migrations required by the release, then refresh the containers. The Compose upgrade applies sandbox migration 041 before starting the platform when needed. See [Migrating existing sandboxes to inline assets](#migrating-existing-sandboxes-to-inline-assets).
 
@@ -311,6 +311,12 @@ The upstream process roles remain `-role api`, `-role worker` and `-role all`. A
 
 Personal runners are connected from the execution-machine page with a short-lived binding code. The installer is served at `/runners/install.sh`. `AGENTFLOW_RUNNER_BINARY` can point to binaries with `{os}` and `{arch}` substitutions. Container images bundle Linux/macOS amd64/arm64 runner and gate binaries. Native source installations can build on demand with Go.
 
+With Runner 0.13.7 or later and a matching server, **Max concurrent runs** on a personal machine also sets the number of tasks its Runner can execute at once. For example, a limit of 5 allows up to 5 top-level LOOPs and up to 5 concurrent tasks across their workspaces. One LOOP can issue multiple tasks. The default is 10. Entering 0 or leaving the field blank removes both limits, so choose a finite value to cap resource use.
+
+The Runner reads the setting on registration and at each heartbeat. Saving a change requests an immediate heartbeat. Lowering the limit leaves active tasks running until they finish. Existing services can keep their launch arguments and saved session after upgrading. Platform pool runners and runners connected to older servers still use `AGENTFLOW_RUNNER_CONCURRENCY` or the `-concurrency` flag (installer option `--concurrency`), with a default of 1.
+
+When resuming a saved session, the Runner waits for a successful heartbeat or renewed registration before claiming tasks. Failed heartbeats keep the last confirmed setting. If a server rollback removes the limit from a previously managed machine's heartbeat, the Runner immediately checks again. Two consecutive successful responses without the limit restore the local setting, including for tasks still waiting to be claimed.
+
 In **Execution machines → Connect a new machine**, enter an absolute workspace root to include `--workspace` in the connection command. The installer saves the initial root in the service arguments. A manually started Runner accepts `--workspace` or `AGENTFLOW_RUNNER_WORKSPACE`. The default is `~/.agentflow-runner/workspace` for the user running the service.
 
 With Runner 0.13.3 or later, open **Workspace root** on a connected personal machine's card to change the default for new LOOP and conversation workspaces. The Runner checks that it can write there and saves the setting locally. The saved setting takes effect when the next workspace is allocated and survives restarts. Existing workspaces keep their assigned paths for execution, editing, and snapshot restoration. Both Native and Docker workspaces use these settings. The Native workspace IDE shows the execution machine and lets its owner copy the host path while the workspace is available.
@@ -364,6 +370,16 @@ For a deployment using an external MySQL server and no Compose startup, run this
 SQL file in the deployment's database upgrade step before starting the new binary.
 If the Compose migration fails, review `docker compose --profile platform logs
 artifact-migration`, resolve the database error and rerun the upgrade.
+
+### Upgrading from v0.4.5 to v0.4.6
+
+1. Pause new dispatches and scheduled work, let active runs and Runner tasks finish, and back up MySQL and the data directory. On takeover, the scheduler requests cancellation of outstanding node tasks and waits for them to leave the active queue before retrying. An interrupted script can run again; check any external side effects before retrying it manually.
+2. Check out `v0.4.6`, update any `LOOPFORGE_IMAGE` and `AGENTFLOW_BROWSER_IMAGE` overrides in `.env` to the matching release, and run `./start.sh pull`. Stop other API and worker processes sharing the database before the upgrade.
+3. Update [connected execution machines](conversation-native-cli.md) to Runner 0.13.8. This includes the 0.13.7 task concurrency limit and confirms that a canceled Docker command and its descendants have stopped before a replacement can start. Check `/api/health?ready=1`, reopen a previous conversation and verify an existing LOOP before resuming dispatches.
+
+The optional `outputs.dockerExit` completion field needs no database migration. Older Runners can still run tasks. If a started task loses its Runner lease or Docker cancellation cannot be confirmed (including older Runners and custom images without Python 3), the interrupted step fails instead of being automatically dispatched again. Check the named task on the execution machine, stop any remaining writers and verify external side effects before manually retrying. Do not stop a shared container while other work is running.
+
+Startup adds the schema for assistant activity, Main Bot skills and memory, issue attachments, run assets and notification mentions. If you manage DDL separately, review `054_assistant_activity_chunks.sql`, `055_assistant_skills_memory.sql` and **both** `056_issue_attachments.sql` and `056_notification_delivery_mentions.sql` under `migrations/` before starting the new binary. Compose also replays `044_product_delivery_review_rework.sql` to update the built-in product review step where it still matches the original defaults. External installations can apply that catalog update separately.
 
 ### Migrating existing sandboxes to inline assets
 

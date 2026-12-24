@@ -2559,6 +2559,7 @@ paths:
     post:
       tags: [Issues, Tasks]
       operationId: dispatchIssue
+      description: Dispatch a LOOP for an issue. The issue's bound repositories take precedence over the project's default repository. If neither is set, returns 409 with code `issue_dispatch_repository_required` without creating a Task or Run.
       requestBody:
         content:
           application/json:
@@ -2589,7 +2590,7 @@ paths:
     post:
       tags: [Issues, Runs]
       operationId: preflightIssueDispatch
-      description: Check the selected LOOP, effective repositories, and execution requirements for an issue without creating a task or run.
+      description: Check the selected LOOP, effective repositories, and execution requirements for an issue without creating a task or run. If neither the issue nor the project supplies a repository, the preflight response reports this in its `blocker` field.
       requestBody:
         content:
           application/json:
@@ -3930,15 +3931,21 @@ paths:
           description: Optional file path for the working-tree diff
         - name: base
           in: query
-          schema: {type: string, enum: [recorded]}
-          description: Compare committed changes with the recorded baseline of each repository. When omitted, compare the working tree with HEAD.
+          schema: {type: string, enum: [recorded, target]}
+          description: "target: compare the checkout with the verified delivery target via their merge base. recorded: compare with the frozen checkout. Omit to compare the working tree with HEAD."
+        - {name: repositoryId, in: query, schema: {type: string}, description: "Only for base=target. Narrow to one repository on this run."}
+        - {name: maxBytes, in: query, schema: {type: integer, minimum: 1, maximum: 1048576, default: 65536}, description: "Shared patch budget for base=target, independent of the inventory."}
+        - {name: offset, in: query, schema: {type: integer, minimum: 0, maximum: 67108864}, description: "Pass nextOffset with repositoryId, headSha and targetSha to continue a target diff."}
+        - {name: headSha, in: query, schema: {type: string}, description: "Prior work SHA; only a consistency check, not a selectable ref."}
+        - {name: targetSha, in: query, schema: {type: string}, description: "Prior target SHA for the same page sequence."}
       responses:
         "200":
-          description: Git diff capped at 1 MiB, with repository sections for `base=recorded`
+          description: Git diff capped at 1 MiB. Recorded returns repository sections. Target returns an envelope and includes the file list even when the patch is truncated.
           content:
             application/json:
               schema:
                 oneOf:
+                  - $ref: "#/components/schemas/TargetReviewResult"
                   - type: object
                     required: [diff, truncated]
                     properties:
@@ -5548,6 +5555,47 @@ components:
             items:
               $ref: "#/components/schemas/ScheduleJob"
   schemas:
+    TargetReviewResult:
+      type: object
+      required: [base, runId, repositories, truncated]
+      properties:
+        base: {type: string, enum: [target]}
+        runId: {type: string}
+        truncated: {type: boolean}
+        repositories:
+          type: array
+          items:
+            type: object
+            properties:
+              repositoryId: {type: string}
+              repository: {type: string}
+              targetBranch: {type: string}
+              workBranch: {type: string}
+              pull: {type: integer}
+              targetSha: {type: string}
+              headSha: {type: string}
+              remoteHead: {type: string}
+              mergeBase: {type: string}
+              checkedAt: {type: string, format: date-time}
+              problem: {type: string, description: "An unavailable comparison is not an empty change set."}
+              uncommitted: {type: integer, description: "Includes untracked files. Omitted if status is unavailable."}
+              untracked: {type: integer}
+              filtered: {type: integer, description: "Excluded paths, not included in files or diff."}
+              files:
+                type: array
+                nullable: true
+                items:
+                  type: object
+                  properties:
+                    path: {type: string}
+                    from: {type: string}
+                    status: {type: string}
+                    added: {type: integer}
+                    deleted: {type: integer}
+                    binary: {type: boolean}
+              diff: {type: string}
+              truncated: {type: boolean}
+              nextOffset: {type: integer}
     NotificationBotInput:
       type: object
       required: [name, botId]

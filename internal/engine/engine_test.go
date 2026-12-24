@@ -2823,7 +2823,10 @@ func waitFor(t *testing.T, s *repo.Store, id, want string) {
 	deadline := time.Now().Add(30 * time.Second)
 	for time.Now().Before(deadline) {
 		r, _ := s.Run(id)
-		if r.Status == want {
+		// finishAtReason persists success before cleaning the workspace.
+		// execute releases its lease afterwards. Otherwise a test can close
+		// the store and remove t.TempDir while cleanup is still writing.
+		if r.Status == want && (want != "succeeded" || r.OwnerInstanceID == "") {
 			return
 		}
 		time.Sleep(25 * time.Millisecond)
@@ -2833,7 +2836,7 @@ func waitFor(t *testing.T, s *repo.Store, id, want string) {
 	for nodeID, node := range r.Nodes {
 		details[nodeID] = node.Status + ": " + node.Error
 	}
-	t.Fatalf("run status = %s, want %s; nodes=%+v", r.Status, want, details)
+	t.Fatalf("run status = %s, want %s; lease owner=%q; nodes=%+v", r.Status, want, r.OwnerInstanceID, details)
 }
 
 func waitForWorkspaceCleanup(t *testing.T, s *repo.Store, id string) domain.Run {

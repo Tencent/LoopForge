@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"cmp"
+	"fmt"
 	"net/http"
 	"reflect"
 	"slices"
@@ -61,6 +62,10 @@ func (h *catalogHandlers) validateWorkflowRunnerBindings(c *gin.Context, wf doma
 			stored[node.ID] = node.ExecutionRunnerID
 		}
 	}
+	if err := h.validateWorkflowNestedLOOPs(wf); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return false
+	}
 	for _, node := range wf.Nodes {
 		if !h.requireRunnerBinding(c, wf.ProjectID, node.ExecutionRunnerID, stored[node.ID]) {
 			return false
@@ -74,6 +79,52 @@ func (h *catalogHandlers) validateWorkflowRunnerBindings(c *gin.Context, wf doma
 		}
 	}
 	return true
+}
+
+// validateWorkflowNestedLOOPs rejects a save whose LOOP graph references
+// another project's private LOOP at any nesting depth.
+func (h *catalogHandlers) validateWorkflowNestedLOOPs(wf domain.WorkflowDefinition) error {
+	projectID := strings.TrimSpace(wf.ProjectID)
+	seen := map[string]bool{}
+	var visit func(domain.WorkflowDefinition, int) error
+	visit = func(parent domain.WorkflowDefinition, depth int) error {
+		if depth > 8 || seen[parent.ID] {
+			return nil
+		}
+		seen[parent.ID] = true
+		for _, node := range parent.Nodes {
+			if node.Type != "sop" {
+				continue
+			}
+			childID := strings.TrimSpace(node.SOPWorkflowID)
+			if childID == "" {
+				continue
+			}
+			child, ok := h.repo.Workflow(childID)
+			if !ok {
+				continue
+			}
+			if !workflowNestedLOOPVisible(child, parent, projectID) {
+				return fmt.Errorf("LOOP 节点不能引用其他项目的私有 LOOP %q", childID)
+			}
+			if err := visit(child, depth+1); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	return visit(wf, 0)
+}
+
+func workflowNestedLOOPVisible(child, parent domain.WorkflowDefinition, projectID string) bool {
+	if child.Generic || child.Shared {
+		return true
+	}
+	childOwner := strings.TrimSpace(child.ProjectID)
+	if childOwner == strings.TrimSpace(projectID) {
+		return true
+	}
+	return childOwner == "" && strings.TrimSpace(parent.ProjectID) == ""
 }
 
 // workflowRunnerRequirementChanged reports whether a LOOP save changes which
