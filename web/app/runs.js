@@ -4028,37 +4028,130 @@ function openArtifactPreview({title,icon,details,url,action,download=false,loadi
   }else modal.querySelector('.artifact-close').focus();
   return artifactPreviewRequest.signal;
 }
-async function previewReviewDiff(runId,opener){
-  const host=$('#artifactPreview');
+// Retain version stamps, not source or credentials. Another operator or
+// a shared checkout may change a branch while the approval panel is open.
+const viewedReviewVersions=new Map();
+function reviewVersion(rows){
+  return JSON.stringify(rows.map(r=>[r.repositoryId,r.targetBranch,r.targetSha,r.mergeBase,r.workBranch,r.headSha,r.remoteHead,r.pull,r.problem]));
+}
+function reviewEndpoint(runId){
+  return '/api/runs/'+encodeURIComponent(runId)+'/workspace/diff';
+}
+async function recheckViewedReview(runId){
+  const previous=viewedReviewVersions.get(runId);
+  if(!previous)return;
+  const latest=await api(reviewEndpoint(runId)+'?base=target&maxBytes=1',{silent:true});
+  if(latest?.base!=='target'||latest.runId!==runId||!Array.isArray(latest.repositories)||reviewVersion(latest.repositories)!==previous){
+    throw new Error(lfT('对比版本已变化或无法核实，请重新查看代码变更后确认。','The comparison changed or cannot be verified. Review the changes again.'));
+  }
+}
+function targetReviewHTML(section,index){
+  const s=section,short=sha=>escapeHTML(String(sha||'').slice(0,8));
+  const problem={
+    read_only:lfT('只读仓库，不参与交付。','Read-only repository, not part of delivery.'),
+    target_unavailable:lfT('无法核实交付目标，请检查工作分支、托管平台访问凭据和开放的 PR。','Cannot verify the target. Check the work branch, host credentials and open PRs.'),
+    history_unavailable:lfT('提交历史不足或无法确定唯一共同基点，请在托管平台核对。','Insufficient history or no unique merge base. Check the hosting service.'),
+    runner_unavailable:lfT('未收到可信的目标对比结果，请确认 Runner 在线并已升级。','No verified comparison. Check that the Runner is online and up to date.'),
+    branch_changed:lfT('工作区并非本次工作分支或提交已变化，请核对后刷新。','The checkout is on another branch or the work commit changed. Refresh after checking it.'),
+    inventory_unavailable:lfT('无法取得完整文件清单，请在托管平台核对。','Could not retrieve a complete inventory. Check the hosting service.'),
+    patch_unavailable:lfT('文件清单已核对，差异正文读取失败。','File inventory verified, but the patch is unavailable.'),
+  };
+  const warning=message=>`<p class="review-diff-truncated">${escapeHTML(message)}</p>`;
+  let out=`<h3>${escapeHTML(s.repository||s.repositoryId||lfT('仓库','Repository'))}</h3>`;
+  if(s.problem)out+=warning(Object.hasOwn(problem,s.problem)?problem[s.problem]:lfT('无法核实变更，不能视为没有改动。','Changes could not be verified. This does not mean there are no changes.'));
+  if(s.problem&&s.problem!=='patch_unavailable')return out;
+  if(!s.mergeBase||!s.headSha||!s.targetSha||!Array.isArray(s.files))return out+warning(lfT('缺少版本或文件清单，无法确认变更。','Missing revision or file inventory.'));
+  const labels=[
+    [s.pull?'PR #'+s.pull:lfT('目标','Target'),s.targetBranch,s.targetSha],
+    [lfT('工作分支','Work'),s.workBranch,s.headSha],
+    [lfT('共同基点','Merge base'),'',s.mergeBase]
+  ];
+  out+='<div class="review-diff-revisions">'+labels.map(([label,branch,sha])=>
+    `<span>${escapeHTML(label)} <code title="${escapeHTML(sha)}">${branch?escapeHTML(branch)+'@':''}${short(sha)}</code></span>`).join('')+
+    `<span>${lfT('核对时间','Checked')} ${escapeHTML(new Date(s.checkedAt).toLocaleString())}</span></div>`;
+  if(!s.remoteHead)out+=warning(lfT('未核实远端工作分支，以下仅为工作区已提交的变更。','Remote work branch not verified. Showing local commits only.'));
+  else if(s.remoteHead!==s.headSha)out+=warning(lfT(`远端工作提交为 ${s.remoteHead.slice(0,8)}，与工作区不同。下方是本地提交，不是远端 PR 的内容。`,`Remote head ${s.remoteHead.slice(0,8)} differs. Showing local commits, not the remote PR.`));
+  if(s.uncommitted==null)out+=warning(lfT('工作区未提交状态未知。','Working tree status unavailable.'));
+  else if(s.uncommitted)out+=warning(lfT(`另有 ${s.uncommitted} 个未提交文件（含 ${s.untracked||0} 个未跟踪文件），未计入下方变更。`,`${s.uncommitted} uncommitted files (${s.untracked||0} untracked) are not included.`));
+  if(s.filtered)out+=warning(lfT(`已排除 ${s.filtered} 条受限或非交付路径，下方仅统计可见变更。`,`${s.filtered} restricted or excluded paths omitted. Only visible changes are counted.`));
+  if(!s.files.length)return out+(s.filtered?'':reviewDiffNoteHTML(lfT('相对目标分支没有已提交的变更。','No committed changes relative to this target.')));
+  if(s.truncated) out+=warning(lfT('文件清单已列全，部分差异正文尚未载入。','File list complete. Some patch content has not loaded yet.'));
+  out+=reviewDiffHTML(s.diff,{truncated:s.truncated,inventory:s.files});
+  if(!s.problem&&s.truncated&&s.repositoryId&&(!s.diff||s.nextOffset)){
+    out+=`<button type="button" class="button ghost small" data-review-more="${index}">${lfT('继续加载差异','Load more changes')}</button>`;
+  }
+  return out;
+}
+async function previewReviewDiff(runId,opener,mode='target'){
+  const host=$('#artifactPreview'),target=mode==='target';
   const signal=openArtifactPreview({
     title:lfT('已提交的代码变更','Committed code changes'),icon:'±',
-    details:[lfT('与本次运行记录的仓库基准对比','Compared with the recorded baseline for each repository')],
-    loading:lfT('正在读取代码变更…','Loading code changes…'),opener,
+    details:[target?lfT('交付目标对比 · 仅已提交内容','Delivery comparison · committed changes only'):
+      lfT('运行原始基线 · 可能包含同步的上游变更','Original baseline · may include upstream changes')],
+    loading:lfT('正在核对代码变更…','Checking code changes…'),opener,
   });
-  try{
-    const sections=await api(`/api/runs/${encodeURIComponent(runId)}/workspace/diff?base=recorded`,{silent:true,signal});
+  const tools=`<div class="review-diff-tools">
+    <button type="button" class="button ghost small" data-review-switch>${target?lfT('查看运行原始基线','View original baseline'):lfT('返回交付目标对比','Back to delivery comparison')}</button>
+    <button type="button" class="button ghost small" data-review-refresh>${lfT('刷新','Refresh')}</button></div>`;
+  const show=html=>{
     if(signal.aborted)return;
+    host.innerHTML=`<div class="artifact-body">${tools}${html}</div>`;
+    host.querySelector('[data-review-switch]').onclick=()=>previewReviewDiff(runId,opener,target?'recorded':'target');
+    host.querySelector('[data-review-refresh]').onclick=()=>previewReviewDiff(runId,opener,mode);
+    window.AgentFlowHarnessIcons?.hydrate(host);
+  };
+  try{
+    const endpoint=reviewEndpoint(runId),url=endpoint+(target?'?base=target&maxBytes=1048576':'?base=recorded');
+    const data=await api(url,{silent:true,signal});
+    if(signal.aborted)return;
+    if(target){
+      if(data?.base!=='target'||data.runId!==runId||!Array.isArray(data.repositories)||!data.repositories.length)throw new Error(lfT('未返回目标版本，请确认平台和 Runner 版本。','No target comparison returned. Check server and Runner versions.'));
+      const rows=data.repositories,stamp=reviewVersion(rows);
+      const changed=viewedReviewVersions.has(runId)&&viewedReviewVersions.get(runId)!==stamp;
+      if(rows.some(s=>!s.problem&&s.headSha&&s.targetSha))viewedReviewVersions.set(runId,stamp);
+      const notice=changed?`<p class="review-diff-truncated">${lfT('与上次查看的版本不同或核对状态已变化，请重新确认。','Compared revisions or verification status changed. Please review again.')}</p>`:'';
+      show(notice+rows.map((s,i)=>`<section class="artifact-review-diff" data-i18n-skip>${targetReviewHTML(s,i)}</section>`).join(''));
+      const loadMore=async button=>{
+        const index=Number(button.dataset.reviewMore),s=rows[index];
+        const section=button.closest('section');
+        button.disabled=true;
+        try{
+          const query=new URLSearchParams({base:'target',repositoryId:s.repositoryId,maxBytes:'1048576',offset:String(s.nextOffset||0),headSha:s.headSha,targetSha:s.targetSha});
+          const page=await api(endpoint+'?'+query,{silent:true,signal});
+          if(signal.aborted)return;
+          const next=page?.repositories?.[0];
+          if(page?.base!=='target'||page.runId!==runId||page.repositories.length!==1||!next?.diff||next.problem||reviewVersion([next])!==reviewVersion([s])){
+            throw new Error(lfT('对比已变化或无法续读，请刷新。','Comparison changed or unavailable. Refresh to continue.'));
+          }
+          s.diff=(s.diff||'')+next.diff;
+          s.nextOffset=next.nextOffset;
+          s.truncated=!!next.nextOffset;
+          section.innerHTML=targetReviewHTML(s,index);
+          const more=section.querySelector('[data-review-more]');
+          if(more)more.onclick=()=>loadMore(more);
+          window.AgentFlowHarnessIcons?.hydrate(section);
+        }catch(error){
+          if(!signal.aborted){button.disabled=false;toast(error.message,'err')}
+        }
+      };
+      host.querySelectorAll('[data-review-more]').forEach(b=>b.onclick=()=>loadMore(b));
+      return;
+    }
+    const sections=data;
     if(!Array.isArray(sections))throw new Error(lfT('执行机器未返回基准对比，请确认 Runner 版本。','No baseline comparison was returned. Check the Runner version.'));
     const problemText={
       checkout_unavailable:lfT('当前工作区没有可读取的仓库。','The checkout is unavailable in this workspace.'),
       baseline_unavailable:lfT('本次运行没有可读取的仓库基准。','No recorded Git baseline is available.'),
       diff_unavailable:lfT('无法读取 Git 差异。','Git could not read the diff.'),
     };
-    // A truncated diff is announced above the files, so the totals are not read as complete.
-    const sectionHTML=section=>{
+    show(sections.map(section=>{
       const body=section.diff?(reviewDiffHTML(section.diff,{truncated:Boolean(section.truncated)})||`<pre class="artifact-content" data-i18n-data>${escapeHTML(section.diff)}</pre>`):'';
-      const notice=section.truncated?(section.diff?lfT('变更超过预览大小上限，下面只显示前面的部分。','Changes exceed the preview size limit; only the first part is shown below.'):lfT('变更超过预览大小上限。','Changes exceed the preview size limit.'))
-        :section.problem||!section.diff?(Object.hasOwn(problemText,section.problem)?problemText[section.problem]:lfT('没有已提交的代码变更。','There are no committed code changes.')):'';
-      const noticeHTML=notice?`<p class="${section.truncated?'review-diff-truncated':''}" data-i18n-data>${escapeHTML(notice)}</p>`:'';
-      return `<section class="artifact-review-diff">
-      <h3 data-i18n-data>${escapeHTML(section.repository||lfT('仓库','Repository'))}</h3>
-      ${section.truncated?noticeHTML+body:body+noticeHTML}
-    </section>`;
-    };
-    host.innerHTML=`<div class="artifact-body">${sections.map(sectionHTML).join('')||`<p class="artifact-loading" data-i18n-data>${lfT('这次运行未绑定仓库。','This run has no linked repository.')}</p>`}</div>`;
-    window.AgentFlowHarnessIcons?.hydrate(host);
+      const notice=section.truncated?lfT('原始差异已截断。','Original diff truncated.'):section.problem?
+        (Object.hasOwn(problemText,section.problem)?problemText[section.problem]:problemText.diff_unavailable):!section.diff?lfT('没有已提交的代码变更。','There are no committed code changes.'):'';
+      return `<section class="artifact-review-diff"><h3 data-i18n-data>${escapeHTML(section.repository||lfT('仓库','Repository'))}</h3>${notice?reviewDiffNoteHTML(notice):''}${body}</section>`;
+    }).join('')||`<p class="artifact-loading">${lfT('这次运行未绑定仓库。','This run has no linked repository.')}</p>`);
   }catch(error){
-    if(!signal.aborted)host.innerHTML=`<p class="artifact-loading" role="alert" data-i18n-data>${escapeHTML(error.message)}</p>`;
+    show(`<p class="artifact-loading" role="alert" data-i18n-data>${escapeHTML(error.message)}</p>`);
   }
 }
 /** 页面内预览会整份读入并渲染正文，超过 5 MiB 的产物只提供下载。 */
@@ -4286,6 +4379,7 @@ async function previewArtifact(run,artifactId,opener){
 async function runAction(id,action,body){
   if(action!=='cancel'&&queuedRunActionBlocked(id))return;
   try{
+    if(action==='approve')await recheckViewedReview(id);
     if(action==='retry'||action==='resume')await requestRunActivation(id,action,body);
     else await api(`/api/runs/${encodeURIComponent(id)}/${action}`,{method:'POST',body:JSON.stringify(body)});
     const run=await syncRunControlState(id);

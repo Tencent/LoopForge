@@ -1,9 +1,5 @@
-// Renders the unified diff returned by /api/runs/:id/workspace/diff?base=recorded
-// as per-file cards with old/new line numbers and colored additions/deletions.
-// The backend runs `git diff --no-renames` with global and system config
-// disabled, so paths always carry the a/ and b/ prefixes and a rename shows up
-// as a deletion plus an addition. Anything the parser cannot read falls back to
-// the plain text preview in previewReviewDiff.
+// Target review gets a complete inventory separately from its paged patch.
+// Legacy recorded diffs have no inventory and do not detect renames.
 
 // The section after @@ is copied from the file, so it can end with \r.
 const REVIEW_DIFF_HUNK = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@ ?([^\n]*?)\r?$/;
@@ -118,6 +114,7 @@ function parseReviewDiff(text) {
     }
     if (hunk) continue;
     if (line.startsWith('new file mode ')) file.status = 'A';
+    else if (line.startsWith('rename to ')) file.path = reviewDiffUnquote(line.slice(10));
     else if (line.startsWith('deleted file mode ')) file.status = 'D';
     else if (line.startsWith('old mode ')) file.oldMode = line.slice(9).trim();
     else if (line.startsWith('new mode ')) file.newMode = line.slice(9).trim();
@@ -129,7 +126,7 @@ function parseReviewDiff(text) {
 }
 
 function reviewDiffStatusHTML(status) {
-  const label = {A: lfT('新增', 'Added'), D: lfT('删除', 'Deleted')}[status];
+  const label = {A: lfT('新增', 'Added'), D: lfT('删除', 'Deleted'), R: lfT('重命名', 'Renamed'), T: lfT('类型变更', 'Type change')}[status];
   return label ? `<span class="review-diff-status is-${status}">${escapeHTML(label)}</span>` : '';
 }
 
@@ -286,6 +283,7 @@ function reviewDiffHunksHTML(file) {
 
 function reviewDiffFileBodyHTML(file) {
   if (file.binary) return reviewDiffNoteHTML(lfT('二进制文件，不显示内容。', 'Binary file; content is not shown.'));
+  if (file.missing) return reviewDiffNoteHTML(lfT('此文件的差异正文尚未载入。', 'Patch content for this file is not loaded.'));
   const mode = reviewDiffModeText(file);
   const rest = file.partial ? reviewDiffNoteHTML(lfT('后面的内容超出预览上限，未显示。', 'The rest is past the preview size limit and is not shown.')) : '';
   if (file.hunks.length) return (mode ? reviewDiffNoteHTML(mode) : '') + reviewDiffHunksHTML(file) + rest;
@@ -299,10 +297,19 @@ function reviewDiffFileBodyHTML(file) {
 // reviewDiffHTML renders one repository's diff, or '' when it cannot be parsed.
 // A truncated diff ends partway through its last file, so that file and the
 // totals are marked as incomplete.
-function reviewDiffHTML(text, {truncated = false} = {}) {
-  const files = parseReviewDiff(text);
-  if (!files) return '';
-  if (truncated) files[files.length - 1].partial = true;
+function reviewDiffHTML(text, {truncated = false, inventory} = {}) {
+  let files = parseReviewDiff(text) || [];
+  if (truncated && files.length) files.at(-1).partial = true;
+  if (inventory) {
+    const patches = new Map(files.map(file => [file.path, file]));
+    files = inventory.map(item => {
+      const patch = patches.get(item.path);
+      return {...(patch || {hunks: [], missing: true}), status: item.status,
+        path: item.from ? item.from + ' → ' + item.path : item.path,
+        binary: item.binary, additions: item.added, deletions: item.deleted};
+    });
+  }
+  if (!files.length) return '';
   const sizes = files.map(file => file.hunks.reduce((sum, hunk) => sum + hunk.lines.length, 0));
   const openAll = files.length === 1 || sizes.reduce((sum, size) => sum + size, 0) <= REVIEW_DIFF_OPEN_TOTAL;
   const additions = files.reduce((sum, file) => sum + file.additions, 0);
@@ -311,20 +318,20 @@ function reviewDiffHTML(text, {truncated = false} = {}) {
   const budget = {left: REVIEW_DIFF_WORD_BUDGET};
   const cards = files.map((file, index) => {
     const size = sizes[index];
-    const open = openAll || (index < REVIEW_DIFF_OPEN_FILES && size <= REVIEW_DIFF_OPEN_LINES && shown + size <= REVIEW_DIFF_OPEN_TOTAL);
+    const open = !file.missing && (openAll || (index < REVIEW_DIFF_OPEN_FILES && size <= REVIEW_DIFF_OPEN_LINES && shown + size <= REVIEW_DIFF_OPEN_TOTAL));
     if (open) shown += size;
     const changes = new Set();
     for (const hunk of file.hunks) reviewDiffMarkWords(hunk, budget, changes);
     const endings = changes.size && !file.partial
       ? `<span class="review-diff-status" title="${escapeHTML(lfT('改动行的换行格式', 'Line endings in changed lines'))}">${changes.size === 1 ? [...changes][0] : 'LF ↔ CRLF'}</span>`
       : '';
-    const counts = file.hunks.length ? reviewDiffCountsHTML(file.additions, file.deletions) : '';
+    const counts = file.hunks.length || file.additions || file.deletions ? reviewDiffCountsHTML(file.additions, file.deletions) : '';
     return `<details class="review-diff-file"${open ? ' open' : ''}>
       <summary><svg class="agent-icon harness-icon review-diff-chevron" data-icon="chevron-right" width="13" height="13" aria-hidden="true" focusable="false"></svg>${reviewDiffStatusHTML(file.status)}<code class="review-diff-path" title="${escapeHTML(file.path)}">${escapeHTML(file.path)}</code>${endings}${counts}</summary>
       <div class="review-diff-body">${reviewDiffFileBodyHTML(file)}</div>
     </details>`;
   }).join('');
-  const summary = truncated
+  const summary = truncated && !inventory
     ? lfT(`已显示 ${files.length} 个文件（不完整）`, `${files.length} file${files.length === 1 ? '' : 's'} shown (incomplete)`)
     : lfT(`${files.length} 个文件`, `${files.length} file${files.length === 1 ? '' : 's'}`);
   // Copy is already localized with lfT. Code, paths and hunk headers must not
