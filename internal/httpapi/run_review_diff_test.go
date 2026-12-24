@@ -62,9 +62,19 @@ func TestRunReviewDiffWorkingMCP(t *testing.T) {
 	if !strings.Contains(unstaged.Diff, "+unstaged via MCP") || strings.Contains(unstaged.Diff, "+staged via MCP") {
 		t.Fatal(unstaged)
 	}
+	run.WorkflowSnapshot = domain.WorkflowDefinition{ID: "delivery", Nodes: []domain.WorkflowNode{{ID: "accept", Type: "approval"}, {ID: "mr", Type: "agent"}}, Edges: []domain.WorkflowEdge{{Source: "accept", Target: "mr"}}}
+	run.Nodes = map[string]*domain.NodeRun{"accept": {NodeID: "accept", Status: "waiting_approval", Attempt: 1}}
+	if err := f.s.PutRun(run); err != nil {
+		t.Fatal(err)
+	}
 	mustWriteWorkspaceFile(t, filepath.Join(dir, "ours.go"), "new staged\n")
 	mustRunWorkspaceGit(t, dir, "add", "ours.go")
 	call(q, 409)
+	body := map[string]any{"nodeId": "accept", "expected": map[string]any{"status": "waiting_approval", "attempt": 1, "reworkCount": 0}, "reviewedCode": map[string]string{"repo-a": first.State}}
+	rec := cvBRequest(t, f, http.MethodPost, "/mcp", map[string]any{"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": map[string]any{"name": "runs_approve", "arguments": map[string]any{"path": map[string]string{"id": run.ID}, "body": body}}}, true)
+	if !strings.Contains(rec.Body.String(), "暂存内容已变化") {
+		t.Fatal(rec.Body.String())
+	}
 }
 
 func TestRunReviewDiffTargetMCP(t *testing.T) {

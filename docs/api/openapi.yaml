@@ -3893,7 +3893,7 @@ paths:
         - {name: base, in: query, schema: {type: string, enum: [target, recorded, working], default: recorded}, description: "target compares commits against the delivery merge base. working reads staged or unstaged local changes. recorded can include upstream updates."}
         - {name: scope, in: query, schema: {type: string, enum: [staged, unstaged]}, description: "Required with base=working."}
         - {name: state, in: query, schema: {type: string}, description: "Working state returned by the previous page, required for working continuation."}
-        - {name: offset, in: query, schema: {type: integer, minimum: 0, maximum: 67108864}, description: "Use nextOffset with repositoryId and headSha; target also requires targetSha, working requires scope and state."}
+        - {name: offset, in: query, schema: {type: integer, minimum: 0, maximum: 2147483647}, description: "Target offsets are limited to 67108864. Use nextOffset with repositoryId and headSha; target also requires targetSha, working requires scope and state."}
         - {name: headSha, in: query, schema: {type: string}, description: "Pinned work version for continuation only."}
         - {name: targetSha, in: query, schema: {type: string}, description: "Pinned target version for continuation only."}
         - {name: repositoryId, in: query, schema: {type: string}, description: Optional repository ID from the run}
