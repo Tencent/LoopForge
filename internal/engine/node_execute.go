@@ -553,6 +553,7 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 		nr.GateResult = nil
 		nr.RouteDecision = nil
 		nr.SkipReason = ""
+		nr.HumanOverride = nil
 		e.event(r, node.ID, "node.started", node.Name+lang.Text(" 开始执行", " started"))
 	})
 	if !stored || !started {

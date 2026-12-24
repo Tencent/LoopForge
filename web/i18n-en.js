@@ -6204,3 +6204,4 @@ window.LF_I18N_PRODUCT_ONLY = {
   "，需要有权限的成员确认": true,
   "，默认 10 条顶层 LOOP，平台管理员可在「执行机器」调整。个人和共享机器按各自上限计数。": true
 };
+Object.assign(window.LF_I18N_EN,{"人工批准（原失败）":"Approved despite failure","人工放行的失败":"Overridden failure","该节点执行失败，但已被人工批准继续下游。原失败原因：":"This step failed, but a human approved continuing downstream. Original failure:"});

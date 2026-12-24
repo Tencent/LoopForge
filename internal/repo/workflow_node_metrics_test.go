@@ -64,3 +64,23 @@ func TestAccumulateNodeMetricsUpdatesExistingInPlace(t *testing.T) {
 		t.Fatalf("durations = %#v", durations)
 	}
 }
+
+func TestNodeMetricsCountHumanOverrideApartFromSuccess(t *testing.T) {
+	override := &domain.HumanOverride{Kind: domain.HumanOverrideApprove, Reason: "verification failed"}
+	run := domain.Run{Nodes: map[string]*domain.NodeRun{
+		"review": {Status: "succeeded", Attempt: 1, HumanOverride: override},
+	}}
+	m := &domain.WorkflowMetrics{}
+	accumulateNodeMetrics(m, run, domain.WorkflowDefinition{}, map[string]int64{})
+	if got := m.NodeMetrics[0]; got.Succeeded != 0 || got.Overridden != 1 {
+		t.Fatalf("workflow node metric = %#v", got)
+	}
+
+	values := map[string]*analyticsAccumulator{}
+	accumulateNode(values, "review", "review", run.Nodes["review"], 0, false)
+	accumulateNode(values, "review", "review", &domain.NodeRun{Status: "succeeded", Attempt: 1}, 0, false)
+	item := finalizeBreakdowns(values)[0]
+	if item.Succeeded != 1 || item.Failed != 1 || item.OverriddenNodes != 1 || item.FailedNodes != 0 || item.SuccessRate != 50 {
+		t.Fatalf("breakdown = succeeded %d failed %d overridden %d failedNodes %d rate %v", item.Succeeded, item.Failed, item.OverriddenNodes, item.FailedNodes, item.SuccessRate)
+	}
+}
