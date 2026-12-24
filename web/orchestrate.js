@@ -501,8 +501,25 @@ function drainAIBuild() {
   return build.draining;
 }
 
+// Saved canvases need not use the streaming grid. Only move the new card,
+// reserving space for existing cards at their actual (unscaled) sizes.
+function aiEditPosition(placed, position) {
+  const {x} = position;
+  let {y} = position;
+  const column = [...placed.values()].filter(node => node.position)
+    .map(nodeBox)
+    .filter(box => x < box.right + 16 && x + FLOW_SPREAD.w + 16 > box.left)
+    .sort((a, b) => a.top - b.top);
+  for (const box of column) {
+    if (y + FLOW_SPREAD.pitchH <= box.top) break;
+    if (y < box.bottom + 24) y = box.bottom + 24;
+  }
+  return {x, y};
+}
+
 async function aiPlaceNode(build, node) {
-  if (!node.position) node.position = aiProvisionalPosition(build.placed.size);
+  const position = node.position || aiProvisionalPosition(build.placed.size);
+  node.position = build.mode === 'edit' ? aiEditPosition(build.placed, position) : position;
   state.workflow.nodes.push(node);
   build.placed.set(node.id, node);
   if ($('#aiOrchestrator')?.hidden === false) state.selectedNode = node.id;
@@ -787,6 +804,7 @@ async function completeAIEdit(build, finalRaw) {
   renderWorkflowMeta();
   renderCanvas();
   renderProperties();
+  if (merged.nodes.some(node => !oldIds.has(node.id))) aiOverview();
   setAIBuildStatus('已改在当前流程上，确认后点保存');
   return (state.workflow.nodes || []).length > 0;
 }
