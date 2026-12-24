@@ -30,7 +30,9 @@ func reportFailureReason(err error) string {
 	return "整体汇报生成失败，已使用标准完成消息"
 }
 
-type ReportGenerator func(context.Context, domain.Run, string, string) (domain.AINotificationContent, error)
+// ReportGenerator receives the run, model, reasoning effort (empty for the
+// model default) and prompt.
+type ReportGenerator func(ctx context.Context, run domain.Run, model, effort, prompt string) (domain.AINotificationContent, error)
 
 // ReportPrompt collects only persisted data from this run, including earlier attempts.
 func ReportPrompt(run domain.Run, request domain.NotificationReportRequest) string {
@@ -87,7 +89,7 @@ func (s *Service) generateReport(ctx context.Context, item *domain.NotificationD
 			return errors.New("汇报对应的运行已删除")
 		}
 		var content, source string
-		content, source, err = s.renderAIReport(ctx, run, item.ReportModel, request)
+		content, source, err = s.renderAIReport(ctx, run, item.ReportModel, item.ReportEffort, request)
 		if err == nil {
 			item.Content = content
 			item.ContentSource = source
@@ -110,12 +112,12 @@ func (s *Service) generateReport(ctx context.Context, item *domain.NotificationD
 // renderAIReport asks the independent report generator for an overall run
 // summary and renders it through the binding template. Any error means the
 // caller should fall back to the standard completion message.
-func (s *Service) renderAIReport(ctx context.Context, run domain.Run, model string, request domain.NotificationReportRequest) (string, string, error) {
+func (s *Service) renderAIReport(ctx context.Context, run domain.Run, model, effort string, request domain.NotificationReportRequest) (string, string, error) {
 	if s.GenerateReport == nil {
 		return "", "", errors.New("独立汇报服务不可用")
 	}
 	reportCtx, cancel := context.WithTimeout(ctx, 60*time.Second)
-	ai, err := s.GenerateReport(reportCtx, run, model, ReportPrompt(run, request))
+	ai, err := s.GenerateReport(reportCtx, run, model, effort, ReportPrompt(run, request))
 	cancel()
 	if err != nil {
 		return "", "", err

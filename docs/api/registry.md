@@ -175,6 +175,14 @@ curl -u "$AGENTFLOW_USER:$AGENTFLOW_PASS" -X POST \
 
 返回只读的内置 CLI 目录（CodeBuddy、Codex、Claude Code，以及 OpenCode、Cursor CLI、Antigravity、Kimi Code、Pi、DeepSeek Harness、ZCode）。CLI 不允许通过 API 新增或修改；模型在 Agent 中设置，API Key/Base URL 使用需求责任人（未指定时为项目 Owner）的个人配置。
 
+### 通过 MCP 核对项目机器人的模型和思考档位
+
+1. 用 `projects_list` 找到有权访问的项目。逐个项目调用 `notification_bots_list`，参数为 `{"query":{"projectId":"platform"}}`，将 `platform` 换成目标项目 ID。
+2. 记录 `name`、`channel`、`enabled`（启用）、`interactionEnabled`（对话开关）、`model`、`effort` 和接收会话的 `target.name`、`target.type`。没有 `target` 时标记为未配置，`health` 是上次记录的通道状态。通知绑定使用平台的 `id`，外部应用标识是 `botId`。
+3. 对同一项目调用 `executor_models_list`。例如 `model` 为 `codex:gpt-6.1-terra` 时，在 `codex.models` 中找到 `id` 为 `gpt-6.1-terra` 的条目，再查看该模型的 `efforts[].value`。
+
+`effort` 缺失或为空时显示「模型默认」，不要猜测具体档位。若显式档位未出现在查询人的模型目录，标记为「待核对」。实际执行账号的可选模型和档位可能不同，运行时不支持已保存档位会回退到默认档位。以上查询不会修改机器人或发送消息。
+
 ## Sandbox Profile
 
 docker 沙箱的 Dockerfile 存在沙箱里，随沙箱一起共享，没有单独的 Dockerfile 资产。native 沙箱只有环境变量，使用实际执行它的机器（用户的执行机器、云端 Runner 或平台本机）上已安装的工具，仓库从那台机器的仓库缓存共享克隆。旧的 `/api/dockerfiles`、`/api/environments`、环境安装脚本和 `local` 类型已移除；现有部署在启动新版前需要完成 [沙箱迁移 041](../deployment.md#migrating-existing-sandboxes-to-inline-assets)。

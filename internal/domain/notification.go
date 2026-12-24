@@ -22,7 +22,10 @@ type NotificationBot struct {
 	ProjectID string `json:"projectId"`
 	OwnerID   int64  `json:"ownerId"`
 	Model     string `json:"model,omitempty"`
-	Name      string `json:"name"`
+	// Effort is the reasoning effort for Model. Empty uses the model's
+	// default; it is only set together with a concrete model.
+	Effort string `json:"effort,omitempty"`
+	Name   string `json:"name"`
 	// Channel is wecom, feishu or dingtalk. Empty means a legacy WeCom record.
 	Channel string `json:"channel,omitempty"`
 	// BotID is the external application identity: the WeCom Bot ID, Feishu
@@ -212,6 +215,7 @@ type NotificationDelivery struct {
 	ReportRequest string `json:"-" gorm:"type:text"`
 	ReportState   string `json:"reportState,omitempty" gorm:"size:32"`
 	ReportModel   string `json:"reportModel,omitempty" gorm:"size:191"`
+	ReportEffort  string `json:"reportEffort,omitempty" gorm:"size:32"`
 	ReportError   string `json:"reportError,omitempty" gorm:"size:255"`
 
 	WaitingPolicy string `json:"waitingPolicy,omitempty" gorm:"size:32;default:actionable"`

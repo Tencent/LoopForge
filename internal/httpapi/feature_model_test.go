@@ -224,7 +224,7 @@ func TestFeatureModelsWithoutCodeBuddy(t *testing.T) {
 					t.Fatalf("review=%+v", review)
 				}
 			case "report":
-				report, err := assistant.generateSOPReport(ctx, run, selected, "Report fixture.")
+				report, err := assistant.generateSOPReport(ctx, run, selected, "", "Report fixture.")
 				if err != nil || report.Body != "report accepted" {
 					t.Fatalf("report=%+v err=%v", report, err)
 				}

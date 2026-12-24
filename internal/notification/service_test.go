@@ -243,7 +243,7 @@ func TestSOPCompletionSendsOnceAfterAllNodeEvents(t *testing.T) {
 	if err := svc.Store.DB.Where("run_id = ?", run.ID).Delete(&domain.NotificationDelivery{}).Error; err != nil {
 		t.Fatal(err)
 	}
-	svc.GenerateReport = func(_ context.Context, actual domain.Run, model, prompt string) (domain.AINotificationContent, error) {
+	svc.GenerateReport = func(_ context.Context, actual domain.Run, model, _, prompt string) (domain.AINotificationContent, error) {
 		calls++
 		if actual.ID != "sop-report" || model != domain.DefaultNotificationReportModel || !strings.Contains(prompt, "校验通过") {
 			t.Fatal("missing report input")

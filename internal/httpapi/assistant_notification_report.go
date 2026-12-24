@@ -9,11 +9,11 @@ import (
 	"path/filepath"
 )
 
-func (h *assistantHandlers) generateSOPReport(ctx context.Context, run domain.Run, model, prompt string) (domain.AINotificationContent, error) {
+func (h *assistantHandlers) generateSOPReport(ctx context.Context, run domain.Run, model, effort, prompt string) (domain.AINotificationContent, error) {
 	lang := locale.Language(run.ExecutionContext.Language)
-	return h.generateReport(locale.WithContext(ctx, lang), run, model, prompt, lang.Text("你是整体交付报告编写者。只能根据提供的资料总结结果。仅允许调用 submit_notification_report，必须通过该工具提交报告，不能用普通文本代替。", "You write the overall delivery report in English from the supplied facts. Submit it with submit_notification_report. Ordinary text does not count as submission."))
+	return h.generateReport(locale.WithContext(ctx, lang), run, model, effort, prompt, lang.Text("你是整体交付报告编写者。只能根据提供的资料总结结果。仅允许调用 submit_notification_report，必须通过该工具提交报告，不能用普通文本代替。", "You write the overall delivery report in English from the supplied facts. Submit it with submit_notification_report. Ordinary text does not count as submission."))
 }
-func (h *assistantHandlers) generateReport(ctx context.Context, run domain.Run, model, prompt, system string) (domain.AINotificationContent, error) {
+func (h *assistantHandlers) generateReport(ctx context.Context, run domain.Run, model, effort, prompt, system string) (domain.AINotificationContent, error) {
 	user, ok := h.repo.User(run.ExecutionContext.ResponsibleUserID)
 	if !ok {
 		return domain.AINotificationContent{}, notification.ErrReportCredentials
@@ -25,6 +25,7 @@ func (h *assistantHandlers) generateReport(ctx context.Context, run domain.Run, 
 	if err != nil {
 		return domain.AINotificationContent{}, notification.ErrReportCredentials
 	}
+	effort = featureModelEffort(ctx, user, model, effort)
 
 	modelCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
@@ -42,7 +43,7 @@ func (h *assistantHandlers) generateReport(ctx context.Context, run domain.Run, 
 	generate := h.generate
 	if generate == nil {
 		generate = func(callCtx context.Context, input string, u domain.User) (string, error) {
-			raw, _, err := runAssistantCLI(callCtx, assistantCLIRequest{Prompt: input, Model: model, UserID: u.ID, ReportOnly: true, Native: true, MCPConfig: files.MCPConfig, Settings: files.Settings, SystemPrompt: system}, u, nil)
+			raw, _, err := runAssistantCLI(callCtx, assistantCLIRequest{Prompt: input, Model: model, Effort: effort, UserID: u.ID, ReportOnly: true, Native: true, MCPConfig: files.MCPConfig, Settings: files.Settings, SystemPrompt: system}, u, nil)
 			return raw, err
 		}
 	}

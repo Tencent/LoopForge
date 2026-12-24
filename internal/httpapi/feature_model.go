@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"context"
 	"errors"
 	"strings"
 
@@ -68,6 +69,16 @@ func resolveFeatureModel(user domain.User, requested string) (string, error) {
 		return featureDefaultModel(user, engine), nil
 	}
 	return model, nil
+}
+
+// featureModelEffort keeps a saved reasoning effort only when the model as
+// resolved for this user still offers it; otherwise the model default
+// applies, so a stale or foreign setting never fails the call.
+func featureModelEffort(ctx context.Context, user domain.User, model, effort string) string {
+	if effort == "" || validateAssistantEffort(ctx, user, model, effort) != nil {
+		return ""
+	}
+	return effort
 }
 
 func featureDefaultModel(user domain.User, engine string) string {
