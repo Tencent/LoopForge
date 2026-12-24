@@ -550,6 +550,7 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 		}
 		executionAttempt = nr.Attempt
 		nr.StartedAt = time.Now().UTC()
+		nr.DeliveryReview = nil
 		nr.GateResult = nil
 		nr.RouteDecision = nil
 		nr.SkipReason = ""
@@ -624,7 +625,16 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 				reason += "：" + why
 			}
 		}
-		e.waitApproval(runID, node, reason)
+		var pin map[string]string
+		if e.codeGate(wf, node.ID) {
+			var pinErr error
+			pin, pinErr = e.checkDelivery(ctx, currentLease, nil, false)
+			if pinErr != nil {
+				failNode(pinErr, false)
+				return
+			}
+		}
+		e.waitApproval(runID, node, reason, pin)
 		return
 	}
 	current, _ := e.repo.RunProgress(runID)
@@ -1241,6 +1251,22 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 	if err != nil {
 		failNode(err, nodeRejects(node))
 		return
+	}
+	if e.isMRStep(wf, node) {
+		pin, pinErr := deliveryPins(current, wf, node)
+		if pinErr != nil {
+			failNode(pinErr, false)
+			return
+		}
+		if len(pin) > 0 {
+			invoke := runOnce
+			runOnce = func(feedback string) (string, error) {
+				if _, err := e.checkDelivery(ctx, current, pin, true); err != nil {
+					return "", err
+				}
+				return invoke(feedback)
+			}
+		}
 	}
 	gateRejected := false
 	failedAction := ""

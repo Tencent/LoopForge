@@ -12,7 +12,6 @@ import (
 	"reflect"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	"agentflow/internal/domain"
 )
@@ -22,25 +21,24 @@ import (
 // State pins the exact visible comparison for paging and approval rechecks.
 type WorkingReview struct {
 	ReviewDiff
-	Scope      string       `json:"scope"`
-	HeadSHA    string       `json:"headSha,omitempty"`
-	State      string       `json:"state,omitempty"`
-	Files      []ReviewFile `json:"files"`
-	Filtered   int          `json:"filtered,omitempty"`
-	Untracked  int          `json:"untracked,omitempty"`
-	NextOffset int          `json:"nextOffset,omitempty"`
+	Scope          string       `json:"scope"`
+	HeadSHA        string       `json:"headSha,omitempty"`
+	State          string       `json:"state,omitempty"`
+	CommittedState string       `json:"committedState,omitempty"` // version-only delivery retries
+	Files          []ReviewFile `json:"files"`
+	Filtered       int          `json:"filtered,omitempty"`
+	Untracked      int          `json:"untracked,omitempty"`
+	NextOffset     int          `json:"nextOffset,omitempty"`
 }
 
-const (
-	workingPatchLimit = 16 << 20
-	workingHashLimit  = 64 << 20
-)
+// The HTTP response budget is per page, not a cap on the underlying diff.
+const MaxWorkingOffset = 1<<31 - 1
 
 // WorkspaceWorkingReview only writes its private Git snapshot, never the
 // checkout, its real index, or a repository's Git config.
 func WorkspaceWorkingReview(ctx context.Context, root string, rc domain.RepositoryContext, req domain.WorkingReviewRequest) WorkingReview {
 	result := WorkingReview{ReviewDiff: ReviewDiff{Repository: rc.Name, Problem: "checkout_unavailable"}, Scope: req.Scope}
-	if (req.Scope != "staged" && req.Scope != "unstaged") || req.MaxBytes < 0 || req.MaxBytes > MaxPatchBytes || req.Offset < 0 || req.Offset > workingPatchLimit || !domain.ValidNewWorkBranchName(rc.WorkBranch) {
+	if (req.Scope != "staged" && req.Scope != "unstaged") || (req.VersionOnly && req.Scope != "staged") || req.MaxBytes < 0 || req.MaxBytes > MaxPatchBytes || req.Offset < 0 || req.Offset > MaxWorkingOffset || !domain.ValidNewWorkBranchName(rc.WorkBranch) {
 		result.Problem = "invalid_request"
 		return result
 	}
@@ -86,8 +84,8 @@ func WorkspaceWorkingReview(ctx context.Context, root string, rc domain.Reposito
 		result.Problem = "working_changed"
 		return result
 	}
-	index, err := readMetadataFile(workspace, filepath.Join(metadata.dir, "index"), 32<<20)
-	if err != nil || os.WriteFile(filepath.Join(snapshot, "index"), []byte(index), 0600) != nil {
+	index, err := copyReviewIndex(workspace, metadata, snapshot, len(head)/2)
+	if err != nil {
 		result.Problem = "index_unavailable"
 		return result
 	}
@@ -162,33 +160,56 @@ func WorkspaceWorkingReview(ctx context.Context, root string, rc domain.Reposito
 		}
 		return options
 	}
-	first, err := workingDigest(reviewCommand(ctx, snapshot, args(true, "--binary")...))
+	// The index is frozen. Only the mutable worktree needs a second pass.
+	// Stream its full object IDs into the digest; do not buffer binary patches.
+	version := func() (string, error) {
+		if req.Scope == "staged" {
+			return stagedVersion(ctx, snapshot, head)
+		}
+		return workingDigest(reviewCommand(ctx, snapshot, args(true, "--full-index", "--patch")...))
+	}
+	first, err := version()
 	if err != nil {
 		result.Problem = "diff_unavailable"
 		return result
 	}
-	files, hidden, err := reviewFilesWithArgs(ctx, snapshot, args)
-	if err != nil {
-		result.Problem = "inventory_unavailable"
-		return result
+	result.Problem = ""
+	var files []ReviewFile
+	var hidden int
+	var page string
+	var more bool
+	if !req.VersionOnly {
+		files, hidden, err = reviewFilesWithArgs(ctx, snapshot, args)
+		if err != nil {
+			result.Problem = "inventory_unavailable"
+			return result
+		}
+		if req.Offset > 0 && len(files) == 0 {
+			result.Problem = "working_changed"
+			return result
+		}
+		if len(files) > 0 && req.MaxBytes > 0 {
+			page, more, err = readReviewPage(reviewCommand(ctx, snapshot, args(true, "--patch")...), req.Offset, req.MaxBytes)
+			if err != nil {
+				result.Problem = "patch_unavailable"
+				if req.Offset > 0 {
+					result.Problem = "working_changed"
+				}
+			}
+		} else {
+			more = len(files) > 0
+		}
 	}
-	patch, more, err := readReviewPage(reviewCommand(ctx, snapshot, args(true, "--patch")...), 0, workingPatchLimit)
-	if err != nil || more {
-		result.Problem = "diff_unavailable"
-		return result
+	second := first
+	if req.Scope == "unstaged" {
+		filesAgain, hiddenAgain, e := reviewFilesWithArgs(ctx, snapshot, args)
+		if e != nil || hiddenAgain != hidden || !reflect.DeepEqual(files, filesAgain) {
+			result.Problem = "working_changed"
+			return result
+		}
+		second, err = version()
 	}
-	filesAgain, hiddenAgain, err := reviewFilesWithArgs(ctx, snapshot, args)
-	if err != nil || hiddenAgain != hidden || !reflect.DeepEqual(filesAgain, files) {
-		result.Problem = "working_changed"
-		return result
-	}
-	patchAgain, moreAgain, err := readReviewPage(reviewCommand(ctx, snapshot, args(true, "--patch")...), 0, workingPatchLimit)
-	if err != nil || moreAgain || patchAgain != patch {
-		result.Problem = "working_changed"
-		return result
-	}
-	second, err := workingDigest(reviewCommand(ctx, snapshot, args(true, "--binary")...))
-	currentIndex, indexErr := readMetadataFile(workspace, filepath.Join(metadata.dir, "index"), 32<<20)
+	currentIndex, indexErr := readMetadataFile(workspace, filepath.Join(metadata.dir, "index"), reviewIndexLimit)
 	currentHead, headErr := reviewHEAD(workspace, metadata.dir, common)
 	if err != nil || first != second || indexErr != nil || currentIndex != index || headErr != nil || currentHead != head || !checkBranch() {
 		result.Problem = "working_changed"
@@ -201,22 +222,21 @@ func WorkspaceWorkingReview(ctx context.Context, root string, rc domain.Reposito
 			return result
 		}
 	}
-	state := sha256.Sum256([]byte(req.Scope + "\x00" + head + "\x00" + index + "\x00" + first + "\x00" + untracked))
-	result.State, result.HeadSHA = hex.EncodeToString(state[:]), head
-	result.Files, result.Filtered, result.Problem = files, result.Filtered+hidden, ""
-	if req.Offset > len(patch) || (req.Offset < len(patch) && !utf8.RuneStart(patch[req.Offset])) {
-		result.Problem = "working_changed"
-		result.Files, result.State = nil, ""
+	if result.Problem == "working_changed" {
 		return result
 	}
-	end := min(len(patch), req.Offset+req.MaxBytes)
-	for end > req.Offset && end < len(patch) && !utf8.RuneStart(patch[end]) {
-		end--
+	result.State, result.HeadSHA = first, head
+	if req.VersionOnly {
+		result.CommittedState = previousDeliveryState(ctx, snapshot, head, first)
 	}
-	result.Diff = patch[req.Offset:end]
-	result.Truncated = end < len(patch) || req.Offset > 0
-	if end < len(patch) && end > req.Offset {
-		result.NextOffset = end
+	if req.Scope == "unstaged" {
+		state := sha256.Sum256([]byte(req.Scope + "\x00" + head + "\x00" + first + "\x00" + untracked))
+		result.State = hex.EncodeToString(state[:])
+	}
+	result.Files, result.Filtered = files, result.Filtered+hidden
+	result.Diff, result.Truncated = page, more || req.Offset > 0
+	if more && len(page) > 0 {
+		result.NextOffset = req.Offset + len(page)
 	}
 	return result
 }
@@ -241,8 +261,7 @@ func workingReviewExclusions() []string {
 		":(exclude,glob,icase)**/.test-home/**")
 }
 
-// Binary patch data is hashed only, never returned. This makes changes to a
-// binary file detectable even though the visible patch only says "files differ".
+// Stream, bounded by the request deadline rather than the response page size.
 func workingDigest(cmd *exec.Cmd) (string, error) {
 	out, err := cmd.StdoutPipe()
 	if err != nil {
@@ -252,11 +271,11 @@ func workingDigest(cmd *exec.Cmd) (string, error) {
 		return "", err
 	}
 	hash := sha256.New()
-	n, readErr := io.Copy(hash, io.LimitReader(out, workingHashLimit+1))
-	if readErr != nil || n > workingHashLimit {
+	_, readErr := io.Copy(hash, out)
+	if readErr != nil {
 		_ = cmd.Process.Kill()
 		_ = cmd.Wait()
-		return "", fmt.Errorf("working diff exceeds verification limit")
+		return "", readErr
 	}
 	if err := cmd.Wait(); err != nil {
 		return "", err

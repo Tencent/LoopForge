@@ -762,6 +762,9 @@ func publicRunnerRepository(repository RunnerRepository) RunnerRepository {
 // credentials are included only when the runtime selects personal credentials
 // and are scrubbed from durable storage when the task finishes.
 type RunnerInvocation struct {
+	// Rechecked on the execution machine after queuing and checkout preparation.
+	DeliveryReview map[string]string `json:"deliveryReview,omitempty"`
+
 	ArchivedFiles   []WorkspaceArtifactFile `json:"archivedFiles,omitempty"`
 	RunID           string                  `json:"runId,omitempty"`
 	NodeID          string                  `json:"nodeId,omitempty"`
