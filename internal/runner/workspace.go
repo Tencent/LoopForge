@@ -405,6 +405,11 @@ func (d *Daemon) readRunnerWorkspace(ctx context.Context, request domain.RunnerW
 			return domain.RunnerWorkspaceResponse{Status: 400, Error: "invalid target review request"}
 		}
 		return runnerWorkspacePayload(gitwork.WorkspaceTargetReview(ctx, root, request.Repositories[0], *request.ReviewTarget))
+	case domain.RunnerWorkspaceOperationWorkingReview:
+		if len(request.Repositories) != 1 || request.WorkingReview == nil {
+			return domain.RunnerWorkspaceResponse{Status: 400, Error: "invalid working review request"}
+		}
+		return runnerWorkspacePayload(gitwork.WorkspaceWorkingReview(ctx, root, request.Repositories[0], *request.WorkingReview))
 	case domain.RunnerWorkspaceOperationSearch:
 		if len([]rune(strings.TrimSpace(request.Query))) < 2 {
 			return domain.RunnerWorkspaceResponse{Error: "q must contain at least 2 characters", Status: http.StatusBadRequest}

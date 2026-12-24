@@ -49,14 +49,20 @@ func TestTargetReviewTracksOnlyDeliveryChanges(t *testing.T) {
 	git("checkout", "-q", "feature/existing")
 	write("untracked.go", "draft\n")
 	write("two.go", "edited\n")
+	write("pending.go", "staged-only\n")
+	git("add", "pending.go")
 	before := git("status", "--porcelain")
 	rc := domain.RepositoryContext{Name: "app", WorkBranch: "feature/existing", BaseBranch: "main"}
 	got := WorkspaceTargetReview(t.Context(), dir, rc, domain.ReviewTarget{SHA: target, MaxBytes: MaxPatchBytes})
-	if got.Problem != "" || got.MergeBase != base || got.HeadSHA != head || len(got.Files) != 7 || got.Truncated || got.Uncommitted == nil || *got.Uncommitted != 2 || got.Untracked != 1 {
+	if got.Problem != "" || got.MergeBase != base || got.HeadSHA != head || len(got.Files) != 7 || got.Truncated || got.Uncommitted == nil || *got.Uncommitted != 3 || got.Untracked != 1 {
 		t.Fatalf("target review: %+v", got)
 	}
-	if strings.Contains(got.Diff, "draft") || strings.Contains(got.Diff, "edited") || strings.Contains(got.Diff, ".tpl") || !strings.Contains(got.Diff, "first") {
+	if strings.Contains(got.Diff, "draft") || strings.Contains(got.Diff, "edited") || strings.Contains(got.Diff, "staged-only") || strings.Contains(got.Diff, ".tpl") || !strings.Contains(got.Diff, "first") {
 		t.Fatal(got.Diff)
+	}
+	staged := WorkspaceWorkingReview(t.Context(), dir, rc, domain.WorkingReviewRequest{Scope: "staged", MaxBytes: MaxPatchBytes})
+	if staged.Problem != "" || !strings.Contains(staged.Diff, "staged-only") || strings.Contains(staged.Diff, "upstream") || strings.Contains(staged.Diff, "draft") || strings.Contains(staged.Diff, "edited") {
+		t.Fatal("staged comparison included target-only or unstaged changes", staged)
 	}
 	if before != git("status", "--porcelain") || git("rev-parse", "HEAD") != head {
 		t.Fatal("checkout changed")
