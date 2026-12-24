@@ -109,7 +109,7 @@ function approvalArtifactLinksHTML(run,node) {
 function approvalReviewLinksHTML(run,node){
   const artifacts=approvalArtifactLinksHTML(run,node);
   const hasRepositories=(run?.repositories||[]).length||run?.repository?.repositoryId||run?.repository?.name;
-  const diff=hasRepositories?`<button type="button" class="button ghost small" data-review-diff="${escapeHTML(run.id)}" data-i18n-data>${huiIcon('doc')}${lfT('查看已提交的代码变更','Review committed code changes')}</button>`:'';
+  const diff=hasRepositories?`<button type="button" class="button ghost small" data-review-diff="${escapeHTML(run.id)}" data-i18n-data>${huiIcon('doc')}${lfT('查看代码变更','Review code changes')}</button>`:'';
   return artifacts||diff?`<div class="approval-review-links">${artifacts}${diff}</div>`:'';
 }
 function bindReviewArtifactActions(root,run) {

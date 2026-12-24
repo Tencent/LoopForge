@@ -15,6 +15,10 @@ const repo={
   ]
 };
 const response=section=>({runId:'demo',base:'target',repositories:[section]});
+const working=(scope,section={})=>({runId:'demo',base:'working',scope,repositories:[{
+  repositoryId:'api',repository:'example',workBranch:'feature/change',scope,headSha:repo.headSha,
+  state:(scope==='staged'?'1':'2').repeat(64),files:[],...section
+}]});
 
 test('target inventory is separate from patch pages, legacy comparison requires an explicit switch',async t=>{
   const app=await loadApp();
@@ -24,6 +28,7 @@ test('target inventory is separate from patch pages, legacy comparison requires 
   app.router.get(route,call=>{
     const q=call.url.searchParams;
     if(q.get('base')==='recorded')return [{repository:'example',diff:patch.replaceAll('app.go','upstream.go')}];
+    if(q.get('base')==='working')return working(q.get('scope'));
     assert.equal(q.get('base'),'target');
     pages++;
     if(!q.has('offset'))return response({...repo,diff:patch.slice(0,-5),nextOffset:patch.length-5,truncated:true});
@@ -56,7 +61,7 @@ test('never label absent proof as clean, never join different revisions',async t
   t.after(app.close);
   const body=()=>app.document.querySelector('#artifactPreview').textContent;
   let data=response({repository:'example',problem:'runner_unavailable'});
-  app.router.get(route,()=>data);
+  app.router.get(route,call=>call.url.searchParams.get('base')==='working'?working(call.url.searchParams.get('scope')):data);
   const preview=()=>app.evaluate("previewReviewDiff('demo')");
   await preview();
   assert.match(body(),/Runner/);
@@ -74,4 +79,62 @@ test('never label absent proof as clean, never join different revisions',async t
   await preview();
   assert.match(body(),/未返回目标版本/);
   assert.doesNotMatch(body(),/app.go/);
+});
+
+test('staged and unstaged are distinct, and same-HEAD working changes invalidate approval',async t=>{
+  const app=await loadApp();t.after(app.close);
+  const $=selector=>app.document.querySelector('#artifactPreview '+selector);
+  const stagedPatch=patch.replaceAll('app.go','staged.go').replace('+new','+stage-only-value');
+  const unstagedPatch=patch.replaceAll('app.go','draft.go').replace('+new','+unstaged-value');
+  let stage=working('staged',{diff:stagedPatch,files:[{path:'staged.go',status:'M',added:1,deleted:1}]});
+  const unstaged=working('unstaged',{diff:unstagedPatch,files:[{path:'draft.go',status:'A',added:1,deleted:0}]});
+  app.router.get(route,call=>{
+    const q=call.url.searchParams;
+    if(q.get('base')==='working')return q.get('scope')==='staged'?stage:unstaged;
+    return response({...repo,diff:patch});
+  });
+  await app.evaluate("previewReviewDiff('demo')");
+  assert.match($('.artifact-body').textContent,/共同基点到工作提交/);
+  assert.match($('.artifact-body').textContent,/stage-only-value/);
+  assert.equal($('.review-diff-unstaged').open,false);
+  assert.match($('.review-diff-unstaged').textContent,/unstaged-value/);
+  assert.doesNotMatch($('.artifact-body').textContent,/upstream.go/);
+  $('[data-review-filter="staged"]').click();
+  assert.match($('.artifact-body').textContent,/stage-only-value/);
+  assert.doesNotMatch($('.artifact-body').textContent,/unstaged-value/);
+  $('[data-review-filter="unstaged"]').click();
+  assert.match($('.artifact-body').textContent,/unstaged-value/);
+  assert.doesNotMatch($('.artifact-body').textContent,/stage-only-value/);
+  await app.evaluate("recheckViewedReview('demo')");
+  stage=working('staged',{state:'3'.repeat(64),diff:stagedPatch,files:[{path:'staged.go',status:'M',added:1,deleted:1}]});
+  await assert.rejects(app.evaluate("recheckViewedReview('demo')"),/工作区变更已变化/);
+});
+
+test('working patch pages retain their state and reject a changed snapshot',async t=>{
+  const app=await loadApp();t.after(app.close);
+  const $=selector=>app.document.querySelector('#artifactPreview '+selector);
+  const stagePatch=patch.replaceAll('app.go','staged.go').replace('+new','+loaded-tail');
+  const cut=stagePatch.length-7;
+  let changed=false,requests=0;
+  app.router.get(route,call=>{
+    const q=call.url.searchParams;
+    if(q.get('base')!=='working')return response({...repo,diff:patch});
+    if(q.get('scope')==='unstaged')return working('unstaged');
+    if(!q.has('offset'))return working('staged',{diff:stagePatch.slice(0,cut),nextOffset:cut,truncated:true,files:[{path:'staged.go',status:'M',added:1,deleted:1}]});
+    requests++;
+    assert.equal(q.get('state'),'1'.repeat(64));
+    assert.equal(q.get('headSha'),repo.headSha);
+    return working('staged',{state:(changed?'3':'1').repeat(64),diff:stagePatch.slice(cut),truncated:true,files:[{path:'staged.go',status:'M',added:1,deleted:1}]});
+  });
+  await app.evaluate("previewReviewDiff('demo')");
+  $('[data-review-filter="staged"]').click();
+  changed=true;
+  $('[data-working-more]').click();await settle();
+  assert.equal(requests,1);
+  assert.doesNotMatch($('.artifact-body').textContent,/loaded-tail/);
+  changed=false;
+  $('[data-working-more]').click();await settle();
+  assert.equal(requests,2);
+  assert.match($('.artifact-body').textContent,/loaded-tail/);
+  assert.equal($('[data-working-more]'),null);
 });
