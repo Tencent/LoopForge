@@ -253,6 +253,28 @@ test('questions use the gate attempt and bounded page-local history, never trigg
   assert.equal(app.document.querySelectorAll('.approval-discussion-answer').length,0);
 });
 
+test('a login page is not an accepted retry and does not erase the discussion',async t=>{
+  const app=await fixture(t);
+  const {document}=app;
+  app.router.post('/api/runs/discuss/retry','<html>Login</html>',200);
+  app.evaluate('syncRunControlState=async()=>{throw Error("unexpected refresh")}');
+  submit(app,'Keep this discussion');
+  await settle();
+  document.querySelector('[data-edit]').click();
+  await settle();
+  editPrompt(app,'Fix this');
+  document.querySelector('#confirmOkBtn').click();
+  await settle();
+  const panel=document.querySelector('.approval-discussion');
+  assert.ok(panel?.open);
+  assert.match(panel.querySelector('[role=status]').textContent,/无法确认重跑结果/);
+  assert.equal(app.router.calls.filter(c=>c.path.endsWith('/retry')).length,1);
+  panel.querySelector('[data-close]').click();
+  document.querySelector('[data-approval-discuss]').click();
+  await settle();
+  assert.match(document.querySelector('.approval-discussion-log').textContent,/Keep this discussion/);
+});
+
 for(const [button,target] of [['edit','work'],['review','review']]){
   test(`${button} requires confirmation and sends only edited instructions, not the discussion`,async t=>{
     const app=await fixture(t);

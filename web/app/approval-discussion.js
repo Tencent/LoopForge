@@ -357,7 +357,9 @@ function openApprovalDiscussion(opener){
       status.textContent=lfT('正在提交，请稍候…','Submitting…');
       panel.showModal();
       if(typeof recheckViewedReview==='function')await recheckViewedReview(id);
-      await requestRunActivation(id,'retry',{nodeId:target,fromApprovalId:nodeId,expected,context:context.trim()});
+      const receipt=await requestRunActivation(id,'retry',{nodeId:target,fromApprovalId:nodeId,expected,context:context.trim()});
+      // Keep the thread until the control endpoint explicitly accepts the retry.
+      if(receipt?.ok!==true||receipt.error||receipt.workspaceRestore)throw new Error(lfT('无法确认重跑结果，请先刷新运行状态。','Rerun outcome unknown. Refresh the run status first.'));
       accepted=true;
       approvalThreads.delete(key);
       const updated=await syncRunControlState(id);
