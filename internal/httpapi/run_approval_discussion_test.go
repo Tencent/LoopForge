@@ -208,7 +208,7 @@ func TestApprovalDiscussionReadsStagedAndWorkingChanges(t *testing.T) {
 	if !ok {
 		t.Fatal("selection rejected")
 	}
-	changes := h.discussionChanges(t.Context(), r, selected)
+	changes := h.discussionChanges(t.Context(), f.designated.ID, r, selected)
 	got := h.discussionPrompt(t.Context(), r, req, changes, f.designated)
 	if len(changes.Coverage) != 1 || changes.Coverage[0].Repository != "lib" ||
 		!strings.Contains(got, "change-lib") || !strings.Contains(got, "change-working.js") ||

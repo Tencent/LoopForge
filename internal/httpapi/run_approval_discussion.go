@@ -132,7 +132,7 @@ func (h *runsHandlers) approvalDiscussion(c *gin.Context) {
 	defer cancel()
 	var changes discussionDiff
 	if len(selected) > 0 {
-		changes = h.discussionChanges(ctx, run, selected)
+		changes = h.discussionChanges(ctx, user.ID, run, selected)
 		result["diffIncluded"] = changes.Text != ""
 		result["diffCoverage"] = changes.Coverage
 		result["diffSkippedRepositories"] = changes.SkippedRepositories
@@ -222,7 +222,9 @@ func (h *runsHandlers) discussionPrompt(ctx context.Context, run domain.Run, req
 	var coverage []gin.H
 	for _, row := range changes.Coverage {
 		coverage = append(coverage, gin.H{"repository": row.Repository, "included": row.Included, "truncated": len(row.Truncated),
-			"omitted": len(row.Omitted) + row.Other + row.Filtered, "gitIncomplete": row.GitTruncated || row.WorkingUnavailable || row.CommittedUnavailable})
+			"targetBranch": row.TargetBranch, "targetSha": row.TargetSHA, "headSha": row.HeadSHA, "remoteMismatch": row.RemoteMismatch,
+			"committedUnavailable": row.CommittedUnavailable, "untrackedNotIncluded": row.Untracked,
+			"omitted": len(row.Omitted) + row.Other + row.Filtered, "gitIncomplete": row.GitTruncated || row.WorkingUnavailable || row.CommittedUnavailable || row.Untracked > 0 || row.RemoteMismatch})
 	}
 	payload, _ := json.Marshal(gin.H{"requirement": truncateRunes(run.Input, 3200),
 		"humanNotes": truncateRunes(run.HumanContext, 1200), "repositories": repos, "stepReports": reports,

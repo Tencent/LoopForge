@@ -68,6 +68,11 @@ type discussionDiffCoverage struct {
 	Filtered             int      `json:"filtered,omitempty"`
 	WorkingUnavailable   bool     `json:"workingUnavailable,omitempty"`
 	CommittedUnavailable bool     `json:"committedUnavailable,omitempty"`
+	TargetBranch         string   `json:"targetBranch,omitempty"`
+	TargetSHA            string   `json:"targetSha,omitempty"`
+	HeadSHA              string   `json:"headSha,omitempty"`
+	RemoteMismatch       bool     `json:"remoteMismatch,omitempty"`
+	Untracked            int      `json:"untracked,omitempty"`
 	GitTruncated         bool     `json:"gitTruncated,omitempty"`
 }
 
@@ -88,13 +93,13 @@ type discussionPatch struct {
 }
 
 // Read each checkout separately: a combined Runner diff has no repository
-// boundaries and the recorded diff would otherwise share a single Git cap.
-func (h *runsHandlers) discussionChanges(ctx context.Context, run domain.Run, repos []domain.RepositoryContext) discussionDiff {
+// boundaries. Each committed diff must use the same target as the preview.
+func (h *runsHandlers) discussionChanges(ctx context.Context, userID int64, run domain.Run, repos []domain.RepositoryContext) discussionDiff {
 	owner, ok := h.workspaceOwner(run)
 	if !ok || !owner.WorkspaceCleanedAt.IsZero() || len(repos) == 0 {
 		return discussionDiff{}
 	}
-	ctx, cancel := context.WithTimeout(ctx, 8*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	release, err := h.workspaceFiles.Acquire(ctx, owner.ID)
 	if err != nil {
@@ -118,7 +123,7 @@ func (h *runsHandlers) discussionChanges(ctx context.Context, run domain.Run, re
 	for start := range workers {
 		wg.Go(func() {
 			for i := start; i < len(collected); i += workers {
-				collected[i] = h.discussionRepository(ctx, run, repos[i], root, runnerID)
+				collected[i] = h.discussionRepository(ctx, userID, run, repos[i], root, runnerID)
 			}
 		})
 	}
@@ -128,39 +133,38 @@ func (h *runsHandlers) discussionChanges(ctx context.Context, run domain.Run, re
 	return result
 }
 
-func (h *runsHandlers) discussionRepository(ctx context.Context, run domain.Run, repo domain.RepositoryContext, root, runnerID string) discussionRepoDiff {
+func (h *runsHandlers) discussionRepository(ctx context.Context, userID int64, run domain.Run, repo domain.RepositoryContext, root, runnerID string) discussionRepoDiff {
 	result := discussionRepoDiff{coverage: discussionDiffCoverage{Repository: truncateRunes(repo.Name, 100)}}
 	run.Repositories = []domain.RepositoryContext{repo}
 	var live gitwork.ReviewDiff
-	var recorded []gitwork.ReviewDiff
 	if runnerID != "" {
-		read := func(op string, dst any) bool {
-			if ctx.Err() != nil {
-				return false
-			}
-			resp, status, _ := h.requestRunnerWorkspace(ctx, runnerID, domain.RunnerWorkspaceRequest{
-				RunID: runnerWorkspaceRunID(run), RunStatus: run.Status, WorkspaceLayout: run.ExecutionContext.RunnerWorkspaceLayout,
-				Repositories: run.Repositories, Operation: op,
-			})
-			return status == 0 && resp.Error == "" && json.Unmarshal(resp.Payload, dst) == nil
-		}
-		result.coverage.WorkingUnavailable = !read(domain.RunnerWorkspaceOperationDiff, &live)
-		if !read(domain.RunnerWorkspaceOperationReviewDiff, &recorded) {
-			recorded = nil
-		}
+		resp, status, _ := h.requestRunnerWorkspace(ctx, runnerID, domain.RunnerWorkspaceRequest{
+			RunID: runnerWorkspaceRunID(run), RunStatus: run.Status, WorkspaceLayout: run.ExecutionContext.RunnerWorkspaceLayout,
+			Repositories: run.Repositories, Operation: domain.RunnerWorkspaceOperationDiff,
+		})
+		result.coverage.WorkingUnavailable = status != 0 || resp.Error != "" || resp.Status >= 400 || json.Unmarshal(resp.Payload, &live) != nil
 	} else {
 		var err error
 		live.Diff, live.Truncated, err = readWorkspaceDiff(ctx, root, run, "")
 		result.coverage.WorkingUnavailable = err != nil
-		recorded = gitwork.WorkspaceReviewDiff(ctx, root, run.Repositories)
+	}
+	section := h.targetReview(ctx, userID, run, repo, root, runnerID, 0, gitwork.MaxPatchBytes)
+	if section.Problem == "branch_changed" {
+		result.coverage.WorkingUnavailable = true
 	}
 	if !result.coverage.WorkingUnavailable {
 		result.addSource("working tree", live)
 	}
-	if len(recorded) != 1 || recorded[0].Problem != "" {
+	if section.Problem != "" {
 		result.coverage.CommittedUnavailable = true
 	} else {
-		result.addSource("committed", recorded[0])
+		result.coverage.TargetBranch = section.TargetBranch
+		result.coverage.TargetSHA = section.TargetSHA
+		result.coverage.HeadSHA = section.HeadSHA
+		result.coverage.RemoteMismatch = section.HeadSHA != section.RemoteHead
+		result.coverage.Untracked = section.Untracked
+		result.coverage.Filtered += section.Filtered
+		result.addSource("committed", section.ReviewDiff)
 	}
 	return result
 }

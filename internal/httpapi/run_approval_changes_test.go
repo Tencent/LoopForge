@@ -119,8 +119,10 @@ func TestApprovalDiscussionRunnerSeparatesRepositories(t *testing.T) {
 		t.Fatal("valid repository selection rejected")
 	}
 	done := make(chan discussionDiff, 1)
-	go func() { done <- h.discussionChanges(t.Context(), r, selected) }()
-	for range 2 * len(wanted) {
+	go func() { done <- h.discussionChanges(t.Context(), f.designated.ID, r, selected) }()
+	// No remote or credential is available. Only working-tree diffs may
+	// be requested, not the obsolete recorded checkout comparison.
+	for range len(wanted) {
 		select {
 		case message := <-conn.send:
 			req := message.WorkspaceRequest
@@ -132,11 +134,10 @@ func TestApprovalDiscussionRunnerSeparatesRepositories(t *testing.T) {
 				t.Fatal("read an unchecked checkout")
 			}
 			patch := gitwork.ReviewDiff{Repository: name, Diff: discussionPatchForTest(name+".ts", strings.Repeat("x", 15000))}
-			var value any = patch
-			if req.Operation == domain.RunnerWorkspaceOperationReviewDiff {
-				value = []gitwork.ReviewDiff{{Repository: name, Problem: "baseline_unavailable"}}
+			if req.Operation != domain.RunnerWorkspaceOperationDiff {
+				t.Fatal(req.Operation)
 			}
-			body, err := json.Marshal(value)
+			body, err := json.Marshal(patch)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -154,5 +155,18 @@ func TestApprovalDiscussionRunnerSeparatesRepositories(t *testing.T) {
 		if row.Repository != repo.Name || !row.CommittedUnavailable || row.Included != 1 || len(row.Truncated) != 1 || !strings.Contains(got.Text, repo.Name+".ts") {
 			t.Fatalf("incomplete or out-of-order report: %+v", row)
 		}
+	}
+}
+
+func TestApprovalDiscussionUsesVerifiedTarget(t *testing.T) {
+	f, run, base, head := targetReviewFixture(t)
+	h := runsHandlers{deps: &deps{repo: f.s, engine: f.e}}
+	got := h.discussionChanges(t.Context(), f.user.ID, run, run.Repositories)
+	if len(got.Coverage) != 1 || got.Coverage[0].CommittedUnavailable || got.Coverage[0].HeadSHA != head || got.Coverage[0].TargetSHA != base || !strings.Contains(got.Text, "ours.go") || strings.Contains(got.Text, "upstream.go") {
+		t.Fatal("wrong discussion target", got)
+	}
+	unverified := h.discussionChanges(t.Context(), 9999, run, run.Repositories)
+	if len(unverified.Coverage) != 1 || !unverified.Coverage[0].CommittedUnavailable || unverified.Text != "" {
+		t.Fatal("borrowed credentials or recorded diff", unverified)
 	}
 }

@@ -374,9 +374,9 @@ test('each answer shows its own partial repository coverage and keeps file names
   app.router.post(discussion,({body})=>body.diffRepositoryKeys.length?{
     answer:'Partial review',targets,diffIncluded:true,
     diffCoverage:[
-      {repository:'api',included:2,truncated:['service.go (working tree)']},
+      {repository:'api',included:2,truncated:['service.go (working tree)'],untracked:2,targetBranch:'main',targetSha:'123456781234',headSha:'abcdef123456',remoteMismatch:true},
       {repository:'ui',included:1,omitted:['<a>.js (committed)']},
-      {repository:'lib',included:0,workingUnavailable:true,gitTruncated:true}
+      {repository:'lib',included:0,workingUnavailable:true,gitTruncated:true,committedUnavailable:true}
     ]
   }:{answer:'Summary',targets});
   submit(app,'Check changes');
@@ -386,6 +386,10 @@ test('each answer shows its own partial repository coverage and keeps file names
   assert.match(coverage.textContent,/已截断：service.go/);
   assert.match(coverage.textContent,/未附带：<a>.js/);
   assert.match(coverage.textContent,/工作区差异未读取到/);
+  assert.match(coverage.textContent,/main@12345678.*abcdef12/);
+  assert.match(coverage.textContent,/远端不同/);
+  assert.match(coverage.textContent,/未附带 2 个未跟踪文件/);
+  assert.match(coverage.textContent,/无法核对交付目标/);
   assert.equal(coverage.querySelector('a'),null);
   source.click();
   submit(app,'Summarize');

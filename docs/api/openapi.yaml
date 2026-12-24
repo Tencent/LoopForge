@@ -4127,7 +4127,7 @@ paths:
                       answer: {type: string}
       responses:
         "200":
-          description: targets contains the eligible editId and/or reviewId. When available, discussionModel reports the caller's executor display name, model and effort (empty values use CLI defaults). Without a question, diffRepositories lists key and name for each checkout in run order and diffRepositoryLimit reports the read limit. Questions return answer. When diffs are requested, diffIncluded and diffCoverage report the selected repositories' shared 12000-character budget, truncated and omitted file names, filtered counts and incomplete Git reads. diffSkippedRepositories counts selected repositories beyond the first 12 in run order. Patch text is not returned.
+          description: targets contains the eligible editId and/or reviewId. When available, discussionModel reports the caller's executor display name, model and effort (empty values use CLI defaults). Without a question, diffRepositories lists key and name for each checkout in run order and diffRepositoryLimit reports the read limit. Questions return answer. When diffs are requested, diffIncluded and diffCoverage report the selected repositories' shared 12000-character budget, truncated and omitted file names, filtered counts and incomplete Git reads. Committed changes use the verified PR or run target; targetBranch, targetSha, headSha, remoteMismatch, untracked and committedUnavailable describe evidence and omissions. diffSkippedRepositories counts selected repositories beyond the first 12 in run order. Patch text is not returned.
         "400":
           $ref: "#/components/responses/BadRequest"
         "401":
