@@ -1,7 +1,6 @@
 package gitwork
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -109,21 +108,7 @@ func WorkspaceTargetReview(ctx context.Context, root string, rc domain.Repositor
 	} else if len(files) > 0 {
 		result.Truncated = true
 	}
-	// Only counts leave this check. Treat status errors as unknown, not clean.
-	status, err := RunOfflineWorkspaceGit(WithWorkspaceCheckoutRoot(ctx, root), filepath.Join(root, dir), "status", "--porcelain=v1", "-z", "--no-renames", "--untracked-files=all")
-	if err == nil {
-		count := 0
-		for line := range bytes.SplitSeq(status, []byte{0}) {
-			if len(line) < 4 {
-				continue
-			}
-			count++
-			if line[0] == '?' {
-				result.Untracked++
-			}
-		}
-		result.Uncommitted = &count
-	}
+	result.Uncommitted, result.Untracked = reviewPending(ctx, workspace, metadata, dir, snapshot)
 	common := metadata.common
 	if common == "" {
 		common = metadata.dir
@@ -133,6 +118,31 @@ func WorkspaceTargetReview(ctx context.Context, root string, rc domain.Repositor
 		return TargetReview{ReviewDiff: ReviewDiff{Repository: rc.Name, Problem: "branch_changed"}, TargetSHA: target.SHA}
 	}
 	return result
+}
+
+// Inspect a private copy of the index, not the checkout configuration or
+// the live index. Only counts leave this check; unavailable is not clean.
+func reviewPending(ctx context.Context, workspace *os.Root, metadata checkoutMetadata, dir, snapshot string) (*int, int) {
+	index, err := readMetadataFile(workspace, filepath.Join(metadata.dir, "index"), 32<<20)
+	if err != nil || os.WriteFile(filepath.Join(snapshot, "index"), []byte(index), 0600) != nil {
+		return nil, 0
+	}
+	cmd := reviewCommand(ctx, snapshot, "--work-tree="+filepath.Join(workspace.Name(), dir), "status", "--porcelain=v1", "-z", "--no-renames", "--ignore-submodules=all", "--untracked-files=all")
+	status, more, err := readReviewPage(cmd, 0, reviewInventoryLimit)
+	if err != nil || more {
+		return nil, 0
+	}
+	count, untracked := 0, 0
+	for line := range strings.SplitSeq(status, "\x00") {
+		if len(line) < 4 {
+			continue
+		}
+		count++
+		if line[0] == '?' {
+			untracked++
+		}
+	}
+	return &count, untracked
 }
 
 // When the target has advanced beyond the local object store, follow the
