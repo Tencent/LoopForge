@@ -283,7 +283,7 @@ func (s *Service) pullGitHubIssues(store IssueStoreAdapter, repo domain.Reposito
 			if len(item.PullRequest) > 0 {
 				continue
 			}
-			existing, found := findGitHubIssue(store, repo, item.Number)
+			existing, found := findGitHubIssue(store, repo, item.Number, item.ID)
 			id := fmt.Sprintf("gh-%s-%d", repo.ID, item.Number)
 			if found {
 				id = existing.ID
@@ -323,54 +323,40 @@ func (s *Service) pullGitHubIssues(store IssueStoreAdapter, repo domain.Reposito
 func githubBodyHash(body string) string { return fmt.Sprintf("%x", sha256.Sum256([]byte(body))) }
 
 // findGitHubIssue matches only a record belonging to the repository's current
-// project and remote. A rebound repository ID must not rewrite another
-// project's imported issue.
-func findGitHubIssue(store IssueStoreAdapter, repo domain.Repository, number int) (domain.Issue, bool) {
+// project and remote. It uses scoped primary-key lookups for the deterministic
+// IDs this importer can produce rather than loading every issue in the store.
+func findGitHubIssue(store IssueStoreAdapter, repo domain.Repository, number int, remoteID int64) (domain.Issue, bool) {
+	for _, id := range githubIssueCandidates(repo, number, remoteID) {
+		issue, ok := store.Issue(id)
+		if !ok || issue.Source != "github" || !sameGitHubRepo(issue, repo, number, remoteID) {
+			continue
+		}
+		return issue, true
+	}
+	return domain.Issue{}, false
+}
+
+func githubIssueCandidates(repo domain.Repository, number int, remoteID int64) []string {
 	projectID := strings.TrimSpace(repo.ProjectID)
 	repoID := strings.TrimSpace(repo.ID)
-	var matches []domain.Issue
-	seen := map[string]bool{}
-	add := func(issue domain.Issue) {
-		if issue.ID == "" || seen[issue.ID] || issue.Source != "github" || strings.TrimSpace(issue.ProjectID) != projectID || !sameGitHubRepo(issue, repo, number) {
-			return
-		}
-		seen[issue.ID] = true
-		matches = append(matches, issue)
+	candidates := []string{
+		fmt.Sprintf("gh-%s-%d", repoID, number),
+		fmt.Sprintf("gh-%s-%s-%d", projectID, repoID, number),
 	}
-	if repoID != "" {
-		for _, id := range []string{fmt.Sprintf("gh-%s-%d", repoID, number), fmt.Sprintf("gh-%s-%s-%d", projectID, repoID, number)} {
-			if issue, ok := store.Issue(id); ok {
-				add(issue)
-			}
-		}
+	if remoteID > 0 {
+		candidates = append(candidates,
+			fmt.Sprintf("gh-%s-%s-%d", projectID, repoID, remoteID),
+			fmt.Sprintf("gh-%s-%s-%d-%d", projectID, repoID, remoteID, number),
+		)
 	}
-	for _, issue := range store.Issues() {
-		if issue.Source == "github" {
-			add(issue)
-		}
-	}
-	if len(matches) == 0 {
-		return domain.Issue{}, false
-	}
-	return pickIssueKeeper(matches), true
+	return candidates
 }
 
 // githubIssueID keeps the historic repository-scoped ID when free and falls
 // back to project-scoped variants when a rebound repository ID already belongs
 // to another project.
 func githubIssueID(store IssueStoreAdapter, repo domain.Repository, number int, remoteID int64) string {
-	projectID := strings.TrimSpace(repo.ProjectID)
-	candidates := []string{
-		fmt.Sprintf("gh-%s-%d", repo.ID, number),
-		fmt.Sprintf("gh-%s-%s-%d", projectID, repo.ID, number),
-	}
-	if remoteID != 0 {
-		candidates = append(candidates,
-			fmt.Sprintf("gh-%s-%s-%d", projectID, repo.ID, remoteID),
-			fmt.Sprintf("gh-%s-%s-%d-%d", projectID, repo.ID, remoteID, number),
-		)
-	}
-	for _, id := range candidates {
+	for _, id := range githubIssueCandidates(repo, number, remoteID) {
 		if _, occupied := store.Issue(id); !occupied {
 			return id
 		}
@@ -378,8 +364,11 @@ func githubIssueID(store IssueStoreAdapter, repo domain.Repository, number int, 
 	return ""
 }
 
-func sameGitHubRepo(issue domain.Issue, repo domain.Repository, number int) bool {
+func sameGitHubRepo(issue domain.Issue, repo domain.Repository, number int, remoteID int64) bool {
 	if number <= 0 || strings.TrimSpace(repo.ID) == "" {
+		return false
+	}
+	if strings.TrimSpace(issue.ProjectID) != strings.TrimSpace(repo.ProjectID) {
 		return false
 	}
 	repoID := strings.TrimSpace(issue.RepositoryID)
@@ -397,16 +386,33 @@ func sameGitHubRepo(issue domain.Issue, repo domain.Repository, number int) bool
 	if issueNumber != number {
 		return false
 	}
+	issueRemoteID := githubIssueRemoteID(issue)
+	if remoteID > 0 && issueRemoteID > 0 {
+		return remoteID == issueRemoteID
+	}
 	want := githubRepoIdentity(repo)
 	if issue.ExternalRef != nil {
 		if fromURL := githubRepoPathFromURL(issue.ExternalRef.ExternalURL); fromURL != "" {
-			return want != "" && strings.EqualFold(fromURL, want)
+			if want != "" {
+				return strings.EqualFold(fromURL, want)
+			}
 		}
 	}
 	if repoID != "" {
 		return repoID == repo.ID
 	}
 	return false
+}
+
+func githubIssueRemoteID(issue domain.Issue) int64 {
+	if issue.ExternalRef == nil {
+		return 0
+	}
+	id, _ := strconv.ParseInt(strings.TrimSpace(issue.ExternalRef.ExternalID), 10, 64)
+	if id <= 0 {
+		return 0
+	}
+	return id
 }
 
 func githubRepoIdentity(repo domain.Repository) string {
