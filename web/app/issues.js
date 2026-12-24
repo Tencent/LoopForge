@@ -1701,7 +1701,7 @@ async function openRerunFromNode(run,nodeId){
       if(deliveryLocked(issue))await reopenDeliveredIssueSilent(issue.id,rerunRequestSignal(signal));
       signal.throwIfAborted();
       await requestRunActivation(run.id,'retry',{nodeId,reason:'从指定节点重跑',context,expected},{
-        onProgress,signal,post:postNodeRerun,busyLimit:4,
+        onProgress,signal,busyLimit:4,
       });
     });
     if(!choice)return;

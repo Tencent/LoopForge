@@ -65,7 +65,7 @@ async function waitForRunWorkspaceRestore(id, isCurrent=()=>true,signal){
   }
 }
 
-async function postNodeRerun(path,options,signal){
+async function postRunActivation(path,options,signal){
   const requestSignal=rerunRequestSignal(signal);
   requestSignal.throwIfAborted();
   try{
@@ -75,7 +75,7 @@ async function postNodeRerun(path,options,signal){
   }catch(err){
     // Older servers report a stale node as a plain 400 instead of a code.
     if(err.code==='APPROVAL_CHANGED'||/节点状态已变化|run is still active|retry node not found/.test(err.message)){
-      throw Object.assign(new Error(lfT('节点状态已变化，请刷新后重新确认。','The step changed. Refresh and confirm again.')),{refreshRequired:true});
+      throw Object.assign(new Error(lfT('节点状态已变化，请刷新后重新确认。','The step changed. Refresh and confirm again.')),{refreshRequired:true,code:err.code,status:err.status});
     }
     if(err.status>=400&&err.status<500&&err.status!==408)throw err;
   }
@@ -83,7 +83,7 @@ async function postNodeRerun(path,options,signal){
   throw Object.assign(new Error(lfT('无法确认重跑结果，请先刷新运行状态。','Rerun outcome unknown. Refresh the run status first.')),{refreshRequired:true,timedOut:requestSignal.reason?.name==='TimeoutError'});
 }
 
-function requestRunActivation(id,action,body={},{onProgress,busyLimit=0,signal,post=api}={}){
+function requestRunActivation(id,action,body={},{onProgress,busyLimit=0,signal}={}){
   const intent=JSON.stringify({action,body});
   const existing=runActivationRequests.get(id);
   if(existing)return existing.intent===intent?existing.promise:Promise.reject(new Error(typeof lfT==='function'?lfT('已有执行请求正在处理，请等待完成后再操作','An execution request is already in progress. Wait for it to finish before trying again.'):'已有执行请求正在处理，请等待完成后再操作'));
@@ -102,7 +102,7 @@ function requestRunActivation(id,action,body={},{onProgress,busyLimit=0,signal,p
     for(;;){
       let result;
       try{
-        result=await post(path,options,signal);
+        result=await postRunActivation(path,options,signal);
       }catch(err){
         // Only a pre-activation workspace_busy is safe to replay. Never
         // auto-retry a transport error or a changed decision/attempt.

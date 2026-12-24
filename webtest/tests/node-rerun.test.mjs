@@ -205,6 +205,26 @@ test('Escape during busy backoff stops further submissions, even if the timer fi
   await pending;
 });
 
+test('retry and resume outside the node dialog verify receipts and preserve stale approval errors', async t => {
+  const app = await fixture(t);
+  for (const action of ['retry', 'resume']) {
+    const activate = () => app.evaluate(`requestRunActivation('replay','${action}',{nodeId:'work'})`);
+    for (const receipt of [
+      {status:200,body:'<html>Sign in</html>'}, {status:200,body:{}},
+      {status:202,body:{ok:true}}, {status:200,body:restoring.body},
+    ]) {
+      const count = app.router.calls.length;
+      app.router.post(path + '/' + action, receipt);
+      await assert.rejects(activate(), err => err.refreshRequired === true);
+      assert.equal(app.router.calls.length, count + 1);
+    }
+    app.router.post(path + '/' + action, {status:409,body:{code:'APPROVAL_CHANGED'}});
+    await assert.rejects(activate(), err => err.code === 'APPROVAL_CHANGED' && err.refreshRequired);
+    app.router.post(path + '/' + action, {ok:true});
+    assert.equal((await activate()).ok, true);
+  }
+});
+
 test('invalid activation receipts never close the dialog, poll or resubmit', async t => {
   const app = await fixture(t);
   for (const response of [

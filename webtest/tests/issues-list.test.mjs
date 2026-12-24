@@ -159,7 +159,7 @@ test('rerun-from-node dialog returns the selected node and human context', async
   app.router.post('/api/issues/issue-1/reopen', {
     ...app.evaluate('structuredClone(state.data.issues[0])'), status: 'backlog', deliveryState: 'reopened'
   });
-  app.router.post('/api/runs/rerun-1/retry', { id: 'rerun-1', status: 'running', nodes: run.nodes });
+  app.router.post('/api/runs/rerun-1/retry', { ok: true });
   app.router.get('/api/runs/rerun-1', { ...run, status: 'running' });
   app.evaluate(`state.data.runs=[${JSON.stringify(run)}]`);
   const promise = app.evaluate(`afRerunFromNode(state.data.runs[0],'fix')`);
