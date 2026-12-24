@@ -138,7 +138,9 @@ func (s reviewHost) resolve(ctx context.Context, out *targetSection) bool {
 				}
 				out.Pull, out.TargetBranch, out.RemoteHead = pr.Number, pr.Base.Ref, pr.Head.SHA
 			}
-			if len(list) < 50 {
+			// A compatibility API may silently lower the requested page
+			// size. Its first short page is not evidence of an absent PR.
+			if len(list) == 0 || (s.cred.Platform == domain.GitPlatformGitHub && len(list) < 50) {
 				break
 			}
 		}

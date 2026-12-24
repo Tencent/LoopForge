@@ -164,6 +164,42 @@ func TestTargetReviewBeforePullAndAmbiguousTargets(t *testing.T) {
 	}
 }
 
+func TestTargetReviewCappedPullPages(t *testing.T) {
+	// Older compatible hosts do not filter by branch, return commit.id
+	// and may impose a lower page size than the client's requested limit.
+	const work = "feature/change"
+	base, head := strings.Repeat("a", 40), strings.Repeat("b", 40)
+	prev := gitHostAPIBase
+	t.Cleanup(func() { gitHostAPIBase = prev })
+	gitHostAPIBase = func(domain.GitHTTPCredential) string { return "https://git.example.test/api/v1" }
+	host := reviewHost{project: "team/app"}
+	host.client = &http.Client{Transport: githubTestTransport(func(r *http.Request) (*http.Response, error) {
+		var body string
+		switch r.URL.Path {
+		case "/api/v1/repos/team/app/pulls":
+			switch r.URL.Query().Get("page") {
+			case "1":
+				body = `[{"number":10,"head":{"ref":"other"}}]`
+			case "2":
+				body = fmt.Sprintf(`[{"number":11,"head":{"ref":"feature/change","sha":"%s","repo_id":5},"base":{"ref":"release","repo_id":5}}]`, head)
+			default:
+				body = "[]"
+			}
+		case "/api/v1/repos/team/app/branches/feature/change":
+			body = fmt.Sprintf(`{"name":"feature/change","commit":{"id":"%s"}}`, head)
+		case "/api/v1/repos/team/app/branches/release":
+			body = fmt.Sprintf(`{"name":"release","commit":{"id":"%s"}}`, base)
+		default:
+			t.Fatalf("unexpected request %s", r.URL.Path)
+		}
+		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(body))}, nil
+	})}
+	out := targetSection{WorkBranch: work, TargetBranch: "main"}
+	if !host.resolve(t.Context(), &out) || out.Pull != 11 || out.TargetSHA != base || out.RemoteHead != head || out.TargetBranch != "release" {
+		t.Fatal(out)
+	}
+}
+
 func TestTargetReviewOldRunnerRejected(t *testing.T) {
 	f, run, _, _ := targetReviewFixture(t)
 	hub := quietRunnerHub()
