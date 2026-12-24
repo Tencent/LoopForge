@@ -31,6 +31,11 @@ test('a workflow card opens only its waiting runs and keeps delivered artifacts 
   ],{attempt:2,status:'succeeded'})`);
   const artifacts=app.document.createElement('div');
   artifacts.innerHTML=html;
+  assert.equal(artifacts.querySelector('[data-artifact="final"] b').textContent,'report.md');
+  assert.equal(artifacts.querySelector('[data-artifact="old"] b').textContent,'report.md');
+  assert.equal(app.evaluate(`artifactDeliveryName({name:'test',path:'  '})`),'test');
+  assert.equal(app.evaluate(`artifactDeliveryName({name:'test',path:'out\\\\test-report.md'})`),'test-report.md');
+  assert.equal(app.evaluate(`artifactDeliveryName({})`),'交付文件');
   assert.match(artifacts.querySelector('[data-artifact="final"]').textContent,/最终版/);
   assert.equal(artifacts.querySelector('[data-artifact="old"]').closest('details').dataset.artifactGroup,'history');
   assert.equal(artifacts.querySelector('[data-artifact="retro"]').closest('details').dataset.artifactGroup,'retrospectives');

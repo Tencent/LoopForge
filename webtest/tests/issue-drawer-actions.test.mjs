@@ -44,7 +44,7 @@ test('drawer clarification, activity, delivery, and operation helpers render mea
         {at:'2026-01-03',action:'update',actor:'Alice',detail:'changed title'}]}),
       activity:activityPane(issue,state.issueDetailData),
       artifacts:artifactsPane({run:{...state.issueDetailData.run,artifacts:[
-        {id:'a1',nodeId:'n1',name:'Report',path:'report.md',attempt:2,size:2048,sha256:'abcdef123456'}]}}),
+        {id:'a1',nodeId:'n1',name:'test',path:'reports/test-report.md',attempt:2,size:2048,sha256:'abcdef123456'}]}}),
       delivery:deliveryPane(issue,state.issueDetailData),
       acceptance:acceptancePane(issue,state.issueDetailData),
       labels:[activityEventLabel('node.failed'),activityEventLabel('run.custom'),issueOperationLabel('reopen')],
@@ -66,7 +66,11 @@ test('drawer clarification, activity, delivery, and operation helpers render mea
   assert.match(result.operations, /编辑需求|changed title/);
   assert.match(result.activity, /Automated note/);
   assert.match(result.activity, /节点失败/);
-  assert.match(result.artifacts, /Report/);
+  const pane = app.document.createElement('div');
+  pane.innerHTML = result.artifacts;
+  const report = pane.querySelector('[data-artifact="a1"]');
+  assert.equal(report.querySelector('b').textContent, 'test-report.md');
+  assert.equal(report.title, 'reports/test-report.md');
   assert.match(result.delivery, /feature\/chart/);
   assert.match(result.acceptance, /门禁失败/);
   assert.deepEqual(result.labels, ['节点失败','运行 · custom','重新打开']);
@@ -80,7 +84,7 @@ test('drawer clarification, activity, delivery, and operation helpers render mea
       nodes: { design: { status: 'succeeded', attempt: 1 }, approve: { status: 'waiting_approval', attempt: 1 } },
       artifacts: [
         { id: 'a-proto', nodeId: 'design', name: '结账页原型', path: 'checkout-proto.html', mediaType: 'text/html', attempt: 1, size: 1024, sha256: 'deadbeef1234' },
-        { id: 'a-prd', nodeId: 'design', name: 'prd.md', path: 'prd.md', mediaType: 'text/markdown', attempt: 1, size: 512, sha256: 'cafebabe5678' }
+        { id: 'a-prd', nodeId: 'design', name: 'clarify', path: 'docs/requirement.md', mediaType: 'text/markdown', attempt: 1, size: 512, sha256: 'cafebabe5678' }
       ]
     };
     const artifactsHtml = artifactsPane({ issue: state.issueDetailData.issue, run, attachments: [] });
@@ -93,6 +97,12 @@ test('drawer clarification, activity, delivery, and operation helpers render mea
   assert.match(protoResult.artifactsHtml, /HTML 原型/);
   assert.match(protoResult.approvalHtml, /approval-proto-details/);
   assert.match(protoResult.approvalHtml, /HTML 原型/);
+  pane.innerHTML = protoResult.artifactsHtml;
+  assert.equal(pane.querySelector('.issue-proto-title b').textContent, 'checkout-proto.html');
+  pane.innerHTML = protoResult.approvalHtml;
+  const prd = pane.querySelector('[data-review-artifact="a-prd"]');
+  assert.equal(prd.textContent.trim(), 'requirement.md');
+  assert.equal(prd.title, 'docs/requirement.md');
 });
 
 test('acceptance gates follow the LOOP edges, so a node inserted by a LOOP update shows where it runs', async (t) => {

@@ -3243,9 +3243,8 @@ function runSandboxDetails(run){
   return {id,title:decision?.message||run.sandboxId||id};
 }
 function artifactDeliveryName(artifact){
-  const name=String(artifact.name||'').trim(),path=String(artifact.path||'').trim();
-  if(name&&!/[\\/]/.test(name)&&!/^[a-f0-9]{12,}(?:\.[a-z]+)?$/i.test(name))return name;
-  return (path||name).split(/[\\/]/).filter(Boolean).at(-1)||lfT('交付文件','Deliverable');
+  const basename=value=>String(value||'').trim().split(/[\\/]/).filter(Boolean).at(-1);
+  return basename(artifact.path)||basename(artifact.name)||lfT('交付文件','Deliverable');
 }
 function isRunRetrospectiveArtifact(artifact){
   return artifact.name==='loop-retro'||/^\.agentflow\/loop-retro-[^/]+\.md$/.test(String(artifact.path||'').replaceAll('\\','/'));
@@ -4006,7 +4005,7 @@ function bindArtifactPreview(){
     (e.shiftKey?last:first).focus();
   });
 }
-function openArtifactPreview({title,icon,details,url,action,download=false,loading,opener}){
+function openArtifactPreview({title,titlePath,icon,details,url,action,download=false,loading,opener}){
   const modal=$('#artifactModal');
   artifactPreviewRequest?.abort();
   artifactPreviewRequest=new AbortController();
@@ -4014,7 +4013,7 @@ function openArtifactPreview({title,icon,details,url,action,download=false,loadi
     <div class="artifact-preview-head-left">
       <span class="artifact-preview-icon" aria-hidden="true">${escapeHTML(icon)}</span>
       <div class="artifact-preview-titles">
-        <h2 id="artifactPreviewTitle">${escapeHTML(title)}</h2>
+        <h2 id="artifactPreviewTitle"${titlePath?` title="${escapeHTML(titlePath)}" data-i18n-data`:''}>${escapeHTML(title)}</h2>
         <div class="artifact-preview-sub">${details.map(part=>`<span>${escapeHTML(part)}</span>`).join('<span>·</span>')}</div>
       </div>
     </div>
@@ -4085,14 +4084,15 @@ function runHtmlPrototypePreviewHTML(run,artifacts,activeIdx,opts={}){
   if(!htmlList.length||!run?.id)return '';
   const idx=Math.min(Math.max(Number(activeIdx)||0,0),htmlList.length-1);
   const active=htmlList[idx];
+  const activeName=artifactDeliveryName(active);
   const wf=run.workflowSnapshot;
   const nodeName=opts.showNodeName?(wf?.nodes?.find(n=>n.id===active.nodeId)?.name||active.nodeId||''):'';
   const previewUrl=runArtifactURL(run.id,active.id);
   const downloadUrl=runArtifactURL(run.id,active.id,{download:'1'});
   const selectAttr=opts.selectAttr||'data-select-node-proto';
   const tabs=htmlList.length>1?`<div class="issue-proto-tabs">${htmlList.map((a,i)=>{
-    const label=a.name||a.path||`原型 ${i+1}`;
-    return `<button type="button" class="button quiet small${i===idx?' is-active':''}" ${selectAttr}="${i}">${escapeHTML(label)}</button>`;
+    const label=artifactDeliveryName(a);
+    return `<button type="button" class="button quiet small${i===idx?' is-active':''}" ${selectAttr}="${i}" title="${escapeHTML(a.path||label)}" data-i18n-data>${escapeHTML(label)}</button>`;
   }).join('')}</div>`:'';
   const sizeKB=Math.max(1,Math.ceil((active.size||0)/1024));
   const extraClass=opts.className?` ${opts.className}`:'';
@@ -4100,7 +4100,7 @@ function runHtmlPrototypePreviewHTML(run,artifacts,activeIdx,opts={}){
     <div class="issue-proto-head">
       <div class="issue-proto-title">
         <span class="req-asset-kind-pill" data-kind="html">HTML 原型</span>
-        <b title="${escapeHTML(active.path||active.name||'')}">${escapeHTML(active.name||active.path||'HTML 原型')}</b>
+        <b title="${escapeHTML(active.path||activeName)}" data-i18n-data>${escapeHTML(activeName)}</b>
         ${nodeName?`<span class="req-asset-size">${escapeHTML(nodeName)}</span>`:''}
         <span class="req-asset-size">attempt ${active.attempt||1} · ${sizeKB} KB</span>
       </div>
@@ -4111,7 +4111,7 @@ function runHtmlPrototypePreviewHTML(run,artifacts,activeIdx,opts={}){
     </div>
     ${tabs}
     <div class="issue-proto-frame-wrap">
-      <iframe class="issue-proto-frame" title="${escapeHTML(active.name||active.path||'HTML 原型预览')}" sandbox="allow-scripts allow-forms" referrerpolicy="no-referrer" src="${escapeHTML(previewUrl)}"></iframe>
+      <iframe class="issue-proto-frame" title="${escapeHTML(activeName)}" sandbox="allow-scripts allow-forms" referrerpolicy="no-referrer" src="${escapeHTML(previewUrl)}"></iframe>
     </div>
   </section>`;
 }
@@ -4133,9 +4133,11 @@ async function previewArtifact(run,artifactId,opener){
   const host=$('#artifactPreview');
   const url=runArtifactURL(run.id,artifactId);
   const declaredHtml=isHTMLArtifact(artifact);
+  const title=artifactDeliveryName(artifact);
+  const nodeName=run.workflowSnapshot?.nodes?.find(n=>n.id===artifact.nodeId)?.name;
   const signal=openArtifactPreview({
-    title:artifactDeliveryName(artifact),icon:declaredHtml?'HTML':(isMarkdownArtifact(artifact)?'MD':'{}'),
-    details:[artifact.path,artifact.attempt?lfT(`第 ${artifact.attempt} 次执行`,`Attempt ${artifact.attempt}`):''].filter(Boolean),
+    title,titlePath:artifact.path,icon:declaredHtml?'HTML':(isMarkdownArtifact(artifact)?'MD':'{}'),
+    details:[nodeName,artifact.attempt?lfT(`第 ${artifact.attempt} 次执行`,`Attempt ${artifact.attempt}`):''].filter(Boolean),
     url,action:declaredHtml?lfT('下载 HTML','Download HTML'):'在新窗口打开 ↗',download:declaredHtml,loading:'正在加载交付物…',opener,
   });
   try{
@@ -4202,7 +4204,7 @@ async function previewArtifact(run,artifactId,opener){
         </div>
       `:'';
       const bodyHTML=isHtml&&viewMode==='preview'
-        ? `<div class="artifact-body is-html-preview"><div class="req-proto-stage is-${viewport}"><iframe class="req-proto-frame artifact-html-preview" data-artifact-html title="${escapeHTML(artifact.name||artifact.path||lfT('HTML 交付物预览','HTML deliverable preview'))}"></iframe></div></div>`
+        ? `<div class="artifact-body is-html-preview"><div class="req-proto-stage is-${viewport}"><iframe class="req-proto-frame artifact-html-preview" data-artifact-html title="${escapeHTML(title)}"></iframe></div></div>`
         : (isMd&&viewMode==='preview'
           ? `<div class="artifact-body"><div class="markdown-body">${previewHTML}</div>${footerHTML}</div>`
           : `<div class="artifact-body"><pre class="artifact-content" data-i18n-data>${escapeHTML(content)}</pre></div>`);

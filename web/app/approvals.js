@@ -93,10 +93,11 @@ function approvalArtifactLinksHTML(run,node) {
   const htmlLinks = links.filter(isHtml);
   const inlineProtos = htmlLinks.slice(0, 3).map(artifact => {
     const previewUrl = `/api/runs/${encodeURIComponent(run.id)}/artifacts/${encodeURIComponent(artifact.id)}`;
-    return `<details class="approval-proto-details" data-approval-proto-url="${escapeHTML(previewUrl)}" data-approval-proto-title="${escapeHTML(artifactDeliveryName(artifact)||artifact.path||'HTML 原型预览')}">
+    const name = artifactDeliveryName(artifact);
+    return `<details class="approval-proto-details" data-approval-proto-url="${escapeHTML(previewUrl)}" data-approval-proto-title="${escapeHTML(name)}">
       <summary>
         <span class="req-asset-kind-pill" data-kind="html">HTML 原型</span>
-        <span>${escapeHTML(artifactDeliveryName(artifact))}</span>
+        <span title="${escapeHTML(artifact.path||name)}" data-i18n-data>${escapeHTML(name)}</span>
         <span class="approval-proto-hint">展开交互预览</span>
       </summary>
       <div class="approval-proto-body"></div>
