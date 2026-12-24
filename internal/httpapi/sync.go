@@ -156,17 +156,15 @@ func summarizeSyncLogs(logs []domain.SyncLog) (time.Time, string, string) {
 		at = latest.StartedAt
 	}
 	status := latest.Status
-	round := []domain.SyncLog{latest}
-	cutoff := latest.StartedAt
-	for _, entry := range logs[1:] {
-		if entry.StartedAt.IsZero() {
-			continue
+	var round []domain.SyncLog
+	if latest.BatchID == "" {
+		round = []domain.SyncLog{latest}
+	} else {
+		for _, entry := range logs {
+			if entry.BatchID == latest.BatchID {
+				round = append(round, entry)
+			}
 		}
-		if cutoff.Sub(entry.StartedAt) > 15*time.Minute {
-			break
-		}
-		round = append(round, entry)
-		cutoff = entry.StartedAt
 	}
 	var failures []string
 	seen := map[string]bool{}

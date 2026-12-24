@@ -45,7 +45,9 @@ type Service struct {
 	projectAuth           ProjectAuthStore
 	// configMu makes the configured MCP clients, sources and project auth
 	// store atomic with respect to concurrent sync requests.
-	configMu sync.RWMutex
+	configMu  sync.RWMutex
+	roundMu   sync.RWMutex
+	syncRound string
 }
 
 type syncConfigHolder struct {
@@ -316,7 +318,28 @@ func (s *Service) LogsForProject(projectID string) []domain.SyncLog {
 	return out
 }
 
+func (s *Service) startSyncRound() string {
+	round := fmt.Sprintf("round-%d", time.Now().UnixNano())
+	s.roundMu.Lock()
+	s.syncRound = round
+	s.roundMu.Unlock()
+	return round
+}
+
+func (s *Service) endSyncRound(round string) {
+	s.roundMu.Lock()
+	if s.syncRound == round {
+		s.syncRound = ""
+	}
+	s.roundMu.Unlock()
+}
+
 func (s *Service) addLog(l domain.SyncLog) {
+	if l.BatchID == "" && (l.Action == "sync_issues" || l.Action == "sync_stories") {
+		s.roundMu.RLock()
+		l.BatchID = s.syncRound
+		s.roundMu.RUnlock()
+	}
 	s.logsMu.Lock()
 	defer s.logsMu.Unlock()
 	s.logs = append(s.logs, l)
@@ -416,6 +439,8 @@ func (s *Service) StartPull(store IssueStoreAdapter, projectID string, prepare .
 }
 
 func (s *Service) pullProjectsLocked(store IssueStoreAdapter, allowed map[string]bool) error {
+	round := s.startSyncRound()
+	defer s.endSyncRound(round)
 	var lastErr error
 	syncCount := 0
 
@@ -495,6 +520,8 @@ func (s *Service) PullScheduleJob(store IssueStoreAdapter, job domain.ScheduleJo
 		return 0, nil, ErrSyncInProgress
 	}
 	defer s.endSync()
+	round := s.startSyncRound()
+	defer s.endSyncRound(round)
 	switch strings.ToLower(strings.TrimSpace(job.Source)) {
 	case "github":
 		count := 0
@@ -578,6 +605,7 @@ func (s *Service) pullGongfengIssues(client *MCPClient, store IssueStoreAdapter,
 			}
 			pageIssues, err := parseGongfengIssues(raw)
 			if err != nil {
+				s.addLog(domain.SyncLog{ID: fmt.Sprintf("sync-%d", started.UnixNano()), Direction: "pull", Source: "gongfeng", Action: "sync_issues", Status: "failed", Message: err.Error(), ProjectID: repo.ProjectID, StartedAt: started, FinishedAt: time.Now().UTC()})
 				return 0, err
 			}
 			for _, issue := range pageIssues {
@@ -606,6 +634,14 @@ func (s *Service) pullGongfengIssues(client *MCPClient, store IssueStoreAdapter,
 	for _, gi := range issues {
 		existing, found := findGongfengIssue(store, repo, gi)
 		issue := gongfengSyncedIssue(repo, gi, existing, found)
+		if !found {
+			id := gongfengIssueID(store, repo, gi)
+			if id == "" {
+				log.Printf("sync gongfeng issue %d: no free local ID", gi.IID)
+				continue
+			}
+			issue.ID = id
+		}
 		if err := store.PutSyncedIssue(issue); err != nil {
 			log.Printf("sync gongfeng issue %d: %v", gi.IID, err)
 			continue
@@ -621,6 +657,30 @@ func (s *Service) pullGongfengIssues(client *MCPClient, store IssueStoreAdapter,
 		StartedAt: started, FinishedAt: time.Now().UTC(),
 	})
 	return count, nil
+}
+
+// gongfengIssueID picks a local ID for a newly pulled Gongfeng issue. It keeps
+// the historic repository-scoped ID when free, and allocates project-scoped
+// variants when a rebound or recreated repository ID already belongs to
+// another project.
+func gongfengIssueID(store IssueStoreAdapter, repo domain.Repository, gi gongfengIssue) string {
+	projectID := strings.TrimSpace(repo.ProjectID)
+	candidates := []string{
+		fmt.Sprintf("gf-%s-%d", repo.ID, gi.IID),
+		fmt.Sprintf("gf-%s-%s-%d", projectID, repo.ID, gi.IID),
+	}
+	if gi.ID != 0 {
+		candidates = append(candidates,
+			fmt.Sprintf("gf-%s-%s-%d", projectID, repo.ID, gi.ID),
+			fmt.Sprintf("gf-%s-%s-%d-%d", projectID, repo.ID, gi.ID, gi.IID),
+		)
+	}
+	for _, id := range candidates {
+		if _, occupied := store.Issue(id); !occupied {
+			return id
+		}
+	}
+	return ""
 }
 
 // gongfengSyncedIssue maps one Gongfeng issue onto the local work item that

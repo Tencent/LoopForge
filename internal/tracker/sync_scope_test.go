@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"agentflow/internal/domain"
@@ -273,6 +274,100 @@ func TestPullProjectDoesNotRewriteOldGongfengIssueFromAnotherProject(t *testing.
 	}
 	if onCount != 1 || len(store.Issues()) != 2 {
 		t.Fatalf("project isolation failed: on=%d all=%+v", onCount, store.Issues())
+	}
+}
+
+func TestPullProjectKeepsOtherProjectIssueAfterRepositoryRebind(t *testing.T) {
+	gateway := cvSTrackerGateway(t)
+	defer gateway.Close()
+	svc := NewService()
+	svc.Configure(domain.SyncConfig{GongfengMCPURL: gateway.URL})
+	store := &memIssueStore{
+		issues: map[string]domain.Issue{
+			"gf-shared-7": {
+				ID: "gf-shared-7", ProjectID: "off", RepositoryID: "shared", Title: "B old", Source: "gongfeng",
+				ExternalRef: &domain.ExternalRef{Source: "gongfeng", ExternalIID: 7, ExternalURL: "https://git.example/group/old/issues/7"},
+			},
+		},
+		repositories: map[string]domain.Repository{
+			"shared": {ID: "shared", ProjectID: "on", Provider: "gongfeng", GongfengProjectID: "group/new", WebURL: "https://git.example/group/new"},
+		},
+		projects: map[string]domain.Project{"on": {ID: "on"}, "off": {ID: "off"}},
+	}
+	if err := svc.PullProject(store, "on"); err != nil {
+		t.Fatal(err)
+	}
+	other, ok := store.Issue("gf-shared-7")
+	if !ok || other.ProjectID != "off" || other.Title != "B old" {
+		t.Fatalf("rebound repository overwrote another project's issue: %+v", other)
+	}
+	pulled, ok := store.Issue("gf-on-shared-7")
+	if !ok || pulled.ProjectID != "on" || pulled.RepositoryID != "shared" {
+		t.Fatalf("project-scoped Gongfeng issue = %+v, all=%+v", pulled, store.Issues())
+	}
+	if err := svc.PullProject(store, "on"); err != nil {
+		t.Fatal(err)
+	}
+	if len(store.Issues()) != 2 {
+		t.Fatalf("repeat pull duplicated project-scoped issue: %+v", store.Issues())
+	}
+	again, _ := store.Issue("gf-on-shared-7")
+	if again.Title != pulled.Title || again.ExternalRef == nil || again.ExternalRef.ExternalIID != 7 {
+		t.Fatalf("repeat pull did not match project-scoped issue: %+v", again)
+	}
+}
+
+func TestPullProjectLogsGongfengParseFailureAfterSuccess(t *testing.T) {
+	var broken atomic.Bool
+	gateway := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			ID     int64  `json:"id"`
+			Method string `json:"method"`
+			Params struct {
+				Name      string         `json:"name"`
+				Arguments map[string]any `json:"arguments"`
+			} `json:"params"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			t.Error(err)
+			return
+		}
+		if req.Method == "notifications/initialized" {
+			w.WriteHeader(http.StatusAccepted)
+			return
+		}
+		text := `[]`
+		if req.Method == "tools/call" && req.Params.Name == "search_project_issues" {
+			switch {
+			case broken.Load():
+				text = `not-json`
+			case req.Params.Arguments["state"] == "opened":
+				text = `[{"id":101,"iid":7,"title":"Issue","description":"Body","state":"opened","priority":2,"created_at":"2026-01-01"}]`
+			}
+		}
+		result := map[string]any{"content": []map[string]any{{"type": "text", "text": text}}}
+		_, _ = fmt.Fprintf(w, `{"jsonrpc":"2.0","id":%d,"result":%s}`, req.ID, cvSJSON(result))
+	}))
+	defer gateway.Close()
+	svc := NewService()
+	svc.Configure(domain.SyncConfig{GongfengMCPURL: gateway.URL})
+	store := projectScopeStore()
+	if err := svc.PullProject(store, "on"); err != nil {
+		t.Fatal(err)
+	}
+	broken.Store(true)
+	if err := svc.PullProject(store, "on"); err == nil {
+		t.Fatal("pull with unparsable Gongfeng response succeeded")
+	}
+	logs := svc.LogsForProject("on")
+	if len(logs) != 2 {
+		t.Fatalf("project logs = %+v", logs)
+	}
+	if logs[0].Status != "failed" || !strings.Contains(logs[0].Message, "could not parse Gongfeng") {
+		t.Fatalf("parse failure log = %+v", logs[0])
+	}
+	if logs[1].Status != "success" || logs[0].BatchID == "" || logs[1].BatchID == "" || logs[0].BatchID == logs[1].BatchID {
+		t.Fatalf("sync rounds not isolated: %+v", logs)
 	}
 }
 

@@ -246,8 +246,11 @@ type SyncLog struct {
 	Count     int    `json:"count"`
 	// ProjectID scopes the log to the project whose repositories/pools were
 	// synced (empty on legacy entries and cross-project aggregates).
-	ProjectID  string    `json:"projectId,omitempty"`
-	Message    string    `json:"message,omitempty"`
+	ProjectID string `json:"projectId,omitempty"`
+	Message   string `json:"message,omitempty"`
+	// BatchID groups the logs produced by one pull invocation. It is internal
+	// bookkeeping and is not exposed by the API.
+	BatchID    string    `json:"-"`
 	StartedAt  time.Time `json:"startedAt"`
 	FinishedAt time.Time `json:"finishedAt"`
 }

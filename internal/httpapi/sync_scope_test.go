@@ -89,13 +89,27 @@ func TestSyncReadsHideOtherProjectErrorsFromRestrictedUsers(t *testing.T) {
 func TestSummarizeSyncLogsAggregatesLatestProjectRound(t *testing.T) {
 	now := time.Now().UTC()
 	logs := []domain.SyncLog{
-		{Status: "success", StartedAt: now, FinishedAt: now.Add(time.Second)},
-		{Status: "failed", Message: "项目 p1：工蜂认证失败", StartedAt: now.Add(-time.Second), FinishedAt: now},
-		{Status: "failed", Message: "旧一轮失败", StartedAt: now.Add(-time.Hour), FinishedAt: now.Add(-time.Hour)},
+		{Status: "success", BatchID: "round-2", StartedAt: now, FinishedAt: now.Add(time.Second)},
+		{Status: "failed", BatchID: "round-2", Message: "项目 p1：工蜂认证失败", StartedAt: now.Add(-time.Second), FinishedAt: now},
+		{Status: "failed", BatchID: "round-1", Message: "旧一轮失败", StartedAt: now.Add(-time.Hour), FinishedAt: now.Add(-time.Hour)},
 	}
 	at, status, message := summarizeSyncLogs(logs)
 	if !at.Equal(now.Add(time.Second)) || status != "failed" || message != "项目 p1：工蜂认证失败" {
 		t.Fatalf("summary = %v %q %q", at, status, message)
+	}
+	nextRound := []domain.SyncLog{
+		{Status: "success", BatchID: "round-3", StartedAt: now.Add(time.Minute), FinishedAt: now.Add(time.Minute + time.Second)},
+		{Status: "failed", BatchID: "round-2", Message: "项目 p1：工蜂认证失败", StartedAt: now.Add(time.Second), FinishedAt: now.Add(time.Second)},
+	}
+	if at, status, message := summarizeSyncLogs(nextRound); !at.Equal(now.Add(time.Minute+time.Second)) || status != "success" || message != "" {
+		t.Fatalf("stale failure leaked into next round: %v %q %q", at, status, message)
+	}
+	legacy := []domain.SyncLog{
+		{Status: "success", StartedAt: now.Add(time.Minute)},
+		{Status: "failed", Message: "旧格式失败", StartedAt: now},
+	}
+	if _, status, message := summarizeSyncLogs(legacy); status != "success" || message != "" {
+		t.Fatalf("legacy summary = %q %q", status, message)
 	}
 	if at, status, message := summarizeSyncLogs(nil); !at.IsZero() || status != "" || message != "" {
 		t.Fatalf("empty summary = %v %q %q", at, status, message)
