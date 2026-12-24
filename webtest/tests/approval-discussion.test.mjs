@@ -253,6 +253,28 @@ test('questions use the gate attempt and bounded page-local history, never trigg
   assert.equal(app.document.querySelectorAll('.approval-discussion-answer').length,0);
 });
 
+test('a login page is not an accepted retry and does not erase the discussion',async t=>{
+  const app=await fixture(t);
+  const {document}=app;
+  app.router.post('/api/runs/discuss/retry','<html>Login</html>',200);
+  app.evaluate('syncRunControlState=async()=>{throw Error("unexpected refresh")}');
+  submit(app,'Keep this discussion');
+  await settle();
+  document.querySelector('[data-edit]').click();
+  await settle();
+  editPrompt(app,'Fix this');
+  document.querySelector('#confirmOkBtn').click();
+  await settle();
+  const panel=document.querySelector('.approval-discussion');
+  assert.ok(panel?.open);
+  assert.match(panel.querySelector('[role=status]').textContent,/无法确认重跑结果/);
+  assert.equal(app.router.calls.filter(c=>c.path.endsWith('/retry')).length,1);
+  panel.querySelector('[data-close]').click();
+  document.querySelector('[data-approval-discuss]').click();
+  await settle();
+  assert.match(document.querySelector('.approval-discussion-log').textContent,/Keep this discussion/);
+});
+
 for(const [button,target] of [['edit','work'],['review','review']]){
   test(`${button} requires confirmation and sends only edited instructions, not the discussion`,async t=>{
     const app=await fixture(t);
@@ -374,9 +396,9 @@ test('each answer shows its own partial repository coverage and keeps file names
   app.router.post(discussion,({body})=>body.diffRepositoryKeys.length?{
     answer:'Partial review',targets,diffIncluded:true,
     diffCoverage:[
-      {repository:'api',included:2,truncated:['service.go (working tree)']},
+      {repository:'api',included:2,truncated:['service.go (working tree)'],untracked:2,untrackedIncluded:1,targetBranch:'main',targetSha:'123456781234',headSha:'abcdef123456',remoteMismatch:true},
       {repository:'ui',included:1,omitted:['<a>.js (committed)']},
-      {repository:'lib',included:0,workingUnavailable:true,gitTruncated:true}
+      {repository:'lib',included:0,workingUnavailable:true,untrackedUnavailable:true,gitTruncated:true,committedUnavailable:true}
     ]
   }:{answer:'Summary',targets});
   submit(app,'Check changes');
@@ -386,6 +408,12 @@ test('each answer shows its own partial repository coverage and keeps file names
   assert.match(coverage.textContent,/已截断：service.go/);
   assert.match(coverage.textContent,/未附带：<a>.js/);
   assert.match(coverage.textContent,/工作区差异未读取到/);
+  assert.match(coverage.textContent,/main@12345678.*abcdef12/);
+  assert.match(coverage.textContent,/远端不同/);
+  assert.match(coverage.textContent,/未附带 2 个未跟踪文件/);
+  assert.match(coverage.textContent,/含 1 个未跟踪的源码文件/);
+  assert.match(coverage.textContent,/无法核对未跟踪文件/);
+  assert.match(coverage.textContent,/无法核对交付目标/);
   assert.equal(coverage.querySelector('a'),null);
   source.click();
   submit(app,'Summarize');

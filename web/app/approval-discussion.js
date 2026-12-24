@@ -112,7 +112,7 @@ function discussionCoverage(turn){
   const summary=document.createElement('summary');
   const count=rows.filter(row=>row.included>0).length;
   const incomplete=turn.skipped||rows.some(row=>row.truncated?.length||row.omitted?.length||row.filtered||
-    row.gitTruncated||row.workingUnavailable||row.committedUnavailable);
+    row.gitTruncated||row.workingUnavailable||row.committedUnavailable||row.untracked||row.untrackedUnavailable||row.remoteMismatch);
   summary.textContent=lfT(`已附带 ${count} 个仓库的源码差异`,`Source diffs from ${count} repositories`)+
     (incomplete?lfT(' · 未完整覆盖',' · Partial coverage'):'');
   details.appendChild(summary);
@@ -124,7 +124,12 @@ function discussionCoverage(turn){
     if(row.filtered)lines.push(lfT(`已过滤 ${row.filtered} 份非源码或受限差异`,`${row.filtered} non-source or restricted diffs filtered`));
     if(row.gitTruncated)lines.push(lfT('Git 返回的差异不完整','Git returned a partial patch'));
     if(row.workingUnavailable)lines.push(lfT('工作区差异未读取到','Working tree unavailable'));
-    if(row.committedUnavailable)lines.push(lfT('已提交差异未读取到','Committed diff unavailable'));
+    if(row.committedUnavailable)lines.push(lfT('无法核对交付目标，未附带已提交差异','Could not verify the delivery comparison. Committed diff not included.'));
+    if(row.targetSha&&row.headSha)lines.push(lfT(`目标 ${row.targetBranch}@${row.targetSha.slice(0,8)}，工作提交 ${row.headSha.slice(0,8)}`,`Target ${row.targetBranch}@${row.targetSha.slice(0,8)}, work commit ${row.headSha.slice(0,8)}`));
+    if(row.remoteMismatch)lines.push(lfT('工作区提交与远端不同或未确认，不能视为远端 PR 内容','Local commit differs from the remote or is unverified; not the remote PR diff.'));
+    if(row.untrackedIncluded)lines.push(lfT(`含 ${row.untrackedIncluded} 个未跟踪的源码文件（尚未提交）`,`Includes ${row.untrackedIncluded} untracked source files (not committed)`));
+    if(row.untrackedUnavailable)lines.push(lfT('无法核对未跟踪文件','Untracked files could not be checked'));
+    if(row.untracked)lines.push(lfT(`未附带 ${row.untracked} 个未跟踪文件`,`${row.untracked} untracked files not included`));
     const entry=document.createElement('p');
     entry.textContent=lines.join('\n');
     details.appendChild(entry);
@@ -155,7 +160,7 @@ function openApprovalDiscussion(opener){
       <textarea rows="2" maxlength="2000" aria-label="${lfT('提问','Question')}" placeholder="${lfT('有哪些改动？还有哪些风险？','What changed? What remains unverified?')}"></textarea>
       <div class="approval-discussion-bar">
         <div class="approval-discussion-sources" hidden>
-          <label><input type="checkbox" data-diff>${lfT('附带部分源码差异给模型','Include partial source diffs')}<span data-diff-count></span></label>
+          <label><input type="checkbox" data-diff>${lfT('附带部分源码差异（含新文件）','Include partial source diffs and new files')}<span data-diff-count></span></label>
           <div data-diff-list role="group" aria-label="${lfT('选择附带差异的仓库','Repositories to include')}" data-i18n-skip></div>
         </div>
         <button type="submit" class="button primary">${lfT('发送','Send')}</button></div>
@@ -351,7 +356,10 @@ function openApprovalDiscussion(opener){
       if(context==null)return;
       status.textContent=lfT('正在提交，请稍候…','Submitting…');
       panel.showModal();
-      await requestRunActivation(id,'retry',{nodeId:target,fromApprovalId:nodeId,expected,context:context.trim()});
+      if(typeof recheckViewedReview==='function')await recheckViewedReview(id);
+      const receipt=await requestRunActivation(id,'retry',{nodeId:target,fromApprovalId:nodeId,expected,context:context.trim()});
+      // Keep the thread until the control endpoint explicitly accepts the retry.
+      if(receipt?.ok!==true||receipt.error||receipt.workspaceRestore)throw new Error(lfT('无法确认重跑结果，请先刷新运行状态。','Rerun outcome unknown. Refresh the run status first.'));
       accepted=true;
       approvalThreads.delete(key);
       const updated=await syncRunControlState(id);

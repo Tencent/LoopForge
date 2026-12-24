@@ -29,6 +29,7 @@ func TestIssueDispatchCreatesTaskAndRun(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { s.Close() })
+	setTestDispatchRepository(t, s, "platform")
 	if err := s.PutWorkflow(domain.WorkflowDefinition{ID: "issue-test", Name: "Issue test", Version: 1, SandboxProfileID: "test-native", Nodes: []domain.WorkflowNode{{ID: "approval", Name: "Approval", Type: "approval", MaxAttempts: 1}}}); err != nil {
 		t.Fatal(err)
 	}
@@ -86,6 +87,7 @@ func TestDispatchTAPDIssuePutsStoryIdentityInInput(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { s.Close() })
+	setTestDispatchRepository(t, s, "platform")
 	if err := s.PutWorkflow(domain.WorkflowDefinition{ID: "tapd-identity", Name: "TAPD identity", Version: 1, SandboxProfileID: "test-native", Nodes: []domain.WorkflowNode{{ID: "approval", Name: "Approval", Type: "approval", MaxAttempts: 1}}}); err != nil {
 		t.Fatal(err)
 	}
@@ -217,6 +219,7 @@ func TestIssueDispatchUsesTriggerUserCredentials(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { s.Close() })
+	setTestDispatchRepository(t, s, "platform")
 	operator := domain.User{ID: 88, LoginName: "operator", ChineseName: "点运行"}
 	if err := s.PutUser(operator); err != nil {
 		t.Fatal(err)
@@ -263,6 +266,7 @@ func TestExternalIssueDispatchKeepsExplicitWorkflow(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { s.Close() })
+	setTestDispatchRepository(t, s, "platform")
 	workflow := domain.WorkflowDefinition{
 		ID: "gongfeng-bwrap-override", Name: "Gongfeng bwrap override", Version: 1, SandboxProfileID: "test-native",
 		Nodes: []domain.WorkflowNode{{ID: "approval", Name: "Approval", Type: "approval", MaxAttempts: 1}},
@@ -302,6 +306,7 @@ func TestIssueDispatchSecondLaneKeepsDefaultSOP(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { s.Close() })
+	setTestDispatchRepository(t, s, "platform")
 	backend := domain.WorkflowDefinition{ID: "wf-backend-lane", Name: "Backend", SOPLane: "backend", Version: 1, SandboxProfileID: "test-native", Nodes: []domain.WorkflowNode{{ID: "approval", Name: "Approval", Type: "approval", MaxAttempts: 1}}}
 	frontend := domain.WorkflowDefinition{ID: "wf-frontend-lane", Name: "Frontend", SOPLane: "frontend", Version: 1, SandboxProfileID: "test-native", Nodes: []domain.WorkflowNode{{ID: "approval", Name: "Approval", Type: "approval", MaxAttempts: 1}}}
 	if err := s.PutWorkflow(backend); err != nil {
@@ -355,6 +360,7 @@ func TestIssueSOPBindingsRoundTripAndDispatchOwner(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(s.Close)
+	setTestDispatchRepository(t, s, "platform")
 	owner := domain.User{ID: 7, LoginName: "backend-owner", ChineseName: "后端责任人"}
 	operator := domain.User{ID: 88, LoginName: "operator", ChineseName: "点运行"}
 	if err := s.PutUser(owner); err != nil {
@@ -420,6 +426,7 @@ func TestRequirementInheritsProjectPlaybook(t *testing.T) {
 	}}); err != nil {
 		t.Fatal(err)
 	}
+	setTestDispatchRepository(t, s, "playbook")
 	e := engine.New(s, runtime.NewManager(filepath.Join(root, "workspaces")))
 	h := New(s, e, tracker.NewService(), "", "")
 	created := requestJSON[domain.Issue](t, h, http.MethodPost, "/api/issues", domain.Issue{
@@ -1148,6 +1155,7 @@ func TestIssueDispatchReturnsQueuedTask(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { s.Close() })
+	setTestDispatchRepository(t, s, "platform")
 	workflow := domain.WorkflowDefinition{ID: "dispatch-queued", Name: "Queued dispatch", Version: 1, SandboxProfileID: "test-native", Nodes: []domain.WorkflowNode{{ID: "approval", Type: "approval", MaxAttempts: 1}}}
 	if err := s.PutWorkflow(workflow); err != nil {
 		t.Fatal(err)
@@ -1292,6 +1300,7 @@ func TestGongfengClosedIssueRejectsDispatch(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { s.Close() })
+	setTestDispatchRepository(t, s, "platform")
 	if err := s.PutWorkflow(domain.WorkflowDefinition{ID: "issue-fix-production", Name: "Issue fix", Version: 1, SandboxProfileID: "test-native", Nodes: []domain.WorkflowNode{{ID: "approval", Name: "Approval", Type: "approval", MaxAttempts: 1}}}); err != nil {
 		t.Fatal(err)
 	}
@@ -1378,6 +1387,7 @@ func TestMergedTAPDDeliveryRequiresExplicitReopen(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(s.Close)
+	setTestDispatchRepository(t, s, "platform")
 	wf := domain.WorkflowDefinition{ID: "requirement-development-production", Name: "Requirement", SandboxProfileID: "test-native", Nodes: []domain.WorkflowNode{{ID: "approval", Name: "Approval", Type: "approval", MaxAttempts: 1}}}
 	if err := s.PutWorkflow(wf); err != nil {
 		t.Fatal(err)
@@ -1420,6 +1430,7 @@ func TestRequirementDispatchesWithoutClarificationGate(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { s.Close() })
+	setTestDispatchRepository(t, s, "platform")
 	wf := domain.WorkflowDefinition{ID: "requirement-gated", Name: "Requirement gated", SandboxProfileID: "test-native", Nodes: []domain.WorkflowNode{{ID: "approval", Name: "Approval", Type: "approval", MaxAttempts: 1}}}
 	if err := s.PutWorkflow(wf); err != nil {
 		t.Fatal(err)
@@ -1449,6 +1460,7 @@ func TestScheduledDispatchDoesNotRequireClarification(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { s.Close() })
+	setTestDispatchRepository(t, s, "platform")
 	wf := domain.WorkflowDefinition{ID: "req-sched-wf", Name: "Req", SandboxProfileID: "test-native", Nodes: []domain.WorkflowNode{{ID: "approval", Name: "Approval", Type: "approval"}}}
 	if err := s.PutWorkflow(wf); err != nil {
 		t.Fatal(err)
@@ -1475,6 +1487,7 @@ func TestSyncedRequirementCanDispatchWithoutClarification(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { s.Close() })
+	setTestDispatchRepository(t, s, "platform")
 	wf := domain.WorkflowDefinition{ID: "req-sync-wf", Name: "Req", SandboxProfileID: "test-native", Nodes: []domain.WorkflowNode{{ID: "approval", Name: "Approval", Type: "approval"}}}
 	if err := s.PutWorkflow(wf); err != nil {
 		t.Fatal(err)
@@ -1504,6 +1517,7 @@ func TestReadyClarificationCanDispatch(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { s.Close() })
+	setTestDispatchRepository(t, s, "platform")
 	wf := domain.WorkflowDefinition{ID: "req-ready-wf", Name: "Req", SandboxProfileID: "test-native", Nodes: []domain.WorkflowNode{{ID: "approval", Name: "Approval", Type: "approval"}}}
 	if err := s.PutWorkflow(wf); err != nil {
 		t.Fatal(err)
@@ -1547,6 +1561,7 @@ func TestExistingIssueClarificationDoesNotStartOrBlockSOP(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { s.Close() })
+	setTestDispatchRepository(t, s, "platform")
 	wf := domain.WorkflowDefinition{ID: "issue-flow", Name: "Issue flow", SandboxProfileID: "test-native", Nodes: []domain.WorkflowNode{{ID: "approval", Name: "Approval", Type: "approval", MaxAttempts: 1}}}
 	if err := s.PutWorkflow(wf); err != nil {
 		t.Fatal(err)
@@ -1590,6 +1605,7 @@ func TestRequirementClarificationFinishesWithoutScore(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { s.Close() })
+	setTestDispatchRepository(t, s, "platform")
 	wf := domain.WorkflowDefinition{ID: "req-flow", Name: "Req flow", SandboxProfileID: "test-native", Nodes: []domain.WorkflowNode{{ID: "approval", Name: "Approval", Type: "approval", MaxAttempts: 1}}}
 	if err := s.PutWorkflow(wf); err != nil {
 		t.Fatal(err)
