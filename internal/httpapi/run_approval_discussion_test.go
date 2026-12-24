@@ -196,13 +196,23 @@ func TestApprovalDiscussionReadsStagedAndWorkingChanges(t *testing.T) {
 		mustRunWorkspaceGit(t, dir, "add", "staged.go")
 	}
 	root := filepath.Join(sandbox.RunWorkspace(r.ID), "lib")
-	for _, name := range []string{"working.js", "private.env", "untracked.go"} {
+	for _, name := range []string{"working.js", "private.env", "untracked.go", "config.php", "secret.go", "ignored.go", "notes.txt"} {
 		if err := os.WriteFile(filepath.Join(root, name), []byte("change-"+name+"\n"), 0600); err != nil {
 			t.Fatal(err)
 		}
 	}
 	mustRunWorkspaceGit(t, root, "add", "private.env")
 	mustRunWorkspaceGit(t, root, "add", "-N", "working.js")
+	mustWriteWorkspaceFile(t, filepath.Join(root, ".git", "info", "exclude"), "ignored.go\n")
+	mustWriteWorkspaceFile(t, filepath.Join(root, "binary.ts"), "binary-payload\x00")
+	if err := os.Symlink("secret.go", filepath.Join(root, "link.go")); err != nil {
+		t.Fatal(err)
+	}
+	index := filepath.Join(root, ".git", "index")
+	before, err := os.ReadFile(index)
+	if err != nil {
+		t.Fatal(err)
+	}
 	req := approvalDiscussionRequest{DiffRepositoryKeys: []string{discussionRepoOptions(r.Repositories)[1].Key}}
 	selected, ok := req.selectedRepos(r.RepositoryContexts())
 	if !ok {
@@ -212,8 +222,18 @@ func TestApprovalDiscussionReadsStagedAndWorkingChanges(t *testing.T) {
 	got := h.discussionPrompt(t.Context(), r, req, changes, f.designated)
 	if len(changes.Coverage) != 1 || changes.Coverage[0].Repository != "lib" ||
 		!strings.Contains(got, "change-lib") || !strings.Contains(got, "change-working.js") ||
-		strings.Contains(got, "change-other") || strings.Contains(got, "private.env") || strings.Contains(got, "untracked.go") {
+		!strings.Contains(got, "change-untracked.go") || !strings.Contains(got, "untracked.go (untracked)") ||
+		changes.Coverage[0].UntrackedIncluded != 1 || changes.Coverage[0].Untracked != 5 ||
+		strings.Contains(got, "change-other") || strings.Contains(got, "private.env") {
 		t.Fatal("model input did not respect repository selection or source filters")
+	}
+	for _, hidden := range []string{"config.php", "secret.go", "ignored.go", "binary-payload", "link.go", "notes.txt"} {
+		if strings.Contains(got, hidden) {
+			t.Fatalf("included restricted content: %s", hidden)
+		}
+	}
+	if after, err := os.ReadFile(index); err != nil || string(after) != string(before) {
+		t.Fatal("discussion altered the Git index")
 	}
 }
 

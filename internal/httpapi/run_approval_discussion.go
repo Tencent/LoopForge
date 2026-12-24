@@ -224,7 +224,8 @@ func (h *runsHandlers) discussionPrompt(ctx context.Context, run domain.Run, req
 		coverage = append(coverage, gin.H{"repository": row.Repository, "included": row.Included, "truncated": len(row.Truncated),
 			"targetBranch": row.TargetBranch, "targetSha": row.TargetSHA, "headSha": row.HeadSHA, "remoteMismatch": row.RemoteMismatch,
 			"committedUnavailable": row.CommittedUnavailable, "untrackedNotIncluded": row.Untracked,
-			"omitted": len(row.Omitted) + row.Other + row.Filtered, "gitIncomplete": row.GitTruncated || row.WorkingUnavailable || row.CommittedUnavailable || row.Untracked > 0 || row.RemoteMismatch})
+			"untrackedIncluded": row.UntrackedIncluded, "untrackedUnavailable": row.UntrackedUnavailable,
+			"omitted": len(row.Omitted) + row.Other + row.Filtered, "gitIncomplete": row.GitTruncated || row.WorkingUnavailable || row.CommittedUnavailable || row.UntrackedUnavailable || row.Untracked > 0 || row.RemoteMismatch || len(row.Truncated) > 0 || len(row.Omitted) > 0})
 	}
 	payload, _ := json.Marshal(gin.H{"requirement": truncateRunes(run.Input, 3200),
 		"humanNotes": truncateRunes(run.HumanContext, 1200), "repositories": repos, "stepReports": reports,

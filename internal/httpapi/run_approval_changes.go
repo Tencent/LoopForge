@@ -3,6 +3,7 @@ package httpapi
 import (
 	"context"
 	"encoding/json"
+	"io/fs"
 	"path"
 	"sort"
 	"strconv"
@@ -73,6 +74,8 @@ type discussionDiffCoverage struct {
 	HeadSHA              string   `json:"headSha,omitempty"`
 	RemoteMismatch       bool     `json:"remoteMismatch,omitempty"`
 	Untracked            int      `json:"untracked,omitempty"`
+	UntrackedIncluded    int      `json:"untrackedIncluded,omitempty"`
+	UntrackedUnavailable bool     `json:"untrackedUnavailable,omitempty"`
 	GitTruncated         bool     `json:"gitTruncated,omitempty"`
 }
 
@@ -90,6 +93,7 @@ type discussionRepoDiff struct {
 type discussionPatch struct {
 	name, text   string
 	gitTruncated bool
+	untracked    bool
 }
 
 // Read each checkout separately: a combined Runner diff has no repository
@@ -137,12 +141,16 @@ func (h *runsHandlers) discussionRepository(ctx context.Context, userID int64, r
 	result := discussionRepoDiff{coverage: discussionDiffCoverage{Repository: truncateRunes(repo.Name, 100)}}
 	run.Repositories = []domain.RepositoryContext{repo}
 	var live gitwork.ReviewDiff
+	var readRunner func(string, string, any) bool
 	if runnerID != "" {
-		resp, status, _ := h.requestRunnerWorkspace(ctx, runnerID, domain.RunnerWorkspaceRequest{
-			RunID: runnerWorkspaceRunID(run), RunStatus: run.Status, WorkspaceLayout: run.ExecutionContext.RunnerWorkspaceLayout,
-			Repositories: run.Repositories, Operation: domain.RunnerWorkspaceOperationDiff,
-		})
-		result.coverage.WorkingUnavailable = status != 0 || resp.Error != "" || resp.Status >= 400 || json.Unmarshal(resp.Payload, &live) != nil
+		readRunner = func(op, file string, dest any) bool {
+			resp, status, _ := h.requestRunnerWorkspace(ctx, runnerID, domain.RunnerWorkspaceRequest{
+				RunID: runnerWorkspaceRunID(run), RunStatus: run.Status, WorkspaceLayout: run.ExecutionContext.RunnerWorkspaceLayout,
+				Repositories: run.Repositories, Operation: op, Path: file,
+			})
+			return status == 0 && resp.Error == "" && resp.Status < 400 && json.Unmarshal(resp.Payload, dest) == nil
+		}
+		result.coverage.WorkingUnavailable = !readRunner(domain.RunnerWorkspaceOperationDiff, "", &live)
 	} else {
 		var err error
 		live.Diff, live.Truncated, err = readWorkspaceDiff(ctx, root, run, "")
@@ -152,8 +160,12 @@ func (h *runsHandlers) discussionRepository(ctx context.Context, userID int64, r
 	if section.Problem == "branch_changed" {
 		result.coverage.WorkingUnavailable = true
 	}
+	result.coverage.Untracked = section.Untracked
 	if !result.coverage.WorkingUnavailable {
 		result.addSource("working tree", live)
+		if !repo.ReadOnly && !repo.AlignOnly && (section.Uncommitted == nil || section.Untracked > 0) {
+			result.addUntracked(ctx, root, run, readRunner)
+		}
 	}
 	if section.Problem != "" {
 		result.coverage.CommittedUnavailable = true
@@ -162,11 +174,89 @@ func (h *runsHandlers) discussionRepository(ctx context.Context, userID int64, r
 		result.coverage.TargetSHA = section.TargetSHA
 		result.coverage.HeadSHA = section.HeadSHA
 		result.coverage.RemoteMismatch = section.HeadSHA != section.RemoteHead
-		result.coverage.Untracked = section.Untracked
 		result.coverage.Filtered += section.Filtered
 		result.addSource("committed", section.ReviewDiff)
 	}
 	return result
+}
+
+func discussionSourcePath(file string) bool {
+	name := strings.ToLower(file)
+	if workspacePathSensitive(file) || strings.Contains(name, "config.") || strings.Contains(name, "secret") || strings.Contains(name, "credential") {
+		return false
+	}
+	switch path.Ext(name) {
+	case ".go", ".php", ".java", ".kt", ".py", ".rb", ".rs", ".c", ".cpp", ".cs", ".js", ".ts", ".jsx", ".tsx", ".vue", ".css", ".html", ".swift":
+		return true
+	}
+	return false
+}
+
+// git diff HEAD excludes new, unstaged files. Use the same read-only status
+// and file operations as the IDE, never stage files or follow user-supplied paths.
+func (r *discussionRepoDiff) addUntracked(ctx context.Context, root string, run domain.Run, readRunner func(string, string, any) bool) {
+	const maxReads = 12 // per checkout, including failed reads
+	var info struct {
+		Changes []workspaceChange
+		Warning string
+	}
+	if readRunner != nil {
+		if !readRunner(domain.RunnerWorkspaceOperationInfo, "", &info) || info.Changes == nil {
+			r.coverage.UntrackedUnavailable = true
+			return
+		}
+	} else {
+		info.Changes, info.Warning = collectWorkspaceChanges(ctx, root, run)
+	}
+	if info.Warning != "" {
+		r.coverage.UntrackedUnavailable = true
+		return
+	}
+	prefix := path.Clean(run.Repositories[0].WorkspaceDir)
+	if prefix == "." {
+		prefix = ""
+	} else {
+		prefix += "/"
+	}
+	count, reads := 0, 0
+	for _, change := range info.Changes {
+		if change.Index != "?" || change.Worktree != "?" {
+			continue
+		}
+		count++
+		file, inside := strings.CutPrefix(change.Path, prefix)
+		if !inside || !fs.ValidPath(change.Path) || strings.ContainsAny(change.Path, "\\\r\n\x00") ||
+			strings.TrimSpace(change.Path) != change.Path || workspacePathSensitive(change.Path) ||
+			!discussionSourcePath(file) || gitwork.Excluded(file) || strings.Contains("/"+file, "/.") || strings.Contains("/"+strings.ToLower(file), "/config/") {
+			continue
+		}
+		if reads >= maxReads || ctx.Err() != nil {
+			continue
+		}
+		reads++
+		var content string
+		if readRunner != nil {
+			var data struct{ Path, Content string }
+			if !readRunner(domain.RunnerWorkspaceOperationFile, change.Path, &data) || data.Path != change.Path {
+				continue
+			}
+			content = data.Content
+		} else {
+			var err error
+			content, _, err = readWorkspaceFile(root, change.Path)
+			if err != nil {
+				continue
+			}
+		}
+		if content == "" || len(content) > workspaceFileLimit || strings.ContainsRune(content, 0) || !utf8.ValidString(content) {
+			continue
+		}
+		label := truncateRunes(file, 180) + " (untracked)"
+		snippet := limitRunes(content, discussionDiffBudget)
+		r.files = append(r.files, discussionPatch{name: label, text: label + "\n" + snippet + "\n", untracked: true, gitTruncated: snippet != content})
+	}
+	// The workspace listing may have already hidden restricted entries.
+	r.coverage.Untracked = max(r.coverage.Untracked, count)
 }
 
 // Preserve the source-only filter. A filtered path is never echoed in coverage.
@@ -179,20 +269,13 @@ func (r *discussionRepoDiff) addSource(kind string, patch gitwork.ReviewDiff) {
 	for i, chunk := range chunks {
 		header, body, ok := strings.Cut(strings.TrimPrefix(chunk, "diff --git "), "\n")
 		from, to, paired := strings.Cut(header, " b/")
-		name := strings.ToLower(to)
-		if !ok || !paired || from != "a/"+to || workspacePathSensitive(to) ||
-			strings.Contains(body, "120000\n") || strings.Contains(body, "Binary files ") ||
-			strings.Contains(name, "config.") || strings.Contains(name, "secret") || strings.Contains(name, "credential") {
+		if !ok || !paired || from != "a/"+to || !discussionSourcePath(to) ||
+			strings.Contains(body, "120000\n") || strings.Contains(body, "Binary files ") {
 			r.coverage.Filtered++
 			continue
 		}
-		switch path.Ext(name) {
-		case ".go", ".php", ".java", ".kt", ".py", ".rb", ".rs", ".c", ".cpp", ".cs", ".js", ".ts", ".jsx", ".tsx", ".vue", ".css", ".html", ".swift":
-			label := truncateRunes(to, 180) + " (" + kind + ")"
-			r.files = append(r.files, discussionPatch{name: label, text: label + "\n" + strings.ToValidUTF8(body, "") + "\n", gitTruncated: patch.Truncated && i == len(chunks)-1})
-		default:
-			r.coverage.Filtered++
-		}
+		label := truncateRunes(to, 180) + " (" + kind + ")"
+		r.files = append(r.files, discussionPatch{name: label, text: label + "\n" + strings.ToValidUTF8(body, "") + "\n", gitTruncated: patch.Truncated && i == len(chunks)-1})
 	}
 }
 
@@ -259,6 +342,10 @@ func distributeDiscussionDiff(repos []discussionRepoDiff, budget int) discussion
 				out.WriteString(title)
 			}
 			c.Included++
+			if file.untracked {
+				c.UntrackedIncluded++
+				c.Untracked--
+			}
 			if size < sizes[j] || file.gitTruncated {
 				c.Truncated = append(c.Truncated, file.name)
 			}

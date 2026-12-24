@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"encoding/json"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -120,9 +121,9 @@ func TestApprovalDiscussionRunnerSeparatesRepositories(t *testing.T) {
 	}
 	done := make(chan discussionDiff, 1)
 	go func() { done <- h.discussionChanges(t.Context(), f.designated.ID, r, selected) }()
-	// No remote or credential is available. Only working-tree diffs may
-	// be requested, not the obsolete recorded checkout comparison.
-	for range len(wanted) {
+	// Without a target we can still request working diffs, status and new
+	// sources, but never the obsolete recorded checkout comparison.
+	for range len(wanted) * 3 {
 		select {
 		case message := <-conn.send:
 			req := message.WorkspaceRequest
@@ -133,11 +134,26 @@ func TestApprovalDiscussionRunnerSeparatesRepositories(t *testing.T) {
 			if name == "" {
 				t.Fatal("read an unchecked checkout")
 			}
-			patch := gitwork.ReviewDiff{Repository: name, Diff: discussionPatchForTest(name+".ts", strings.Repeat("x", 15000))}
-			if req.Operation != domain.RunnerWorkspaceOperationDiff {
+			var response any
+			switch req.Operation {
+			case domain.RunnerWorkspaceOperationDiff:
+				response = gitwork.ReviewDiff{Repository: name, Diff: discussionPatchForTest(name+".ts", strings.Repeat("x", 15000))}
+			case domain.RunnerWorkspaceOperationInfo:
+				response = map[string]any{"changes": []workspaceChange{
+					{Path: "unchecked/extra.go", Index: "?", Worktree: "?"},
+					{Path: name + "/../outside.go", Index: "?", Worktree: "?"},
+					{Path: name + "/config.go", Index: "?", Worktree: "?"},
+					{Path: name + "/new.go", Index: "?", Worktree: "?"},
+				}}
+			case domain.RunnerWorkspaceOperationFile:
+				if req.Path != name+"/new.go" {
+					t.Fatalf("unexpected file: %q", req.Path)
+				}
+				response = map[string]any{"path": req.Path, "content": "new-source-" + name}
+			default:
 				t.Fatal(req.Operation)
 			}
-			body, err := json.Marshal(patch)
+			body, err := json.Marshal(response)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -152,9 +168,42 @@ func TestApprovalDiscussionRunnerSeparatesRepositories(t *testing.T) {
 	}
 	for i, repo := range wanted {
 		row := got.Coverage[i]
-		if row.Repository != repo.Name || !row.CommittedUnavailable || row.Included != 1 || len(row.Truncated) != 1 || !strings.Contains(got.Text, repo.Name+".ts") {
+		if row.Repository != repo.Name || !row.CommittedUnavailable || row.Included != 2 || len(row.Truncated) != 1 || !strings.Contains(got.Text, repo.Name+".ts") ||
+			row.UntrackedIncluded != 1 || row.Untracked != 3 || !strings.Contains(got.Text, "new-source-"+repo.Name) {
 			t.Fatalf("incomplete or out-of-order report: %+v", row)
 		}
+	}
+}
+
+func TestApprovalDiscussionUntrackedLimitsAndUnavailable(t *testing.T) {
+	run := domain.Run{Repositories: []domain.RepositoryContext{{WorkspaceDir: "app"}}}
+	var repo discussionRepoDiff
+	repo.addUntracked(t.Context(), "", run, func(string, string, any) bool { return false })
+	if !repo.coverage.UntrackedUnavailable {
+		t.Fatal("missing status reported as clean")
+	}
+	repo = discussionRepoDiff{}
+	var changes []workspaceChange
+	for i := 0; i < 15; i++ {
+		changes = append(changes, workspaceChange{Path: "app/" + string(rune('a'+i)) + ".go", Index: "?", Worktree: "?"})
+	}
+	reads := 0
+	repo.addUntracked(t.Context(), "", run, func(op, file string, dest any) bool {
+		var payload any = map[string]any{"changes": changes}
+		if op == domain.RunnerWorkspaceOperationFile {
+			reads++
+			if reads == 1 {
+				return false
+			}
+			payload = map[string]any{"path": file, "content": strings.Repeat("界", 1000)}
+		}
+		body, _ := json.Marshal(payload)
+		return json.Unmarshal(body, dest) == nil
+	})
+	got := distributeDiscussionDiff([]discussionRepoDiff{repo}, 200)
+	row := got.Coverage[0]
+	if reads != 12 || row.UntrackedIncluded != 1 || row.Untracked != 14 || len(row.Truncated) != 1 || utf8.RuneCountInString(got.Text) > 200 {
+		t.Fatalf("unbounded reads or inaccurate coverage: %d %+v", reads, row)
 	}
 }
 
@@ -168,5 +217,18 @@ func TestApprovalDiscussionUsesVerifiedTarget(t *testing.T) {
 	unverified := h.discussionChanges(t.Context(), 9999, run, run.Repositories)
 	if len(unverified.Coverage) != 1 || !unverified.Coverage[0].CommittedUnavailable || unverified.Text != "" {
 		t.Fatal("borrowed credentials or recorded diff", unverified)
+	}
+	root, _ := f.e.LocalRunWorkspace(run)
+	dir := filepath.Join(root, run.Repositories[0].WorkspaceDir)
+	mustWriteWorkspaceFile(t, filepath.Join(dir, "handlers", "new.go"), "package newhandler\n")
+	got = h.discussionChanges(t.Context(), f.user.ID, run, run.Repositories)
+	if !strings.Contains(got.Text, "handlers/new.go (untracked)") || !strings.Contains(got.Text, "ours.go (committed)") ||
+		got.Coverage[0].UntrackedIncluded != 1 || got.Coverage[0].Untracked != 0 || len(got.Coverage[0].Truncated) > 0 {
+		t.Fatalf("new file omitted or counted twice: %+v", got.Coverage)
+	}
+	mustRunWorkspaceGit(t, dir, "checkout", "-qb", "unexpected")
+	got = h.discussionChanges(t.Context(), f.user.ID, run, run.Repositories)
+	if got.Text != "" || !got.Coverage[0].WorkingUnavailable {
+		t.Fatal("included changes after branch switch")
 	}
 }
