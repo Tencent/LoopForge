@@ -533,7 +533,10 @@ func (r *NotificationsRepo) enqueueRunNotifications(tx *gorm.DB, run domain.Run,
 	if nodeTrigger == "" && runTrigger == "" {
 		return nil
 	}
-	reminderAt := approvalReminderTime(run, event, nodeTrigger)
+	reminder := approvalReminder{at: approvalReminderTime(run, event, nodeTrigger)}
+	if !reminder.at.IsZero() {
+		reminder.text = r.waitingReminderText(tx, run, event.NodeID)
+	}
 	lang := locale.Language(run.ExecutionContext.Language)
 	run.WorkflowSnapshot = run.WorkflowSnapshot.LocalizedTemplate(lang)
 	nodes := append([]domain.WorkflowNode(nil), run.WorkflowSnapshot.Nodes...)
@@ -580,12 +583,12 @@ func (r *NotificationsRepo) enqueueRunNotifications(tx *gorm.DB, run domain.Run,
 			item := domain.NotificationDelivery{ProjectID: projectID, BotID: binding.BotID, RunID: run.ID, NodeID: nodeID, EventType: trigger, Attempt: attempt, ReworkCount: rework, SourceType: "run", SourceID: run.ID, SourceName: sourceName}
 			key := fmt.Sprintf("run:%s:%d:%s", run.ID, seq, binding.BotID)
 			context := domain.NotificationContext{Language: lang, Values: values, Result: result, Fallback: sourceName + lang.Text("：", ": ") + values["status"] + lang.Text("。请在平台查看详情。", ". View the run in LoopForge."), SourceType: "run"}
-			if err := r.enqueueNotification(tx, key, binding, context, item, reminderAt); err != nil {
+			if err := r.enqueueNotification(tx, key, binding, context, item, reminder); err != nil {
 				return err
 			}
 		}
 	}
-	return r.enqueueOriginNotification(tx, run, event, seq, nodeTrigger, runTrigger, reminderAt)
+	return r.enqueueOriginNotification(tx, run, event, seq, nodeTrigger, runTrigger, reminder)
 }
 
 func approvalReminderTime(run domain.Run, event domain.RunEvent, trigger string) time.Time {
@@ -601,11 +604,16 @@ func approvalReminderTime(run domain.Run, event domain.RunEvent, trigger string)
 	return start.Add(time.Hour)
 }
 
-func saveNotificationDelivery(tx *gorm.DB, item domain.NotificationDelivery, reminderAt time.Time) error {
+type approvalReminder struct {
+	at   time.Time
+	text string
+}
+
+func saveNotificationDelivery(tx *gorm.DB, item domain.NotificationDelivery, reminder approvalReminder) error {
 	if err := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&item).Error; err != nil {
 		return err
 	}
-	if reminderAt.IsZero() || item.Status != "pending" || item.EventType != "waiting" || item.WaitingPolicy == "event" {
+	if reminder.at.IsZero() || item.Status != "pending" || item.EventType != "waiting" || item.WaitingPolicy == "event" {
 		return nil
 	}
 	// A workflow binding and its originating chat can address the same
@@ -613,8 +621,8 @@ func saveNotificationDelivery(tx *gorm.DB, item domain.NotificationDelivery, rem
 	key := fmt.Sprintf("waiting-reminder:%q:%q:%d:%d:%q:%q:%q", item.RunID, item.NodeID, item.Attempt, item.ReworkCount, item.BotID, item.TargetType, item.TargetID)
 	item.ID = hexSHA256(key)
 	item.EventType = domain.NotificationEventWaitingReminder
-	item.Content = "该节点已等待人工处理至少 1 小时。\n\n" + item.Content
-	item.NextAttemptAt = reminderAt
+	item.Content, item.ContentSource = reminder.text, "template"
+	item.NextAttemptAt = reminder.at
 	return tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&item).Error
 }
 
@@ -642,7 +650,7 @@ var englishOriginTemplates = map[string]string{
 // run. A run failure already explained by a node failure is not repeated.
 // When the LOOP itself notifies the same person through the same Bot the
 // delivery key is shared, so only one message goes out.
-func (r *NotificationsRepo) enqueueOriginNotification(tx *gorm.DB, run domain.Run, event domain.RunEvent, seq int64, nodeTrigger, runTrigger string, reminderAt time.Time) error {
+func (r *NotificationsRepo) enqueueOriginNotification(tx *gorm.DB, run domain.Run, event domain.RunEvent, seq int64, nodeTrigger, runTrigger string, reminder approvalReminder) error {
 	kind := ""
 	switch {
 	case event.NodeID != "" && (nodeTrigger == "waiting" || nodeTrigger == "failed"):
@@ -746,7 +754,7 @@ func (r *NotificationsRepo) enqueueOriginNotification(tx *gorm.DB, run domain.Ru
 	item.Content, item.ContentSource, item.Status = content, source, "pending"
 	item.CreatedAt = time.Now().UTC()
 	item.NextAttemptAt = item.CreatedAt
-	return saveNotificationDelivery(tx, item, reminderAt)
+	return saveNotificationDelivery(tx, item, reminder)
 }
 
 // runNotificationBindings selects the bindings evaluated for one node of a run.
@@ -794,7 +802,7 @@ func (r *NotificationsRepo) enqueueTaskNotifications(tx *gorm.DB, sourceType, id
 		item := domain.NotificationDelivery{ProjectID: projectID, BotID: binding.BotID, EventType: trigger, SourceType: sourceType, SourceID: id, SourceName: name}
 		key := fmt.Sprintf("%s:%s:%d:%s:%s", sourceType, id, at.UTC().UnixMilli(), trigger, binding.BotID)
 		context := domain.NotificationContext{Language: lang, Values: values, Result: result, Fallback: name + lang.Text("：", ": ") + values["status"] + lang.Text("。请在平台查看详情。", ". View the execution in LoopForge."), SourceType: sourceType}
-		if err := r.enqueueNotification(tx, key, binding, context, item, time.Time{}); err != nil {
+		if err := r.enqueueNotification(tx, key, binding, context, item, approvalReminder{}); err != nil {
 			return err
 		}
 	}
@@ -823,7 +831,7 @@ func notificationStatus(trigger, scope string, languages ...locale.Language) str
 		return lang.Text("需要人工处理", "Human action needed")
 	}
 }
-func (r *NotificationsRepo) enqueueNotification(tx *gorm.DB, key string, binding domain.NotificationBinding, context domain.NotificationContext, item domain.NotificationDelivery, reminderAt time.Time) error {
+func (r *NotificationsRepo) enqueueNotification(tx *gorm.DB, key string, binding domain.NotificationBinding, context domain.NotificationContext, item domain.NotificationDelivery, reminder approvalReminder) error {
 	var row notificationBotRow
 	if err := tx.Where("id = ?", binding.BotID).First(&row).Error; err == gorm.ErrRecordNotFound {
 		return nil
@@ -881,7 +889,7 @@ func (r *NotificationsRepo) enqueueNotification(tx *gorm.DB, key string, binding
 	}
 	item.CreatedAt = time.Now().UTC()
 	item.NextAttemptAt = item.CreatedAt
-	return saveNotificationDelivery(tx, item, reminderAt)
+	return saveNotificationDelivery(tx, item, reminder)
 }
 func (r *NotificationsRepo) ValidateNotificationBindings(projectID string, bindings []domain.NotificationBinding, task bool) error {
 	return r.validateNotificationBindings(r.DB, projectID, bindings, task)

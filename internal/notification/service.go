@@ -3,6 +3,7 @@ package notification
 import (
 	"agentflow/internal/botinteraction"
 	"agentflow/internal/domain"
+	"agentflow/internal/locale"
 	"agentflow/internal/repo"
 	"context"
 	"crypto/rand"
@@ -271,6 +272,9 @@ func (s *Service) ProcessOne(ctx context.Context) (bool, error) {
 		return finish("cancelled", "通知项目不匹配")
 	}
 	reminder := item.EventType == domain.NotificationEventWaitingReminder
+	if reminder && (item.RunID == "" || item.NodeID == "") {
+		return finish("expired", "提醒缺少运行或节点")
+	}
 	if reminder && item.Origin != domain.NotificationOriginChat &&
 		(bot.Target == nil || bot.Target.ID != item.TargetID || bot.Target.Type != item.TargetType) {
 		return finish("target_unavailable", "当前通知接收会话已变更")
@@ -285,6 +289,7 @@ func (s *Service) ProcessOne(ctx context.Context) (bool, error) {
 	if item.SourceType == "assistant_task" && !s.Store.AssistantTaskExists(item.ProjectID, item.SourceID) {
 		return finish("cancelled", "AI 助手任务已删除或项目已变更")
 	}
+	var reminderLang locale.Language
 	if item.RunID != "" {
 		run, ok := s.Store.RunState(item.RunID)
 		if !ok {
@@ -293,6 +298,14 @@ func (s *Service) ProcessOne(ctx context.Context) (bool, error) {
 		if actionableWaiting && waitingNodeStale(run, *item) {
 			return finish("expired", "节点已无需人工处理")
 		}
+		if reminder {
+			if domain.RunProjectID(run, run.WorkflowSnapshot.ProjectID) != item.ProjectID {
+				return finish("expired", "提醒与当前运行项目不匹配")
+			}
+			reminderLang = locale.Language(run.ExecutionContext.Language)
+			item.Content = s.Store.WaitingReminderText(run, *item)
+			item.ContentSource = "template"
+		}
 	}
 	if item.EventType == "waiting" && item.WaitingPolicy == "event" {
 		run, _ := s.Store.RunState(item.RunID)
@@ -300,7 +313,7 @@ func (s *Service) ProcessOne(ctx context.Context) (bool, error) {
 			item.Content += "\n\n此消息记录进入等待的状态；当前该次等待已结束，无需按旧提醒操作。"
 		}
 	}
-	if item.ReportState == "pending" {
+	if !reminder && item.ReportState == "pending" {
 		if err := s.generateReport(ctx, item); err != nil {
 			return true, err
 		}
@@ -318,6 +331,13 @@ func (s *Service) ProcessOne(ctx context.Context) (bool, error) {
 			link = address + "/#/dashboard"
 		} else {
 			link = address + "/#/runs/" + url.PathEscape(item.RunID)
+		}
+	}
+	if reminder {
+		if domain.UsablePublicURL(link) {
+			link = "[" + reminderLang.Text("查看详情", "View details") + "](" + strings.NewReplacer("(", "%28", ")", "%29").Replace(link) + ")"
+		} else {
+			link = reminderLang.Text("请在平台运行记录中查看。", "See the run in LoopForge.")
 		}
 	}
 	content = strings.ReplaceAll(content, domain.NotificationURLMarker, link)
