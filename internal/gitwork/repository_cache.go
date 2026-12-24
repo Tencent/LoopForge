@@ -3,6 +3,7 @@ package gitwork
 import (
 	"context"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -71,12 +72,17 @@ func CloneFromRepositoryCache(ctx context.Context, root, repositoryID, remote, b
 		if err := refreshLockedCache(ctx, dir, remote, watch); err != nil {
 			return err
 		}
-		if err := requireEmptyCloneDirectory(workspace); err != nil {
+		root, err := openEmptyCloneDirectory(workspace)
+		if err != nil {
 			return err
 		}
+		defer root.Close()
+		// Keep the checked directory pinned through the clone so rollback can
+		// only clear the directory whose emptiness was verified, never a new
+		// directory that was moved to the same path afterwards.
 		defer func() {
 			if err != nil {
-				_ = emptyDirectory(workspace)
+				_ = emptyOpenDirectory(root)
 			}
 		}()
 
@@ -91,6 +97,9 @@ func CloneFromRepositoryCache(ctx context.Context, root, repositoryID, remote, b
 		}, watch)
 		if err != nil {
 			return fmt.Errorf("git clone from repository cache: %w (%s)", err, tail)
+		}
+		if !cloneDirectoryStillPinned(workspace, root) {
+			return fmt.Errorf("clone directory %s was replaced during checkout", workspace)
 		}
 		return localGit(ctx, "-C", workspace, "remote", "set-url", "origin", remote)
 	})
@@ -154,29 +163,110 @@ func replaceLockedCache(ctx context.Context, dir, remote string, watch procwatch
 }
 
 func requireEmptyCloneDirectory(dir string) error {
-	entries, err := os.ReadDir(dir)
+	root, err := openEmptyCloneDirectory(dir)
 	if err != nil {
 		return err
 	}
-	if len(entries) != 0 {
-		return fmt.Errorf("repository checkout directory is not empty")
+	return root.Close()
+}
+
+// openEmptyCloneDirectory opens a pinned directory handle whose contents are
+// empty. The caller owns the returned Root and must close it.
+func openEmptyCloneDirectory(dir string) (*os.Root, error) {
+	root, err := openCloneDirectory(dir)
+	if err != nil {
+		return nil, err
 	}
-	return nil
+	entries, err := fs.ReadDir(root.FS(), ".")
+	if err != nil {
+		_ = root.Close()
+		return nil, err
+	}
+	if len(entries) != 0 {
+		_ = root.Close()
+		return nil, fmt.Errorf("repository checkout directory is not empty")
+	}
+	return root, nil
 }
 
 // emptyDirectory removes the contents of dir but keeps dir itself, whose
-// inode a sandbox may have bound.
+// inode a sandbox may have bound. Children are removed through os.Root so a
+// replaced path cannot escape the opened directory.
 func emptyDirectory(dir string) error {
-	entries, err := os.ReadDir(dir)
+	root, err := openCloneDirectory(dir)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	return emptyOpenDirectory(root)
+}
+
+// cloneDirectoryStillPinned reports whether the path still resolves to the
+// directory handle opened before checkout, so later path-based commands do not
+// run against a replacement directory.
+func cloneDirectoryStillPinned(dir string, root *os.Root) bool {
+	pathInfo, err := os.Lstat(dir)
+	if err != nil {
+		return false
+	}
+	opened, err := root.Stat(".")
+	if err != nil {
+		return false
+	}
+	return os.SameFile(pathInfo, opened)
+}
+
+// emptyOpenDirectory removes the contents of an already pinned directory
+// handle. It never resolves the original path again.
+func emptyOpenDirectory(root *os.Root) error {
+	entries, err := fs.ReadDir(root.FS(), ".")
 	if err != nil {
 		return err
 	}
 	for _, entry := range entries {
-		if err := os.RemoveAll(filepath.Join(dir, entry.Name())); err != nil {
+		name := entry.Name()
+		if !filepath.IsLocal(name) {
+			return fmt.Errorf("invalid directory entry %q", name)
+		}
+		if err := root.RemoveAll(name); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// openCloneDirectory pins dir to a real absolute directory. Relative paths,
+// filesystem roots, paths with leading/trailing whitespace and symlink roots
+// are rejected so clone and rollback always address the same directory name.
+func openCloneDirectory(dir string) (*os.Root, error) {
+	if dir == "" || strings.TrimSpace(dir) != dir {
+		return nil, fmt.Errorf("refuse to use clone directory %q", dir)
+	}
+	cleaned := filepath.Clean(dir)
+	if !filepath.IsAbs(cleaned) || cleaned == filepath.Dir(cleaned) {
+		return nil, fmt.Errorf("refuse to use clone directory %q", dir)
+	}
+	info, err := os.Lstat(cleaned)
+	if err != nil {
+		return nil, err
+	}
+	if !info.IsDir() {
+		return nil, fmt.Errorf("not a directory: %s", cleaned)
+	}
+	root, err := os.OpenRoot(cleaned)
+	if err != nil {
+		return nil, err
+	}
+	opened, err := root.Stat(".")
+	if err != nil {
+		_ = root.Close()
+		return nil, err
+	}
+	if !os.SameFile(info, opened) {
+		_ = root.Close()
+		return nil, fmt.Errorf("%s was replaced while it was being opened", cleaned)
+	}
+	return root, nil
 }
 
 func localGit(ctx context.Context, dirOption, dir string, args ...string) error {

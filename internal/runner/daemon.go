@@ -1199,7 +1199,12 @@ func (d *Daemon) executeInvocation(ctx context.Context, task domain.RunnerTask) 
 			credentialEnv[key] = value
 		}
 	}
-	commandEnv := runtime.CommandEnvironment(prepared.Command)
+	var commandEnv map[string]string
+	if sandbox != nil && task.Sandbox != nil {
+		commandEnv = runtime.CommandEnvironmentForSandbox(prepared.Command, task.Sandbox.Profile.Environment)
+	} else {
+		commandEnv = runtime.CommandEnvironment(prepared.Command)
+	}
 	for key, value := range d.taskManagedEnvironment(task) {
 		commandEnv[key] = value
 	}

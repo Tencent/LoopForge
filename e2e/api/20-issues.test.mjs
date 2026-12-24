@@ -5,14 +5,16 @@ import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { api, get, post, put, list, track, cleanup, ensureProject, waitFor, waitRun } from '../lib/api.mjs';
 import { cfg, requireToken } from '../lib/env.mjs';
-import { createWorkflow, script, approval, trackRun } from '../lib/fixtures.mjs';
+import { createWorkflow, createRepository, repoSkip, script, approval, trackRun } from '../lib/fixtures.mjs';
 
 const P = cfg.projectId;
 let issue;
 let workflowId;
+let repositoryId;
 
 before(async () => {
   await ensureProject();
+  if (!repoSkip) repositoryId = await createRepository('issue-repo');
   workflowId = await createWorkflow('issue-sop', [script('hello', 'echo "issue-run-ok $AGENTFLOW_RUN_ID"')]);
 });
 after(cleanup);
@@ -31,6 +33,7 @@ test('create validates required fields and assigns the caller', async () => {
   issue = await post('/api/issues', {
     projectId: P, title: `E2E 需求 ${cfg.runTag}`, description: '自动化实测创建，会被删除。\n\n验收：脚本输出 issue-run-ok。',
     priority: 'medium', kind: 'requirement', status: 'todo', workflowId,
+    ...(repositoryId ? { repositoryIds: [repositoryId] } : {}),
   });
   removeLater(issue.id);
   assert.ok(issue.id && issue.number > 0);
@@ -173,7 +176,7 @@ test('clarification is optional: no score endpoint, no auto-start on create', as
   assert.ok(!c.status && !c.gated && c.score === undefined, `a new requirement must not be scored or auto-clarified: ${JSON.stringify(c)}`);
 });
 
-test('dispatch starts a run linked to the issue and it succeeds', async () => {
+test('dispatch starts a run linked to the issue and it succeeds', { skip: repoSkip }, async () => {
   const task = await post(`/api/issues/${issue.id}/dispatch`, { workflowId });
   assert.ok(task);
   const runs = await waitFor('issue run to appear', async () => {
@@ -183,6 +186,7 @@ test('dispatch starts a run linked to the issue and it succeeds', async () => {
   const runId = runs[0].id || runs[0].runId;
   trackRun(runId);
   const run = await waitRun(runId, r => r.status === 'succeeded', { timeoutMs: 240_000, label: 'succeeded' });
+  assert.equal(run.repositories?.[0]?.repositoryId, repositoryId);
   const logs = await api('GET', `/api/runs/${run.id}/logs.txt`, undefined, { raw: true });
   assert.match(logs.text, /issue-run-ok/);
   const operations = (await detailOf(issue.id)).issue.operations || [];
@@ -215,7 +219,7 @@ test('deleting a separate draft issue returns 204 and removes it',async()=>{
 // waitingIssue dispatches a fresh requirement onto a LOOP that stops at a human gate.
 async function waitingIssue(label) {
   const gated = await createWorkflow(label, [script('prep', 'echo prep'), approval('gate', 'prep')]);
-  const created = await post('/api/issues', { projectId: P, title: `E2E 删除需求 ${cfg.runTag}`, description: 'e2e 删除用例', workflowId: gated });
+  const created = await post('/api/issues', { projectId: P, title: `E2E 删除需求 ${cfg.runTag}`, description: 'e2e 删除用例', workflowId: gated, repositoryIds: [repositoryId] });
   removeLater(created.id);
   await post(`/api/issues/${created.id}/dispatch`, { workflowId: gated });
   const [first] = await waitFor('issue run to appear', async () => {
@@ -229,6 +233,7 @@ async function waitingIssue(label) {
 }
 
 test('delete: execution history requires force; a waiting run blocks deletion', {
+  skip: repoSkip,
   todo: 'POST /api/runs/:id/cancel tears the sandbox down inside the request (docker rm -f of the agentflow-run-*-scripts sidecar, up to dockerTeardownTimeout=60s); under nested Docker that rm hangs, so the call outlives the 60s client timeout',
 }, async () => {
   // Listing settles task status before the detail affordance is shown.
@@ -272,7 +277,7 @@ test('delete: execution history requires force; a waiting run blocks deletion', 
 
 // Delete settles the dispatch task from its run first (like close), so it
 // does not need a list call to sync tasks.
-test('delete right after the run is cancelled, without listing issues first', async () => {
+test('delete right after the run is cancelled, without listing issues first', { skip: repoSkip }, async () => {
   const doomed = await waitingIssue('issue-delete-now');
   await post(`/api/runs/${doomed.runId}/cancel`, {});
   await waitRun(doomed.runId, r => r.status === 'cancelled', { label: 'cancelled' });
