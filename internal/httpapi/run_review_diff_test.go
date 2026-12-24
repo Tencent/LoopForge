@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -12,6 +13,59 @@ import (
 	"agentflow/internal/domain"
 	"agentflow/internal/gitwork"
 )
+
+func TestRunReviewDiffWorkingMCP(t *testing.T) {
+	f, run, _, head := targetReviewFixture(t)
+	root, reason := f.e.LocalRunWorkspace(run)
+	if reason != "" {
+		t.Fatal(reason)
+	}
+	dir := filepath.Join(root, run.Repository.WorkspaceDir)
+	mustWriteWorkspaceFile(t, filepath.Join(dir, "ours.go"), "staged via MCP\n")
+	mustRunWorkspaceGit(t, dir, "add", "ours.go")
+	mustWriteWorkspaceFile(t, filepath.Join(dir, "ours.go"), "unstaged via MCP\n")
+	mustWriteWorkspaceFile(t, filepath.Join(dir, ".env"), "credential-fixture\n")
+	call := func(q map[string]string, want int) workingSection {
+		t.Helper()
+		rec := cvBRequest(t, f, http.MethodPost, "/mcp", map[string]any{"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": map[string]any{"name": "runs_review_diff", "arguments": map[string]any{"path": map[string]string{"id": run.ID}, "query": q}}}, true)
+		var rpc struct {
+			Result struct {
+				Content struct {
+					Status int
+					Data   struct {
+						Base, Scope  string
+						Repositories []workingSection
+					}
+				} `json:"structuredContent"`
+			}
+		}
+		if json.Unmarshal(rec.Body.Bytes(), &rpc) != nil || rpc.Result.Content.Status != want || strings.Contains(rec.Body.String(), "credential-fixture") {
+			t.Fatal(rec.Body.String())
+		}
+		if want != 200 {
+			return workingSection{}
+		}
+		if rpc.Result.Content.Data.Base != "working" || rpc.Result.Content.Data.Scope != q["scope"] || len(rpc.Result.Content.Data.Repositories) != 1 {
+			t.Fatal(rec.Body.String())
+		}
+		return rpc.Result.Content.Data.Repositories[0]
+	}
+	first := call(map[string]string{"base": "working", "scope": "staged", "maxBytes": "32"}, 200)
+	if first.Problem != "" || first.HeadSHA != head || first.State == "" || first.NextOffset == 0 {
+		t.Fatal(first)
+	}
+	q := map[string]string{"base": "working", "scope": "staged", "repositoryId": run.Repository.RepositoryID, "offset": strconv.Itoa(first.NextOffset), "headSha": head, "state": first.State}
+	if tail := call(q, 200); !strings.Contains(tail.Diff, "+staged via MCP") {
+		t.Fatal(tail)
+	}
+	unstaged := call(map[string]string{"base": "working", "scope": "unstaged"}, 200)
+	if !strings.Contains(unstaged.Diff, "+unstaged via MCP") || strings.Contains(unstaged.Diff, "+staged via MCP") {
+		t.Fatal(unstaged)
+	}
+	mustWriteWorkspaceFile(t, filepath.Join(dir, "ours.go"), "new staged\n")
+	mustRunWorkspaceGit(t, dir, "add", "ours.go")
+	call(q, 409)
+}
 
 func TestRunReviewDiffTargetMCP(t *testing.T) {
 	f, run, base, head := targetReviewFixture(t)

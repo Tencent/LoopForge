@@ -157,6 +157,8 @@ curl -N -u "$AGENTFLOW_USER:$AGENTFLOW_PASS" \
 
 省略仓库 ID 时按运行顺序共享补丁字节预算。文件清单和增删统计来自 `files`，与补丁截断无关，`filtered` 是另行排除的路径数量。若 `truncated` 为真，有 `nextOffset` 时用同一仓库、`base=target`、`offset=nextOffset` 和原 `headSha`、`targetSha` 续读；未分配到正文预算的仓库单独从头查询。版本变化后重新对比，不能拼接不同版本。兼容旧客户端，省略 `base` 或传 `recorded` 仍为原始检出基线，可能包含开发期间同步的上游变更。
 
+验收前未提交的变更可用同一工具显式传 `base=working`，再分别传 `scope=staged` 或 `scope=unstaged`。前者是工作提交到暂存区，后者是暂存区到工作区（含可见的未跟踪文件）；它们都不是远端 PR 内容。分页时带同一仓库、scope、`nextOffset`、`headSha` 和返回的 `state`。工作区变化、Runner 不支持或读取受限时必须重新核对，不能当作无变更；该操作不修改工作区和真实暂存区。
+
 ## 日志、遥测与下载
 
 ### 游标分页

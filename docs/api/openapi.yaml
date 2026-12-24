@@ -3888,10 +3888,12 @@ paths:
     get:
       tags: [Runs]
       operationId: reviewCommittedRunChanges
-      summary: Compare committed run changes with the target or original checkout
+      summary: Compare committed or explicitly selected working changes
       parameters:
-        - {name: base, in: query, schema: {type: string, enum: [target, recorded], default: recorded}, description: "Use target for delivery review. Recorded includes changes since checkout, including upstream updates."}
-        - {name: offset, in: query, schema: {type: integer, minimum: 0, maximum: 67108864}, description: "Use nextOffset with base=target, repositoryId, headSha and targetSha."}
+        - {name: base, in: query, schema: {type: string, enum: [target, recorded, working], default: recorded}, description: "target compares commits against the delivery merge base. working reads staged or unstaged local changes. recorded can include upstream updates."}
+        - {name: scope, in: query, schema: {type: string, enum: [staged, unstaged]}, description: "Required with base=working."}
+        - {name: state, in: query, schema: {type: string}, description: "Working state returned by the previous page, required for working continuation."}
+        - {name: offset, in: query, schema: {type: integer, minimum: 0, maximum: 67108864}, description: "Use nextOffset with repositoryId and headSha; target also requires targetSha, working requires scope and state."}
         - {name: headSha, in: query, schema: {type: string}, description: "Pinned work version for continuation only."}
         - {name: targetSha, in: query, schema: {type: string}, description: "Pinned target version for continuation only."}
         - {name: repositoryId, in: query, schema: {type: string}, description: Optional repository ID from the run}
@@ -3904,6 +3906,7 @@ paths:
               schema:
                 oneOf:
                   - $ref: "#/components/schemas/TargetReviewResult"
+                  - $ref: "#/components/schemas/WorkingReviewResult"
                   - type: object
                     properties:
                       base: {type: string, enum: [recorded]}

@@ -12,13 +12,16 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-// reviewDiff accepts only repository IDs recorded on this run. In particular,
-// it cannot turn a caller's path, ref or base into a working-tree read.
+// reviewDiff accepts only repository IDs recorded on this run. A working
+// comparison is explicit and never accepts a caller-supplied path or ref.
 func (h *runsHandlers) reviewDiff(c *gin.Context, run, owner domain.Run, runnerID string) {
 	c.Header("Cache-Control", "private, no-store")
 	switch c.Query("base") {
 	case "target":
 		h.targetDiffHTTP(c, run, owner, runnerID)
+		return
+	case "working":
+		h.workingDiffHTTP(c, run, owner, runnerID)
 		return
 	case "", "recorded":
 		if c.Query("offset") != "" || c.Query("headSha") != "" || c.Query("targetSha") != "" {
@@ -26,7 +29,7 @@ func (h *runsHandlers) reviewDiff(c *gin.Context, run, owner domain.Run, runnerI
 			return
 		}
 	default:
-		c.JSON(400, gin.H{"error": "base 必须为 target 或 recorded"})
+		c.JSON(400, gin.H{"error": "base 必须为 target、working 或 recorded"})
 		return
 	}
 	if user, ok := h.requestUser(c.Request, true); !ok || user == nil || user.ID <= 0 {
