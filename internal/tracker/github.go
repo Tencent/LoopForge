@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -282,7 +283,17 @@ func (s *Service) pullGitHubIssues(store IssueStoreAdapter, repo domain.Reposito
 			if len(item.PullRequest) > 0 {
 				continue
 			}
+			existing, found := findGitHubIssue(store, repo, item.Number)
 			id := fmt.Sprintf("gh-%s-%d", repo.ID, item.Number)
+			if found {
+				id = existing.ID
+			} else {
+				id = githubIssueID(store, repo, item.Number, item.ID)
+				if id == "" {
+					log.Printf("sync github issue %s#%d: no free local ID", repo.ID, item.Number)
+					continue
+				}
+			}
 			issue := domain.Issue{ID: id, Number: item.Number, ProjectID: repo.ProjectID, RepositoryID: repo.ID, BaseBranch: repo.DefaultBranch, Kind: "issue", Title: item.Title, Description: item.Body, Priority: "medium", Source: "github", Status: gongfengStateToStatus(item.State), CreatedAt: item.CreatedAt, UpdatedAt: time.Now().UTC(), ExternalRef: &domain.ExternalRef{Source: "github", ExternalID: strconv.FormatInt(item.ID, 10), ExternalIID: item.Number, ExternalURL: item.URL, ExternalState: item.State, ExternalType: "issue", SyncedAt: time.Now().UTC()}}
 			issue.ExternalRef.SourceContentHash = githubBodyHash(item.Body)
 			if item.State == "open" {
@@ -291,10 +302,10 @@ func (s *Service) pullGitHubIssues(store IssueStoreAdapter, repo domain.Reposito
 			if item.State == "closed" {
 				issue.CloseSource = "external"
 			}
-			if old, ok := store.Issue(id); ok {
-				applyExistingIssue(&issue, old)
-				if old.Clarification.Status != "" || (old.ExternalRef != nil && githubBodyHash(old.Description) != old.ExternalRef.SourceContentHash) {
-					issue.Description = old.Description
+			if found {
+				applyExistingIssue(&issue, existing)
+				if existing.Clarification.Status != "" || (existing.ExternalRef != nil && githubBodyHash(existing.Description) != existing.ExternalRef.SourceContentHash) {
+					issue.Description = existing.Description
 				}
 			}
 			if err := store.PutIssue(issue); err != nil {
@@ -310,6 +321,128 @@ func (s *Service) pullGitHubIssues(store IssueStoreAdapter, repo domain.Reposito
 }
 
 func githubBodyHash(body string) string { return fmt.Sprintf("%x", sha256.Sum256([]byte(body))) }
+
+// findGitHubIssue matches only a record belonging to the repository's current
+// project and remote. A rebound repository ID must not rewrite another
+// project's imported issue.
+func findGitHubIssue(store IssueStoreAdapter, repo domain.Repository, number int) (domain.Issue, bool) {
+	projectID := strings.TrimSpace(repo.ProjectID)
+	repoID := strings.TrimSpace(repo.ID)
+	var matches []domain.Issue
+	seen := map[string]bool{}
+	add := func(issue domain.Issue) {
+		if issue.ID == "" || seen[issue.ID] || issue.Source != "github" || strings.TrimSpace(issue.ProjectID) != projectID || !sameGitHubRepo(issue, repo, number) {
+			return
+		}
+		seen[issue.ID] = true
+		matches = append(matches, issue)
+	}
+	if repoID != "" {
+		for _, id := range []string{fmt.Sprintf("gh-%s-%d", repoID, number), fmt.Sprintf("gh-%s-%s-%d", projectID, repoID, number)} {
+			if issue, ok := store.Issue(id); ok {
+				add(issue)
+			}
+		}
+	}
+	for _, issue := range store.Issues() {
+		if issue.Source == "github" {
+			add(issue)
+		}
+	}
+	if len(matches) == 0 {
+		return domain.Issue{}, false
+	}
+	return pickIssueKeeper(matches), true
+}
+
+// githubIssueID keeps the historic repository-scoped ID when free and falls
+// back to project-scoped variants when a rebound repository ID already belongs
+// to another project.
+func githubIssueID(store IssueStoreAdapter, repo domain.Repository, number int, remoteID int64) string {
+	projectID := strings.TrimSpace(repo.ProjectID)
+	candidates := []string{
+		fmt.Sprintf("gh-%s-%d", repo.ID, number),
+		fmt.Sprintf("gh-%s-%s-%d", projectID, repo.ID, number),
+	}
+	if remoteID != 0 {
+		candidates = append(candidates,
+			fmt.Sprintf("gh-%s-%s-%d", projectID, repo.ID, remoteID),
+			fmt.Sprintf("gh-%s-%s-%d-%d", projectID, repo.ID, remoteID, number),
+		)
+	}
+	for _, id := range candidates {
+		if _, occupied := store.Issue(id); !occupied {
+			return id
+		}
+	}
+	return ""
+}
+
+func sameGitHubRepo(issue domain.Issue, repo domain.Repository, number int) bool {
+	if number <= 0 || strings.TrimSpace(repo.ID) == "" {
+		return false
+	}
+	repoID := strings.TrimSpace(issue.RepositoryID)
+	if repoID != "" && repoID != repo.ID {
+		return false
+	}
+	issueNumber := 0
+	if issue.ExternalRef != nil && issue.ExternalRef.ExternalIID > 0 {
+		issueNumber = issue.ExternalRef.ExternalIID
+	} else if issue.Number > 0 {
+		issueNumber = issue.Number
+	} else if i := strings.LastIndex(issue.ID, "-"); i >= 0 {
+		issueNumber, _ = strconv.Atoi(issue.ID[i+1:])
+	}
+	if issueNumber != number {
+		return false
+	}
+	want := githubRepoIdentity(repo)
+	if issue.ExternalRef != nil {
+		if fromURL := githubRepoPathFromURL(issue.ExternalRef.ExternalURL); fromURL != "" {
+			return want != "" && strings.EqualFold(fromURL, want)
+		}
+	}
+	if repoID != "" {
+		return repoID == repo.ID
+	}
+	return false
+}
+
+func githubRepoIdentity(repo domain.Repository) string {
+	if project := strings.TrimSpace(repo.GongfengProjectID); project != "" {
+		if strings.HasPrefix(project, "github:") {
+			return strings.Trim(strings.ToLower(strings.TrimPrefix(project, "github:")), "/")
+		}
+		if path := githubRepoPathFromURL(project); path != "" {
+			return strings.ToLower(path)
+		}
+		return strings.Trim(strings.ToLower(project), "/")
+	}
+	if web := githubRepoPathFromURL(repo.WebURL); web != "" {
+		return strings.ToLower(web)
+	}
+	if clone := githubRepoPathFromURL(repo.CloneURL); clone != "" {
+		return strings.ToLower(clone)
+	}
+	return ""
+}
+
+func githubRepoPathFromURL(raw string) string {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return ""
+	}
+	u, err := url.Parse(raw)
+	if err != nil || u.Host == "" {
+		return ""
+	}
+	parts := strings.Split(strings.Trim(u.Path, "/"), "/")
+	if len(parts) < 2 || parts[0] == "" || parts[1] == "" {
+		return ""
+	}
+	return parts[0] + "/" + strings.TrimSuffix(parts[1], ".git")
+}
 
 func (s *Service) refreshGitHubDelivery(store MRDeliveryStore, project string, number int) error {
 	g, err := s.githubClient(project)

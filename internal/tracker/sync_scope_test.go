@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"agentflow/internal/domain"
 )
@@ -95,6 +96,35 @@ func TestLogsForProjectScopesEntries(t *testing.T) {
 	}
 	if len(svc.LogsForProject("")) != 3 {
 		t.Fatalf("unscoped logs = %+v", svc.Logs())
+	}
+}
+
+func TestLogsForProjectAndSavedResultSurviveGlobalTruncation(t *testing.T) {
+	svc := NewService()
+	now := time.Now().UTC()
+	round := svc.startSyncRound()
+	svc.addLog(domain.SyncLog{ID: "a-gongfeng", ProjectID: "A", Source: "gongfeng", Action: "sync_issues", Status: "failed", Message: "A 工蜂认证失败", StartedAt: now, FinishedAt: now})
+	for i := 0; i < 205; i++ {
+		svc.addLog(domain.SyncLog{ID: fmt.Sprintf("b-%d", i), ProjectID: "B", Source: "github", Action: "sync_issues", Status: "success", StartedAt: now, FinishedAt: now})
+	}
+	svc.addLog(domain.SyncLog{ID: "a-tapd", ProjectID: "A", Source: "tapd", Action: "sync_stories", Status: "success", StartedAt: now.Add(time.Second), FinishedAt: now.Add(time.Second)})
+	svc.endSyncRound(round)
+
+	logs := svc.LogsForProject("A")
+	if len(logs) != 2 || logs[0].ID != "a-tapd" || logs[1].ID != "a-gongfeng" {
+		t.Fatalf("project logs were truncated by global logs: %+v", logs)
+	}
+	at, status, message, ok := svc.ProjectSyncResult("A")
+	if !ok || !at.Equal(now.Add(time.Second)) || status != "failed" || message != "A 工蜂认证失败" {
+		t.Fatalf("saved project result = %v %q %q %v", at, status, message, ok)
+	}
+
+	round = svc.startSyncRound()
+	svc.addLog(domain.SyncLog{ID: "a-tapd-2", ProjectID: "A", Source: "tapd", Action: "sync_stories", Status: "success", StartedAt: now.Add(2 * time.Second), FinishedAt: now.Add(2 * time.Second)})
+	svc.endSyncRound(round)
+	at, status, message, ok = svc.ProjectSyncResult("A")
+	if !ok || !at.Equal(now.Add(2*time.Second)) || status != "success" || message != "" {
+		t.Fatalf("next round project result = %v %q %q %v", at, status, message, ok)
 	}
 }
 

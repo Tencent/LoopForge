@@ -33,6 +33,9 @@ type Service struct {
 	mrCache               sync.Map
 	landedOnDefault       sync.Map
 	logs                  []domain.SyncLog
+	projectLogs           map[string][]domain.SyncLog
+	roundProjectLogs      map[string][]domain.SyncLog
+	projectResults        map[string]projectSyncResult
 	logsMu                sync.Mutex
 	syncing               bool
 	syncMu                sync.Mutex
@@ -46,8 +49,13 @@ type Service struct {
 	// configMu makes the configured MCP clients, sources and project auth
 	// store atomic with respect to concurrent sync requests.
 	configMu  sync.RWMutex
-	roundMu   sync.RWMutex
 	syncRound string
+}
+
+type projectSyncResult struct {
+	at      time.Time
+	status  string
+	message string
 }
 
 type syncConfigHolder struct {
@@ -302,49 +310,145 @@ func (s *Service) Logs() []domain.SyncLog {
 }
 
 // LogsForProject returns recent logs for one project, or all logs when
-// projectID is empty.
+// projectID is empty. Project logs are filtered and capped independently so a
+// noisy platform-wide round cannot hide failures from another project.
 func (s *Service) LogsForProject(projectID string) []domain.SyncLog {
-	logs := s.Logs()
 	projectID = strings.TrimSpace(projectID)
-	if projectID == "" {
-		return logs
+	s.logsMu.Lock()
+	source := s.logs
+	if projectID != "" {
+		source = s.projectLogs[projectID]
 	}
-	out := make([]domain.SyncLog, 0, len(logs))
-	for _, entry := range logs {
-		if strings.TrimSpace(entry.ProjectID) == projectID {
-			out = append(out, entry)
-		}
+	out := make([]domain.SyncLog, 0, len(source))
+	out = append(out, source...)
+	s.logsMu.Unlock()
+	for i, j := 0, len(out)-1; i < j; i, j = i+1, j-1 {
+		out[i], out[j] = out[j], out[i]
+	}
+	if len(out) > 100 {
+		out = out[:100]
 	}
 	return out
 }
 
+// ProjectSyncResult returns the saved result of a project's latest completed
+// pull round. It is independent of the truncated log list.
+func (s *Service) ProjectSyncResult(projectID string) (time.Time, string, string, bool) {
+	projectID = strings.TrimSpace(projectID)
+	if projectID == "" {
+		return time.Time{}, "", "", false
+	}
+	s.logsMu.Lock()
+	result, ok := s.projectResults[projectID]
+	s.logsMu.Unlock()
+	if !ok {
+		return time.Time{}, "", "", false
+	}
+	return result.at, result.status, result.message, true
+}
+
+// SummarizeSyncLogs reports the latest pull round represented by logs: any
+// failed source in that round marks it failed and its messages become the
+// error. Logs without a batch ID are treated as a single-entry legacy round.
+func SummarizeSyncLogs(logs []domain.SyncLog) (time.Time, string, string) {
+	if len(logs) == 0 {
+		return time.Time{}, "", ""
+	}
+	logTime := func(entry domain.SyncLog) time.Time {
+		if !entry.FinishedAt.IsZero() {
+			return entry.FinishedAt
+		}
+		return entry.StartedAt
+	}
+	latest := logs[0]
+	at := logTime(latest)
+	for _, entry := range logs[1:] {
+		if candidate := logTime(entry); candidate.After(at) {
+			latest, at = entry, candidate
+		}
+	}
+	status := latest.Status
+	var round []domain.SyncLog
+	if latest.BatchID == "" {
+		round = []domain.SyncLog{latest}
+	} else {
+		for _, entry := range logs {
+			if entry.BatchID == latest.BatchID {
+				round = append(round, entry)
+			}
+		}
+	}
+	var failures []string
+	seen := map[string]bool{}
+	for _, entry := range round {
+		if entry.Status != "failed" {
+			continue
+		}
+		status = "failed"
+		if message := strings.TrimSpace(entry.Message); message != "" && !seen[message] {
+			seen[message] = true
+			failures = append(failures, message)
+		}
+	}
+	if status == "failed" {
+		return at, status, strings.Join(failures, "；")
+	}
+	return at, status, ""
+}
+
 func (s *Service) startSyncRound() string {
 	round := fmt.Sprintf("round-%d", time.Now().UnixNano())
-	s.roundMu.Lock()
+	s.logsMu.Lock()
 	s.syncRound = round
-	s.roundMu.Unlock()
+	s.roundProjectLogs = map[string][]domain.SyncLog{}
+	s.logsMu.Unlock()
 	return round
 }
 
 func (s *Service) endSyncRound(round string) {
-	s.roundMu.Lock()
-	if s.syncRound == round {
-		s.syncRound = ""
+	s.logsMu.Lock()
+	defer s.logsMu.Unlock()
+	if s.syncRound != round {
+		return
 	}
-	s.roundMu.Unlock()
+	if s.projectResults == nil {
+		s.projectResults = map[string]projectSyncResult{}
+	}
+	for projectID, entries := range s.roundProjectLogs {
+		if len(entries) == 0 {
+			continue
+		}
+		at, status, message := SummarizeSyncLogs(entries)
+		s.projectResults[projectID] = projectSyncResult{at: at, status: status, message: message}
+	}
+	s.syncRound = ""
+	s.roundProjectLogs = nil
 }
 
 func (s *Service) addLog(l domain.SyncLog) {
-	if l.BatchID == "" && (l.Action == "sync_issues" || l.Action == "sync_stories") {
-		s.roundMu.RLock()
-		l.BatchID = s.syncRound
-		s.roundMu.RUnlock()
-	}
 	s.logsMu.Lock()
 	defer s.logsMu.Unlock()
+	if l.BatchID == "" && (l.Action == "sync_issues" || l.Action == "sync_stories") {
+		l.BatchID = s.syncRound
+	}
 	s.logs = append(s.logs, l)
 	if len(s.logs) > 200 {
 		s.logs = s.logs[len(s.logs)-200:]
+	}
+	projectID := strings.TrimSpace(l.ProjectID)
+	if projectID == "" {
+		return
+	}
+	if s.projectLogs == nil {
+		s.projectLogs = map[string][]domain.SyncLog{}
+	}
+	projectEntries := append(s.projectLogs[projectID], l)
+	if len(projectEntries) > 200 {
+		projectEntries = projectEntries[len(projectEntries)-200:]
+	}
+	s.projectLogs[projectID] = projectEntries
+	if s.syncRound != "" && l.BatchID == s.syncRound && s.roundProjectLogs != nil {
+		s.roundProjectLogs[projectID] = append(s.roundProjectLogs[projectID], l)
 	}
 }
 

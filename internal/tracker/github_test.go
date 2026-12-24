@@ -84,6 +84,66 @@ func TestGitHubImportPreservesLocalWorkAndMergeChecksConfirmation(t *testing.T) 
 	}
 }
 
+func TestGitHubPullProjectIsolatesReboundRepositoryIssue(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/repos/example/new/issues" {
+			t.Errorf("unexpected GitHub path %q", r.URL.Path)
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`[{"id":101,"number":7,"title":"issue-a","body":"from new remote","state":"open","html_url":"https://github.com/example/new/issues/7"}]`))
+	}))
+	defer srv.Close()
+
+	for _, mode := range []string{"project", "auto"} {
+		t.Run(mode, func(t *testing.T) {
+			store := &memIssueStore{
+				issues: map[string]domain.Issue{
+					"gh-shared-7": {
+						ID: "gh-shared-7", ProjectID: "off", RepositoryID: "shared", Number: 7, Kind: "issue", Source: "github", Title: "issue-b",
+						ExternalRef: &domain.ExternalRef{Source: "github", ExternalID: "202", ExternalIID: 7, ExternalURL: "https://github.com/example/old/issues/7", ExternalType: "issue"},
+					},
+				},
+				repositories: map[string]domain.Repository{
+					"shared": {ID: "shared", ProjectID: "on", Provider: "github", Name: "new", GongfengProjectID: "github:example/new", WebURL: "https://github.com/example/new", DefaultBranch: "main"},
+				},
+				projects: map[string]domain.Project{"on": {ID: "on", AutoSyncEnabled: true}, "off": {ID: "off"}},
+			}
+			svc := NewService()
+			svc.Configure(domain.SyncConfig{})
+			svc.githubAPIBase = srv.URL
+			pull := func() error {
+				if mode == "auto" {
+					return svc.PullAuto(store)
+				}
+				return svc.PullProject(store, "on")
+			}
+			if err := pull(); err != nil {
+				t.Fatal(err)
+			}
+			other, ok := store.Issue("gh-shared-7")
+			if !ok || other.ProjectID != "off" || other.Title != "issue-b" || other.ExternalRef == nil || other.ExternalRef.ExternalID != "202" || other.ExternalRef.ExternalURL != "https://github.com/example/old/issues/7" {
+				t.Fatalf("rebound repository overwrote another project's GitHub issue: %+v", other)
+			}
+			own, ok := store.Issue("gh-on-shared-7")
+			if !ok || own.ProjectID != "on" || own.RepositoryID != "shared" || own.Title != "issue-a" || own.ExternalRef == nil || own.ExternalRef.ExternalID != "101" {
+				t.Fatalf("project-scoped GitHub issue = %+v, all=%+v", own, store.Issues())
+			}
+			if err := pull(); err != nil {
+				t.Fatal(err)
+			}
+			if len(store.Issues()) != 2 {
+				t.Fatalf("repeat pull duplicated project-scoped GitHub issue: %+v", store.Issues())
+			}
+			again, ok := store.Issue("gh-on-shared-7")
+			if !ok || again.Title != "issue-a" || again.ExternalRef == nil || again.ExternalRef.ExternalID != "101" {
+				t.Fatalf("repeat pull did not match project-scoped GitHub issue: %+v", again)
+			}
+		})
+	}
+}
+
 func TestGitHubPullMergedRefAndDeliveryState(t *testing.T) {
 	at := time.Date(2026, 11, 13, 4, 0, 0, 0, time.UTC)
 	cases := []struct {

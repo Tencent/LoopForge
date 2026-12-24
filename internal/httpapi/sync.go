@@ -135,7 +135,11 @@ func (h *syncHandlers) visibleSyncConfig(c *gin.Context, projectID string, logs 
 	cfg := h.repo.SyncConfig()
 	projectID = strings.TrimSpace(projectID)
 	if projectID != "" {
-		cfg.LastSyncAt, cfg.LastSyncStatus, cfg.LastSyncError = summarizeSyncLogs(logs)
+		if at, status, message, ok := h.sync.ProjectSyncResult(projectID); ok {
+			cfg.LastSyncAt, cfg.LastSyncStatus, cfg.LastSyncError = at, status, message
+		} else {
+			cfg.LastSyncAt, cfg.LastSyncStatus, cfg.LastSyncError = summarizeSyncLogs(logs)
+		}
 		return cfg
 	}
 	if _, restricted := h.visibleProjectIDSet(c.Request); restricted {
@@ -147,41 +151,7 @@ func (h *syncHandlers) visibleSyncConfig(c *gin.Context, projectID string, logs 
 // summarizeSyncLogs reports one project's latest sync round: any failed source
 // marks the round failed and its messages become the project-scoped error.
 func summarizeSyncLogs(logs []domain.SyncLog) (time.Time, string, string) {
-	if len(logs) == 0 {
-		return time.Time{}, "", ""
-	}
-	latest := logs[0]
-	at := latest.FinishedAt
-	if at.IsZero() {
-		at = latest.StartedAt
-	}
-	status := latest.Status
-	var round []domain.SyncLog
-	if latest.BatchID == "" {
-		round = []domain.SyncLog{latest}
-	} else {
-		for _, entry := range logs {
-			if entry.BatchID == latest.BatchID {
-				round = append(round, entry)
-			}
-		}
-	}
-	var failures []string
-	seen := map[string]bool{}
-	for _, entry := range round {
-		if entry.Status != "failed" {
-			continue
-		}
-		status = "failed"
-		if message := strings.TrimSpace(entry.Message); message != "" && !seen[message] {
-			seen[message] = true
-			failures = append(failures, message)
-		}
-	}
-	if status == "failed" {
-		return at, status, strings.Join(failures, "；")
-	}
-	return at, status, ""
+	return tracker.SummarizeSyncLogs(logs)
 }
 
 func (h *syncHandlers) syncCreate(c *gin.Context) {
