@@ -247,11 +247,16 @@ func applySOPDesignerOperations(canvas json.RawMessage, body map[string]json.Raw
 					return nil, fail("不能用 update_edge 修改 %s", key)
 				}
 			}
-			if edge["source"] == edge["target"] {
+			source, _ := edge["source"].(string)
+			target, _ := edge["target"].(string)
+			if source == "" || target == "" || indexOf(source) < 0 || indexOf(target) < 0 {
+				return nil, fail("连线 %s 的起终点必须是已有节点 id", op.ID)
+			}
+			if source == target {
 				return nil, fail("节点不能连向自己")
 			}
 			for i, other := range edges {
-				if i != at && (other["id"] == op.ID || (other["source"] == edge["source"] && other["target"] == edge["target"])) {
+				if i != at && (other["id"] == op.ID || (other["source"] == source && other["target"] == target)) {
 					return nil, fail("连线 id 或起终点重复")
 				}
 			}

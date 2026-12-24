@@ -452,3 +452,16 @@ func TestSOPDesignerUpdateEdge(t *testing.T) {
 		}
 	}
 }
+
+func TestSOPDesignerUpdateEdgeRejectsMalformedEndpoints(t *testing.T) {
+	ops := json.RawMessage(`[{"op":"update_edge","id":"e1","set":{"condition":{"type":"route","values":["go"]}}}]`)
+	for _, endpoints := range []string{
+		`"source":{},"target":{}`, `"source":[],"target":[]`,
+		`"source":"a","target":[]`, `"source":"a","target":"missing"`,
+	} {
+		canvas := json.RawMessage(`{"nodes":[{"id":"a"},{"id":"b"}],"edges":[{"id":"e1",` + endpoints + `}]}`)
+		if _, err := applySOPDesignerOperations(canvas, nil, ops); err == nil {
+			t.Fatalf("expected invalid endpoints to be rejected: %s", endpoints)
+		}
+	}
+}
