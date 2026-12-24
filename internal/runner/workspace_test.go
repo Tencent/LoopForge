@@ -145,6 +145,40 @@ func TestReadRunnerWorkspaceProvidesBoundedReadOnlyViews(t *testing.T) {
 	}
 }
 
+func TestRunnerTargetReviewUsesPinnedCommit(t *testing.T) {
+	root := t.TempDir()
+	dir := filepath.Join(root, "runs", "review", "workspace", "app")
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	git := func(args ...string) string {
+		out, err := exec.Command("git", append([]string{"-C", dir, "-c", "user.name=test", "-c", "user.email=test@example.com"}, args...)...).CombinedOutput()
+		if err != nil {
+			t.Fatal(err, string(out))
+		}
+		return strings.TrimSpace(string(out))
+	}
+	git("init", "-q", "-b", "feature")
+	git("commit", "--allow-empty", "-qm", "start")
+	base := git("rev-parse", "HEAD")
+	if err := os.WriteFile(filepath.Join(dir, "code.go"), []byte("feature\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	git("add", ".")
+	git("commit", "-qm", "change")
+	d := &Daemon{cfg: Config{DefaultWorkspaceRoot: root}}
+	req := domain.RunnerWorkspaceRequest{RunID: "review", RunStatus: "waiting", WorkspaceLayout: domain.RunnerWorkspaceLayoutShared, Operation: domain.RunnerWorkspaceOperationTargetReview, Repositories: []domain.RepositoryContext{{Name: "app", WorkspaceDir: "app", WorkBranch: "feature"}}, ReviewTarget: &domain.ReviewTarget{SHA: base, MaxBytes: 4096}}
+	got := d.readRunnerWorkspace(t.Context(), req)
+	var section struct{ TargetSHA, MergeBase, HeadSHA, Diff, Problem string }
+	if json.Unmarshal(got.Payload, &section) != nil || section.Problem != "" || section.MergeBase != base || section.TargetSHA != base || section.HeadSHA != git("rev-parse", "HEAD") || !strings.Contains(section.Diff, "+feature") {
+		t.Fatal(got.Error, section)
+	}
+	req.ReviewTarget = nil
+	if d.readRunnerWorkspace(t.Context(), req).Status != 400 {
+		t.Fatal("missing proof did not fail")
+	}
+}
+
 func TestRunnerWorkspaceRejectsUnsafeRunID(t *testing.T) {
 	d := &Daemon{cfg: Config{DefaultWorkspaceRoot: t.TempDir()}}
 	response := d.readRunnerWorkspace(context.Background(), domain.RunnerWorkspaceRequest{
