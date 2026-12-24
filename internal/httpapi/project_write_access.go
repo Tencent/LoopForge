@@ -408,10 +408,28 @@ func (d deps) assetWriteGuard() gin.HandlerFunc {
 	}
 }
 
+const syncProjectIDContextKey = "syncProjectId"
+
 func (d deps) allowAssetWrite(c *gin.Context, path string) bool {
 	switch path {
-	case "/api/sync/config", "/api/sync/now":
+	case "/api/sync/config":
 		return d.requirePlatformAdmin(c)
+	case "/api/sync/now":
+		projectID := strings.TrimSpace(c.Query("projectId"))
+		if projectID == "" {
+			var body struct {
+				ProjectID string `json:"projectId"`
+			}
+			if !peekJSONOptional(c, &body) {
+				return false
+			}
+			projectID = strings.TrimSpace(body.ProjectID)
+		}
+		c.Set(syncProjectIDContextKey, projectID)
+		if projectID == "" {
+			return d.requirePlatformAdmin(c)
+		}
+		return d.requireProjectWriter(c, projectID)
 	case "/api/sync/create":
 		var body struct {
 			IssueID string `json:"issueId"`
@@ -515,6 +533,32 @@ func (d deps) requireAssetWriter(c *gin.Context, project string, global bool) bo
 // peekJSON bounds the body before authorization and replays it for the handler.
 func peekJSON(c *gin.Context, v any) bool {
 	return peekJSONLimit(c, v, defaultJSONBodyLimit)
+}
+
+// peekJSONOptional is peekJSON for endpoints whose body may be omitted.
+func peekJSONOptional(c *gin.Context, v any) bool {
+	if c.Request.Body == nil {
+		c.Request.Body = http.NoBody
+	}
+	raw, err := io.ReadAll(http.MaxBytesReader(c.Writer, c.Request.Body, defaultJSONBodyLimit))
+	if err != nil {
+		var limit *http.MaxBytesError
+		if errors.As(err, &limit) {
+			c.JSON(http.StatusRequestEntityTooLarge, gin.H{"error": limit.Error()})
+		} else {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "could not read request body"})
+		}
+		return false
+	}
+	c.Request.Body = io.NopCloser(bytes.NewReader(raw))
+	if len(bytes.TrimSpace(raw)) == 0 {
+		return true
+	}
+	if err := json.Unmarshal(raw, v); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return false
+	}
+	return true
 }
 
 func peekJSONLimit(c *gin.Context, v any, maxBytes int64) bool {

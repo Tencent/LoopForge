@@ -4319,6 +4319,23 @@ paths:
     post:
       tags: [Sync]
       operationId: startSync
+      parameters:
+        - name: projectId
+          in: query
+          required: false
+          description: Pull only this project. Omit to pull every project (platform administrators only).
+          schema:
+            type: string
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                projectId:
+                  type: string
+                  description: Same as the projectId query parameter.
       responses:
         "200":
           description: Sync accepted
@@ -4332,12 +4349,27 @@ paths:
                     type: string
                   syncing:
                     type: boolean
+                  projectId:
+                    type: string
         "401":
           $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
   /api/sync/logs:
     get:
       tags: [Sync]
       operationId: listSyncLogs
+      parameters:
+        - name: projectId
+          in: query
+          required: false
+          description: Only return logs for this project. Requires project read access.
+          schema:
+            type: string
       responses:
         "200":
           description: Sync logs
@@ -4349,10 +4381,19 @@ paths:
                   $ref: "#/components/schemas/SyncLog"
         "401":
           $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
   /api/sync/status:
     get:
       tags: [Sync]
       operationId: getSyncStatus
+      parameters:
+        - name: projectId
+          in: query
+          required: false
+          description: Only return logs for this project. Requires project read access.
+          schema:
+            type: string
       responses:
         "200":
           description: Sync status, config, and recent logs
@@ -4372,6 +4413,8 @@ paths:
                       $ref: "#/components/schemas/SyncLog"
         "401":
           $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
   /api/sync/create:
     post:
       tags: [Sync, Issues]
@@ -5772,6 +5815,9 @@ components:
           type: string
         tapdIterationId:
           type: string
+        autoSyncEnabled:
+          type: boolean
+          description: Include this project's repositories and TAPD pool in the periodic external pull. The interval is platform-wide.
         createdAt:
           type: string
           format: date-time
@@ -6881,6 +6927,7 @@ components:
           $ref: "#/components/schemas/OpenObject"
     SyncConfig:
       type: object
+      description: Platform-level external sync settings. Each project's auto-sync switch lives on Project.autoSyncEnabled.
       properties:
         playbookSeedRev:
           type: integer
@@ -6894,8 +6941,6 @@ components:
           type: string
         tapdMcpUrl:
           type: string
-        autoSyncEnabled:
-          type: boolean
         autoSyncIntervalSec:
           type: integer
         lastSyncAt:

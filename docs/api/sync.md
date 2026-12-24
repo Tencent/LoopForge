@@ -8,17 +8,18 @@ TAPD 需求和任务以处理人 `owner` 作为平台责任人，缺陷以 `curr
 
 ## 同步配置
 
-`SyncConfig` 字段：
+自动同步的作用域分两层：连接配置与扫描间隔是平台级；每个项目是否参与自动同步由项目上的 `autoSyncEnabled` 决定。
+
+`SyncConfig` 字段（平台级）：
 
 ```json
 {
   "playbookSeedRev":1,
   "gongfengProjectId":"10001",
   "gongfengMcpUrl":"https://...",
-  "tapdWorkspaceId":"123",
-  "tapdIterationId":"456",
+  "tapdWorkspaceId":"",
+  "tapdIterationId":"",
   "tapdMcpUrl":"https://...",
-  "autoSyncEnabled":true,
   "autoSyncIntervalSec":300,
   "lastSyncAt":"2026-09-02T12:00:00Z",
   "lastSyncStatus":"success",
@@ -26,20 +27,24 @@ TAPD 需求和任务以处理人 `owner` 作为平台责任人，缺陷以 `curr
 }
 ```
 
+TAPD 的 workspace/iteration 和自动同步开关在各项目上（`Project.tapdWorkspaceId`、`Project.tapdIterationId`、`Project.autoSyncEnabled`）。项目可由项目 Owner 或平台管理员通过 `PUT /api/projects` 保存；省略 `autoSyncEnabled` 的旧客户端请求会保留原值。
+
+自动同步的后台定时器按 `autoSyncIntervalSec` 运行，只拉取 `autoSyncEnabled=true` 的项目对应的仓库和 TAPD 需求池；没有任何项目开启时不执行拉取。
+
 ### `GET /api/sync/config`
 
-返回当前配置，`200`。
+返回平台级配置，`200`。受限用户（非平台管理员）返回的配置不包含全局 `lastSyncError` 详情。
 
 ### `POST|PUT /api/sync/config`
 
-两种方法语义相同。保存配置并重新配置同步服务、启动/刷新自动同步。`autoSyncIntervalSec<=0` 时设为 `300`；客户端提交的 `lastSyncAt`、`lastSyncStatus`、`lastSyncError` 会被忽略并保留服务端当前值。
+两种方法语义相同，仅平台管理员可调用。保存平台连接配置并重新配置同步服务、刷新自动同步定时器。`autoSyncIntervalSec<=0` 时设为 `300`；客户端提交的 `lastSyncAt`、`lastSyncStatus`、`lastSyncError` 会被忽略并保留服务端当前值；`tapdWorkspaceId`、`tapdIterationId` 会被清空（它们属于项目）。
 
 成功 `200` 返回保存后的 `SyncConfig`；JSON/存储错误 `400`。
 
 ```bash
 curl -u "$AGENTFLOW_USER:$AGENTFLOW_PASS" -X PUT \
   -H 'Content-Type: application/json' \
-  -d '{"gongfengProjectId":"10001","tapdWorkspaceId":"123","tapdIterationId":"456","autoSyncEnabled":true,"autoSyncIntervalSec":300}' \
+  -d '{"gongfengMcpUrl":"https://...","tapdMcpUrl":"https://...","autoSyncIntervalSec":300}' \
   "$AGENTFLOW_URL/api/sync/config"
 ```
 
@@ -47,29 +52,32 @@ curl -u "$AGENTFLOW_USER:$AGENTFLOW_PASS" -X PUT \
 
 ### `POST /api/sync/now`
 
-无请求体。重新加载 MCP 认证配置，在后台启动一次全量 pull，并立即返回：
+可选 `projectId`（查询参数或请求体）：
+
+- 传 `projectId` 时只拉取该项目的仓库和 TAPD 需求池，需要该项目写权限（项目 Owner、非 viewer 成员或平台管理员）。
+- 不传 `projectId` 时拉取所有项目，仅平台管理员可调用。
+
+重新加载 MCP 认证配置，在后台启动 pull，并立即返回：
 
 ```json
-{"status":"started","syncing":true}
+{"status":"started","syncing":true,"projectId":"project-1"}
 ```
 
-正常状态码 `200`。它是异步长任务启动接口：`200` 只表示 goroutine 已启动，不表示同步成功，也不返回任务 ID。用 `/api/sync/status` 轮询 `syncing` 和配置中的最近结果；也可查看 `/api/sync/logs`。
+正常状态码 `200`。它是异步长任务启动接口：`200` 只表示任务已被接受并启动，不表示同步成功，也不返回任务 ID。用 `/api/sync/status?projectId=` 轮询 `syncing` 和最近日志；也可查看 `/api/sync/logs?projectId=`。无权限 `403`，指定项目不存在 `404`，已有同步正在运行时返回 `409`。
 
 ```bash
 curl -u "$AGENTFLOW_USER:$AGENTFLOW_PASS" -X POST \
-  "$AGENTFLOW_URL/api/sync/now"
+  "$AGENTFLOW_URL/api/sync/now?projectId=project-1"
 
 curl -u "$AGENTFLOW_USER:$AGENTFLOW_PASS" \
-  "$AGENTFLOW_URL/api/sync/status"
+  "$AGENTFLOW_URL/api/sync/status?projectId=project-1"
 ```
-
-当前实现不会因另一次同步已在运行而改变 HTTP 响应；同步服务内部负责并发互斥。
 
 ## 状态与日志
 
 ### `GET /api/sync/status`
 
-返回 `200`：
+可选查询参数 `projectId`：传入时只返回该项目的日志，并校验项目读权限；不传时平台管理员返回全部日志，其他用户只能看到自己可读项目的日志。返回 `200`：
 
 ```json
 {
@@ -79,11 +87,11 @@ curl -u "$AGENTFLOW_USER:$AGENTFLOW_PASS" \
 }
 ```
 
-`logs` 为最近同步记录，格式同下。
+`logs` 为最近同步记录，格式同下。`syncing` 仍表示全局同步锁是否占用。传入 `projectId` 时，`config` 中的 `lastSyncAt`、`lastSyncStatus`、`lastSyncError` 只反映该项目自己的最近结果；不传时，受限用户看到的 `config.lastSyncError` 为空。
 
 ### `GET /api/sync/logs`
 
-返回最近最多 100 条 `SyncLog[]`，按新到旧排列，不提供游标分页：
+可选查询参数 `projectId`，权限与过滤规则同 `/api/sync/status`。返回最近最多 100 条 `SyncLog[]`，按新到旧排列，不提供游标分页：
 
 ```json
 [
@@ -94,6 +102,7 @@ curl -u "$AGENTFLOW_USER:$AGENTFLOW_PASS" \
     "action":"sync_issues",
     "status":"success",
     "count":12,
+    "projectId":"project-1",
     "message":"...",
     "startedAt":"...",
     "finishedAt":"..."

@@ -824,7 +824,7 @@ func TestSyncConfigUpdatePreservesOperationalStatus(t *testing.T) {
 	h := New(s, engine.New(s, runtime.NewManager(filepath.Join(root, "workspaces"))), tracker.NewService(), "", "")
 
 	updated := requestJSON[domain.SyncConfig](t, h, http.MethodPut, "/api/sync/config", map[string]any{
-		"gongfengProjectId": "new/project", "autoSyncIntervalSec": 120, "autoSyncEnabled": false,
+		"gongfengProjectId": "new/project", "autoSyncIntervalSec": 120,
 	}, http.StatusOK)
 	if updated.LastSyncStatus != "failed" || updated.LastSyncError != "upstream timeout" || !updated.LastSyncAt.Equal(lastSync) {
 		t.Fatalf("sync operational status was lost: %+v", updated)

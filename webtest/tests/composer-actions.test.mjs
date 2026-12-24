@@ -74,7 +74,7 @@ test('pushing an existing issue to TAPD from the detail page updates it and repo
   assert.match($('#toastContainer').textContent, /未找到工作项/);
   await app.evaluate(`pushIssueToTAPDFromDetail('issue-1')`);
   assert.match($('#toastContainer').textContent, /未配置 TAPD/);
-  app.evaluate(`Object.assign(state.data.projects[0],{tapdWorkspaceId:'ws',tapdIterationId:'it'});state.data.syncConfig={tapdMcpUrl:'https://tapd.example/mcp'}`);
+  app.evaluate(`Object.assign(state.data.projects[0],{tapdWorkspaceId:'ws',tapdIterationId:'it'});state.data.mcpServers=[{id:'project-tapd',scope:'project',projectId:'project-1',marketId:'70',url:'https://tapd.example/mcp',headers:{Authorization:'Bearer test'}}];state.data.syncConfig={tapdMcpUrl:'https://tapd.example/mcp'}`);
   assert.equal(app.evaluate(`issueCanPushTAPD(state.data.issues[0])`), true);
   app.router.post('/api/sync/create', (call) => ({ status: 200, body: { ...app.evaluate(`state.data.issues[0]`), id: call.body.issueId, externalRef: { externalId: 'T-42' } } }));
   await app.evaluate(`pushIssueToTAPDFromDetail('issue-1')`);
