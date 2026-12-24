@@ -10,7 +10,7 @@ import (
 )
 
 func TestWaitingReminderHidesVerificationScript(t *testing.T) {
-	for _, mode := range []string{"new", "queued before upgrade", "no public URL", "approved during send"} {
+	for _, mode := range []string{"new", "queued before upgrade", "old misclassified reminder", "no public URL", "approved during send"} {
 		t.Run(mode, func(t *testing.T) {
 			svc, provider, bot, run := serviceFixture(t)
 			if err := svc.Store.DB.Where("run_id = ?", run.ID).Delete(&domain.NotificationDelivery{}).Error; err != nil {
@@ -38,16 +38,30 @@ func TestWaitingReminderHidesVerificationScript(t *testing.T) {
 				t.Fatal(err)
 			}
 			d := requireDeliveryEvent(t, items, domain.NotificationEventWaitingReminder)
+			if mode == "queued before upgrade" {
+				old := requireDeliveryEvent(t, items, "waiting")
+				if err := svc.Store.DB.Model(&old).Update("content", "### 需要人工处理\n节点：独立评审\n"+domain.NotificationText(n.Error, 1200)+"\n查看详情："+domain.NotificationURLMarker).Error; err != nil {
+					t.Fatal(err)
+				}
+			}
 			if !strings.Contains(d.Content, "DEV-1") || strings.Contains(d.Content, "python3") || !strings.Contains(d.Content, "存在未暂存的修改") || strings.Count(d.Content, domain.NotificationURLMarker) != 1 {
 				t.Fatalf("outbox: %q", d.Content)
 			}
 			if ok, err := svc.ProcessOne(t.Context()); err != nil || !ok || provider.sent != 1 {
 				t.Fatal(ok, err)
 			}
+			const reason = "验证未通过，工作区存在未暂存的修改。"
+			for _, text := range []string{requireDeliveryEvent(t, items, "waiting").Content, provider.content} {
+				if !strings.Contains(text, reason) || strings.Contains(text, "python3") || strings.Contains(text, "零阻断") {
+					t.Fatalf("unsafe initial notification: %.140s", text)
+				}
+			}
 			updates := map[string]any{"next_attempt_at": time.Now().UTC().Add(-time.Second)}
 			switch mode {
 			case "queued before upgrade":
 				updates["content"] = "该节点已等待人工处理至少 1 小时。\n\n" + n.Error
+			case "old misclassified reminder":
+				updates["content"] = strings.Replace(d.Content, reason, "之前的错误判断", 1)
 			case "no public URL":
 				svc.PublicURL = ""
 			case "approved during send":
@@ -74,6 +88,9 @@ func TestWaitingReminderHidesVerificationScript(t *testing.T) {
 				t.Fatalf("sent %d messages", provider.sent)
 			}
 			body := provider.content
+			if !strings.Contains(body, reason) {
+				t.Fatal(body)
+			}
 			for _, want := range []string{"### 待办提醒 · DEV-1", "需求：更新命令行工具", "当前节点：独立评审", "至少 1 小时", "存在未暂存的修改"} {
 				if !strings.Contains(body, want) {
 					t.Errorf("missing %s: %s", want, body)
@@ -90,6 +107,48 @@ func TestWaitingReminderHidesVerificationScript(t *testing.T) {
 				}
 			} else if strings.Count(body, "https://") != 1 || !strings.Contains(body, "[查看详情](https://platform.example/#/runs/test-reminder)") {
 				t.Fatal(body)
+			}
+		})
+	}
+}
+
+func TestVerificationFailureReachesBotAndOriginWithoutScript(t *testing.T) {
+	for _, status := range []string{"waiting_approval", "failed"} {
+		t.Run(status, func(t *testing.T) {
+			svc, _, bot, run := serviceFixture(t)
+			run.ID = "check-" + status
+			run.Nodes["n"].Status = status
+			if status == "failed" {
+				run.Status = "failed"
+				run.Events[0].Type = "node.failed"
+			}
+			if err := svc.Store.RecordBotChatOrigin(domain.BotChatOrigin{ConfigID: bot.ID, ProjectID: bot.ProjectID, RunID: run.ID, ConversationID: "origin", ChatType: "group", ChatID: "other", SenderID: "sender"}); err != nil {
+				t.Fatal(err)
+			}
+			run.Nodes["n"].Error = `verification test command "python3 check.py": Run: exit status 1 (请重试评审：缺少评审报告)`
+			if err := svc.Store.PutRun(run); err != nil {
+				t.Fatal(err)
+			}
+			items, err := svc.Store.NotificationDeliveries(bot.ProjectID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var count int
+			for _, d := range items {
+				if d.RunID != run.ID {
+					continue
+				}
+				count++
+				if !strings.Contains(d.Content, "验证未通过，缺少评审报告。") || strings.Contains(d.Content, "check.py") {
+					t.Fatal(d.EventType, d.Content)
+				}
+			}
+			want := 2
+			if status == "waiting_approval" {
+				want = 4
+			}
+			if count != want {
+				t.Fatalf("got %d messages, want %d", count, want)
 			}
 		})
 	}

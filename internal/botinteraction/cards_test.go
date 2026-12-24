@@ -25,6 +25,30 @@ func TestNotificationCardShowsStructuredReasonAndRequiredAction(t *testing.T) {
 	}
 }
 
+func TestVerificationFailureOverridesAgentPassOnAllCards(t *testing.T) {
+	const failure = `verification check command "set -eu\npython3 check.py": run: exit status 1 (app 存在未暂存的修改，请核对后重新评审)`
+	for _, status := range []string{"waiting_approval", "failed"} {
+		for _, gate := range []*domain.GateResult{nil, {Decision: "pass", Summary: "评审通过，零阻断", Reason: strings.Repeat("已通过", 40), ActionRequired: "继续推送"}} {
+			node := &domain.NodeRun{NodeID: "review", Status: status, Error: failure, GateResult: gate}
+			run := domain.Run{Nodes: map[string]*domain.NodeRun{"review": node}}
+			item := domain.NotificationDelivery{NodeID: "review", EventType: "waiting"}
+			if status == "failed" {
+				item.EventType = "failed"
+			}
+			reason, required := cardReason(run, item, failure)
+			if reason != "验证未通过，工作区存在未暂存的修改。" || required != "" {
+				t.Fatalf("misleading %s card: %q %q", status, reason, required)
+			}
+			if extra := notificationCardDetails(run, item, failure); extra != "" {
+				t.Fatalf("stale verdict or command in companion message: %q", extra)
+			}
+			if node.Error != failure {
+				t.Fatal("modified original diagnostic")
+			}
+		}
+	}
+}
+
 // Without a node reason the card falls back to the first content line that
 // is not a header field; the LOOP line, and the SOP line of messages queued
 // before the rename, are header fields.

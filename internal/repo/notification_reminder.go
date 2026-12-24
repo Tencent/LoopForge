@@ -9,12 +9,29 @@ import (
 	"gorm.io/gorm"
 )
 
+// Use the original node diagnostic rather than the clipped timeline message.
+func notificationDiagnostic(node *domain.NodeRun, message string, lang locale.Language) (string, bool) {
+	if node == nil || node.Error == "" {
+		node = &domain.NodeRun{Error: message}
+	}
+	if summary := node.NotificationCheckFailure(lang); summary != "" {
+		return summary, true
+	}
+	return node.Error, false
+}
+
 // Older follow-ups copied the whole waiting message, including the error
 // command. Rebuild those only after the sender has checked the current round.
 // Do not mutate the outbox or re-send any previously delivered message.
 func (r *NotificationsRepo) WaitingReminderText(run domain.Run, item domain.NotificationDelivery) string {
 	if item.ContentSource == "template" && (strings.HasPrefix(item.Content, "### 待办提醒") || strings.HasPrefix(item.Content, "### Pending action")) {
-		return item.Content
+		// Earlier compact reminders inferred failures from arbitrary words.
+		// Keep their frozen identity, but re-evaluate the reason for this round.
+		lang := locale.Language(run.ExecutionContext.Language)
+		prefix := "\n\n" + lang.Text("原因：", "Reason: ")
+		if head, _, ok := strings.Cut(item.Content, prefix); ok {
+			return head + prefix + run.Nodes[item.NodeID].WaitingReminderReason(lang) + "\n\n" + domain.NotificationURLMarker
+		}
 	}
 	return r.waitingReminderText(r.DB, run, item.NodeID)
 }

@@ -305,6 +305,8 @@ func (s *Service) ProcessOne(ctx context.Context) (bool, error) {
 			reminderLang = locale.Language(run.ExecutionContext.Language)
 			item.Content = s.Store.WaitingReminderText(run, *item)
 			item.ContentSource = "template"
+		} else if item.EventType == "waiting" || item.EventType == "failed" {
+			item.Content = safeQueuedNodeMessage(run, *item)
 		}
 	}
 	if item.EventType == "waiting" && item.WaitingPolicy == "event" {
@@ -398,4 +400,25 @@ func (s *Service) ProcessOne(ctx context.Context) (bool, error) {
 	_, _ = rand.Read(jitter)
 	delay += time.Duration(jitter[0]%10) * time.Second
 	return true, s.Store.FinishNotification(*item, status, detail, now.Add(delay))
+}
+
+// Pre-upgrade deliveries could have a truncated command and several lines
+// of tool output in the frozen error field. Never forward that tail, or
+// borrow a more recent attempt's reason when resending an old notification.
+func safeQueuedNodeMessage(run domain.Run, item domain.NotificationDelivery) string {
+	lang := locale.Language(run.ExecutionContext.Language)
+	head, tail, found := strings.Cut(item.Content, "verification ")
+	if !found || !strings.Contains(tail, ` command "`) {
+		return item.Content
+	}
+	reason := lang.Text("节点验证未通过，请查看运行详情。", "Verification failed. See the run details.")
+	if n := run.Nodes[item.NodeID]; n != nil && n.Attempt == item.Attempt && n.ReworkCount == item.ReworkCount {
+		if n.Question() != "" {
+			return item.Content
+		}
+		if summary := n.NotificationCheckFailure(lang); summary != "" {
+			reason = summary
+		}
+	}
+	return head + reason + lang.Text("\n查看详情：", "\nView details: ") + domain.NotificationURLMarker
 }

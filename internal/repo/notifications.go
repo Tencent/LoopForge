@@ -563,14 +563,11 @@ func (r *NotificationsRepo) enqueueRunNotifications(tx *gorm.DB, run domain.Run,
 					values["issue.id"] = issue.ID
 				}
 			}
-			values["error"] = event.Message
+			values["error"], _ = notificationDiagnostic(run.Nodes[node.ID], event.Message, lang)
 			result := ""
 			attempt, rework := 0, 0
 			if nr := run.Nodes[node.ID]; nr != nil {
 				result = nr.Output
-				if nr.Error != "" {
-					values["error"] = nr.Error
-				}
 				attempt = nr.Attempt
 				rework = nr.ReworkCount
 			}
@@ -716,13 +713,15 @@ func (r *NotificationsRepo) enqueueOriginNotification(tx *gorm.DB, run domain.Ru
 		item.OriginUserID = origin.UserID
 	}
 	template, question := lang.Text(originTemplates[kind], englishOriginTemplates[kind]), ""
+	var checkFailed bool
+	values["error"], checkFailed = notificationDiagnostic(run.Nodes[event.NodeID], event.Message, lang)
+	if checkFailed && kind == "waiting" {
+		template = domain.NodeReminderTemplate(lang)
+	}
 	if event.NodeID != "" {
 		item.NodeID, item.SourceName = event.NodeID, node.Name
 		if nr := run.Nodes[event.NodeID]; nr != nil {
 			item.Attempt, item.ReworkCount = nr.Attempt, nr.ReworkCount
-			if nr.Error != "" {
-				values["error"] = nr.Error
-			}
 			if kind == "waiting" && event.Type == "gate.waiting" {
 				question = nr.Question()
 			}
