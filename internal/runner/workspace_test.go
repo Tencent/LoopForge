@@ -194,6 +194,14 @@ func TestRunnerTargetReviewUsesPinnedCommit(t *testing.T) {
 	if json.Unmarshal(got.Payload, &working) != nil || working.Problem != "" || working.Scope != "staged" || working.HeadSHA != git("rev-parse", "HEAD") || working.State == "" || !strings.Contains(working.Diff, "+staged") {
 		t.Fatal("invalid staged review", got.Error, working)
 	}
+	inv := &domain.RunnerInvocation{Repositories: []domain.RunnerRepository{{RepositoryID: "app", Name: "app", WorkBranch: "feature", Dir: "app"}}, DeliveryReview: map[string]string{"app": working.State}}
+	if err := verifyDeliveryCheckout(t.Context(), filepath.Dir(dir), inv); err != nil {
+		t.Fatal(err)
+	}
+	inv.DeliveryReview["app"] = strings.Repeat("a", 64)
+	if err := verifyDeliveryCheckout(t.Context(), filepath.Dir(dir), inv); err == nil {
+		t.Fatal("queued runner accepted changed index")
+	}
 	req.WorkingReview.Scope = "unstaged"
 	got = d.readRunnerWorkspace(t.Context(), req)
 	working = struct{ Scope, HeadSHA, State, Diff, Problem string }{}

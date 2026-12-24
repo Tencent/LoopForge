@@ -60,6 +60,78 @@ func TestWorkingReviewKeepsIndexAndSeparatesChanges(t *testing.T) {
 	}
 }
 
+func TestWorkingReviewLargePages(t *testing.T) {
+	_, dir := workBranchFixture(t)
+	rc := domain.RepositoryContext{Name: "app", WorkBranch: "feature/existing"}
+	for _, scope := range []string{"unstaged", "staged"} {
+		p := filepath.Join(dir, "large.txt")
+		if err := os.WriteFile(p, []byte(strings.Repeat("a", 17<<20)+"THE-END\n"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if scope == "staged" {
+			workBranchGit(t, dir, "add", "large.txt")
+		}
+		req := domain.WorkingReviewRequest{Scope: scope, MaxBytes: 65536}
+		first := WorkspaceWorkingReview(t.Context(), dir, rc, req)
+		if first.Problem != "" || len(first.Files) != 1 || len(first.Diff) != 65536 || first.NextOffset != 65536 || !first.Truncated || first.State == "" {
+			t.Fatalf("%s: %s / %d files, next=%d", scope, first.Problem, len(first.Files), first.NextOffset)
+		}
+		req.Offset = 17 << 20
+		last := WorkspaceWorkingReview(t.Context(), dir, rc, req)
+		if last.Problem != "" || last.State != first.State || last.NextOffset != 0 || !strings.Contains(last.Diff, "THE-END") {
+			t.Errorf("wrong tail %s: %s / %d", scope, last.Problem, last.NextOffset)
+		}
+	}
+}
+
+func TestWorkingReviewSplitIndex(t *testing.T) {
+	_, dir := workBranchFixture(t)
+	git := func(args ...string) string { return workBranchGit(t, dir, args...) }
+	rc := domain.RepositoryContext{Name: "app", WorkBranch: "feature/existing"}
+	head := git("rev-parse", "HEAD")
+	write := func(body string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(dir, "README.md"), []byte(body+"\n"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("staged")
+	git("add", "README.md")
+	req := domain.WorkingReviewRequest{Scope: "staged", MaxBytes: MaxPatchBytes}
+	normal := WorkspaceWorkingReview(t.Context(), dir, rc, req)
+	git("update-index", "--split-index")
+	write("local")
+	shared := filepath.Join(dir, git("rev-parse", "--shared-index-path"))
+	read := func(name string) string {
+		data, err := os.ReadFile(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(data)
+	}
+	idx := filepath.Join(dir, ".git", "index")
+	before, base := read(idx), read(shared)
+	staged := WorkspaceWorkingReview(t.Context(), dir, rc, req)
+	req.Scope = "unstaged"
+	work := WorkspaceWorkingReview(t.Context(), dir, rc, req)
+	target := WorkspaceTargetReview(t.Context(), dir, rc, domain.ReviewTarget{SHA: head, MaxBytes: 4096})
+	if staged.Problem != "" || staged.State != normal.State || !strings.Contains(staged.Diff, "+staged") || !strings.Contains(work.Diff, "+local") || target.Uncommitted == nil || *target.Uncommitted != 1 {
+		t.Fatalf("staged=%+v work=%+v target=%+v", staged, work, target)
+	}
+	if read(idx) != before || read(shared) != base {
+		t.Fatal("modified real index")
+	}
+	if err := os.Rename(shared, shared+".saved"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(shared+".saved", shared); err != nil {
+		t.Fatal(err)
+	}
+	if x := WorkspaceWorkingReview(t.Context(), dir, rc, req); x.Problem != "index_unavailable" || x.Diff != "" {
+		t.Fatalf("accepted linked shared index: %+v", x)
+	}
+}
+
 func TestWorkingReviewPagingAndBranchProof(t *testing.T) {
 	_, dir := workBranchFixture(t)
 	if err := os.WriteFile(filepath.Join(dir, "large.txt"), []byte(strings.Repeat("变", 500)), 0600); err != nil {

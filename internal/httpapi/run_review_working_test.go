@@ -7,6 +7,8 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+
+	"agentflow/internal/domain"
 )
 
 func TestWorkingReviewHTTPSeparatesScopesAndPinsPages(t *testing.T) {
@@ -73,5 +75,23 @@ func TestWorkingReviewHTTPSeparatesScopesAndPinsPages(t *testing.T) {
 	}
 	if rec := cvBRequest(t, f, http.MethodGet, path+"&scope=unstaged", nil, false); rec.Code != http.StatusUnauthorized && rec.Code != http.StatusForbidden {
 		t.Fatal("unauthorized review", rec.Code)
+	}
+}
+
+func TestWorkingReviewRejectsStaleApprovalHTTP(t *testing.T) {
+	f, run, _, _ := targetReviewFixture(t)
+	run.WorkflowSnapshot = domain.WorkflowDefinition{ID: "delivery", Nodes: []domain.WorkflowNode{{ID: "accept", Type: "approval"}, {ID: "mr", Type: "agent"}}, Edges: []domain.WorkflowEdge{{Source: "accept", Target: "mr"}}}
+	run.Nodes = map[string]*domain.NodeRun{"accept": {NodeID: "accept", Status: "waiting_approval", Attempt: 1, DeliveryReview: map[string]string{"repo-a": strings.Repeat("1", 64)}}}
+	if err := f.s.PutRun(run); err != nil {
+		t.Fatal(err)
+	}
+	body := map[string]any{"nodeId": "accept", "expected": map[string]any{"status": "waiting_approval", "attempt": 1, "reworkCount": 0}, "reviewedCode": map[string]string{"repo-a": strings.Repeat("2", 64)}}
+	rec := cvBRequest(t, f, http.MethodPost, "/api/runs/"+run.ID+"/approve", body, true)
+	if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "暂存") {
+		t.Fatal(rec.Code, rec.Body.String())
+	}
+	stored, _ := f.s.RunState(run.ID)
+	if stored.Nodes["accept"].Status != "waiting_approval" {
+		t.Fatal("stale approval persisted")
 	}
 }

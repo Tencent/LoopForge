@@ -124,9 +124,10 @@ type RunnerWorkspaceRequest struct {
 // WorkingReviewRequest identifies an index or working-tree comparison. It
 // never carries a caller-selected filesystem path or Git revision.
 type WorkingReviewRequest struct {
-	Scope    string `json:"scope"`
-	Offset   int    `json:"offset,omitempty"`
-	MaxBytes int    `json:"maxBytes"`
+	VersionOnly bool   `json:"versionOnly,omitempty"` // internal approval and delivery checks, no patch
+	Scope       string `json:"scope"`
+	Offset      int    `json:"offset,omitempty"`
+	MaxBytes    int    `json:"maxBytes"`
 }
 
 // ReviewTarget is resolved by the control plane, never from a caller-supplied

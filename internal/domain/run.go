@@ -160,6 +160,9 @@ const RunOutputPreviewChars = 2500
 const RunFailureTailChars = 600
 
 type NodeRun struct {
+	// DeliveryReview binds this attempt to the work commit and staged tree of each writable checkout.
+	DeliveryReview map[string]string `json:"deliveryReview,omitempty"`
+
 	KnowledgeReads  []KnowledgeRead `json:"knowledgeReads,omitempty"`
 	NodeID          string          `json:"nodeId"`
 	Status          string          `json:"status"`

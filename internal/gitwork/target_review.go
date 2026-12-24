@@ -108,7 +108,7 @@ func WorkspaceTargetReview(ctx context.Context, root string, rc domain.Repositor
 	} else if len(files) > 0 {
 		result.Truncated = true
 	}
-	result.Uncommitted, result.Untracked = reviewPending(ctx, workspace, metadata, dir, snapshot)
+	result.Uncommitted, result.Untracked = reviewPending(ctx, workspace, metadata, dir, snapshot, head)
 	common := metadata.common
 	if common == "" {
 		common = metadata.dir
@@ -122,9 +122,9 @@ func WorkspaceTargetReview(ctx context.Context, root string, rc domain.Repositor
 
 // Inspect a private copy of the index, not the checkout configuration or
 // the live index. Only counts leave this check; unavailable is not clean.
-func reviewPending(ctx context.Context, workspace *os.Root, metadata checkoutMetadata, dir, snapshot string) (*int, int) {
-	index, err := readMetadataFile(workspace, filepath.Join(metadata.dir, "index"), 32<<20)
-	if err != nil || os.WriteFile(filepath.Join(snapshot, "index"), []byte(index), 0600) != nil {
+func reviewPending(ctx context.Context, workspace *os.Root, metadata checkoutMetadata, dir, snapshot, snapshotHead string) (*int, int) {
+	_, err := copyReviewIndex(workspace, metadata, snapshot, len(snapshotHead)/2)
+	if err != nil {
 		return nil, 0
 	}
 	cmd := reviewCommand(ctx, snapshot, "--work-tree="+filepath.Join(workspace.Name(), dir), "status", "--porcelain=v1", "-z", "--no-renames", "--ignore-submodules=all", "--untracked-files=all")

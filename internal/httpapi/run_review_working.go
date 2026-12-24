@@ -33,7 +33,7 @@ func (h *runsHandlers) workingDiffHTTP(c *gin.Context, run, owner domain.Run, ru
 	offset, offErr := strconv.Atoi(c.DefaultQuery("offset", "0"))
 	state := c.Query("state")
 	if run.IsWorkspace() || (scope != "staged" && scope != "unstaged") || err != nil || limit < 1 || limit > gitwork.MaxPatchBytes ||
-		offErr != nil || offset < 0 || offset > 16<<20 ||
+		offErr != nil || offset < 0 || offset > gitwork.MaxWorkingOffset ||
 		(offset > 0 && (id == "" || c.Query("headSha") == "" || !validWorkingState(state))) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "请选择有效的工作区变更范围；续读需要原工作提交和变更状态"})
 		return

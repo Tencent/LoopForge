@@ -3947,7 +3947,7 @@ paths:
         - {name: state, in: query, schema: {type: string}, description: "For working diff continuation: the state returned on the preceding page."}
         - {name: repositoryId, in: query, schema: {type: string}, description: "For target or working comparisons, narrow to one repository on this run."}
         - {name: maxBytes, in: query, schema: {type: integer, minimum: 1, maximum: 1048576, default: 65536}, description: "Shared patch budget for target or working comparisons, independent of the inventory."}
-        - {name: offset, in: query, schema: {type: integer, minimum: 0, maximum: 67108864}, description: "Use nextOffset with repositoryId and headSha; target comparisons also require targetSha, working comparisons require scope and state."}
+        - {name: offset, in: query, schema: {type: integer, minimum: 0, maximum: 2147483647}, description: "Target offsets are limited to 67108864. Use nextOffset with repositoryId and headSha; target comparisons also require targetSha, working comparisons require scope and state."}
         - {name: headSha, in: query, schema: {type: string}, description: "Prior work SHA; only a consistency check, not a selectable ref."}
         - {name: targetSha, in: query, schema: {type: string}, description: "Prior target SHA for the same page sequence."}
       responses:
@@ -4066,7 +4066,19 @@ paths:
       tags: [Runs]
       operationId: approveRunNode
       requestBody:
-        $ref: "#/components/requestBodies/NodeAction"
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [nodeId]
+              properties:
+                nodeId: {type: string}
+                context: {type: string}
+                reviewedCode:
+                  type: object
+                  description: "For code delivery: map every writable repository ID to its reviewed staged state (work HEAD and index tree). Omit to use the gate snapshot. Review again on 409."
+                  additionalProperties: {type: string}
       responses:
         "200":
           $ref: "#/components/responses/Ok"
