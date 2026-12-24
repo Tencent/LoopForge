@@ -188,7 +188,12 @@ func (h *botIdentityHandlers) message(bot domain.NotificationBot, item domain.Bo
 	if len(languages) > 0 {
 		lang = languages[0]
 	}
-	text := botIdentityCommand(item.Content)
+	// Card form values are data, never chat commands. Still check the
+	// sender's binding below, even for clicks without a message.
+	text := ""
+	if item.Action == "" {
+		text = botIdentityCommand(item.Content)
+	}
 	channel := botChannelName(bot)
 	scope := bot.IdentityScope()
 	if text == "/unbind" || text == "解除绑定" {
