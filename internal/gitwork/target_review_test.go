@@ -126,3 +126,22 @@ func TestTargetReviewInventoryIndependentOfPatch(t *testing.T) {
 		t.Fatal(empty)
 	}
 }
+
+func TestTargetReviewShallowCheckout(t *testing.T) {
+	remote, dir := workBranchFixture(t)
+	git := func(args ...string) string { return workBranchGit(t, dir, args...) }
+	git("commit", "--allow-empty", "-qm", "pushed feature")
+	git("push", "-q", "origin", "feature/existing")
+	base := git("rev-parse", "main")
+	shallow := filepath.Join(t.TempDir(), "app")
+	git("clone", "-q", "--no-local", "--single-branch", "--depth=1", "-b", "feature/existing", remote, shallow)
+	rc := domain.RepositoryContext{Name: "app", WorkBranch: "feature/existing"}
+	req := domain.ReviewTarget{SHA: base, MaxBytes: MaxPatchBytes}
+	got := WorkspaceTargetReview(t.Context(), shallow, rc, req)
+	if got.Problem != "history_unavailable" || got.Files != nil || got.Diff != "" {
+		t.Fatal("missing history reported as clean", got)
+	}
+	if workBranchGit(t, shallow, "rev-parse", "--is-shallow-repository") != "true" {
+		t.Fatal("modified checkout history")
+	}
+}
