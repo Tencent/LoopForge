@@ -733,14 +733,19 @@ function fillIssueRelations(projectId,issue={}){
     const queue=[issue.id];
     while(queue.length){const id=queue.shift();for(const x of all)if(x.parentId===id&&!below.has(x.id)){below.add(x.id);queue.push(x.id)}}
   }
-  const label=x=>`${issueKeyLabel(x)} ${x.title||''}`;
-  const parentId=all.some(x=>x.id===issue.parentId)?issue.parentId:'';
-  f.elements.parentId.innerHTML=`<option value="">${escapeHTML(lfT('无（独立需求）','None (standalone)'))}</option>`+all.filter(x=>!below.has(x.id)).map(x=>`<option value="${escapeHTML(x.id)}" data-i18n-skip>${escapeHTML(label(x))}</option>`).join('');
+  // A detail link can open before the project list arrives. Keep missing
+  // relations selectable in their own controls until explicitly removed.
+  const label=x=>x.unresolved?lfT(`未加载的需求：${x.id}`,`Requirement not loaded: ${x.id}`):`${issueKeyLabel(x)} ${x.title||''}`;
+  const known=new Set(all.map(x=>x.id));
+  const parentId=issue.parentId||'',parents=all.filter(x=>!below.has(x.id));
+  if(parentId&&!known.has(parentId))parents.push({id:parentId,unresolved:true});
+  f.elements.parentId.innerHTML=`<option value="">${escapeHTML(lfT('无（独立需求）','None (standalone)'))}</option>`+parents.map(x=>`<option value="${escapeHTML(x.id)}" data-i18n-skip>${escapeHTML(label(x))}</option>`).join('');
   f.elements.parentId.value=parentId;
   const deps=new Set(issue.dependsOn||[]),above=new Set();
   for(let up=all.find(x=>x.id===issue.parentId);up&&!above.has(up.id);up=all.find(x=>x.id===up.parentId))above.add(up.id);
   const candidates=all.filter(x=>!above.has(x.id)||deps.has(x.id));
-  box.innerHTML=candidates.length?candidates.map(x=>`<label class="repo-check"><input type="checkbox" value="${escapeHTML(x.id)}"${deps.has(x.id)?' checked':''}><span data-i18n-skip>${escapeHTML(label(x))}</span><small>${escapeHTML(issueStatusLabel(x.status||'backlog'))}</small></label>`).join(''):`<p class="muted">${escapeHTML(lfT('当前项目还没有其他需求','This project has no other requirements yet'))}</p>`;
+  for(const id of deps)if(!known.has(id))candidates.push({id,unresolved:true});
+  box.innerHTML=candidates.length?candidates.map(x=>`<label class="repo-check"><input type="checkbox" value="${escapeHTML(x.id)}"${deps.has(x.id)?' checked':''}><span data-i18n-skip>${escapeHTML(label(x))}</span><small>${x.unresolved?'':escapeHTML(issueStatusLabel(x.status||'backlog'))}</small></label>`).join(''):`<p class="muted">${escapeHTML(lfT('当前项目还没有其他需求','This project has no other requirements yet'))}</p>`;
   f.elements.autoDispatch.checked=!!issue.autoDispatch;
 }
 function selectedIssueDependencies(){return [...document.querySelectorAll('#issueDependsOnChecks input[type="checkbox"]:checked')].map(input=>input.value)}
