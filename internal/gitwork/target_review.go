@@ -197,18 +197,32 @@ func reviewArgs(base, head string, flags ...string) []string {
 }
 
 func reviewFiles(ctx context.Context, snapshot, base, head string) ([]ReviewFile, int, error) {
+	return reviewFilesWithArgs(ctx, snapshot, func(filtered bool, flags ...string) []string {
+		if filtered {
+			return reviewArgs(base, head, flags...)
+		}
+		args := []string{"diff", "--no-ext-diff", "--no-textconv", "--ignore-submodules=none", "--no-renames"}
+		args = append(args, flags...)
+		return append(args, base, head, "--", ".")
+	})
+}
+
+// reviewFilesWithArgs uses the exact same path and rename policy for the
+// inventory and patch. An incomplete inventory must never look like a clean
+// checkout, even when the patch itself fits into the requested page.
+func reviewFilesWithArgs(ctx context.Context, snapshot string, args func(bool, ...string) []string) ([]ReviewFile, int, error) {
 	// -z keeps tabs, newlines and rename endpoints unambiguous. Use the
 	// same filters and rename settings as the patch, independent of its cap.
-	cmd := reviewCommand(ctx, snapshot, reviewArgs(base, head, "--name-status", "-z")...)
+	cmd := reviewCommand(ctx, snapshot, args(true, "--name-status", "-z")...)
 	names, more, err := readReviewPage(cmd, 0, reviewInventoryLimit)
 	if err != nil || more {
 		return nil, 0, errors.New("incomplete file list")
 	}
-	num, more, err := readReviewPage(reviewCommand(ctx, snapshot, reviewArgs(base, head, "--numstat", "-z")...), 0, reviewInventoryLimit)
+	num, more, err := readReviewPage(reviewCommand(ctx, snapshot, args(true, "--numstat", "-z")...), 0, reviewInventoryLimit)
 	if err != nil || more {
 		return nil, 0, errors.New("incomplete numstat")
 	}
-	all, more, err := readReviewPage(reviewCommand(ctx, snapshot, "diff", "--no-ext-diff", "--no-textconv", "--ignore-submodules=none", "--no-renames", "--name-only", "-z", base, head, "--", "."), 0, reviewInventoryLimit)
+	all, more, err := readReviewPage(reviewCommand(ctx, snapshot, args(false, "--name-only", "-z")...), 0, reviewInventoryLimit)
 	if err != nil || more {
 		return nil, 0, errors.New("incomplete coverage")
 	}

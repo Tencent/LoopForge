@@ -177,6 +177,33 @@ func TestRunnerTargetReviewUsesPinnedCommit(t *testing.T) {
 	if d.readRunnerWorkspace(t.Context(), req).Status != 400 {
 		t.Fatal("missing proof did not fail")
 	}
+	if err := os.WriteFile(filepath.Join(dir, "code.go"), []byte("staged\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	git("add", "code.go")
+	if err := os.WriteFile(filepath.Join(dir, "new.go"), []byte("untracked\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	before := git("status", "--porcelain")
+	req.Operation = domain.RunnerWorkspaceOperationWorkingReview
+	req.WorkingReview = &domain.WorkingReviewRequest{Scope: "staged", MaxBytes: 4096}
+	got = d.readRunnerWorkspace(t.Context(), req)
+	var working struct {
+		Scope, HeadSHA, State, Diff, Problem string
+	}
+	if json.Unmarshal(got.Payload, &working) != nil || working.Problem != "" || working.Scope != "staged" || working.HeadSHA != git("rev-parse", "HEAD") || working.State == "" || !strings.Contains(working.Diff, "+staged") {
+		t.Fatal("invalid staged review", got.Error, working)
+	}
+	req.WorkingReview.Scope = "unstaged"
+	got = d.readRunnerWorkspace(t.Context(), req)
+	working = struct{ Scope, HeadSHA, State, Diff, Problem string }{}
+	if json.Unmarshal(got.Payload, &working) != nil || working.Problem != "" || !strings.Contains(working.Diff, "+untracked") || before != git("status", "--porcelain") {
+		t.Fatal("invalid or mutating untracked review", got.Error, working)
+	}
+	req.WorkingReview = nil
+	if d.readRunnerWorkspace(t.Context(), req).Status != 400 {
+		t.Fatal("missing working review request did not fail")
+	}
 }
 
 func TestRunnerWorkspaceRejectsUnsafeRunID(t *testing.T) {

@@ -28,6 +28,7 @@ const (
 	RunnerWorkspaceOperationDiff              = "diff"
 	RunnerWorkspaceOperationReviewDiff        = "review_diff"
 	RunnerWorkspaceOperationTargetReview      = "target_review_diff"
+	RunnerWorkspaceOperationWorkingReview     = "working_review_diff"
 	RunnerWorkspaceOperationSearch            = "search"
 	RunnerWorkspaceOperationLog               = "log"
 	RunnerWorkspaceOperationCommit            = "commit"
@@ -103,20 +104,29 @@ type RunnerWorkspaceRequest struct {
 	PreviewService             *WorkspacePreviewServiceRequest       `json:"previewService,omitempty"`
 	// WorkspaceRunID selects the shared checkout owner; RunID continues to
 	// identify this run's independent sandbox, terminal scope and locks.
-	Browser         *BrowserRequest     `json:"browser,omitempty"`
-	WorkspaceRunID  string              `json:"workspaceRunId,omitempty"`
-	RunID           string              `json:"runId"`
-	RunStatus       string              `json:"runStatus,omitempty"`
-	WorkspaceLayout string              `json:"workspaceLayout,omitempty"`
-	Operation       string              `json:"operation"`
-	IncludeHostPath bool                `json:"includeHostPath,omitempty"`
-	Content         string              `json:"content,omitempty"`
-	ExpectedSHA256  string              `json:"expectedSha256,omitempty"`
-	Path            string              `json:"path,omitempty"`
-	Query           string              `json:"query,omitempty"`
-	Ref             string              `json:"ref,omitempty"`
-	Repositories    []RepositoryContext `json:"repositories,omitempty"`
-	ReviewTarget    *ReviewTarget       `json:"reviewTarget,omitempty"`
+	Browser         *BrowserRequest       `json:"browser,omitempty"`
+	WorkspaceRunID  string                `json:"workspaceRunId,omitempty"`
+	RunID           string                `json:"runId"`
+	RunStatus       string                `json:"runStatus,omitempty"`
+	WorkspaceLayout string                `json:"workspaceLayout,omitempty"`
+	Operation       string                `json:"operation"`
+	IncludeHostPath bool                  `json:"includeHostPath,omitempty"`
+	Content         string                `json:"content,omitempty"`
+	ExpectedSHA256  string                `json:"expectedSha256,omitempty"`
+	Path            string                `json:"path,omitempty"`
+	Query           string                `json:"query,omitempty"`
+	Ref             string                `json:"ref,omitempty"`
+	Repositories    []RepositoryContext   `json:"repositories,omitempty"`
+	ReviewTarget    *ReviewTarget         `json:"reviewTarget,omitempty"`
+	WorkingReview   *WorkingReviewRequest `json:"workingReview,omitempty"`
+}
+
+// WorkingReviewRequest identifies an index or working-tree comparison. It
+// never carries a caller-selected filesystem path or Git revision.
+type WorkingReviewRequest struct {
+	Scope    string `json:"scope"`
+	Offset   int    `json:"offset,omitempty"`
+	MaxBytes int    `json:"maxBytes"`
 }
 
 // ReviewTarget is resolved by the control plane, never from a caller-supplied
@@ -131,7 +141,7 @@ type ReviewTarget struct {
 // ReadsGit distinguishes revision reads from ordinary file browsing.
 func (r RunnerWorkspaceRequest) ReadsGit() bool {
 	switch r.Operation {
-	case RunnerWorkspaceOperationInfo, RunnerWorkspaceOperationReviewDiff, RunnerWorkspaceOperationTargetReview, RunnerWorkspaceOperationDiff, RunnerWorkspaceOperationLog, RunnerWorkspaceOperationCommit:
+	case RunnerWorkspaceOperationInfo, RunnerWorkspaceOperationReviewDiff, RunnerWorkspaceOperationTargetReview, RunnerWorkspaceOperationWorkingReview, RunnerWorkspaceOperationDiff, RunnerWorkspaceOperationLog, RunnerWorkspaceOperationCommit:
 		return true
 	case RunnerWorkspaceOperationFile:
 		return r.Ref != ""
@@ -193,7 +203,7 @@ func (r RunnerWorkspaceRequest) IsBrowserPreview() bool {
 
 func (r RunnerWorkspaceRequest) IsFileOperation() bool {
 	switch r.Operation {
-	case RunnerWorkspaceOperationTree, RunnerWorkspaceOperationFile, RunnerWorkspaceOperationWrite, RunnerWorkspaceOperationSearch, RunnerWorkspaceOperationTargetReview:
+	case RunnerWorkspaceOperationTree, RunnerWorkspaceOperationFile, RunnerWorkspaceOperationWrite, RunnerWorkspaceOperationSearch, RunnerWorkspaceOperationTargetReview, RunnerWorkspaceOperationWorkingReview:
 		return true
 	default:
 		return false
