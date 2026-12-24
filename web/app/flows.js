@@ -1865,8 +1865,14 @@ async function cloneWorkflow(id){
 async function deleteWorkflow(id,canvasStillCurrent){
   const w=(state.data.workflows||[]).find(x=>x.id===id);
   if(!w)return toast('LOOP 不存在或已删除');
-  const allowed=()=>!canvasStillCurrent||(canvasStillCurrent()&&state.data.workflows.includes(w)&&
-    w.projectId===state.projectFilter&&sopCardMenuItems(w).some(item=>item.action==='delete'));
+  // A metrics refresh replaces the catalog without changing the workflow itself.
+  const {name,revision,status}=w;
+  const allowed=()=>{
+    if(!canvasStillCurrent)return true;
+    const fresh=state.data.workflows?.find(item=>item.id===id);
+    return canvasStillCurrent()&&fresh&&fresh.name===name&&fresh.revision===revision&&fresh.status===status&&
+      fresh.projectId===state.projectFilter&&sopCardMenuItems(fresh).some(item=>item.action==='delete');
+  };
   if(!allowed())return toast(lfT('当前流程不可删除','This workflow cannot be deleted.'));
   if(!await afConfirm({
     title:lfT('删除 LOOP 确认','Delete workflow'),

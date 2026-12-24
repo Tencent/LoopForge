@@ -265,7 +265,15 @@ test('deleting from the designer requires a confirmed, current and writable save
   await send(current);
   assert.ok(exists());
   assert.equal(deletes, 0);
-  app.evaluate("state.workflowDirty=false;afConfirm=async()=>true");
+  // Background metrics may replace the catalog while the user is confirming.
+  app.evaluate(`state.workflowDirty=false;afConfirm=async()=>{
+    state.data.workflows=state.data.workflows.map(w=>w.id==='draft-qa'?{...w,revision:2}:w);
+    return true;
+  }`);
+  await send(current);
+  assert.equal(deletes, 0);
+  app.evaluate(`state.data.workflows=state.data.workflows.map(w=>w.id==='draft-qa'?{...w,revision:undefined}:w);
+    afConfirm=async()=>{state.data.workflows=structuredClone(state.data.workflows);return true}`);
   await send(current);
   assert.equal(deletes, 1);
   assert.equal(exists(), false);
