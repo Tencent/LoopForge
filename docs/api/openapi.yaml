@@ -3888,8 +3888,12 @@ paths:
     get:
       tags: [Runs]
       operationId: reviewCommittedRunChanges
-      summary: Compare committed repository changes with the recorded LOOP baseline
+      summary: Compare committed run changes with the target or original checkout
       parameters:
+        - {name: base, in: query, schema: {type: string, enum: [target, recorded], default: recorded}, description: "Use target for delivery review. Recorded includes changes since checkout, including upstream updates."}
+        - {name: offset, in: query, schema: {type: integer, minimum: 0, maximum: 67108864}, description: "Use nextOffset with base=target, repositoryId, headSha and targetSha."}
+        - {name: headSha, in: query, schema: {type: string}, description: "Pinned work version for continuation only."}
+        - {name: targetSha, in: query, schema: {type: string}, description: "Pinned target version for continuation only."}
         - {name: repositoryId, in: query, schema: {type: string}, description: Optional repository ID from the run}
         - {name: maxBytes, in: query, schema: {type: integer, minimum: 1, maximum: 1048576, default: 65536}, description: Total UTF-8 diff byte budget across the selected repositories}
       responses:
@@ -3898,20 +3902,23 @@ paths:
           content:
             application/json:
               schema:
-                type: object
-                properties:
-                  runId: {type: string}
-                  truncated: {type: boolean}
-                  repositories:
-                    type: array
-                    items:
-                      type: object
-                      properties:
-                        repositoryId: {type: string}
-                        repository: {type: string}
-                        diff: {type: string}
-                        truncated: {type: boolean}
-                        problem: {type: string}
+                oneOf:
+                  - $ref: "#/components/schemas/TargetReviewResult"
+                  - type: object
+                    properties:
+                      base: {type: string, enum: [recorded]}
+                      runId: {type: string}
+                      truncated: {type: boolean}
+                      repositories:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            repositoryId: {type: string}
+                            repository: {type: string}
+                            diff: {type: string}
+                            truncated: {type: boolean}
+                            problem: {type: string}
         "400": {$ref: "#/components/responses/BadRequest"}
         "403": {$ref: "#/components/responses/Forbidden"}
         "404": {$ref: "#/components/responses/NotFound"}

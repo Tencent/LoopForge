@@ -16,6 +16,19 @@ import (
 // it cannot turn a caller's path, ref or base into a working-tree read.
 func (h *runsHandlers) reviewDiff(c *gin.Context, run, owner domain.Run, runnerID string) {
 	c.Header("Cache-Control", "private, no-store")
+	switch c.Query("base") {
+	case "target":
+		h.targetDiffHTTP(c, run, owner, runnerID)
+		return
+	case "", "recorded":
+		if c.Query("offset") != "" || c.Query("headSha") != "" || c.Query("targetSha") != "" {
+			c.JSON(400, gin.H{"error": "仅目标分支对比支持按版本续读"})
+			return
+		}
+	default:
+		c.JSON(400, gin.H{"error": "base 必须为 target 或 recorded"})
+		return
+	}
 	if user, ok := h.requestUser(c.Request, true); !ok || user == nil || user.ID <= 0 {
 		c.JSON(http.StatusUnauthorized, gin.H{"error": "请先登录后查看运行改动"})
 		return
@@ -103,5 +116,5 @@ func (h *runsHandlers) reviewDiff(c *gin.Context, run, owner domain.Run, runnerI
 		truncated = truncated || section.Truncated
 		items = append(items, gin.H{"repositoryId": repos[i].RepositoryID, "repository": section.Repository, "diff": section.Diff, "problem": section.Problem, "truncated": section.Truncated})
 	}
-	c.JSON(200, gin.H{"runId": run.ID, "truncated": truncated, "repositories": items})
+	c.JSON(200, gin.H{"base": "recorded", "runId": run.ID, "truncated": truncated, "repositories": items})
 }

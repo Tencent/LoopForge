@@ -153,7 +153,9 @@ curl -N -u "$AGENTFLOW_USER:$AGENTFLOW_PASS" \
 
 ### 通过 MCP 审查已提交的代码
 
-调用 `runs_review_diff` 时传入 `{"path":{"id":"run-example"},"query":{"repositoryId":"repo-example","maxBytes":"65536"}}`。省略仓库 ID 时按运行记录的仓库顺序返回各自的变更，共享同一个字节预算。若 `truncated` 为真，可指定单个仓库重查。比较范围是工作区记录的基线至当前提交，不含未提交文件。请留意 `problem`，缺少基线或无法读取仓库时不能认定没有改动。查询不会自动恢复或接管工作区。
+验收时调用 `runs_review_diff`，传入 `{"path":{"id":"run-example"},"query":{"base":"target","repositoryId":"repo-example","maxBytes":"65536"}}`。用当前查看人的托管平台凭据核对工作分支对应的同仓开放 PR；未创建时用运行的目标分支。按 `mergeBase → headSha` 计算，不把目标分支单独的改动列为本次变更。检查 `targetSha`、`remoteHead`（如未返回或与本地不同，不代表远端 PR 的内容）、`checkedAt` 和未提交数量。目标、历史或 Runner 能力无法核实时会返回 `problem`，不能认定没有变更。不会自动恢复或修改工作区。
+
+省略仓库 ID 时按运行顺序共享补丁字节预算。文件清单和增删统计来自 `files`，与补丁截断无关，`filtered` 是另行排除的路径数量。若 `truncated` 为真，有 `nextOffset` 时用同一仓库、`base=target`、`offset=nextOffset` 和原 `headSha`、`targetSha` 续读；未分配到正文预算的仓库单独从头查询。版本变化后重新对比，不能拼接不同版本。兼容旧客户端，省略 `base` 或传 `recorded` 仍为原始检出基线，可能包含开发期间同步的上游变更。
 
 ## 日志、遥测与下载
 

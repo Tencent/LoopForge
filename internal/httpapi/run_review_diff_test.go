@@ -13,6 +13,45 @@ import (
 	"agentflow/internal/gitwork"
 )
 
+func TestRunReviewDiffTargetMCP(t *testing.T) {
+	f, run, base, head := targetReviewFixture(t)
+	call := func(q map[string]string, want int) targetSection {
+		t.Helper()
+		rec := cvBRequest(t, f, http.MethodPost, "/mcp", map[string]any{"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": map[string]any{"name": "runs_review_diff", "arguments": map[string]any{"path": map[string]string{"id": run.ID}, "query": q}}}, true)
+		var v struct {
+			Result struct {
+				Content struct {
+					Status int
+					Data   struct {
+						Base         string
+						Repositories []targetSection
+					}
+				} `json:"structuredContent"`
+			}
+		}
+		if json.Unmarshal(rec.Body.Bytes(), &v) != nil || v.Result.Content.Status != want {
+			t.Fatal(rec.Body.String())
+		}
+		if want != 200 {
+			return targetSection{}
+		}
+		if v.Result.Content.Data.Base != "target" || len(v.Result.Content.Data.Repositories) != 1 {
+			t.Fatal(rec.Body.String())
+		}
+		return v.Result.Content.Data.Repositories[0]
+	}
+	got := call(map[string]string{"base": "target", "maxBytes": "32"}, 200)
+	if got.TargetSHA != base || got.HeadSHA != head || got.NextOffset != 32 || len(got.Files) != 1 || got.Files[0].Path != "ours.go" {
+		t.Fatal(got)
+	}
+	q := map[string]string{"base": "target", "repositoryId": run.Repository.RepositoryID, "offset": "32", "headSha": head, "targetSha": base}
+	if tail := call(q, 200); !strings.Contains(tail.Diff, "+change") || tail.NextOffset != 0 {
+		t.Fatal(tail)
+	}
+	q["targetSha"] = head
+	call(q, 409)
+}
+
 func TestRunReviewDiffMCP(t *testing.T) {
 	t.Setenv("AGENTFLOW_AUTH_REQUIRED", "true")
 	f := cvBNewHTTPFixture(t)
