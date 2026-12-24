@@ -47,17 +47,22 @@ func TestNodePromptAppendsOnlyToAgentTaskbook(t *testing.T) {
 
 func TestPromptArtifactPlaceholderIgnoresStaleArtifacts(t *testing.T) {
 	t.Parallel()
-	wf := domain.WorkflowDefinition{Edges: []domain.WorkflowEdge{{Source: "source", Target: "report", Condition: &domain.WorkflowCondition{Type: "route", Values: []string{"small"}}}}}
-	node := domain.WorkflowNode{ID: "report"}
-	run := domain.Run{WorkflowSnapshot: wf, Nodes: map[string]*domain.NodeRun{
-		"source": {Status: "succeeded", Attempt: 2},
-	}, Artifacts: []domain.Artifact{
-		{NodeID: "source", Attempt: 1, Name: "classification", Content: "stale"},
-		{NodeID: "source", Attempt: 2, Name: "classification", Content: "active"},
-	}}
-	role := &domain.AgentDefinition{Prompt: "{{artifact.source.classification}}"}
-	got := applyPromptPlaceholders(nil, wf, node, role, run)
-	if strings.Contains(got, "stale") || !strings.Contains(got, "active") {
-		t.Fatalf("prompt artifact selection = %q", got)
+	for _, edge := range []domain.WorkflowEdge{
+		{Source: "source", Target: "report"},
+		{Source: "source", Target: "report", Condition: &domain.WorkflowCondition{Type: "route", Values: []string{"small"}}},
+	} {
+		wf := domain.WorkflowDefinition{Edges: []domain.WorkflowEdge{edge}}
+		node := domain.WorkflowNode{ID: "report"}
+		run := domain.Run{WorkflowSnapshot: wf, Nodes: map[string]*domain.NodeRun{
+			"source": {Status: "succeeded", Attempt: 2},
+		}, Artifacts: []domain.Artifact{
+			{NodeID: "source", Attempt: 1, Name: "classification", Content: "old report"},
+			{NodeID: "source", Attempt: 2, Name: "classification", Content: "new report"},
+		}}
+		role := &domain.AgentDefinition{Prompt: "{{artifact.source.classification}}"}
+		got := applyPromptPlaceholders(nil, wf, node, role, run)
+		if strings.Contains(got, "old report") || !strings.Contains(got, "new report") {
+			t.Fatalf("conditional=%t prompt artifact selection = %q", edge.Condition != nil, got)
+		}
 	}
 }

@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"agentflow/internal/apperr"
 	"agentflow/internal/cronexpr"
 	"agentflow/internal/domain"
 	"agentflow/internal/repo"
@@ -219,6 +220,8 @@ func NextRunAt(job domain.ScheduleJob) (next time.Time, ok bool) {
 		return time.Time{}, true
 	}
 	if cron := strings.TrimSpace(job.Cron); cron != "" {
+		// A cron job that has never run first fires at its first scheduled
+		// occurrence after creation, not on the next 15s tick.
 		next, err := cronexpr.Next(cron, anchor)
 		return next, err == nil
 	}
@@ -411,6 +414,7 @@ func (s *Service) executeJob(job domain.ScheduleJob, triggerOrigin string, exec 
 		}
 	}
 	dispatched := 0
+	var missingRepository error
 	limit := job.DispatchLimit()
 	for _, issue := range eligible {
 		if dispatched >= limit {
@@ -421,6 +425,13 @@ func (s *Service) executeJob(job domain.ScheduleJob, triggerOrigin string, exec 
 		}
 		runID, err := s.dispatchIssue(job, issue, triggerOrigin)
 		if err != nil {
+			if e, ok := apperr.As(err); ok && e.Fields["code"] == domain.IssueDispatchRepositoryRequiredCode {
+				// Report the first missing binding without starving the rest of the batch.
+				if missingRepository == nil {
+					missingRepository = fmt.Errorf("%s: %w", issue.ID, err)
+				}
+				continue
+			}
 			if strings.Contains(err.Error(), "已经跑过") || strings.Contains(err.Error(), "澄清未达标") {
 				continue
 			}
@@ -436,6 +447,12 @@ func (s *Service) executeJob(job domain.ScheduleJob, triggerOrigin string, exec 
 		dispatched++
 	}
 	job.LastDispatched = dispatched
+	if missingRepository != nil {
+		job.LastStatus = "failed"
+		job.LastError = missingRepository.Error()
+		job.Blockers = mergeBlockers(job.Blockers, blocked, time.Now().UTC())
+		return finish(job, missingRepository)
+	}
 	if len(blocked) > 0 {
 		job.LastStatus = "waiting"
 		job.LastError = joinBlockReasons(blocked)
@@ -541,7 +558,8 @@ func (s *Service) finishExecution(exec *domain.ScheduleJobExecution, result doma
 
 // eligibleIssues keeps the matched issues the job may dispatch: a workflow
 // resolves for them, they have no task yet, and they are neither locked,
-// closed, finished nor ignored by automation.
+// closed, finished nor ignored by automation, and no prerequisite is still
+// unfinished.
 func (s *Service) eligibleIssues(job domain.ScheduleJob, matched []domain.Issue) []domain.Issue {
 	var eligible []domain.Issue
 	for _, issue := range matched {
@@ -549,6 +567,9 @@ func (s *Service) eligibleIssues(job domain.ScheduleJob, matched []domain.Issue)
 			continue
 		}
 		if s.repo.IssueHasTask(issue.ID) || issue.DeliveryLocked() || issue.GongfengClosed() || issue.Status == "done" || issue.Status == "closed" || issue.Status == "cancelled" || issue.AutomationState == "ignored" {
+			continue
+		}
+		if len(s.repo.UnmetIssuePrerequisites(issue)) > 0 {
 			continue
 		}
 		eligible = append(eligible, issue)

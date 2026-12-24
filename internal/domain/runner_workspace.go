@@ -27,6 +27,7 @@ const (
 	RunnerWorkspaceOperationFile              = "file"
 	RunnerWorkspaceOperationDiff              = "diff"
 	RunnerWorkspaceOperationReviewDiff        = "review_diff"
+	RunnerWorkspaceOperationTargetReview      = "target_review_diff"
 	RunnerWorkspaceOperationSearch            = "search"
 	RunnerWorkspaceOperationLog               = "log"
 	RunnerWorkspaceOperationCommit            = "commit"
@@ -115,6 +116,27 @@ type RunnerWorkspaceRequest struct {
 	Query           string              `json:"query,omitempty"`
 	Ref             string              `json:"ref,omitempty"`
 	Repositories    []RepositoryContext `json:"repositories,omitempty"`
+	ReviewTarget    *ReviewTarget       `json:"reviewTarget,omitempty"`
+}
+
+// ReviewTarget is resolved by the control plane, never from a caller-supplied
+// ref or checkout config. The Runner receives no transport credentials.
+type ReviewTarget struct {
+	SHA      string              `json:"sha"`
+	Parents  map[string][]string `json:"parents,omitempty"`
+	Offset   int                 `json:"offset,omitempty"`
+	MaxBytes int                 `json:"maxBytes"`
+}
+
+// ReadsGit distinguishes revision reads from ordinary file browsing.
+func (r RunnerWorkspaceRequest) ReadsGit() bool {
+	switch r.Operation {
+	case RunnerWorkspaceOperationInfo, RunnerWorkspaceOperationReviewDiff, RunnerWorkspaceOperationTargetReview, RunnerWorkspaceOperationDiff, RunnerWorkspaceOperationLog, RunnerWorkspaceOperationCommit:
+		return true
+	case RunnerWorkspaceOperationFile:
+		return r.Ref != ""
+	}
+	return false
 }
 
 type RunnerWorkspaceRootSettings struct {
@@ -164,8 +186,28 @@ type WorkspaceCheckpointTransfer struct {
 	Data   []byte `json:"data,omitempty"`
 }
 
-// IsCancelableRunnerWorkspaceOperation marks synchronous requests that stop
-// when their caller leaves. Conversation processes have their own stop protocol.
+func (r RunnerWorkspaceRequest) IsBrowserPreview() bool {
+	return r.Operation == RunnerWorkspaceOperationBrowser && r.Browser != nil &&
+		(r.Browser.Operation == "http" || r.Browser.Operation == "file")
+}
+
+func (r RunnerWorkspaceRequest) IsFileOperation() bool {
+	switch r.Operation {
+	case RunnerWorkspaceOperationTree, RunnerWorkspaceOperationFile, RunnerWorkspaceOperationWrite, RunnerWorkspaceOperationSearch, RunnerWorkspaceOperationTargetReview:
+		return true
+	default:
+		return false
+	}
+}
+
+// CancelWithCaller marks synchronous requests that stop when their caller
+// leaves. Conversation processes have their own stop protocol.
+func (r RunnerWorkspaceRequest) CancelWithCaller() bool {
+	return r.IsFileOperation() || r.IsBrowserPreview() || IsCancelableRunnerWorkspaceOperation(r.Operation)
+}
+
+// IsCancelableRunnerWorkspaceOperation identifies operations that always
+// follow the caller's lifetime, regardless of their request payload.
 func IsCancelableRunnerWorkspaceOperation(op string) bool {
 	return IsWorkspaceCheckpointTransferOperation(op) || op == RunnerWorkspaceOperationCheckpoint ||
 		op == RunnerWorkspaceOperationPrepare || op == RunnerWorkspaceOperationPreviewService ||

@@ -144,8 +144,19 @@ test('approval list sends context and removes the approved run after refreshing'
   const card = app.document.querySelector('#approvalList .ap-card');
   assert.match(card.textContent, /交付 LOOP/);
   assert.match(card.textContent, /为什么需要人工确认/);
-  card.querySelector('[data-human-context]').value = '验收通过，保留截图';
-  card.querySelector('[data-approve]').click();
+  const draft = card.querySelector('[data-human-context]');
+  draft.value = '验收通过，保留截图';
+  draft.focus();
+  draft.setSelectionRange(2, 4, 'forward');
+
+  await app.evaluate('renderApprovals(true)');
+  const refreshed = app.document.querySelector('#approvalList .ap-card');
+  const refreshedDraft = refreshed.querySelector('[data-human-context]');
+  assert.equal(refreshedDraft.value, '验收通过，保留截图');
+  assert.equal(app.document.activeElement, refreshedDraft);
+  assert.equal(refreshedDraft.selectionStart, 2);
+  assert.equal(refreshedDraft.selectionEnd, 4);
+  refreshed.querySelector('[data-approve]').click();
   await settle(6);
   const call = app.router.calls.find(c => c.path === '/api/runs/approval-run/approve');
   assert.equal(call.method, 'POST');

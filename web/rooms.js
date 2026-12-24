@@ -187,7 +187,7 @@ function renderRoomList(rooms) {
     host.innerHTML = '<div class="room-empty"><b>还没有群</b><p>点右上角 ＋ 建一个群</p></div>';
     return;
   }
-  host.innerHTML = rooms.map(room => `<button type="button" class="room-item ${room.id === roomState().activeId ? 'active' : ''}" data-room="${escapeHTML(room.id)}"><i>#</i><span>${escapeHTML(room.name)}</span><small title="群成员（即项目成员）">${(room.members || []).length} 人</small></button>`).join('');
+  host.innerHTML = rooms.map(room => `<button type="button" class="room-item ${room.id === roomState().activeId ? 'active' : ''}" data-room="${escapeHTML(room.id)}"><i>#</i><span>${escapeHTML(room.name)}</span><small title="群成员（即项目成员）">${lfT(`${(room.members || []).length} 人`, `${(room.members || []).length}`)}</small></button>`).join('');
   host.querySelectorAll('[data-room]').forEach(button => {
     button.onclick = () => openRoom(button.dataset.room);
   });
@@ -549,7 +549,7 @@ function renderRoomMention(query) {
     if (!rows.length) html += roomNoSOPHint();
     html += rows.map(({item, index}) => `<button type="button" class="room-mention-item ${index === ms.index ? 'active' : ''}" data-mention="${index}"><span class="room-res-icon ${item.kind === 'member' ? '' : item.kind}">${escapeHTML(item.kind === 'sop' ? '≡' : (item.name || '?').slice(0, 1))}</span><span><b>${escapeHTML(item.name)}</b><small>${escapeHTML(item.sub || '')}</small></span></button>`).join('');
   });
-  if (!ms.items.length && !html.includes('room-mention-group')) html += `<div class="room-mention-empty">没有匹配「${escapeHTML(query)}」的${roomState().mode === 'issue' || ms.targetsOnly ? ' LOOP 或成员' : '成员'}</div>`;
+  if (!ms.items.length && !html.includes('room-mention-group')) html += `<div class="room-mention-empty">${lfT(`没有匹配「${escapeHTML(query)}」的${roomState().mode === 'issue' || ms.targetsOnly ? ' LOOP 或成员' : '成员'}`, `No ${roomState().mode === 'issue' || ms.targetsOnly ? 'LOOPs or members' : 'members'} matching “${escapeHTML(query)}”`)}</div>`;
   box.innerHTML = html;
   box.hidden = false;
   box.querySelectorAll('[data-mention]').forEach(button => {

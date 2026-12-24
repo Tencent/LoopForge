@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"gorm.io/gorm"
 	"os"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -169,6 +170,11 @@ func TestWorkflowNotificationValidation(t *testing.T) {
 	if err = s.PutWorkflow(w); err == nil {
 		t.Fatal("project bot leaked into shared workflow")
 	}
+	w.Shared = false
+	w.Nodes[0].NotificationMentions = &domain.BotMentions{UserIDs: []string{"not a user id"}}
+	if err = s.PutWorkflow(w); err == nil || !strings.Contains(err.Error(), "提醒成员") {
+		t.Fatalf("invalid node members accepted, err=%v", err)
+	}
 }
 func TestMySQLNotificationConcurrentClaims(t *testing.T) {
 	dsn := os.Getenv("AGENTFLOW_TEST_MYSQL_DSN")
@@ -271,6 +277,29 @@ func TestDisabledBotDoesNotPreventEditingItsWorkflow(t *testing.T) {
 	items, _ := s.NotificationDeliveries(bot.ProjectID)
 	if len(items) != 0 {
 		t.Fatal("disabled bot enqueued notification")
+	}
+}
+
+func TestNodeRemindersUseTheNodeMembersOrTheLOOPMembers(t *testing.T) {
+	loop := []domain.NotificationBinding{{BotID: "bot-sop", Events: []string{"succeeded"}, Scope: "run", Mentions: &domain.BotMentions{UserIDs: []string{"zhangsan"}}}}
+	review := domain.WorkflowNode{ID: "review", Type: "agent", NotificationMentions: &domain.BotMentions{UserIDs: []string{"lisi"}, Mobiles: []string{"13800000000"}}}
+	build := domain.WorkflowNode{ID: "build", Type: "agent"}
+	run := domain.Run{WorkflowSnapshot: domain.WorkflowDefinition{Notifications: loop, Nodes: []domain.WorkflowNode{review, build}}}
+
+	got := runNotificationBindings(run, review, "")
+	if len(got) != 1 || got[0].Mentions == nil || fmt.Sprint(got[0].Mentions.UserIDs, got[0].Mentions.Mobiles) != "[lisi] [13800000000]" {
+		t.Fatalf("a node with members should remind them, got %+v", got)
+	}
+	got = runNotificationBindings(run, build, "")
+	if len(got) != 1 || got[0].Mentions == nil || fmt.Sprint(got[0].Mentions.UserIDs) != "[zhangsan]" {
+		t.Fatalf("a node without members should remind the LOOP members, got %+v", got)
+	}
+	got = runNotificationBindings(run, domain.WorkflowNode{Type: "agent", Notifications: domain.WorkflowNotifications(run.WorkflowSnapshot)}, "succeeded")
+	if len(got) != 1 || got[0].Mentions == nil || fmt.Sprint(got[0].Mentions.UserIDs) != "[zhangsan]" {
+		t.Fatalf("the LOOP completion report should remind the LOOP members, got %+v", got)
+	}
+	if fmt.Sprint(loop[0].Mentions.UserIDs) != "[zhangsan]" {
+		t.Fatalf("node members must not change the LOOP binding, got %+v", loop[0].Mentions)
 	}
 }
 

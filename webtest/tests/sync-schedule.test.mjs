@@ -907,3 +907,28 @@ test('schedule editor previews a new Cron using server times and puts the prompt
   assert.match(form.querySelector('#scheduleCronMeaning').textContent, /周一至周五 09:00/);
   assert.match(form.querySelector('#scheduleTimingPreview').textContent, /Asia\/Shanghai.*09:00/);
 });
+
+test('the sync-complete notice reports whether the requirement list was refreshed', async (t) => {
+  const app = await loadApp();
+  t.after(app.close);
+  await settle();
+  app.router.post('/api/sync/now', {});
+  app.router.get('/api/sync/status', { syncing: false, logs: [] });
+  const notices = () => app.document.querySelector('#toastContainer').textContent;
+  const syncOnce = async () => {
+    app.document.querySelector('#toastContainer').innerHTML = '';
+    app.evaluate(`window.__setInterval=window.setInterval;window.setInterval=fn=>window.setTimeout(fn,0);syncNow()`);
+    await settle(12);
+    app.evaluate(`window.setInterval=window.__setInterval`);
+  };
+
+  app.router.get('/api/issues', { status: 503, body: { error: 'issues unavailable' } });
+  await syncOnce();
+  assert.match(notices(), /需求列表刷新失败：.*issues unavailable/);
+  assert.doesNotMatch(notices(), /已刷新外部工作项/);
+
+  app.router.get('/api/issues', []);
+  await syncOnce();
+  assert.match(notices(), /同步完成：已刷新外部工作项/);
+  assert.doesNotMatch(notices(), /刷新失败/);
+});

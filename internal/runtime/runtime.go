@@ -94,13 +94,15 @@ type ProviderCredential struct {
 }
 
 type InvocationOptions struct {
-	RunID              string
-	NodeID             string
-	ResumeSessionID    string
-	GateResultPath     string
-	Repositories       []domain.RepositoryContext
-	RunnerLogin        bool
-	CodexContextWindow int64
+	Language              string
+	LocalizeBuiltinAssets bool
+	RunID                 string
+	NodeID                string
+	ResumeSessionID       string
+	GateResultPath        string
+	Repositories          []domain.RepositoryContext
+	RunnerLogin           bool
+	CodexContextWindow    int64
 	// BrowserMCP is resolved on the executing host, never sent to a runner.
 	BrowserMCP *domain.MCPServerDefinition `json:"-"`
 	// DisableBrowser skips automatic browser provisioning for this invocation.
@@ -111,10 +113,12 @@ type InvocationOptions struct {
 // and a sandbox. Callers can request known credential bindings and runtime
 // features, but cannot supply arbitrary environment variables.
 type CommandSpec struct {
-	// WorkingDir and OwnProcessGroup are used by durable conversation processes.
+	// Conversations and remote Runner tasks own their process groups.
 	// The cwd is mounted at the same absolute path in host and Docker modes.
 	WorkingDir      string
 	OwnProcessGroup bool
+	// Only ExecRunnerCommand requests an in-container exit acknowledgement.
+	runnerDockerExit *string
 	// NetworkIsolated runs this single command in an ephemeral `--network none`
 	// Docker container mounted to the run workspace (no outbound network).
 	// Non-Docker and privileged sandboxes fail closed.

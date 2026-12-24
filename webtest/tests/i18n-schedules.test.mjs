@@ -92,6 +92,14 @@ test('English AI schedule list keeps job names and AI replies as written and lea
   assert.equal(root.querySelector('[data-schedule-menu="job-ok"]').getAttribute('aria-label'), `More actions: ${NAME}`);
 });
 
+test('the English LOOP trigger explains the baseline pause and recovery', async (t) => {
+  const app = await scheduleApp(t);
+  await app.evaluate("openScheduleJobModal('dispatch')");
+  const root = await englishCopy(t, app, ['#scheduleModalHint']);
+  assert.match(root.textContent, /dispatch pauses while an alignment agent resolves and merges the conflict/);
+  assert.doesNotMatch(root.textContent, HAN);
+});
+
 test('English AI schedule editor shows the latest-run bar and run options in English', async (t) => {
   const app = await scheduleApp(t);
   await app.evaluate(`openScheduleJobModal('assistant',state.data.scheduleJobs.find(j=>j.id==='job-failed'))`);

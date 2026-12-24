@@ -150,7 +150,7 @@ func TestWorkbenchReferencesAreScopedAndRolesBecomeSubagents(t *testing.T) {
 	if err := h.prepareWorkbenchContext(c, &req, u); err != nil {
 		t.Fatal(err)
 	}
-	if len(req.roles) != 2 || !strings.Contains(req.contextText, "subagent_type=role-dev") || !strings.Contains(req.contextText, "subagent_type=role-qa") || req.Messages[2].References[0].Name != "开发" {
+	if len(req.roles) != 2 || !strings.Contains(req.contextText, "「开发」→ role-dev") || !strings.Contains(req.contextText, "「测试」→ role-qa") || req.Messages[2].References[0].Name != "开发" {
 		t.Fatalf("role subagents missing: %+v", req.roles)
 	}
 	req.Messages = req.Messages[2:]

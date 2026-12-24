@@ -2,7 +2,8 @@ html,body,#workbench{height:100%;margin:0;overflow:hidden;background:#1e1e1e}
 .monaco-workbench .scm-view svg.graph{display:none!important}
 body.embed{background:#1e1e1e}
 .vscode-boot,.vscode-error,.vscode-files{position:absolute;inset:0;z-index:1;background:#1e1e1e;color:#ccc;font:13px/1.4 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
-.vscode-boot,.vscode-error{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;padding:24px;overflow:auto;text-align:center}
+/* Top-aligned: the run page often shows only the upper part of the embedded IDE. */
+.vscode-boot,.vscode-error{display:flex;flex-direction:column;align-items:center;justify-content:flex-start;gap:8px;padding:clamp(20px,7vh,72px) 24px 24px;overflow:auto;text-align:center}
 .vscode-boot b,.vscode-error b{color:#fff;font-size:13px}
 .vscode-error p,.vscode-boot p{margin:0;max-width:50ch;overflow-wrap:anywhere;color:#b6b6b6}
 .vscode-status-actions{display:flex;flex-wrap:wrap;justify-content:center;gap:8px;margin-top:6px}
@@ -20,6 +21,8 @@ body{display:flex;flex-direction:column}#workbench{position:relative;flex:1;min-
 .vscode-files nav>b{display:block;margin-bottom:8px;overflow-wrap:anywhere}
 .vscode-files ul{padding:0;margin:8px 0;list-style:none}
 .vscode-files li>button{width:100%;height:auto;min-height:24px;text-align:left;overflow-wrap:anywhere}
+.vscode-files .vscode-file-notice{display:flex;flex-direction:column;gap:2px;margin:0 0 8px;padding:6px 8px;border-left:3px solid #d7a13b;background:#3a2a12;color:#e6c07b;overflow-wrap:anywhere}
+.vscode-files .vscode-file-notice b{color:#f0d9a8;font-weight:500}
 .vscode-files pre{white-space:pre-wrap;overflow-wrap:anywhere}
 @media(max-width:450px){.vscode-files{grid-template-columns:1fr;grid-template-rows:minmax(110px,1fr) minmax(0,2fr)}.vscode-files nav{border-right:0;border-bottom:1px solid #2b2b2b}}
 .vscode-toolbar-status{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}

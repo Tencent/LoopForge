@@ -1031,14 +1031,33 @@ func TestRunnerRunLimitOnlyOwnerCanSet(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &updated); rec.Code != http.StatusOK || err != nil || updated.RunLimit != 250 || updated.SessionTokenHash != "" {
 		t.Fatalf("set own machine: %d %s", rec.Code, rec.Body.String())
 	}
-	// A heartbeat from the machine must not reset the owner's limit.
-	requestWithHeaders(t, h, http.MethodPost, "/api/runners/heartbeat", map[string]any{}, map[string]string{"Authorization": "Bearer " + registered.SessionToken})
+	// An old daemon's heartbeat does not report task capacity.
+	rec = requestWithHeaders(t, h, http.MethodPost, "/api/runners/heartbeat", map[string]any{}, map[string]string{"Authorization": "Bearer " + registered.SessionToken})
+	var heartbeat struct {
+		RunLimit int `json:"runLimit"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &heartbeat); err != nil || heartbeat.RunLimit != 250 {
+		t.Fatalf("heartbeat limit: %s", rec.Body.String())
+	}
 	rec = requestWithHeaders(t, h, http.MethodGet, "/api/runners?mine=1", nil, userAuth)
-	if err := json.Unmarshal(rec.Body.Bytes(), &mine); err != nil || len(mine) != 1 || mine[0].RunLimit != 250 {
+	if err := json.Unmarshal(rec.Body.Bytes(), &mine); err != nil || len(mine) != 1 || mine[0].RunLimit != 250 || mine[0].MaxConcurrency != 1 {
 		t.Fatalf("limit after heartbeat: %s", rec.Body.String())
 	}
 	rec = requestWithHeaders(t, h, http.MethodPut, path, map[string]any{"runLimit": 0}, userAuth)
 	if err := json.Unmarshal(rec.Body.Bytes(), &updated); rec.Code != http.StatusOK || err != nil || updated.RunLimit != 0 {
 		t.Fatalf("clear limit: %d %s", rec.Code, rec.Body.String())
+	}
+	rec = requestWithHeaders(t, h, http.MethodPost, "/api/runners/bind-codes", map[string]any{}, userAuth)
+	if err := json.Unmarshal(rec.Body.Bytes(), &issued); err != nil || rec.Code != http.StatusOK {
+		t.Fatal("could not issue rebind code")
+	}
+	rec = requestWithHeaders(t, h, http.MethodPost, "/runners/register", map[string]any{
+		"runnerId": registered.RunnerID, "maxConcurrency": 1,
+	}, map[string]string{"X-Bootstrap-Token": issued.Code})
+	var renewal struct {
+		RunLimit *int `json:"runLimit"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &renewal); err != nil || renewal.RunLimit == nil || *renewal.RunLimit != 0 {
+		t.Fatal("renewal must return the owner's explicit unlimited setting")
 	}
 }

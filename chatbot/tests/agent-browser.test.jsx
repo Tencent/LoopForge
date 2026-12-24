@@ -247,6 +247,26 @@ describe("AgentBrowser", () => {
     expect(screen.getByText("正在启动 Agent 浏览器…")).toBeInTheDocument();
   });
 
+  test("the English browser labels new tabs and preserves actual page titles", () => {
+    const originalLanguage = document.documentElement.dataset.lang;
+    document.documentElement.dataset.lang = "en";
+    try {
+      render(<AgentBrowser runId="run-en" />);
+      expect(screen.getByRole("button", { name: "New tab" })).toBeDisabled();
+      const socket = lastSocket();
+      act(() => {
+        socket.open();
+        socket.state({ ...live, tabs: [{ id: "t1", title: "保存", active: true }, { id: "t2" }] });
+      });
+      expect(screen.getByRole("button", { name: "保存" }).firstChild).toHaveAttribute("data-i18n-skip");
+      expect(screen.getAllByRole("button", { name: "New tab" })).toHaveLength(2);
+      expect(screen.getByText("Sandbox browser · Live")).toBeInTheDocument();
+    } finally {
+      if (originalLanguage === undefined) delete document.documentElement.dataset.lang;
+      else document.documentElement.dataset.lang = originalLanguage;
+    }
+  });
+
   test("stops streaming once unmounted", () => {
     const { unmount } = render(<AgentBrowser runId="run-4" />);
     const socket = lastSocket();

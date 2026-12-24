@@ -76,6 +76,7 @@ test('English 执行机器 page renders whole English phrases, not mixed fragmen
   // The label wraps the input; CSS gap spaces the words around it.
   assert.deepEqual([...limit.childNodes].filter(n => n.nodeType === 3).map(n => n.nodeValue), ['Max concurrent', 'runs']);
   assert.equal(limit.querySelector('input').placeholder, 'Unlimited');
+  assert.match(document.querySelector('#runnersList .runner-run-limit .runner-tip').dataset.tip, /same limit for concurrent local tasks/);
   assert.match(document.querySelector('.runner-platform-card .runner-tip').dataset.tip, /^Defaults to 10, shared by every project on the platform\. .*Enter 0 or leave blank for no limit\.$/);
   assert.equal(document.querySelector('.runner-platform-card .runner-load').textContent, 'Running 0 · Occupied 1 / 10');
   assert.equal(document.querySelector('.runner-platform-card .runner-card-name b').textContent, 'Platform runner (cloud)');
@@ -155,7 +156,7 @@ test('English mode translates the runner default toasts the server sends', async
 });
 
 test('Chinese 执行机器 page keeps its Chinese copy', async (t) => {
-  const app = await runnersPage('', { runnerId: 'runner-mac', personalRunnerId: 'runner-mac' });
+  const app = await runnersPage('zh', { runnerId: 'runner-mac', personalRunnerId: 'runner-mac' });
   t.after(app.close);
   const { document } = app;
   assert.equal(document.documentElement.dataset.lang, 'zh');

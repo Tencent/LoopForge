@@ -110,6 +110,21 @@ func TestBuildRequirementSnapshotNestsChildSOPRuns(t *testing.T) {
 	if reset.Lanes[0].Status == "waiting" {
 		t.Fatalf("an orphaned child's approval must not mark the lane waiting")
 	}
+
+	runs[0].Nodes["mcp1"] = &domain.NodeRun{NodeID: "mcp1", Status: "cancelled", ChildRunID: "run-child"}
+	runs[0].Nodes["gate"] = &domain.NodeRun{NodeID: "gate", Status: "waiting_approval"}
+	for _, status := range []string{"cancelled", "canceled"} {
+		runs[0].Status = status
+		runs[1].Status = status
+		cancelled := BuildRequirementSnapshot(issue, domain.Project{}, runs, nil, workflows, now.Add(time.Minute))
+		lane := cancelled.Lanes[0]
+		if lane.Status != "attention" || lane.Stages[1].Status != "cancelled" || lane.Stages[0].Children[1].Status != "cancelled" {
+			t.Fatalf("%s lane still presents a waiting approval: %+v", status, lane)
+		}
+		if runs[0].Nodes["gate"].Status != "waiting_approval" || runs[1].Nodes["report"].Status != "waiting_approval" {
+			t.Fatal("rendering cancelled stages changed persisted approval state")
+		}
+	}
 }
 
 func TestOrderNodesByEdgesFollowsExecutionOrder(t *testing.T) {

@@ -3,6 +3,7 @@ import HomeLogo from "./HomeLogo";
 import "./home-welcome.css";
 
 const subtitle = "从需求到分步交付。";
+const lead = "描述需求，得到拆解步骤、配置草稿或 LOOP 与角色建议；绑定仓库后可改代码并发起 PR。";
 
 function TitleSweep() {
   const identity = useId().replaceAll(":", "");
@@ -63,6 +64,7 @@ export default function HomeWelcome() {
           </p>
         </div>
       </div>
+      <p className="home-welcome-lead">{lead}</p>
     </div>
   );
 }

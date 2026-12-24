@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"agentflow/internal/domain"
+	"agentflow/internal/locale"
 	"agentflow/internal/repo"
 	"agentflow/internal/schedule"
 )
@@ -84,7 +85,7 @@ func (h *assistantHandlers) runScheduleJobPromptResult(job domain.ScheduleJob, o
 	if h == nil || h.repo == nil {
 		return result, fmt.Errorf("未连接数据源")
 	}
-	ctx := withAssistantExecMode(context.Background(), assistantExecModeForApproval(AssistantApprovalAuto))
+	ctx := withAssistantExecMode(locale.WithContext(context.Background(), locale.Language(job.Language)), assistantExecModeForApproval(AssistantApprovalAuto))
 	prompt := strings.TrimSpace(job.AssistantPrompt)
 	if job.SharedTaskID != "" {
 		version, verr := h.repo.SharedScheduleVersion(job.SharedTaskID, job.SharedTaskVersion)

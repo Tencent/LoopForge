@@ -2,10 +2,21 @@ package httpapi
 
 import (
 	"fmt"
-	"github.com/gin-gonic/gin"
 	"strings"
 	"time"
+
+	"agentflow/internal/domain"
+
+	"github.com/gin-gonic/gin"
 )
+
+func (h *assistantHandlers) workbenchIssue(projectID, issueID string) (domain.Issue, bool) {
+	if projectID == "" {
+		return domain.Issue{}, false
+	}
+	issue, ok := h.repo.Issue(issueID)
+	return issue, ok && issue.ProjectID == projectID
+}
 
 func (h *assistantHandlers) validateSessionIssue(c *gin.Context, projectID, issueID string, userID int64) error {
 	if issueID == "" {
@@ -14,8 +25,7 @@ func (h *assistantHandlers) validateSessionIssue(c *gin.Context, projectID, issu
 	if projectID == "" || !h.workbenchProjectAllowed(c, projectID, userID) {
 		return fmt.Errorf("请先选择有权限的项目，再关联需求")
 	}
-	issue, ok := h.repo.Issue(issueID)
-	if !ok || issue.ProjectID != projectID {
+	if _, ok := h.workbenchIssue(projectID, issueID); !ok {
 		return fmt.Errorf("需求不存在或不属于当前项目")
 	}
 	return nil

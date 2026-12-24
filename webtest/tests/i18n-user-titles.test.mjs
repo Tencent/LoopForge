@@ -29,8 +29,8 @@ async function rendered(window, html) {
 const TITLE = '修复 Inventory.remove 的两个缺陷';
 const DESCRIPTION = `${TITLE}\n\n- 对不存在的 SKU 调用 remove 时直接抛 KeyError\n- qty <= 0 也要拒绝\n\n验收：补充 pytest 单测，全部通过。`;
 
-async function fixture(t) {
-  const app = await loadApp();
+async function fixture(t, lang = 'zh') {
+  const app = await loadApp({ lang });
   t.after(app.close);
   const window = await englishPage();
   t.after(() => window.close());
@@ -68,11 +68,21 @@ test('English mode keeps the requirement description as typed in the run header'
 });
 
 test('English mode still translates a requirement title that is a whole dictionary entry and the scheduled baseline title', async (t) => {
-  const { app, window } = await fixture(t);
-  const align = { ...run, workflowId: 'scheduled-baseline-align', workflowSnapshot: { id: 'scheduled-baseline-align', name: 'align', nodes: [] }, repository: { name: 'atlas' } };
+  const { app, window } = await fixture(t, 'en');
+  const align = { ...run, workflowId: 'scheduled-baseline-align', workflowSnapshot: { id: 'scheduled-baseline-align', name: 'align', nodes: [] }, repository: { name: '新建项目' } };
   const approval = await rendered(window, app.evaluate(`approvalCardHTML(${JSON.stringify(align)})`));
-  assert.doesNotMatch(approval.querySelector('.ap-head b').textContent, /[㐀-鿿]/);
+  assert.equal(approval.querySelector('.ap-head b').textContent, '新建项目 · Confirm baseline alignment');
   app.evaluate(`state.data.issues[0].title='自由协作'`);
   const row = await rendered(window, app.evaluate(`runRowHTML(${JSON.stringify(run)},state.data.workflows)`));
   assert.doesNotMatch(row.querySelector('.run-row-title').textContent, /[㐀-鿿]/);
+});
+
+test('English approvals keep a standalone LOOP name even if it is a dictionary entry', async (t) => {
+  const { app, window } = await fixture(t, 'en');
+  const name = '新建项目';
+  const standalone = { ...run, id: 'standalone-run', executionContext: { projectId: 'project-1' },
+    workflowSnapshot: { ...run.workflowSnapshot, name } };
+  assert.notEqual(window.lfTranslate(name), name);
+  const approval = await rendered(window, app.evaluate(`approvalCardHTML(${JSON.stringify(standalone)})`));
+  assert.equal(approval.querySelector('.ap-head b').textContent, name);
 });

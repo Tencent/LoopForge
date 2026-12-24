@@ -46,6 +46,7 @@ func alignBaseline(ctx context.Context, dir string, inv *domain.RunnerInvocation
 	clone := repo
 	clone.Ref, clone.WorkBranch = integrate, ""
 	clone.RequireExistingWorkBranch = false
+	clone.ShallowClone = false
 	if err := checkoutRepository(ctx, dir, &clone); err != nil {
 		return domain.RunnerAlignResult{}, err
 	}

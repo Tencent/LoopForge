@@ -172,6 +172,15 @@ func TestDevServerPreviewProxiesTheSandboxPort(t *testing.T) {
 	if rec.Code != 502 || !strings.Contains(rec.Body.String(), "没有正在监听") || !strings.Contains(rec.Body.String(), `http-equiv="refresh"`) {
 		t.Fatalf("idle port: %d %s", rec.Code, rec.Body.String())
 	}
+	rec = serve("GET", "/devpreview/shared-run/"+idlePort+"/", map[string]string{
+		"Sec-Fetch-Mode": "navigate", "Cookie": "loopforge_lang=en", "Accept-Language": "zh-CN",
+	})
+	if rec.Code != 502 || rec.Header().Get("Content-Language") != "en" ||
+		!strings.Contains(rec.Body.String(), `<html lang="en">`) ||
+		!strings.Contains(rec.Body.String(), "No development server is listening on port "+idlePort) ||
+		!strings.Contains(rec.Body.String(), "This page retries every three seconds") {
+		t.Fatalf("English idle port: %d %s", rec.Code, rec.Body.String())
+	}
 
 	user = outsider
 	if rec := serve("GET", prefix+"/", nil); rec.Code != 403 {
@@ -279,6 +288,14 @@ func TestDevServerPreviewServesWorkspaceFiles(t *testing.T) {
 	}
 	if rec := serve("GET", prefix+"/missing.html"); rec.Code != 404 {
 		t.Fatalf("missing: %d", rec.Code)
+	}
+	request := httptest.NewRequest("GET", "http://platform.test"+prefix+"/缺档.html", nil)
+	request.Header.Set("Accept-Language", "en")
+	missing := httptest.NewRecorder()
+	g.ServeHTTP(missing, request)
+	if missing.Code != 404 || missing.Body.String() != "File not found: "+ws+"/缺档.html" ||
+		missing.Header().Get("Content-Length") != strconv.Itoa(missing.Body.Len()) {
+		t.Fatalf("English missing file: %d %q %v", missing.Code, missing.Body.String(), missing.Header())
 	}
 	if err := os.WriteFile(filepath.Join(filepath.Dir(ws), "secret.txt"), []byte("secret"), 0o644); err != nil {
 		t.Fatal(err)

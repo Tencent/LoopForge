@@ -269,6 +269,22 @@ func (r *RunsRepo) finishWorkspaceUse(runID, token string, now, attemptedAt time
 		return nil
 	})
 }
+
+// ClearVerifiedWorkspaceCheckpointError preserves the published archive and
+// its save time. A retry must still own the lease for the verified archive.
+func (r *RunsRepo) ClearVerifiedWorkspaceCheckpointError(runID, token, sha string, now time.Time) error {
+	result := r.DB.Model(&WorkspaceCheckpoint{}).
+		Where("run_id = ? AND lease_token = ? AND lease_until > ? AND sha256 = ?", runID, token, now, sha).
+		Updates(map[string]any{"error": "", "save_retry_at": nil, "save_failures": 0})
+	if result.Error != nil {
+		return result.Error
+	}
+	if result.RowsAffected != 1 {
+		return ErrWorkspaceInUse
+	}
+	return nil
+}
+
 func (r *RunsRepo) ClaimCheckpointWorkspaceCleanup(runID, token string, revision int, now time.Time) (bool, error) {
 	claimed := false
 	err := r.DB.Transaction(func(tx *gorm.DB) error {
@@ -521,13 +537,13 @@ func (r *RunsRepo) TouchWorkspaceUse(runID string, now time.Time) error {
 
 // Explicit deletion uses the same lease and marks the directory unavailable
 // before filesystem removal, preventing retry from reusing it during deletion.
-func (r *RunsRepo) ClaimWorkspaceDeletion(runID, token string, revision int, now time.Time) error {
+func (r *RunsRepo) ClaimWorkspaceDeletion(runID, token string, revision, generation int, now time.Time) error {
 	return r.DB.Transaction(func(tx *gorm.DB) error {
 		row, err := r.takeRunForUpdate(tx, runID)
 		if err != nil {
 			return err
 		}
-		if row.Revision != revision || row.Status == "running" || row.Status == "waiting" || row.Status == "queued" {
+		if row.Revision != revision || row.Generation != generation || row.Status == "running" || row.Status == "waiting" || row.Status == "queued" {
 			return ErrWorkspaceInUse
 		}
 		if row.Kind == domain.RunKindWorkspace {

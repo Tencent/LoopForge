@@ -1,7 +1,10 @@
 package httpapi
 
 import (
+	"bytes"
+	"encoding/json"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
@@ -48,7 +51,7 @@ func TestWorkflowRunPreflightIsReadOnly(t *testing.T) {
 		t.Fatalf("missing repository should identify the step: %+v", blocked)
 	}
 	repository := domain.Repository{
-		ID: "preflight-code", ProjectID: project.ID, Name: "Example repository",
+		ID: "preflight-code", ProjectID: project.ID, Name: "示例仓库",
 		Provider: domain.RepositoryProviderHTTPS, CloneURL: "https://git.example.test/code.git", DefaultBranch: "main",
 	}
 	if err := store.PutRepository(repository); err != nil {
@@ -74,6 +77,26 @@ func TestWorkflowRunPreflightIsReadOnly(t *testing.T) {
 		if check.Blocker != "" || check.WorkflowID != workflow.ID || check.ResponsibleUser == "" || len(check.Repositories) != 1 || check.Repositories[0] != repository.Name || len(check.Warnings) == 0 {
 			t.Fatalf("wrong readiness for selected repository: %+v", check)
 		}
+	}
+	raw, err := json.Marshal(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	english := httptest.NewRequest(http.MethodPost, "/api/runs/preflight", bytes.NewReader(raw))
+	english.Header.Set("Content-Type", "application/json")
+	english.Header.Set("Accept-Language", "en-US")
+	reply := httptest.NewRecorder()
+	handler.ServeHTTP(reply, english)
+	if reply.Code != http.StatusOK {
+		t.Fatalf("English preflight status: %d, response: %s", reply.Code, reply.Body)
+	}
+	var check engine.SOPRunPreflight
+	if err := json.Unmarshal(reply.Body.Bytes(), &check); err != nil {
+		t.Fatal(err)
+	}
+	if check.Blocker != "" || len(check.Repositories) != 1 || check.Repositories[0] != repository.Name ||
+		len(check.Warnings) != 1 || !strings.Contains(check.Warnings[0], "Repository \"示例仓库\" has no Git token for its host.") {
+		t.Fatalf("wrong English preflight or lost user content: %+v", check)
 	}
 	savedWorkflow, _ := store.Workflow(workflow.ID)
 	draft := savedWorkflow

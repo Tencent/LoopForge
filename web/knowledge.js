@@ -112,8 +112,8 @@ async function kbRefresh(){
 function kbConnState(){
   const s=kb.settings;
   if(!s)return ['','读取中','正在读取知识库状态…'];
-  if(s.error)return ['err','读取失败',`无法读取知识库配置：${s.error}`];
-  if(s.ready)return kb.sourcesError?['err','连接异常',`连接异常 · ${kb.sourcesError}`]:['ok','已接入',`已接入团队知识库 · ${kbProjectName()} 可用 ${kbSourceCount()} 个来源`];
+  if(s.error)return ['err','读取失败',lfT(`无法读取知识库配置：${s.error}`,`Unable to load knowledge base settings: ${s.error}`)];
+  if(s.ready)return kb.sourcesError?['err','连接异常',lfT(`连接异常 · ${kb.sourcesError}`,`Connection error · ${kb.sourcesError}`)]:['ok','已接入',lfT(`已接入团队知识库 · ${kbProjectName()} 可用 ${kbSourceCount()} 个来源`,`Connected to team knowledge base · ${kbSourceCount()} sources available for ${kbProjectName()}`)];
   if(s.tokenConfigured||s.url)return ['warn','未启用','未启用团队知识库'];
   return ['warn','未接入','未接入团队知识库'];
 }
@@ -139,13 +139,13 @@ function kbMetricsHTML(){
     const ready=(kb.sources||[]).filter(x=>x.allowed&&x.status==='ready');
     const total=ready.reduce((n,x)=>n+(Number(x.doc_count)||0),0);
     const top=ready.reduce((a,x)=>(Number(x.doc_count)||0)>(Number(a?.doc_count)||0)?x:a,null);
-    docs=kbMetric('文档总数',total.toLocaleString('en-US'),total&&top?`${top.id} 占 ${Math.round((Number(top.doc_count)||0)/total*100)}%`:'暂无已索引文档');
+    docs=kbMetric('文档总数',total.toLocaleString('en-US'),total&&top?lfT(`${top.id} 占 ${Math.round((Number(top.doc_count)||0)/total*100)}%`,`${top.id}: ${Math.round((Number(top.doc_count)||0)/total*100)}%`):'暂无已索引文档');
   }else docs=kbMetric('文档总数','—',offFoot,{empty:true});
   const roles=kb.usage?kb.usage.agents?.length||0:null;
   const todo=kbTodoItems().length;
   const recent=kb.usage?.activity?.length||0;
-  const pair=`<button type="button" class="kb-metric-link" data-kb-go="usage" aria-label="已开启角色 ${roles??'—'}，查看角色">${roles??'—'}</button><span class="kb-metric-sep" aria-hidden="true">/</span><button type="button" class="kb-metric-link" data-kb-go="distill" aria-label="待审核 ${todo}，查看审核">${todo}</button>`;
-  const agents=kbMetric('已开启角色 / 待审核',pair,!s?'':recent?`Agent 最近检索 ${recent} 次`:'暂无 Agent 检索');
+  const pair=`<button type="button" class="kb-metric-link" data-kb-go="usage" aria-label="${escapeHTML(lfT(`已开启角色 ${roles??'—'}，查看角色`,`Enabled roles: ${roles??'—'}, view roles`))}">${roles??'—'}</button><span class="kb-metric-sep" aria-hidden="true">/</span><button type="button" class="kb-metric-link" data-kb-go="distill" aria-label="${escapeHTML(lfT(`待审核 ${todo}，查看审核`,`Pending review: ${todo}, view reviews`))}">${todo}</button>`;
+  const agents=kbMetric('已开启角色 / 待审核',pair,!s?'':recent?lfT(`Agent 最近检索 ${recent} 次`,`${recent} recent Agent searches`):'暂无 Agent 检索');
   return conn+sources+docs+agents;
 }
 
@@ -199,10 +199,10 @@ function kbRenderSetup(body){
       ${kbRow(kbText('Token',s.tokenConfigured?'已配置，留空不变':'未配置'),`<input class="kb-input" type="password" name="token" autocomplete="new-password" aria-label="Token" placeholder="${s.tokenConfigured?'••••••••':'mcp_xxx（由知识库管理员申请）'}"${dis}>`,{cls:'kb-stack'})}
       ${kbRow(kbText('启用知识库'),kbSwitch(s.enabled,'启用知识库',{disabled:ro,attrs:'data-kb-field="enabled"'}))}
       ${kbRow(kbText('审核后写回','审核通过的条目写入知识库仓库'),kbSwitch(s.writeEnabled,'审核后写回',{disabled:ro,attrs:'data-kb-field="writeEnabled"'}))}
-      <div class="kb-foot"><span class="kb-hint" id="kbCheckResult"${updated?' title="上次更新"':''}>${updated}</span>${ro?'':'<button type="button" class="kb-btn" id="kbCheckBtn">检查连接</button><button type="submit" class="kb-btn primary">保存</button>'}</div>
+      <div class="kb-foot"><span class="kb-hint" id="kbCheckResult"${updated?` title="${lfT('上次更新','Last updated')}"`:''}>${updated}</span>${ro?'':'<button type="button" class="kb-btn" id="kbCheckBtn">检查连接</button><button type="submit" class="kb-btn primary">保存</button>'}</div>
     </form>`;
   body.innerHTML=`
-    ${s.error?`<div class="kb-note kb-err">读取配置失败：${escapeHTML(s.error)}</div>`:''}
+    ${s.error?`<div class="kb-note kb-err">${lfT('读取配置失败：','Failed to load settings: ')}${escapeHTML(s.error)}</div>`:''}
     <div class="kb-grid">
       ${kbPanel(kbPanelTitle('连接配置',ro?'仅平台管理员可修改':''),formHTML,{label:'连接配置'})}
       ${kbPanel(`${kbPanelTitle('本项目可用来源')}<span id="kbScopeSeg"></span>`,'<div id="kbScopeBody"></div>',{label:'本项目可用来源'})}
@@ -226,7 +226,7 @@ function kbRenderSetup(body){
     const out=$('#kbCheckResult');out.className='kb-hint';out.removeAttribute('title');out.textContent='检查中…';check.disabled=true;
     try{
       const r=await api('/api/knowledge/check',{method:'POST',body:JSON.stringify({url:form.elements.url.value.trim(),token:form.elements.token.value.trim()})});
-      if(r.ok){out.className='kb-hint kb-ok';out.textContent=`连接正常 · ${r.latencyMs}ms · ${(r.sources||[]).length} 个来源`;if(r.tools?.length)out.title=`工具：${r.tools.join(', ')}`}
+      if(r.ok){out.className='kb-hint kb-ok';out.textContent=lfT(`连接正常 · ${r.latencyMs}ms · ${(r.sources||[]).length} 个来源`,`Connected · ${r.latencyMs}ms · ${(r.sources||[]).length} sources`);if(r.tools?.length)out.title=lfT(`工具：${r.tools.join(', ')}`,`Tools: ${r.tools.join(', ')}`)}
       else{out.className='kb-hint kb-err';out.textContent=r.error||'连接失败';out.title=out.textContent}
     }catch(err){out.className='kb-hint kb-err';out.textContent=err.message;out.title=err.message}
     check.disabled=false;
@@ -250,7 +250,7 @@ function kbRenderScope(seg,host){
   const ro=!s.canManage||!pid;
   const allowed=new Set(kbAllowed());
   const defaults=(s.defaultSources||[]).length;
-  seg.innerHTML=kbSeg([['all','跟随平台',defaults?`平台默认 ${defaults} 个来源`:'平台默认：全部来源'],['custom','自定义','为本项目指定来源']],own?'custom':'all','kb-scope',{disabled:ro,label:'来源范围'});
+  seg.innerHTML=kbSeg([['all','跟随平台',defaults?lfT(`平台默认 ${defaults} 个来源`,`Platform default (${defaults} sources)`):'平台默认：全部来源'],['custom','自定义','为本项目指定来源']],own?'custom':'all','kb-scope',{disabled:ro,label:'来源范围'});
   const max=Math.max(0,...list.filter(x=>x.status==='ready').map(x=>Number(x.doc_count)||0));
   host.innerHTML=`${pid?'':'<div class="kb-line-note">切换到具体项目后，可以为本项目指定来源</div>'}${list.map(src=>{
     const on=allowed.size===0||allowed.has(src.id);
@@ -300,7 +300,7 @@ function kbRenderUsage(body){
       const desc=[r.workflows.length?r.workflows.join('、'):'未用于任何流程',r.shared?'共享':''].filter(Boolean).join(' · ');
       return kbRow(kbText(escapeHTML(r.name||r.id),escapeHTML(desc)),kbSwitch(r.on,r.name||r.id,{disabled:busy,attrs:`data-kb-agent="${escapeHTML(r.id)}"${busy?' aria-busy="true"':''}`}),{icon:'robot'});
     }).join(''):'<div class="kb-line-note">当前项目还没有可开启的角色</div>'}
-    ${kbRow(kbText('运行时注入的工具与规则'),kbValue(`${KB_TOOLS.length} 个只读工具`),{go:true,icon:'settings',attrs:'data-kb-key="inject" data-kb-inject'})}`;
+    ${kbRow(kbText('运行时注入的工具与规则'),kbValue(lfT(`${KB_TOOLS.length} 个只读工具`,`${KB_TOOLS.length} read-only tools`)),{go:true,icon:'settings',attrs:'data-kb-key="inject" data-kb-inject'})}`;
   body.innerHTML=kbPanel(kbPanelTitle('角色',s.ready?'开启后，该角色运行时可只读检索知识库':'知识库未启用，开关可先打开，启用后生效'),list,{label:'角色'});
   window.AgentFlowHarnessIcons?.hydrate(body);
   body.querySelectorAll('[data-kb-agent]').forEach(sw=>sw.onclick=()=>kbToggleAgent(sw.dataset.kbAgent,sw.getAttribute('aria-checked')!=='true',sw));
@@ -333,7 +333,7 @@ function kbOpenInject(){
   const rule=kb.settings?.usageRule||'';
   const body=`
     ${kbCaption('MCP')}
-    ${kbRow(kbText('团队知识库','<span class="mono">agentflow-knowledge</span> · 经平台代理访问，限定本项目授权来源'))}
+    ${kbRow(kbText('团队知识库',`<span class="mono">agentflow-knowledge</span>${lfT(' · 经平台代理访问，限定本项目授权来源',' · proxied by platform, scoped to this project’s authorized sources')}`))}
     ${kbCaption('工具')}
     ${KB_TOOLS.map(([n,d])=>kbRow(kbText(`<span class="mono">${n}</span>`,escapeHTML(d)))).join('')}
     ${kbRow(kbText('<span class="mono kb-off">kb_write_document</span>','不对 Agent 开放，写回只能经「审核」'))}
@@ -349,7 +349,7 @@ function kbRenderDistill(body){
   const list=items.length?items.map(it=>{
     if(it.kind==='cand'){
       const a=it.c.artifact||{};
-      return kbRow(kbText(escapeHTML(a.path||a.name||'knowledge.md'),escapeHTML(`运行 ${a.runId||'-'} 产出 · ${relativeTime(a.createdAt)}`)),kbBadge('候选'),{go:true,attrs:`data-kb-key="cand:${escapeHTML(a.id)}" data-kb-cand="${escapeHTML(a.id)}"`});
+      return kbRow(kbText(escapeHTML(a.path||a.name||'knowledge.md'),escapeHTML(lfT(`运行 ${a.runId||'-'} 产出 · ${relativeTime(a.createdAt)}`,`From run ${a.runId||'-'} · ${relativeTime(a.createdAt)}`))),kbBadge('候选'),{go:true,attrs:`data-kb-key="cand:${escapeHTML(a.id)}" data-kb-cand="${escapeHTML(a.id)}"`});
     }
     const x=it.x;const [label,tone]=KB_SUB_STATUS[x.status]||[x.status||'-',''];
     return kbRow(kbText(escapeHTML(x.title||'未命名'),escapeHTML(`${x.source||'未选来源'} / ${x.path||'未填路径'} · ${relativeTime(x.updatedAt)}`)),showState?kbBadge(escapeHTML(label),tone):'',{go:true,attrs:`data-kb-key="sub:${escapeHTML(x.id)}" data-kb-sub="${escapeHTML(x.id)}"`});
@@ -410,7 +410,7 @@ function kbRenderEditor(opt={}){
   const foot=locked
     ?`<span class="kb-foot-note kb-ok">已写回${d.commit?` · commit <code>${escapeHTML(d.commit.slice(0,10))}</code>`:''}</span>`
     :isNew?'<button type="button" class="kb-btn primary" data-kb-act="create">创建</button>'
-    :`<button type="button" class="kb-btn quiet" data-kb-act="delete">删除</button><button type="button" class="kb-btn" data-kb-act="reject">驳回</button><button type="button" class="kb-btn" data-kb-act="save">保存</button><button type="button" class="kb-btn primary" data-kb-act="publish"${s.writeEnabled?'':' disabled title="先在「连接」中开启审核后写回"'}>写回知识库</button>`;
+    :`<button type="button" class="kb-btn quiet" data-kb-act="delete">删除</button><button type="button" class="kb-btn" data-kb-act="reject">驳回</button><button type="button" class="kb-btn" data-kb-act="save">保存</button><button type="button" class="kb-btn primary" data-kb-act="publish"${s.writeEnabled?'':` disabled title="${lfT('先在「连接」中开启审核后写回','Enable Write back after review under Connection first')}"`}>写回知识库</button>`;
   kbDrawerOpen(isNew?'新建条目':(d.title||'未命名'),sub,body,foot,opt);
   const form=$('#kbEditorForm');
   form.onsubmit=e=>e.preventDefault();
@@ -469,7 +469,7 @@ function kbRenderSearch(body){
   if(q.sources.length&&!(q.sources.length===1&&allowed.some(x=>x.id===q.sources[0])))q.sources=[];
   const selected=q.sources[0]||'';
   const dis=s.ready?'':' disabled';
-  body.innerHTML=kbPanel(`<form class="kb-search" id="kbSearchForm" role="search">${KB_SEARCH_ICON}<input type="search" name="q" aria-label="检索知识库" placeholder="问一个问题，结果与 Agent 看到的一致" autocomplete="off" value="${escapeHTML(q.query)}"${dis}><select name="source" aria-label="限定来源"${dis}><option value="">全部来源</option>${allowed.map(x=>`<option value="${escapeHTML(x.id)}"${x.id===selected?' selected':''}>${escapeHTML(x.id)}</option>`).join('')}</select></form>`,`<div id="kbHits">${kbHitsHTML()}</div>`,{label:'检索',headCls:'kb-panel-search'});
+  body.innerHTML=kbPanel(`<form class="kb-search" id="kbSearchForm" role="search">${KB_SEARCH_ICON}<input type="search" name="q" aria-label="${lfT('检索知识库','Search knowledge base')}" placeholder="${lfT('问一个问题，结果与 Agent 看到的一致','Ask a question — results match what Agents see')}" autocomplete="off" value="${escapeHTML(q.query)}"${dis}><select name="source" aria-label="${lfT('限定来源','Limit source')}"${dis}><option value="">全部来源</option>${allowed.map(x=>`<option value="${escapeHTML(x.id)}"${x.id===selected?' selected':''}>${escapeHTML(x.id)}</option>`).join('')}</select></form>`,`<div id="kbHits">${kbHitsHTML()}</div>`,{label:'检索',headCls:'kb-panel-search'});
   const form=$('#kbSearchForm');
   form.onsubmit=async e=>{
     e.preventDefault();

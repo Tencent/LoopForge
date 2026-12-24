@@ -25,6 +25,15 @@ func (r *CatalogRepo) validateWorkflowNotifications(w domain.WorkflowDefinition)
 		}
 	}
 	for _, node := range w.Nodes {
+		if node.NotificationMentions != nil {
+			if _, err := domain.NormalizeBotMentions(*node.NotificationMentions); err != nil {
+				name := node.Name
+				if name == "" {
+					name = node.ID
+				}
+				return fmt.Errorf("节点「%s」的提醒成员：%w", name, err)
+			}
+		}
 		if len(node.Notifications) == 0 {
 			continue
 		}

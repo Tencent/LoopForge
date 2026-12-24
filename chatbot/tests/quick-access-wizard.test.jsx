@@ -1,6 +1,8 @@
 import React from "react";
 import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { readFileSync } from "node:fs";
+import path from "node:path";
 import { describe, expect, test, vi } from "vitest";
 
 const { project, user, apiMock, writeMock, mockState } = vi.hoisted(() => {
@@ -24,7 +26,7 @@ const { project, user, apiMock, writeMock, mockState } = vi.hoisted(() => {
   if (path === "/api/users/1/git-ssh-keys") return mockState.sshKeys || [];
   if (path === "/api/users/1/git-http-credentials") return mockState.httpCredentials;
   if (path === "/api/git-http-hosts") return mockState.httpAuthorizations;
-  if (path === "/api/workflows")
+  if (path === "/api/workflows" && !mockState.emptyCatalog)
     return [
       {
         id: "generic-backend-delivery",
@@ -37,7 +39,7 @@ const { project, user, apiMock, writeMock, mockState } = vi.hoisted(() => {
   if (path.includes("/agents")) return [];
   return [];
   });
-  const mockState = { failClone: false, unconfigured: false, sshKeys: null, httpCredentials: [], httpAuthorizations: [], savedCredentials: {}, gitVerification: null };
+  const mockState = { failClone: false, unconfigured: false, sshKeys: null, httpCredentials: [], httpAuthorizations: [], savedCredentials: {}, gitVerification: null, emptyCatalog: false };
   const writeMock = vi.fn(async (path, body) => {
     if (path === "/api/users/1/git-token/verify") return mockState.gitVerification;
     if (path === "/api/projects") return { ...project, ...body };
@@ -45,8 +47,12 @@ const { project, user, apiMock, writeMock, mockState } = vi.hoisted(() => {
       if (mockState.failClone) throw new Error("clone unavailable");
       return { id: "generic-backend-delivery-p1", name: "后端交付 LOOP" };
     }
-    if (path.includes("/publish"))
+    if (path.includes("/publish") && !mockState.emptyCatalog)
       return { id: "generic-backend-delivery-p1", name: "后端交付 LOOP", status: "published" };
+    if (path.includes("/publish")) {
+      const id = path.split("/").at(-2);
+      return { ...writeMock.mock.calls.find(([url, row]) => url === "/api/workflows" && row.id === id)?.[1], status: "published" };
+    }
     return { id: body?.id || "saved", ...body };
   });
   return { project, user, apiMock, writeMock, mockState };
@@ -159,6 +165,65 @@ describe("QuickAccessWizard", () => {
     expect(within(roles).getAllByText("默认角色")).toHaveLength(7);
     expect(within(roles).getByText("交付汇总")).toBeInTheDocument();
     expect(completed).toHaveBeenCalledWith("p1");
+  });
+
+  test("renders each English step and provisions English roles when the catalog is empty", async () => {
+    const lang = document.documentElement.dataset.lang;
+    document.documentElement.dataset.lang = "en";
+    mockState.emptyCatalog = true;
+    writeMock.mockClear();
+    try {
+      const action = userEvent.setup();
+      render(<QuickAccessWizard open user={user} projects={[project]} projectId={project.id} />);
+      const dialog = await screen.findByRole("dialog", { name: "Quick setup" });
+      const expectEnglishCopy = () => {
+        const copy = dialog.cloneNode(true);
+        copy.querySelectorAll("[data-i18n-skip]").forEach((el) => el.remove());
+        expect(copy.textContent).not.toMatch(/\p{Script=Han}/u);
+        for (const el of copy.querySelectorAll("[aria-label], [placeholder]")) {
+          expect(el.getAttribute("aria-label") || el.getAttribute("placeholder")).not.toMatch(/\p{Script=Han}/u);
+        }
+      };
+
+      expect(screen.getByText("Step 1 of 3")).toBeInTheDocument();
+      await action.click(screen.getByText("Use an access token (advanced)"));
+      expect(screen.getByLabelText("GitHub personal access token")).toBeVisible();
+      expectEnglishCopy();
+
+      await action.click(screen.getByRole("button", { name: "Next" }));
+      expect(screen.getByText("Step 2 of 3")).toBeInTheDocument();
+      expect(screen.getByText(project.name)).toBeVisible();
+      await action.type(screen.getByPlaceholderText("https://github.com/owner/repo"), "invalid");
+      await action.click(screen.getByRole("button", { name: "Next" }));
+      expect(screen.getByRole("alert")).toHaveTextContent("Enter a Git HTTP(S) repository URL or a Git SSH clone URL.");
+      await action.click(screen.getByRole("switch", { name: "Add or link a repository" }));
+      expectEnglishCopy();
+
+      await action.click(screen.getByRole("button", { name: "Next" }));
+      expect(screen.getByText("Step 3 of 3")).toBeInTheDocument();
+      expect(screen.getByText("Stage 1")).toBeVisible();
+      await action.click(screen.getByRole("combobox", { name: "Default delivery LOOP" }));
+      expect(within(screen.getByRole("listbox")).getByText("7 stages · Platform template")).toBeVisible();
+      await action.keyboard("{Escape}");
+      await action.click(screen.getByRole("tab", { name: /Default roles/ }));
+      expect(screen.getByText("Requirements clarification")).toBeVisible();
+      expectEnglishCopy();
+
+      await action.click(screen.getByRole("button", { name: "Finish setup" }));
+      expect(await screen.findByRole("heading", { name: "Quick setup complete" })).toBeVisible();
+      expectEnglishCopy();
+      const agents = writeMock.mock.calls.filter(([url]) => url === "/api/agents").map(([, row]) => row);
+      expect(agents).toHaveLength(7);
+      for (const { name, description, prompt } of agents) {
+        expect([name, description, prompt].join(" ")).not.toMatch(/\p{Script=Han}/u);
+        expect(prompt).toContain("Task input: {{input}}");
+      }
+    } finally {
+      if (lang) document.documentElement.dataset.lang = lang;
+      else delete document.documentElement.dataset.lang;
+      mockState.emptyCatalog = false;
+      writeMock.mockClear();
+    }
   });
 
   test("warns only when the selected SSH host has no personal key and refreshes after settings changes", async () => {
@@ -480,11 +545,61 @@ describe("QuickAccessWizard repository permission (#122)", () => {
     await userAction.click(screen.getByRole("button", { name: "跳过绑定，继续体验" }));
     await userAction.click(screen.getByRole("button", { name: "下一步" }));
     await screen.findByText("默认角色与 LOOP", { selector: "h3" });
-    expect(screen.getByText(/使用已有项目「LoopForge 体验项目」/)).toBeInTheDocument();
+    expect(screen.getByText("项目与仓库", { selector: "dt" }).parentElement)
+      .toHaveTextContent("使用已有项目「LoopForge 体验项目」");
     expect(screen.queryByText(/绑定 repo/)).toBeNull();
     await userAction.click(screen.getByRole("button", { name: "完成接入" }));
     expect(await screen.findByText("快速接入已完成")).toBeInTheDocument();
     expect(writeMock.mock.calls.some(([path]) => path === "/api/repositories")).toBe(false);
     apiMock.mockReset();
+  });
+});
+
+describe("QuickAccessWizard demo project name in English (#1851)", () => {
+  test("the built-in demo project shows its English display name", async () => {
+    const previousLang = document.documentElement.dataset.lang;
+    document.documentElement.dataset.lang = "en";
+    window.eval(readFileSync(path.resolve(process.cwd(), "../web/i18n-en.js"), "utf8"));
+    window.eval(readFileSync(path.resolve(process.cwd(), "../web/i18n.js"), "utf8"));
+    const welcome = {
+      id: "welcome", key: "WELCOME", name: "LoopForge 体验项目", ownerId: 99,
+      members: [{ userId: 1, role: "member" }], workflowId: "generic-backend-delivery",
+    };
+    const member = { ...user, isPlatformAdmin: false };
+    const userAction = userEvent.setup();
+    let view;
+    try {
+      apiMock.mockImplementation(async (path) => {
+        if (path === "/api/projects") return [welcome];
+        if (path === "/api/users") return [member];
+        return [];
+      });
+      view = render(
+        <QuickAccessWizard
+          open
+          user={member}
+          projects={[welcome]}
+          projectId="welcome"
+          sponsoredModel="m1"
+          onClose={vi.fn()}
+          onCompleted={vi.fn()}
+          onOpenView={vi.fn()}
+        />,
+      );
+      await screen.findByRole("dialog");
+      await userAction.click(screen.getByRole("button", { name: /下一步|Next/ }));
+      await screen.findByText(/项目与仓库|Projects & repositories/, { selector: "h3" });
+      // The preselected welcome project shows its English display name.
+      await waitFor(() => expect(screen.getByText("LoopForge demo project")).toBeInTheDocument());
+      // Any leftover raw demo name must be in a data-i18n-skip span (a name
+      // shown as typed), never in a DOM-pass-translatable position.
+      for (const node of screen.queryAllByText("LoopForge 体验项目")) {
+        expect(node.closest("[data-i18n-skip]")).not.toBeNull();
+      }
+    } finally {
+      view?.unmount();
+      document.documentElement.dataset.lang = previousLang || "";
+      apiMock.mockReset();
+    }
   });
 });

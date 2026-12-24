@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"agentflow/internal/domain"
+	"agentflow/internal/locale"
 	"agentflow/internal/observability"
 	"agentflow/internal/runtime"
 )
@@ -568,7 +569,7 @@ func TestPromptObservabilityAlignAndResumeRemainingBranches(t *testing.T) {
 	if (&AlignConflictError{Integrate: "i", Default: "d"}).Error() == "" {
 		t.Fatal("empty conflict error")
 	}
-	if (&AlignConflictError{}).RenderBlocks() != "" {
+	if (&AlignConflictError{}).RenderBlocks(locale.Chinese) != "" {
 		t.Fatal("empty blocks rendered")
 	}
 	if ShouldAlignIntegrate(domain.RepositoryContext{IntegrateBranch: "main", DefaultBranch: "main"}) {

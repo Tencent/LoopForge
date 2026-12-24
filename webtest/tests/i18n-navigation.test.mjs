@@ -59,6 +59,17 @@ test('English mode translates every page title and the copy the app renders into
   window.close();
 });
 
+test('the profile appearance group and each theme are translated in English', async (t) => {
+  const app = await loadApp({ dispatchReady: false });
+  t.after(app.close);
+  const segment = app.evaluate('themeSegmentHTML()');
+  const window = await englishPage('<html><body>' + segment + '</body></html>');
+  t.after(() => window.close());
+  const document = window.document;
+  assert.equal(document.querySelector('#uppThemeLabel').textContent, 'Appearance');
+  assert.deepEqual(Array.from(document.querySelectorAll('[data-theme-pref]'), el => el.textContent.trim()), ['Light', 'Dark', 'System default']);
+});
+
 test('English mode translates the LOOP evaluation and writeback action', async (t) => {
   const app = await loadApp({ dispatchReady: false });
   t.after(app.close);

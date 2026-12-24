@@ -2,6 +2,7 @@ package botinteraction
 
 import (
 	"agentflow/internal/domain"
+	"agentflow/internal/locale"
 	"agentflow/internal/repo"
 	"context"
 	"encoding/json"
@@ -143,7 +144,7 @@ func clarifyFixtureSession(t *testing.T, store *repo.Store, bot domain.Notificat
 func TestClarifyCardButtonsAndPermissions(t *testing.T) {
 	store, svc, bot := groupChatFixture(t)
 	sess, post := clarifyFixtureSession(t, store, bot, "ou_owner", 42)
-	card := clarifyPostCard(post, post.Reply)
+	card := clarifyPostCard(locale.Chinese, post, post.Reply)
 	if card == nil || card.Tag != "澄清结论" || card.Title != "LOOP-7「登录优化」 · 澄清结论" || len(card.Actions) != 3 || card.Actions[0].Key != ClarifyActionSave || card.Actions[0].Ref != post.ID {
 		t.Fatalf("card = %+v", card)
 	}

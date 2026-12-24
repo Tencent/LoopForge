@@ -26,7 +26,7 @@ function evoStoryProblemReplays(p){
 }
 function evoStoryNodePickerHTML(ids,chosen,run){
   const nodes=run.workflowSnapshot?.nodes||[];
-  const label=id=>{const node=nodes.find(n=>n.id===id);return node?.name&&node.name!==id?node.name:`执行节点 ${ids.indexOf(id)+1}`};
+  const label=id=>{const node=nodes.find(n=>n.id===id);return node?.name&&node.name!==id?node.name:lfT(`执行节点 ${ids.indexOf(id)+1}`,`Step ${ids.indexOf(id)+1}`)};
   if(ids.length<=1)return ids.length?`<p class="evo-story-note" data-tooltip="${escapeHTML(chosen)}">${escapeHTML(label(chosen))}</p>`:'';
   return `<label class="evo-evidence-node-label">执行节点<select class="kb-input" data-evo-evidence-node>${ids.map(id=>`<option value="${escapeHTML(id)}"${id===chosen?' selected':''}>${escapeHTML(label(id))}</option>`).join('')}</select></label>`;
 }
@@ -38,7 +38,7 @@ function evoStorySampleName(m,replay,index){
 }
 function evoStoryProblemsHTML(m,p){
   const replays=evoStoryProblemReplays(p);
-  if(replays.length)return replays.map((r,i)=>`<button type="button" class="evo-story-problem" data-evo-story-replay="${escapeHTML(r.id)}" aria-pressed="${m.evidence?.type==='replay'&&m.evidence.id===r.id}">${evoReviewIcon('alert')}<span><b>${escapeHTML(evoStorySampleName(m,r,i))}</b><small>${escapeHTML(evoHistoricalScore(r.sourceScore))} · ${escapeHTML(EVO_GROUPS[r.group]?.[0]||'问题样例')}</small></span></button>`).join('')+`<small class="evo-story-problem-scope">${replays.length} 条问题样例 · 不含后续建议</small>`;
+  if(replays.length)return replays.map((r,i)=>`<button type="button" class="evo-story-problem" data-evo-story-replay="${escapeHTML(r.id)}" aria-pressed="${m.evidence?.type==='replay'&&m.evidence.id===r.id}">${evoReviewIcon('alert')}<span><b>${escapeHTML(evoStorySampleName(m,r,i))}</b><small>${escapeHTML(evoHistoricalScore(r.sourceScore))} · ${escapeHTML(EVO_GROUPS[r.group]?.[0]||'问题样例')}</small></span></button>`).join('')+`<small class="evo-story-problem-scope">${lfT(`${replays.length} 条问题样例 · 不含后续建议`,`${replays.length} problem samples · follow-ups excluded`)}</small>`;
   const issues=evoStoryCurrentIssues(m,p);
   return issues.map(issue=>`<button type="button" class="evo-story-problem" data-evo-related-finding="${escapeHTML(issue.f.id)}" data-cluster="${escapeHTML(issue.key)}" aria-pressed="${issue.f.id===m.row?.f.id&&issue.key===m.row?.key}">${evoReviewIcon('alert')}<span><b data-tooltip="${escapeHTML(issue.title)}">${escapeHTML(evoStoryBrief(issue.title,44))}</b><small>${issue.c.runs||0} 次运行</small></span></button>`).join('')||'<p class="evo-story-empty">暂无可用的问题样例</p>';
 }
@@ -77,9 +77,9 @@ function evoStoryEffectHTML(p){
     const scale=rate?1:Math.max(1,a,b);
     return `<article class="evo-effect-card">
       <header><h3>${label}</h3>${sign!==null?kbBadge(`${sign>0?'+':''}${number(sign)}${rate?' pp':'%'}`,tone):''}</header>
-      <div class="evo-effect-value" aria-label="原运行 ${format(a)}，回放 ${format(b)}"><span>${format(a)}</span><span aria-hidden="true">→</span><b>${format(b)}</b></div>
+      <div class="evo-effect-value" aria-label="${escapeHTML(lfT(`原运行 ${format(a)}，回放 ${format(b)}`,`Original ${format(a)}, replay ${format(b)}`))}"><span>${format(a)}</span><span aria-hidden="true">→</span><b>${format(b)}</b></div>
       <div class="evo-effect-bars" data-tone="${tone}" aria-hidden="true"><i style="width:${width(a,scale)}%"></i><i style="width:${width(b,scale)}%"></i></div>
-      ${measured.length<pairs.length?`<small>${measured.length} 条有记录</small>`:''}
+      ${measured.length<pairs.length?`<small>${lfT(`${measured.length} 条有记录`,`${measured.length} measured`)}</small>`:''}
     </article>`;
   }).join('');
   return `<section id="evoStoryEffects" class="evo-story-section" aria-labelledby="evoEffectTitle">
@@ -156,16 +156,16 @@ function evoStoryProblemEvidenceHTML(m,p){
     return count>0||example?`<article class="evo-story-signal" data-signal="${kind}">
       <h3>${evoReviewIcon(icon)}${label}${count>0?`<b>${Number(count)} 次运行</b>`:''}</h3>
       ${example?`<p data-tooltip="${escapeHTML(example)}">${escapeHTML(evoStoryBrief(example,50))}</p>`:''}
-      ${example?`<button type="button" class="kb-btn quiet small" data-evo-source-example="${kind}" aria-expanded="${m.sourceKind===kind}" aria-controls="evoStorySourceExample">${kind==='user_feedback'?'查看反馈':'查看示例'} ${evoReviewIcon('arrow-right')}</button>`:
-        `<button type="button" class="kb-btn quiet small" data-evo-open-sources aria-controls="evoSourceDetails">查看记录 ${evoReviewIcon('arrow-right')}</button>`}
+      ${example?`<button type="button" class="kb-btn quiet small" data-evo-source-example="${kind}" aria-expanded="${m.sourceKind===kind}" aria-controls="evoStorySourceExample">${kind==='user_feedback'?lfT('查看反馈','View feedback'):lfT('查看示例','View example')} ${evoReviewIcon('arrow-right')}</button>`:
+        `<button type="button" class="kb-btn quiet small" data-evo-open-sources aria-controls="evoSourceDetails">${lfT('查看记录','View records')} ${evoReviewIcon('arrow-right')}</button>`}
     </article>`:'';
   }).filter(Boolean);
   if(!issues.length&&!cards.length)return '';
   const expanded=evoStorySourceExampleHTML(issues,m.sourceKind);
   return `<section class="evo-story-section evo-story-signal-section">
     <div class="evo-story-signals">${cards.join('')||`<article class="evo-story-signal">
-      <h3>${evoReviewIcon('alert')}关联问题 <b>${issues.length} 类</b></h3>
-      <button type="button" class="kb-btn quiet small" data-evo-open-sources aria-controls="evoSourceDetails">查看记录 ${evoReviewIcon('arrow-right')}</button>
+      <h3>${evoReviewIcon('alert')}${lfT('关联问题','Related issues')} <b>${lfT(`${issues.length} 类`,`${issues.length} types`)}</b></h3>
+      <button type="button" class="kb-btn quiet small" data-evo-open-sources aria-controls="evoSourceDetails">${lfT('查看记录','View records')} ${evoReviewIcon('arrow-right')}</button>
     </article>`}</div>
     <div id="evoStorySourceExample" class="evo-story-source-example"${expanded?'':' hidden'}>${expanded}</div>
   </section>`;
@@ -183,7 +183,7 @@ function evoStoryReleaseAdvice(m,p){
   if(evoGroupForAsset(p)?.conflict)return ['warn','暂不发布','此对象有并行修改。'];
   if(version?.liveHash&&version.liveHash!==p.baseHash)return ['err','暂不发布','线上正文已变化，请重新生成修改。'];
   if(p.status==='canary'&&canary?.status!=='passed'){
-    return ['warn','继续试用',canary?.minRuns>0?`每组达到 ${canary.minRuns} 次有效运行后判定。`:'等待试用结果。'];
+    return ['warn','继续试用',canary?.minRuns>0?lfT(`每组达到 ${canary.minRuns} 次有效运行后判定。`,`Decided after ${canary.minRuns} valid runs per arm.`):'等待试用结果。'];
   }
   if(p.summary.regressed>0)return ['warn','建议复核回放','回放中有退化案例。'];
   if(review)return ['warn','建议复核评分',review];
@@ -200,7 +200,7 @@ function evoStoryReleaseHTML(m,p){
   const evaluation=p.releaseEvaluation,scores=evaluation?.scores;
   const replay=p.replays?.find(r=>r.id===evaluation?.replayId);
   const sample=replay?evoStorySampleName(m,replay,p.replays.indexOf(replay)):'';
-  const links=evaluation?`<div class="evo-release-eval-links">${[['原运行智能评测',evaluation.sourceRunId],['回放智能评测',evaluation.replayRunId]].map(([label,id])=>
+  const links=evaluation?`<div class="evo-release-eval-links">${[[lfT('原运行智能评测','Original run evaluation'),evaluation.sourceRunId],[lfT('回放智能评测','Replay run evaluation'),evaluation.replayRunId]].map(([label,id])=>
     `<a href="#/runs/${encodeURIComponent(id)}" data-evo-record-run="${escapeHTML(id)}" data-evo-run-eval>${label} ↗</a>`).join('')}</div>`:'';
   const delta=scores?scores.after-scores.before:0;
   return `<section id="evoStoryRelease" class="evo-story-section evo-story-card" aria-labelledby="evoReleaseTitle">
@@ -334,20 +334,20 @@ function evoStorySampleSummary(m,data){
   const current=!evoReplaySourceChanged(replay,source);
   if(chosen&&!chosen.reused&&sameInput&&current&&!source.error&&!candidate.error){
     const log=evoStoryLogEvidence(input,before,after);
-    if(log&&log.before!==log.after)return `日志定位从第 ${log.before} 行移到第 ${log.after} 行：${evoStoryBrief(log.lines[log.after-1],52)}`;
+    if(log&&log.before!==log.after)return lfT(`日志定位从第 ${log.before} 行移到第 ${log.after} 行：${evoStoryBrief(log.lines[log.after-1],52)}`,`Log pointer moved from line ${log.before} to line ${log.after}: ${evoStoryBrief(log.lines[log.after-1],52)}`);
     const changes=evoReviewJSONChanges(before,after);
     const field=changes?.find(change=>change.path==='reason'&&change.after)||changes?.find(change=>!change.path.startsWith('evidence.'));
     if(field){
-      const label={reason:'判定理由',decision:'判定结论',category:'分类',queue:'分流队列'}[field.path]||`「${field.path}」`;
+      const label={reason:lfT('判定理由','Reason'),decision:lfT('判定结论','Decision'),category:lfT('分类','Category'),queue:lfT('分流队列','Queue')}[field.path]||lfT(`「${field.path}」`,`"${field.path}"`);
       const brief=value=>evoStoryBrief(value,30);
-      if(field.before===undefined)return `补充了${label}：${brief(field.after)}`;
-      if(field.after===undefined)return `移除了${label}。`;
-      return `${label}从「${brief(field.before)}」改为「${brief(field.after)}」。`;
+      if(field.before===undefined)return lfT(`补充了${label}：${brief(field.after)}`,`Added ${label}: ${brief(field.after)}`);
+      if(field.after===undefined)return lfT(`移除了${label}。`,`Removed ${label}.`);
+      return lfT(`${label}从「${brief(field.before)}」改为「${brief(field.after)}」。`,`${label} changed from "${brief(field.before)}" to "${brief(field.after)}".`);
     }
     if(changes?.length===0)return '这条样例的结构化输出保持一致。';
   }
   const point=evoStoryPoints(m.proposal).find(change=>change.title&&change.sourceRunIds?.includes(replay.sourceRunId));
-  if(point&&replay.outcome==='fixed')return `修改要点：${evoStoryBrief(point.title,48)}`;
+  if(point&&replay.outcome==='fixed')return lfT(`修改要点：${evoStoryBrief(point.title,48)}`,`Key change: ${evoStoryBrief(point.title,48)}`);
   return {
     fixed:'这条样例的运行结果改善。',
     unchanged:'这条样例的运行结果保持一致。',
@@ -375,7 +375,7 @@ function evoStoryArtifactEvidenceHTML(m,data){
   const slot=data.artifactEvidence?.[evoStoryChosenNode(m,data)?.id];
   if(!slot)return '';
   if(slot.loading)return '<p class="evo-muted" role="status">正在读取结构化产物…</p>';
-  return slot.pairs.map(pair=>`<details class="evo-review-input"><summary>结构化产物 · ${escapeHTML(pair.name)}</summary><div class="evo-output-pair"><section><h3>原运行产物</h3>${pair.before===undefined?'<p class="evo-muted">产物不可用，请打开完整运行查看。</p>':`<pre class="evo-output-excerpt" tabindex="0">${escapeHTML(pair.before)}</pre>`}</section><section><h3>回放产物</h3>${pair.after===undefined?'<p class="evo-muted">产物不可用，请打开完整运行查看。</p>':`<pre class="evo-output-excerpt" tabindex="0">${escapeHTML(pair.after)}</pre>`}</section></div></details>`).join('');
+  return slot.pairs.map(pair=>`<details class="evo-review-input"><summary>${lfT('结构化产物 · ','Structured artifact · ')}${escapeHTML(pair.name)}</summary><div class="evo-output-pair"><section><h3>原运行产物</h3>${pair.before===undefined?'<p class="evo-muted">产物不可用，请打开完整运行查看。</p>':`<pre class="evo-output-excerpt" tabindex="0">${escapeHTML(pair.before)}</pre>`}</section><section><h3>回放产物</h3>${pair.after===undefined?'<p class="evo-muted">产物不可用，请打开完整运行查看。</p>':`<pre class="evo-output-excerpt" tabindex="0">${escapeHTML(pair.after)}</pre>`}</section></div></details>`).join('');
 }
 function evoStoryArtifactPairs(source,candidate,nodeID){
   const artifacts=run=>(run?.artifacts||[]).filter(a=>a.id&&a.nodeId===nodeID&&((a.mediaType||'').split(';')[0]==='application/json'||/\.json$/i.test(a.path||''))&&Number.isFinite(a.size)&&a.size>=0&&a.size<=32768&&(!run.nodes?.[nodeID]?.attempt||a.attempt===run.nodes[nodeID].attempt));

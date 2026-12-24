@@ -12,6 +12,7 @@ import (
 	"agentflow/internal/cronexpr"
 	"agentflow/internal/domain"
 	"agentflow/internal/engine"
+	"agentflow/internal/locale"
 	"agentflow/internal/repo"
 	"agentflow/internal/schedule"
 
@@ -59,6 +60,7 @@ func (h *scheduleHandlers) scheduleJobs(c *gin.Context) {
 			return
 		}
 		existingJob, _ := h.repo.ScheduleJob(job.ID)
+		job.Language = string(locale.Request(c.Request))
 		if job.ProjectID == "" {
 			job.ProjectID = "platform"
 		}
@@ -78,7 +80,7 @@ func (h *scheduleHandlers) scheduleJobs(c *gin.Context) {
 			return
 		}
 		if !job.SkipDispatch && strings.TrimSpace(job.Name) == "" {
-			job.Name = "触发配置"
+			job.Name = locale.Request(c.Request).Text("触发配置", "LOOP trigger")
 		}
 		if strings.TrimSpace(job.Name) == "" {
 			c.JSON(400, map[string]string{"error": "name is required"})
@@ -477,7 +479,7 @@ func (h *scheduleHandlers) dispatchScheduled(job domain.ScheduleJob, issue domai
 // dispatchScheduledRun is dispatchScheduled reporting the started run ID for
 // the execution record.
 func (h *scheduleHandlers) dispatchScheduledRun(job domain.ScheduleJob, issue domain.Issue, triggerOrigin string) (string, error) {
-	task, err := dispatchIssue(h.deps, dispatchRequest{IssueID: issue.ID, WorkflowID: job.ResolveWorkflow(issue), ScheduleJobID: job.ID, TriggerOrigin: triggerOrigin})
+	task, err := dispatchIssue(h.deps, dispatchRequest{IssueID: issue.ID, WorkflowID: job.ResolveWorkflow(issue), ScheduleJobID: job.ID, TriggerOrigin: triggerOrigin, Language: job.Language})
 	return task.RunID, err
 }
 
@@ -582,6 +584,7 @@ func scheduledRepositoryContext(repo domain.Repository) domain.RepositoryContext
 }
 
 func (h *scheduleHandlers) startBaselineAlignRun(job domain.ScheduleJob, repo domain.Repository, conflict *engine.AlignConflictError, responsibleUserID int64) (string, error) {
+	lang := locale.Language(job.Language)
 	if h.engine == nil {
 		return "", fmt.Errorf("engine is not configured")
 	}
@@ -602,12 +605,12 @@ func (h *scheduleHandlers) startBaselineAlignRun(job domain.ScheduleJob, repo do
 	def := strings.TrimSpace(repo.DefaultBranch)
 	var blocksMD string
 	if conflict != nil {
-		blocksMD = conflict.RenderBlocks()
+		blocksMD = conflict.RenderBlocks(lang)
 	}
 	if blocksMD == "" {
-		blocksMD = "（冲突块内容未能提取，请以 git merge 实际输出为准）"
+		blocksMD = lang.Text("（冲突块内容未能提取，请以 git merge 实际输出为准）", "Conflict hunks could not be extracted. Use the actual git merge output.")
 	}
-	input := fmt.Sprintf(`对齐仓库 %s 的集成分支 %s 与默认分支 %s。冲突文件：%s。
+	input := fmt.Sprintf(lang.Text(`对齐仓库 %s 的集成分支 %s 与默认分支 %s。冲突文件：%s。
 
 ## 执行要求（严格，禁止只输出计划）
 1. 进入本次对齐仓库的检出目录，在当前工作分支执行 git fetch origin %s && git merge origin/%s
@@ -617,7 +620,17 @@ func (h *scheduleHandlers) startBaselineAlignRun(job domain.ScheduleJob, repo do
 5. 后续 verify 节点会校验 HEAD 必须是合并提交、无未解决冲突和残留标记，未实际执行会被打回
 
 ## 冲突内容（ours=集成分支，theirs=默认分支）
-%s`, repo.Name, integ, def, files, def, def, def, blocksMD)
+%s`, `Align repository %s by merging integration branch %s with default branch %s. Conflicting files: %s.
+
+## Execution
+1. In the repository checkout on the current work branch, run git fetch origin %s && git merge origin/%s.
+2. Resolve each conflict, preserving working behavior from both sides. When uncertain, choose the option with less impact and explain the choice in the commit message.
+3. Stage the resolved files and create the merge commit. Name the conflicting files and explain how you resolved each.
+4. Leave pushing and creating the baseline merge request to the platform after verification. Leave the default branch %s intact.
+5. The verification node requires a real merge commit with no unresolved conflicts or conflict markers.
+
+## Conflict hunks (ours is the integration branch, theirs is the default branch)
+%s`), repo.Name, integ, def, files, def, def, def, blocksMD)
 	ctx := scheduledRepositoryContext(repo)
 	ctx.AlignOnly = true
 	ctx.WorkBranch = "agentflow/align-default"
@@ -625,6 +638,7 @@ func (h *scheduleHandlers) startBaselineAlignRun(job domain.ScheduleJob, repo do
 		ProjectID:         repo.ProjectID,
 		ResponsibleUserID: responsibleUserID,
 		ScheduleJobID:     job.ID,
+		Language:          job.Language,
 	})
 	if err != nil {
 		return "", err

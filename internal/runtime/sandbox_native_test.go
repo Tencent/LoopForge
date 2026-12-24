@@ -55,6 +55,106 @@ func TestBwrapBunFSMountPoint(t *testing.T) {
 	}
 }
 
+func TestBwrapGitToolsExposeOnlyTheBoundInstallation(t *testing.T) {
+	root := t.TempDir()
+	t.Setenv("HOME", root)
+	t.Setenv("XDG_CACHE_HOME", filepath.Join(root, "cache"))
+	cache, err := nativeGitToolsRoot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	args, err := bwrapGitTools([]string{"--"}, nil)
+	if err != nil || !strings.Contains(strings.Join(args, "\x00"), "--tmpfs\x00"+cache+"\x00") {
+		t.Fatalf("cold Git cache was not masked: %v, %v", args, err)
+	}
+	selected := filepath.Join(cache, "runner-selected", "credential")
+	unrelated := filepath.Join(cache, "runner-unrelated", "credential")
+	for _, tools := range []string{selected, unrelated} {
+		if err := os.MkdirAll(filepath.Join(tools, "bin"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(tools, "bin", "fixture"), []byte("fixture"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	environment := map[string]string{
+		workspaceGitBinsEnv: filepath.Join(selected, "bin"),
+		SessionGatewayEnv:   "http://127.0.0.1:1/fixture",
+	}
+	for _, tc := range []struct {
+		name string
+		env  map[string]string
+	}{
+		{name: "ordinary script"},
+		{name: "explicit Git binding", env: environment},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			workspace := t.TempDir()
+			sb := &processSandbox{workspace: workspace, driver: "bwrap", binary: "bwrap"}
+			command := WithCommandEnvironment(CommandSpec{Argv: []string{"true"}}, tc.env)
+			cmd, err := sb.command(t.Context(), command, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			args := strings.Join(cmd.Args, "\x00")
+			if !strings.Contains(args, "--tmpfs\x00"+cache+"\x00") || strings.Contains(args, unrelated) {
+				t.Fatalf("shared Git cache was not masked: %v", cmd.Args)
+			}
+			if bound := strings.Contains(args, "--ro-bind\x00"+selected+"\x00"+selected+"\x00"); bound != (tc.env != nil) {
+				t.Fatalf("unexpected Git helper mount: %v", cmd.Args)
+			}
+			t.Run("sandbox", func(t *testing.T) {
+				if !NativeSandboxAvailable("bwrap") {
+					t.Skip("bubblewrap user namespaces unavailable")
+				}
+				check := `test ! -e "$1"; test "$3" = "$(test -r "$2" && printf yes || printf no)"`
+				want := "no"
+				if tc.env != nil {
+					want = "yes"
+				}
+				command.Argv = []string{"sh", "-ec", check, "verify", unrelated,
+					filepath.Join(selected, "bin", "fixture"), want}
+				if out, err := sb.Exec(t.Context(), command, nil); err != nil {
+					t.Fatalf("Git helper visibility did not match the binding: %v (%s)", err, out)
+				}
+			})
+		})
+	}
+}
+
+func TestBwrapOrdinaryCommandsSurviveAnUnusableGitCache(t *testing.T) {
+	for _, parentBlocked := range []bool{false, true} {
+		root := t.TempDir()
+		t.Setenv("HOME", root)
+		t.Setenv("XDG_CACHE_HOME", filepath.Join(root, "cache"))
+		cache, err := nativeGitToolsRoot()
+		if err != nil {
+			t.Fatal(err)
+		}
+		blocked := cache
+		if parentBlocked {
+			blocked = filepath.Dir(cache)
+		}
+		if err := os.MkdirAll(filepath.Dir(blocked), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(blocked, nil, 0600); err != nil {
+			t.Fatal(err)
+		}
+		sb := &processSandbox{workspace: t.TempDir(), driver: "bwrap", binary: "bwrap"}
+		command := CommandSpec{Argv: []string{"true"}}
+		cmd, err := sb.command(t.Context(), command, nil)
+		if err != nil || strings.Contains(strings.Join(cmd.Args, "\x00"), cache) {
+			t.Fatalf("ordinary command required the unusable cache %q: %v", blocked, err)
+		}
+		if NativeSandboxAvailable("bwrap") {
+			if out, err := sb.Exec(t.Context(), command, nil); err != nil {
+				t.Fatalf("ordinary command did not start: %v (%s)", err, out)
+			}
+		}
+	}
+}
+
 func TestNativeSandboxResolvesPerOS(t *testing.T) {
 	for _, tc := range []struct{ driver, goos, want string }{
 		{"native", "darwin", "seatbelt"},

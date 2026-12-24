@@ -42,6 +42,20 @@ describe("conversation environment selection", () => {
     expect(options.find((o) => o.value === "light")).toMatchObject({ kind: "native" });
   });
 
+  test("keeps custom sandbox names while localizing the system Docker sandbox", () => {
+    vi.stubGlobal("lfTranslate", (text) => text === "Docker 隔离沙箱" ? "Docker sandbox" : text);
+    try {
+      const rows = [
+        { id: "generic-docker", name: "Docker 隔离沙箱", shared: true },
+        { id: "my-docker", name: "Docker 隔离沙箱", projectId: "p" },
+      ];
+      expect(conversationSandboxOptions(rows, project).slice(1).map((option) => option.label))
+        .toEqual(["Docker sandbox", "Docker 隔离沙箱"]);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   test("a task conversation shows the task environment", () => {
     render(<SandboxPicker chat={{
       projectId: "p", projects: [project],

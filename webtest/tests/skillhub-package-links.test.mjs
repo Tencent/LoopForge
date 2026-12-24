@@ -97,9 +97,11 @@ test('an installed SkillHub skill has no 保存修改 and keeps its name and des
   assert.equal(form.elements.name.readOnly, true);
   assert.equal(form.elements.description.readOnly, true);
   assert.ok(head.querySelector('[data-asset-share]'), 'sharing is still available');
+  app.evaluate(`window.__toasts=[]; toast=(m)=>{window.__toasts.push(m)}`);
   form.dispatchEvent(new app.window.Event('submit', { bubbles: true, cancelable: true }));
   await settle(2);
   assert.equal(app.router.calls.some(c => c.method === 'PUT' && c.path === '/api/skills'), false, 'saving is blocked');
+  assert.match(app.evaluate(`(window.__toasts||[]).at(-1)||''`), /来自 SkillHub 的技能只读/);
 
   // A skill made in this project still saves.
   app.evaluate(`state.data.skills.push({id:'own',name:'自建',projectId:'project-1',files:[]});state.selectedAsset='own';renderAssets()`);

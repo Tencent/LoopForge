@@ -69,7 +69,7 @@ New installations save generated secrets, data paths and explicit overrides in `
 
 Run it as the installation owner, including an ordinary Linux user. If that user cannot access Docker directly, the installer validates sudo and uses `sudo -n docker` consistently for Compose, schema installation and seeds. Before each operation it checks whether sudo credentials expired during a long build, prompting again in a terminal or failing with instructions in unattended mode. It does not require adding the user to the Docker group or logging out. For unattended installations run `sudo -v` first; `LOOPFORGE_YES=1` accepts installation prompts but does not bypass operating-system permissions. Without sudo or Docker access it fails immediately with instructions. Rootless Docker uses its active context's Unix socket; remote Docker contexts need a separately configured deployment because sandbox workspaces are local bind mounts.
 
-`compose.yaml` is the published-image stack and never builds: `./start.sh`, `scripts/install.sh` and a plain `docker compose --profile platform up` all pull the GHCR release pinned there (currently `ghcr.io/tencent/loopforge:0.4.3`). The pin matches the checkout's migrations and seeds, so check out a release tag when you install. Set `LOOPFORGE_IMAGE` (for example to an `@sha256:` digest) only to override it; a value saved in `.env` takes precedence over later pin changes.
+`compose.yaml` is the published-image stack and never builds: `./start.sh`, `scripts/install.sh` and a plain `docker compose --profile platform up` all pull the GHCR release pinned there (currently `ghcr.io/tencent/loopforge:0.4.6`). The pin matches the checkout's migrations and seeds, so check out a release tag when you install. Set `LOOPFORGE_IMAGE` (for example to an `@sha256:` digest) only to override it; a value saved in `.env` takes precedence over later pin changes.
 
 To upgrade, update the checkout first, apply any manual migrations required by the release, then refresh the containers. The Compose upgrade applies sandbox migration 041 before starting the platform when needed. See [Migrating existing sandboxes to inline assets](#migrating-existing-sandboxes-to-inline-assets).
 
@@ -142,6 +142,8 @@ Enterprise authentication gateways can sign users in by header with `AGENTFLOW_T
 
 Browser self-registration is available on password-only installations. SSO counts as configured only when both `AGENTFLOW_SSO_APP_TOKEN` and `AGENTFLOW_SSO_LOGIN_URL` are set. For gateway or SSO sign-in, provision administrators by setting `AGENTFLOW_PLATFORM_ADMINS` to their authenticated login names or by using the operator account command below. On a password installation that sets `AGENTFLOW_PLATFORM_ADMINS`, the browser offers no first-account setup and the listed login names cannot self-register; create those accounts with the operator account command.
 
+The single-host Compose platform keeps a stable hostname so existing conversation and run workspaces remain reachable after container replacement. The installer and `./start.sh pull` retain the current container's hostname in `.env` when upgrading an older installation. For an upgrade managed directly with Docker Compose, record the current platform container's `docker inspect --format '{{.Config.Hostname}}'` value in `LOOPFORGE_WORKSPACE_HOSTNAME` before removing the container. Keep this value with the workspace volume.
+
 ### Project credentials
 
 The installer and `./start.sh pull` configure `AGENTFLOW_PROJECT_CREDENTIAL_KEY` in `.env` when the setting is missing or blank. They preserve an existing nonempty setting. For a custom deployment, set it in the platform environment to a Base64-encoded 32-byte random key, which you can generate with `openssl rand -base64 32`. Share the same key across instances and keep it with database backups. After replacing the key, enter every value again on each existing credential to keep its bindings. Leaving values blank requires the previous ciphertext to be readable with the configured key.
@@ -161,6 +163,18 @@ The Compose deployment mounts the host Docker socket into the platform container
 Docker LOOP nodes using a standard CLI executor first look for the CLI on the sandbox user's PATH. When it is missing, LoopForge uses a shared installation for the platform image where available or runs the same installer as conversation workspaces in the container. The install uses the sandbox's configured proxy, and later nodes in that container reuse the CLI. In-container installation requires a writable filesystem and access to the official package source. Read-only sandboxes can use a CLI from the image or the mounted toolchain. ZCode uses the official executable supplied by the image.
 
 Access to the Docker socket is equivalent to root on the host. Two safeguards follow from that: there is no unisolated sandbox type, so every task the platform runs itself is in a sandbox (the `AGENTFLOW_LOCAL_SANDBOX` setting is gone), and only platform administrators can point a repository at a host source path. Even so, anyone who can run LOOPs can execute code in containers on this host, so only give accounts to people you trust and do not expose the service to untrusted networks. Agent CLIs also apply a bound repository's own configuration as their native rules define, including unattended LOOP runs: `AGENTS.md`/`CLAUDE.md` instructions, `.codebuddy/`, `.claude/settings.json` (hooks and environment) and `.mcp.json` can start commands or MCP servers inside the sandbox. Bind only repositories whose contents you trust. To run without the socket, remove the `docker.sock` volume from `compose.yaml`, then connect a separate Docker-capable worker or execution machine for LOOPs, including the welcome LOOP, which now runs in `generic-docker`.
+
+#### Docker image cache compatibility
+
+Platform cache tags are scoped to the workspace root and database. API and worker processes sharing the same Docker daemon and cache namespace must share the workspace filesystem and its file locks. Use separate Docker daemons for hosts with independent workspace filesystems.
+
+During an upgrade, LoopForge can reuse an image under `agentflow-img-*` by adding a scoped tag. The legacy tag stays available to older Engines and Runners and keeps the image on disk even after the scoped tag is reclaimed. After upgrading all Engines and Runners that use the daemon and letting their old work finish, list the legacy tags on that daemon.
+
+```bash
+docker image ls --filter 'reference=agentflow-img-*:latest' --format '{{.Repository}}:{{.Tag}}'
+```
+
+For each tag to retire, set `image` to the full tag from the list. Run `docker ps -a --filter "ancestor=$image"`. After the check succeeds and shows no containers, run `docker image rm "$image"` to remove the tag. Docker keeps any layers still referenced by a scoped tag or another image.
 
 ### Privileged Docker sandboxes
 
@@ -297,6 +311,12 @@ The upstream process roles remain `-role api`, `-role worker` and `-role all`. A
 
 Personal runners are connected from the execution-machine page with a short-lived binding code. The installer is served at `/runners/install.sh`. `AGENTFLOW_RUNNER_BINARY` can point to binaries with `{os}` and `{arch}` substitutions. Container images bundle Linux/macOS amd64/arm64 runner and gate binaries. Native source installations can build on demand with Go.
 
+With Runner 0.13.7 or later and a matching server, **Max concurrent runs** on a personal machine also sets the number of tasks its Runner can execute at once. For example, a limit of 5 allows up to 5 top-level LOOPs and up to 5 concurrent tasks across their workspaces. One LOOP can issue multiple tasks. The default is 10. Entering 0 or leaving the field blank removes both limits, so choose a finite value to cap resource use.
+
+The Runner reads the setting on registration and at each heartbeat. Saving a change requests an immediate heartbeat. Lowering the limit leaves active tasks running until they finish. Existing services can keep their launch arguments and saved session after upgrading. Platform pool runners and runners connected to older servers still use `AGENTFLOW_RUNNER_CONCURRENCY` or the `-concurrency` flag (installer option `--concurrency`), with a default of 1.
+
+When resuming a saved session, the Runner waits for a successful heartbeat or renewed registration before claiming tasks. Failed heartbeats keep the last confirmed setting. If a server rollback removes the limit from a previously managed machine's heartbeat, the Runner immediately checks again. Two consecutive successful responses without the limit restore the local setting, including for tasks still waiting to be claimed.
+
 In **Execution machines → Connect a new machine**, enter an absolute workspace root to include `--workspace` in the connection command. The installer saves the initial root in the service arguments. A manually started Runner accepts `--workspace` or `AGENTFLOW_RUNNER_WORKSPACE`. The default is `~/.agentflow-runner/workspace` for the user running the service.
 
 With Runner 0.13.3 or later, open **Workspace root** on a connected personal machine's card to change the default for new LOOP and conversation workspaces. The Runner checks that it can write there and saves the setting locally. The saved setting takes effect when the next workspace is allocated and survives restarts. Existing workspaces keep their assigned paths for execution, editing, and snapshot restoration. Both Native and Docker workspaces use these settings. The Native workspace IDE shows the execution machine and lets its owner copy the host path while the workspace is available.
@@ -325,7 +345,7 @@ After upgrading, the machine owner can resume a conversation already bound to th
 
 ## Observability schema
 
-After the base tables have been created, run `bash scripts/install-schema-extensions.sh` for the Compose database. It installs absent `run_telemetry.adapter` and `run_logs.level` columns and their indexes from upstream migration `001_run_obs_generated_columns.sql`, then replays the `INSERT IGNORE` starter catalog and the built-in catalog updates in `033_generic_sop_mr_node.sql`, `038_generic_sop_host_credentials.sql` and `043_loop_terminology.sql`, in that order. The rewrites are repeatable and apply only to matching defaults. The installer runs it before printing the address, and `./start.sh pull` runs it again after recreating containers, so an older data volume upgraded to a newer image picks up the columns the new code reads and the built-in LOOP graphs the new code ships. Application startup does not run data migrations.
+After the base tables have been created, run `bash scripts/install-schema-extensions.sh` for the Compose database. It installs absent `run_telemetry.adapter` and `run_logs.level` columns and their indexes from upstream migration `001_run_obs_generated_columns.sql`, then replays the `INSERT IGNORE` starter catalog and the built-in catalog updates in `033_generic_sop_mr_node.sql`, `038_generic_sop_host_credentials.sql`, `043_loop_terminology.sql` and `044_product_delivery_review_rework.sql`, in that order. The rewrites are repeatable and apply only to matching defaults. The installer runs it before printing the address, and `./start.sh pull` runs it again after recreating containers, so an older data volume upgraded to a newer image picks up the columns the new code reads and the built-in LOOP graphs the new code ships. Application startup does not run data migrations.
 
 For an external MySQL deployment, review that migration and check column existence before applying its corresponding statements. Stored generated columns can rebuild large existing tables; schedule the operation accordingly.
 
@@ -350,6 +370,16 @@ For a deployment using an external MySQL server and no Compose startup, run this
 SQL file in the deployment's database upgrade step before starting the new binary.
 If the Compose migration fails, review `docker compose --profile platform logs
 artifact-migration`, resolve the database error and rerun the upgrade.
+
+### Upgrading from v0.4.5 to v0.4.6
+
+1. Pause new dispatches and scheduled work, let active runs and Runner tasks finish, and back up MySQL and the data directory. On takeover, the scheduler requests cancellation of outstanding node tasks and waits for them to leave the active queue before retrying. An interrupted script can run again; check any external side effects before retrying it manually.
+2. Check out `v0.4.6`, update any `LOOPFORGE_IMAGE` and `AGENTFLOW_BROWSER_IMAGE` overrides in `.env` to the matching release, and run `./start.sh pull`. Stop other API and worker processes sharing the database before the upgrade.
+3. Update [connected execution machines](conversation-native-cli.md) to Runner 0.13.8. This includes the 0.13.7 task concurrency limit and confirms that a canceled Docker command and its descendants have stopped before a replacement can start. Check `/api/health?ready=1`, reopen a previous conversation and verify an existing LOOP before resuming dispatches.
+
+The optional `outputs.dockerExit` completion field needs no database migration. Older Runners can still run tasks. If a started task loses its Runner lease or Docker cancellation cannot be confirmed (including older Runners and custom images without Python 3), the interrupted step fails instead of being automatically dispatched again. Check the named task on the execution machine, stop any remaining writers and verify external side effects before manually retrying. Do not stop a shared container while other work is running.
+
+Startup adds the schema for assistant activity, Main Bot skills and memory, issue attachments, run assets and notification mentions. If you manage DDL separately, review `054_assistant_activity_chunks.sql`, `055_assistant_skills_memory.sql` and **both** `056_issue_attachments.sql` and `056_notification_delivery_mentions.sql` under `migrations/` before starting the new binary. Compose also replays `044_product_delivery_review_rework.sql` to update the built-in product review step where it still matches the original defaults. External installations can apply that catalog update separately.
 
 ### Migrating existing sandboxes to inline assets
 
@@ -389,6 +419,8 @@ Migration 033 checks that the node graph and 交付汇总 position still match t
 
 The installer and `./start.sh pull` apply `043_loop_terminology.sql` to update the four built-in template names, their default MR guidance and the stock demo project description. On an existing non-Compose deployment, apply that SQL file directly to the LoopForge database after the catalog updates above. It is repeatable and preserves custom template names, project copies and run history.
 
+They also apply `044_product_delivery_review_rework.sql`, so a REJECT from 独立评审 in the built-in product LOOP sends `design.md` back to 方案设计 (up to two reworks) instead of failing the run. It changes the template only while its review node is unedited, has no rework target, has a rework budget that is absent or 0 (the value written when the application re-saves the template), and still follows 方案设计 directly. Existing project copies of the LOOP keep their own graph. On a non-Compose deployment, apply the file directly after `043_loop_terminology.sql`. The file is safe to apply again, so a deployment that applied an earlier version of it should apply it once more to pick up a template the application has re-saved.
+
 ## GitHub credentials
 
 Users can choose **Connect GitHub** in personal credentials or while adding a repository, copy the displayed PIN, and approve it on GitHub. The platform saves the grant to that signed-in user's existing Git credential slot. The repository picker lists repositories owned by the account, shared with it, or accessible through its organizations, supports pagination and search over loaded repositories, and copies the selected repository's real default branch into the form. PAT entry remains available.
@@ -424,10 +456,16 @@ In personal settings, choose the network environment belonging to the API key; t
 | International | empty | https://www.codebuddy.ai/profile/keys |
 | China | `internal` | https://copilot.tencent.com/profile/ |
 | iOA | `ioa` | https://tencent.sso.copilot.tencent.com/profile/keys |
+| Enterprise Dedicated | `cloudhosted` | Your enterprise CodeBuddy site |
+| Enterprise Self-hosted | `selfhosted` | Your enterprise CodeBuddy site |
 
-`PUT /api/users/:id/credentials` accepts only these values (`public` and `China` are also understood) and rejects anything else with HTTP 400, because the CLI silently falls back to the international edition for values it does not recognize.
+`PUT /api/users/:id/credentials` accepts these values (`public` and `China` are also understood). For an enterprise edition, set `codeBuddyBaseUrl` to the service URL supplied by your organization. Switching from an official site to an enterprise edition requires an explicit service URL. Switching from an enterprise edition to an official site clears the stored address if the request omits `codeBuddyBaseUrl`. Connection tests and execution pass the service URL and edition to the CLI. Enterprise credentials on an execution machine require Runner 0.13.6 or later.
 
-Other dedicated/self-hosted configurations are described in the [official CodeBuddy identity documentation](https://www.codebuddy.ai/docs/cli/iam). Configure the model catalog with `AGENTFLOW_ASSISTANT_MODEL` and `AGENTFLOW_ASSISTANT_MODELS`; ordinary roles can select a model independently.
+The platform server runs the connection test in personal settings and fetches the model catalog from the enterprise's `/v3/config` endpoint. If the service is reachable only from the Runner, add the model IDs manually in the personal model catalog. During a temporary catalog outage, chat requests keep an explicitly selected model and pass it to the CLI for validation.
+
+When a command already has `--settings`, LoopForge writes the merged settings under `.agentflow/codebuddy-settings/`. Identical contents share a filename. Workspace reclamation removes these files, and workspace checkpoints exclude the directory.
+
+For details about enterprise service addresses, see the [CodeBuddy identity documentation](https://www.codebuddy.ai/docs/cli/iam). Configure the model catalog with `AGENTFLOW_ASSISTANT_MODEL` and `AGENTFLOW_ASSISTANT_MODELS`. Roles can select a model independently.
 
 ## Isolated container acceptance
 
