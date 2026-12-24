@@ -1862,14 +1862,28 @@ async function cloneWorkflow(id){
   }catch(e){toast(e.message)}
 }
 
-async function deleteWorkflow(id){
+async function deleteWorkflow(id,canvasStillCurrent){
   const w=(state.data.workflows||[]).find(x=>x.id===id);
   if(!w)return toast('LOOP 不存在或已删除');
-  if(!await afConfirm({title:'删除 LOOP 确认',message:`确认删除 LOOP「${w.name}」？此操作不可恢复，关联的运行记录会保留但流程定义将移除。`,confirmText:'确认删除',isDanger:true}))return;
+  const allowed=()=>!canvasStillCurrent||(canvasStillCurrent()&&state.data.workflows.includes(w)&&
+    w.projectId===state.projectFilter&&sopCardMenuItems(w).some(item=>item.action==='delete'));
+  if(!allowed())return toast(lfT('当前流程不可删除','This workflow cannot be deleted.'));
+  if(!await afConfirm({
+    title:lfT('删除 LOOP 确认','Delete workflow'),
+    message:lfT(`确认删除 LOOP「${w.name}」？此操作不可恢复，关联的运行记录会保留但流程定义将移除。`,`Delete workflow “${w.name}”? This cannot be undone. Run history will be kept.`),
+    messageData:true,confirmText:lfT('确认删除','Delete'),danger:true
+  }))return;
+  if(!allowed())return toast(lfT('画布已更改，已取消删除','The canvas changed. Deletion canceled.'));
   try{
     await api(`/api/workflows/${encodeURIComponent(id)}`,{method:'DELETE'});
     state.data.workflows=state.data.workflows.filter(x=>x.id!==id);
-    if(state.workflow?.id===id){state.workflow=null;state.selectedNode=null;markWorkflowClean()}
+    if(state.workflow?.id===id){
+      state.workflow=null;state.selectedNode=null;markWorkflowClean();
+      if(canvasStillCurrent&&activeViewName()==='flow'){
+        setAIOrchestratorOpen(false);
+        switchView('sops');
+      }
+    }
     renderSOPCatalog();renderWorkflowMeta();
     toast('LOOP 已删除')
   }catch(e){toast(e.message||'删除失败')}}

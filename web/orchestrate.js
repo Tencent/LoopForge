@@ -17,6 +17,7 @@ const AI_MESSAGES = {
   end: 'agentflow-sop-designer-end',
   place: 'agentflow-sop-designer-place',
   role: 'agentflow-sop-designer-role',
+  requestDelete: 'agentflow-sop-designer-request-delete',
   reset: 'agentflow-sop-designer-reset'
 };
 
@@ -328,6 +329,18 @@ async function handleAIOrchestratorMessage(event) {
         return;
       }
       return finishAIOrchestration(data.draft?.body || null);
+    case AI_MESSAGES.requestDelete: {
+      // Re-check the current canvas after the native confirmation as well.
+      const current = () => activeViewName() === 'flow' && !aiBuild
+        && data.projectId === state.projectFilter && data.workflowId === state.workflow?.id
+        && !state.workflowDirty && !flowReadOnly() && $('#aiOrchestrator')?.hidden === false;
+      if (!current()) {
+        toast(lfT('请先打开已保存的可编辑流程，并保存或放弃画布修改', 'Open a saved, editable workflow and save or discard any changes first.'));
+        return;
+      }
+      await deleteWorkflow(data.workflowId, current);
+      return;
+    }
     case AI_MESSAGES.role:
       if (!aiBuild && data.projectId === state.projectFilter && data.workflowId === state.workflow?.id) {
         configureAIRoleDraft(data.role);

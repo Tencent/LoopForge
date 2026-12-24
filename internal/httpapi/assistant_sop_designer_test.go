@@ -425,3 +425,30 @@ func TestSOPDesignerRolesMatchTheSaveRule(t *testing.T) {
 		t.Fatalf("warnings = %v", warns)
 	}
 }
+
+func TestSOPDesignerUpdateEdge(t *testing.T) {
+	body, err := expandDesignerOps(t, `[
+		{"op":"update_edge","id":"e2","set":{"condition":{"type":"route","values":["ready"]}}},
+		{"op":"add_node","node":{"id":"review","type":"approval","name":"评审"}},
+		{"op":"update_edge","id":"e2","set":{"target":"review"}}
+	]`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	edges := body["edges"].([]any)
+	edge := edges[1].(map[string]any)
+	if len(edges) != 3 || edge["id"] != "e2" || edge["when"] != "success" || edge["source"] != "impl" || edge["target"] != "review" ||
+		edge["condition"].(map[string]any)["values"].([]any)[0] != "ready" {
+		t.Fatalf("unexpected edge update: %#v", edges)
+	}
+	for _, op := range []string{
+		`{"id":"missing","set":{"target":"old"}}`, `{"set":{"target":"impl"}}`,
+		`{"id":"e2","set":{"source":"absent"}}`, `{"id":"e2","set":{"when":"failure"}}`,
+		`{"id":"e2","set":{"target":"impl"}}`, `{"id":"e2","set":{"target":"af-preview-build"}}`,
+		`{"id":"e2","set":{"condition":null}}`, `{"id":"e2","set":{}}`,
+	} {
+		if _, err := expandDesignerOps(t, `[{"op":"update_edge",`+op[1:]+`]`); err == nil {
+			t.Fatalf("accepted invalid update %s", op)
+		}
+	}
+}
