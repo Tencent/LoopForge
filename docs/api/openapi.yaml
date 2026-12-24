@@ -2352,7 +2352,7 @@ paths:
       operationId: getIssue
       responses:
         "200":
-          description: Issue and comments
+          description: Issue with its saved relations, repository selections and comments. Empty relations and false autoDispatch may be omitted. To find child issues, match parentId in the project issue list.
           content:
             application/json:
               schema:
@@ -6072,6 +6072,16 @@ components:
         assigneeUserId:
           type: integer
           format: int64
+        parentId:
+          type: string
+          description: "Internal ID of a parent issue in the same project. The parent waits for its children. Omit on edit to keep, or pass an empty string to detach."
+        dependsOn:
+          type: array
+          items: {type: string}
+          description: "Internal IDs of up to 50 distinct prerequisites in the same project. Cycles are rejected. Omit on edit to keep, or send [] to clear."
+        autoDispatch:
+          type: boolean
+          description: "Opt in to automatic LOOP execution once all prerequisites and non-cancelled children complete. Requires at least one such dependency or child. Omit on edit to keep, or send false to disable."
         workflowId:
           type: string
           description: LOOP to deliver the requirement with; empty binds the project default LOOP. To deliver without any LOOP, set sopMode to none instead.
@@ -6087,9 +6097,12 @@ components:
         repositoryIds:
           type: array
           items: {type: string}
+          description: Project repository IDs to bind to this requirement. Use these IDs as repositoryBranches keys.
+          example: [repo-api, repo-web]
         repositoryBranches:
           type: object
           additionalProperties: {type: string}
+          example: {repo-api: feature/accounts, repo-web: feature/profile}
           description: Existing work branches keyed by bound repository ID; overrides baseBranch. Empty or unlisted branches create new branches. Omitted preserves selections for retained repositories on edits; an empty object clears all selections.
         latestTaskId:
           type: string

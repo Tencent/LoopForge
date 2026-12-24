@@ -199,7 +199,7 @@ function renderIssueDetailTab(){
   if(!issueProjectWritable(issue.projectId)){
     const writes=['edit-issue','delete-issue','close-issue','reopen-issue','pause-run','resume-run',
       'dispatch-issue','retrigger-issue','rerun-from-here','pass-node','no-sop-bind','no-sop-run',
-      'push-tapd','resync-tapd','sop-assignee','start-clarify','stop-clarify','reclarify','retry-clarify','continue-clarify'];
+      'push-tapd','resync-tapd','new-child-issue','sop-assignee','start-clarify','stop-clarify','reclarify','retry-clarify','continue-clarify'];
     host.querySelectorAll(writes.map(name=>'[data-'+name+']').join(',')).forEach(control=>{
       control.disabled=true;
       control.title=lfT('此项目仅可查看','Read-only access to this project');
@@ -233,6 +233,7 @@ function renderIssueDetailTab(){
   });
   host.querySelectorAll('[data-dispatch-issue]').forEach(b=>b.onclick=()=>triggerIssue(b.dataset.dispatchIssue,b.dataset.workflow));
   host.querySelectorAll('[data-breakdown-issue]').forEach(b=>b.onclick=()=>openIssueDetail(b.dataset.breakdownIssue,'overview'));
+  host.querySelectorAll('[data-new-child-issue]').forEach(b=>b.onclick=()=>void openChildRequirementWizard(b.dataset.newChildIssue));
   host.querySelectorAll('[data-retrigger-issue]').forEach(b=>b.onclick=()=>retriggerIssue(b.dataset.retriggerIssue,b.dataset.workflow));
   host.querySelectorAll('[data-chat-issue]').forEach(b=>b.onclick=()=>openIssueInChatById(b.dataset.chatIssue));
   const noSOPWorkflow=()=>host.querySelector('[data-no-sop-workflow]')?.value||'';
@@ -580,6 +581,7 @@ function issueProgressActionsHTML(issue,run,{includeIssueActions=false}={}){
   }
   if(includeIssueActions&&writable){
     if(!issueManuallyClosed(issue))issueActions.push('<button class="button ghost small" data-edit-issue>编辑需求</button>');
+    if(!issueManuallyClosed(issue))issueActions.push(`<button class="button ghost small" data-new-child-issue="${escapeHTML(issue.id)}">${escapeHTML(lfT('新建子需求','New child requirement'))}</button>`);
     if(issueCanPushTAPD(issue))issueActions.push(`<button class="button ghost small" data-push-tapd="${escapeHTML(issue.id)}">同步到 TAPD</button>`);
     if(issueCanClose(issue)&&issue.status!=='done'&&!issueManuallyClosed(issue)&&!issueTrackerClosed(issue)&&!deliveryLocked(issue))issueActions.push(`<button class="button ghost small" data-close-issue="${escapeHTML(issue.id)}">关闭需求</button>`);
     issueActions.push(issueDeleteControlHTML(issue));

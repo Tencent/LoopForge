@@ -72,6 +72,7 @@ load(ctx, [
   "renderReqRepositoryPicker", "syncReqBaseBranch", "setReqRepositoryIds", "renderReqWorkflowPreview",
   "reqRepoNames", "renderReqRepoChip", "reqTitle", "reqDescription", "collectRequirementDraft",
   "persistRequirementComposer", "applyRequirementComposerDraft", "pushExistingIssueToTAPD",
+  "selectedReqParentId", "selectedReqDependsOn", "selectedReqAutoDispatch", "reqBreakdownPayload", "reqProjectIssues", "renderReqBreakdown", "renderReqBreakdownSummary",
   "createIssueFromChat", "rememberIssue", "clearRequirementComposer", "selectedImportTAPDRepositoryIds", "importTAPDStory",
   "selectedIssueRepositoryBranches", "renderIssueRepositoryBranchInputs", "renderImportTAPDRepositoryPicker", "setImportTAPDRepositoryIds",
 ]);
