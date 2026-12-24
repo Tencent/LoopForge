@@ -164,3 +164,51 @@ func TestCardIdentifiesReworkDestination(t *testing.T) {
 		t.Fatal(rows)
 	}
 }
+
+func TestDeliveryCardActionsByNodeKind(t *testing.T) {
+	store, err := repo.OpenTest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	for _, tc := range []struct {
+		id, kind, want string
+	}{
+		{"accept", "approval", "approve,reject"},
+		{"review", "agent", "approve,retry,reject"},
+		{"question", "agent", "answer"},
+		{"exhausted", "agent", "retry,decline"},
+		{"paused", "approval", "resume"},
+		{"failed", "agent", "retry"},
+	} {
+		t.Run(tc.id, func(t *testing.T) {
+			step := &domain.NodeRun{NodeID: tc.id, Attempt: 1, Status: "waiting_approval"}
+			wf := domain.WorkflowDefinition{ID: "flow", Nodes: []domain.WorkflowNode{
+				{ID: "dev", Type: "agent"}, {ID: tc.id, Type: tc.kind, RejectTo: "dev"},
+			}}
+			r := domain.Run{ID: tc.id, Status: "waiting", WorkflowSnapshot: wf, Nodes: map[string]*domain.NodeRun{tc.id: step}}
+			switch tc.id {
+			case "question":
+				step.Activity = "等待人工确认"
+				step.GateResult = &domain.GateResult{Decision: "human", ActionRequired: "需要哪种格式？"}
+			case "exhausted":
+				step.RecoveryState = domain.RunRecoveryRetryDecision
+			case "paused":
+				r.PauseRequested = true
+			case "failed":
+				r.Status, step.Status = "failed", "failed"
+			}
+			if err := store.PutRun(r); err != nil {
+				t.Fatal(err)
+			}
+			d := domain.NotificationDelivery{RunID: r.ID, NodeID: tc.id, EventType: r.Status, Attempt: 1}
+			var keys []string
+			for _, action := range ActionsForDelivery(store, d) {
+				keys = append(keys, action["key"].(string))
+			}
+			if got := strings.Join(keys, ","); got != tc.want {
+				t.Fatalf("actions = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}

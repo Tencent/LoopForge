@@ -53,10 +53,13 @@ func ActionsForDelivery(store *repo.Store, item domain.NotificationDelivery) []m
 			button("不重试", "decline")
 		} else {
 			button("通过", "approve")
-			if run.Status != "running" {
+			// Replaying a human gate only asks the same question again. Match
+			// the web actions, including when validating clicks on older cards.
+			n, ok := snapshotNode(run, item.NodeID)
+			if run.Status != "running" && n.Type != "approval" {
 				button("重试", "retry")
 			}
-			if n, ok := snapshotNode(run, item.NodeID); ok && n.RejectTo != "" {
+			if ok && n.RejectTo != "" {
 				button("退回", "reject")
 			}
 		}
