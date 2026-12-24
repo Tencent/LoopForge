@@ -529,3 +529,16 @@ func (t *cvRScriptedCDPTransport) close() error {
 	t.once.Do(func() { close(t.done) })
 	return nil
 }
+
+func TestControlledBaseEnvironmentDropsPlatformSecrets(t *testing.T) {
+	filtered := controlledBaseEnvironment([]string{
+		"PATH=/bin",
+		"AGENTFLOW_MYSQL_DSN=mysql://user:pass@localhost/db",
+		"AGENTFLOW_SESSION_SECRET=secret",
+		"AGENTFLOW_CREDENTIAL_KEYS=key1,key2",
+		"AGENTFLOW_IDENTITY_HEADER_SECRET=header-secret",
+	})
+	if len(filtered) != 1 || filtered[0] != "PATH=/bin" {
+		t.Fatalf("platform secrets leaked into conversation process env: %v", filtered)
+	}
+}
