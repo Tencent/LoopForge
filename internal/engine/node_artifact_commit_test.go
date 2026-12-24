@@ -26,6 +26,29 @@ func TestNodeArtifactCommitFailure(t *testing.T) {
 	assertArtifactCommitFailed(t, run, "artifact write rejected")
 }
 
+func TestNodeArtifactCommitFallsBackAfterInlineOverflow(t *testing.T) {
+	store, err := repo.OpenTest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(store.Close)
+	err = store.DB.Callback().Create().Before("gorm:create").Register("test:reject-inline-overflow", func(tx *gorm.DB) {
+		values, ok := tx.Statement.Dest.(map[string]any)
+		if tx.Statement.Table != "run_artifacts" || !ok {
+			return
+		}
+		if content, ok := values["content"].(string); ok && len(content) > 65535 {
+			tx.AddError(&mysql.MySQLError{Number: 1406, Message: "Data too long for column 'content' at row 1"})
+		}
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	content := strings.Repeat("x", 65536)
+	run := runArtifactSOP(t, store, content, "waiting")
+	assertArchivedPlan(t, store, run, content)
+}
+
 func TestNodeArtifactCommitFailureRetriesTerminalDeadlock(t *testing.T) {
 	checkArtifactCommitLockConflict(t, 1213)
 }
@@ -139,8 +162,29 @@ func TestMySQLNodeArtifactCommit(t *testing.T) {
 	boundary := strings.Repeat("界", 21845) // 65,535 UTF-8 bytes.
 	legacy := runArtifactSOP(t, store, boundary, "waiting")
 	assertArchivedPlan(t, store, legacy, boundary)
+	overflow := runArtifactSOP(t, store, boundary+"x", "waiting")
+	assertArchivedPlan(t, store, overflow, boundary+"x")
+	stored, ok := store.RunProgress(overflow.ID)
+	if !ok || len(stored.Artifacts) != 1 || stored.Artifacts[0].BlobID == "" {
+		t.Fatal("expected the artifact to fall back to chunk storage on a legacy TEXT column")
+	}
+	if overflow.Nodes["writing-plans"].Attempt != 1 {
+		t.Fatal("archiving the artifact reran the producer")
+	}
+
+	if err := store.DB.Exec(`CREATE TRIGGER reject_artifact_chunk BEFORE INSERT ON run_artifact_blob_chunks
+		FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'artifact chunks unavailable'`).Error; err != nil {
+		t.Fatal(err)
+	}
 	rejected := runArtifactSOP(t, store, boundary+"x", "failed")
-	assertArtifactCommitFailed(t, rejected, "Error 1406")
+	assertArtifactCommitFailed(t, rejected, "artifact chunks unavailable")
+	var blobs int64
+	if err := store.DB.Table("run_artifact_blobs").Where("run_id = ?", rejected.ID).Count(&blobs).Error; err != nil || blobs != 0 {
+		t.Fatalf("failed fallback left %d blob manifests, query error: %v", blobs, err)
+	}
+	if err := store.DB.Exec("DROP TRIGGER reject_artifact_chunk").Error; err != nil {
+		t.Fatal(err)
+	}
 	if freshType != "mediumtext" {
 		t.Fatalf("new installation uses %q, want mediumtext", freshType)
 	}

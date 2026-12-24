@@ -72,11 +72,11 @@ const ctx = {
   issueExecutionBlocked: () => '',
   clarifyQuestionOptions: q => q.options || [],
   escapeHTML: s => String(s ?? '').replace(/[&<>'"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;',"'":'&#39;','"':'&quot;'}[c])),
-  CLARIFY_AUTO_PROMPTS: ['auto'],
+  CLARIFY_AUTO_PROMPTS: [['auto', 'auto (en)']],
   submittedClarifyDraft: null
 };
 vm.createContext(ctx);
-for (const name of ['issueClarifyViewKey', 'clarifyQuestionKey', 'clarifySubmittedHTML', 'clarifyQuestionCardsHTML', 'clarifyAnswerDraft', 'captureIssueClarifyDraft', 'restoreIssueClarifySelection', 'restoreIssueClarifyDraft']) {
+for (const name of ['issueClarifyViewKey', 'clarifyQuestionKey', 'clarifySubmittedHTML', 'isClarifyAutoPrompt', 'clarifyQuestionCardsHTML', 'clarifyAnswerDraft', 'captureIssueClarifyDraft', 'restoreIssueClarifySelection', 'restoreIssueClarifyDraft']) {
   vm.runInContext(extract(name), ctx);
 }
 

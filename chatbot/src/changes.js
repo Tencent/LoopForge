@@ -255,8 +255,7 @@ export function branchCompareUrl(repository) {
       ? `https://github.com/${github}/tree/${refPath(work)}`
       : `https://github.com/${github}/compare/${refPath(base)}...${refPath(work)}`;
   const codeup = codeupRepoPath(repository?.cloneUrl);
-  // Codeup's compare page URL differs between editions, so both cases link to
-  // the work branch tree, which is stable across center/region deployments.
+  // 云效不同版本的对比页地址有差异，统一链接到工作分支。
   if (codeup) return `https://codeup.aliyun.com/${codeup}/tree/${refPath(work)}`;
   const address = repository?.webUrl || repository?.cloneUrl;
   let host = "";
@@ -278,16 +277,10 @@ export function githubRepoPath(remote) {
   return match ? match[1] : "";
 }
 
-// Codeup paths keep the organization id as the first segment and may nest
-// groups: {orgId}/{group...}/{repo}. SSH remotes map to the same HTTPS web path.
+// 与接入向导共用解析规则，保留组织 ID 和嵌套分组。
 export function codeupRepoPath(remote) {
-  const raw = String(remote || "").trim();
-  const match =
-    /^(?:git@|ssh:\/\/git@)codeup\.aliyun\.com[:/](.+?)(?:\.git)?\/?$/.exec(raw) ||
-    /^https:\/\/codeup\.aliyun\.com\/(.+?)(?:\.git)?\/?$/.exec(raw);
-  if (!match) return "";
-  const path = match[1].replace(/\.git$/, "").replace(/^\/+|\/+$/g, "");
-  return path.split("/").length >= 2 ? path : "";
+  const repo = globalThis.LoopForgeCodeupRepo(remote);
+  return repo ? repo.project.slice("codeup:".length) : "";
 }
 
 export function gongfengProjectPath(remote) {

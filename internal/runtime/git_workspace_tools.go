@@ -39,6 +39,13 @@ func nativeGitToolsRoot() (string, error) {
 	return filepath.Join(cache, "LoopForge", "git-helpers"), nil
 }
 
+func ensureNativeGitToolsRoot(root string) error {
+	if err := os.MkdirAll(filepath.Dir(root), 0o700); err != nil {
+		return err
+	}
+	return ensureRunnerGitDir(root)
+}
+
 func ensureRunnerGitDir(dir string) error {
 	if err := os.Mkdir(dir, 0o755); err != nil && !os.IsExist(err) {
 		return err
@@ -90,10 +97,7 @@ func prepareWorkspaceGitTools(ctx context.Context, sandbox Sandbox, workspace st
 		if err != nil {
 			return "", "", err
 		}
-		if err := os.MkdirAll(filepath.Dir(host), 0o700); err != nil {
-			return "", "", err
-		}
-		if err := ensureRunnerGitDir(host); err != nil {
+		if err := ensureNativeGitToolsRoot(host); err != nil {
 			return "", "", err
 		}
 		self, err := os.Executable()
@@ -123,10 +127,7 @@ func prepareWorkspaceGitTools(ctx context.Context, sandbox Sandbox, workspace st
 		}
 		root = host
 	}
-	if err := ensureRunnerGitDir(filepath.Join(host, "bin")); err != nil {
-		return "", "", err
-	}
-	if err := installMCPCallHelperForSandbox(ctx, sandbox, host, filepath.Join(host, "bin", "agentflow-helper")); err != nil {
+	if err := installWorkspaceGitHelper(ctx, sandbox, host); err != nil {
 		return "", "", err
 	}
 	helper := filepath.Join(root, "bin", "agentflow-helper")
@@ -145,6 +146,14 @@ func prepareWorkspaceGitTools(ctx context.Context, sandbox Sandbox, workspace st
 		httpBin = filepath.Join(root, workspaceGitHTTPBin)
 	}
 	return root, httpBin, nil
+}
+
+func installWorkspaceGitHelper(ctx context.Context, sandbox Sandbox, root string) error {
+	bin := filepath.Join(root, "bin")
+	if err := ensureRunnerGitDir(bin); err != nil {
+		return err
+	}
+	return installMCPCallHelperForSandbox(ctx, sandbox, root, filepath.Join(bin, "agentflow-helper"))
 }
 
 func writeWorkspaceGitShim(root, rel, helper, command string) error {

@@ -16,6 +16,10 @@
 #                         apply migration 041 while the platform is stopped
 #   ./start.sh dev        build this checkout (compose.dev.yaml) and start it
 #   ./start.sh release    switch a source-built installation back to GHCR
+#   ./start.sh export-images <archive.tar>
+#                         save the release images for the current architecture
+#   ./start.sh load-images <archive.tar>
+#                         load the saved images on an offline host
 #   ./start.sh            time ghcr.io and ghcr.nju.edu.cn, then pull the faster one
 #   MIRROR=ghcr.io ./start.sh
 #                         pull ghcr.io directly
@@ -25,6 +29,7 @@ set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")"
 source scripts/docker-access.sh
 source scripts/ghcr-mirror.sh
+source scripts/offline-images.sh
 
 compose() {
   [[ -f .env ]] || docker_access_fail 'Not installed yet. Run ./start.sh first.'
@@ -116,18 +121,35 @@ PY
     select_docker_access || docker_access_fail 'Docker is not running, or this user cannot access it.'
     lock_compose_upgrade
     bash scripts/configure.sh --project-credential-key
+    preserve_workspace_hostname
     # An exported empty value would override the configured key in Compose.
     [[ -n "${AGENTFLOW_PROJECT_CREDENTIAL_KEY:-}" ]] || unset AGENTFLOW_PROJECT_CREDENTIAL_KEY
-    if mirror_published_ghcr always; then
-      compose pull --policy always mysql
+    if offline_install_enabled; then
+      require_offline_images
     else
-      compose pull --ignore-buildable --policy always
+      if mirror_published_ghcr always; then
+        compose pull --policy always mysql
+      else
+        compose pull --ignore-buildable --policy always
+      fi
+      pull_release_browser_image always
     fi
     upgrade_sandbox_catalog
     # Use the images just pulled and inspected, including for mutable tags.
     compose up -d --no-build --wait --wait-timeout 180 --pull never
     # A newer image may read generated columns the old volume never got.
     bash scripts/install-schema-extensions.sh
+    ;;
+  export-images)
+    [[ $# == 1 && -n "$1" ]] || docker_access_fail 'Usage: ./start.sh export-images <archive.tar>'
+    select_docker_access || docker_access_fail 'Docker is not running, or this user cannot access it.'
+    bash scripts/configure.sh
+    export_offline_images "$1"
+    ;;
+  load-images)
+    [[ $# == 1 && -f "$1" && -r "$1" ]] || docker_access_fail 'Usage: ./start.sh load-images <archive.tar>'
+    select_docker_access || docker_access_fail 'Docker is not running, or this user cannot access it.'
+    docker_access image load < "$1"
     ;;
   migrate-sandboxes)
     [[ -f .env ]] || docker_access_fail 'Not installed yet. Run ./start.sh first.'
@@ -136,7 +158,11 @@ PY
     ;;
   logs) compose logs -f "${@:-platform}" ;;
   stop) compose stop "$@" ;;
-  down) compose down --remove-orphans ;;
+  down)
+    select_docker_access || docker_access_fail 'Docker is not running, or this user cannot access it.'
+    preserve_workspace_hostname
+    compose down --remove-orphans
+    ;;
   restart) compose restart platform ;;
   build)
     echo 'The default start uses the published GHCR image (no local build).' >&2
@@ -145,7 +171,7 @@ PY
     ;;
   *)
     echo "unknown: $cmd" >&2
-    echo 'usage: ./start.sh [-d|logs|stop|down|restart|pull|migrate-sandboxes|dev|release]' >&2
+    echo 'usage: ./start.sh [-d|logs|stop|down|restart|pull|migrate-sandboxes|dev|release|export-images|load-images]' >&2
     exit 1
     ;;
 esac

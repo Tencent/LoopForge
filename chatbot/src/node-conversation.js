@@ -96,7 +96,14 @@ export function nodeConversationItems(
   return items;
 }
 
-const escapeRegExp = (value) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+function isToolCompletion(result, name) {
+  // Older Codex runs store the entire shell command in the tool name.
+  return (
+    result.length >= name.length &&
+    /^\s*(?:完成|done)?$/i.test(result.slice(name.length)) &&
+    result.slice(0, name.length).toLowerCase() === name.toLowerCase()
+  );
+}
 
 // Adapt one executor event to the chatbot's activity step so LOOP nodes share
 // the Codex-style rows ("已运行 pwd", "已读取 SKILL.md", "已思考 …").
@@ -117,18 +124,24 @@ export function nodeActivityStep(event) {
     };
   const name =
     event.tool?.name || event.attributes?.tool || event.message.split(/\s/)[0];
+  const shellCommand = event.tool?.operation === "command_execution";
+  const legacyCommand =
+    shellCommand && !event.tool.command && name !== "Shell" ? name : "";
   const call = (event.request || event.message || "").trim();
   const detail = call.startsWith(name) ? call.slice(name.length).trim() : call;
-  const done = !!event.request || event.tool?.operation === "tool.result";
-  const result = event.request ? (event.message || "").trim() : "";
+  const done = event.phase
+    ? event.phase === "finish"
+    : !!event.request || event.tool?.operation === "tool.result";
+  const result = done ? (event.message || "").trim() : "";
+  // The expanded history API may clip a legacy completion inside the echoed command.
+  const clippedEcho =
+    result.length > 1 && result.endsWith("…") && legacyCommand.startsWith(result.slice(0, -1));
   return {
     id,
     kind: "tool",
-    tool: name,
-    detail,
-    output: new RegExp(`^${escapeRegExp(name)}\\s*(完成|done)?$`, "i").test(result)
-      ? ""
-      : result,
+    tool: shellCommand ? "Shell" : name,
+    detail: event.tool?.command || legacyCommand || detail,
+    output: clippedEcho || isToolCompletion(result, name) ? "" : result,
     startedAt: event.startedAt || event.timestamp,
     finishedAt: done ? event.timestamp : null,
     failed,

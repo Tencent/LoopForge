@@ -130,8 +130,13 @@ test('generation endpoints answer for an idle conversation', async () => {
   await post(`${path}/generation/cancel`, {}, { expect: [404, 409] });
   const steer = await post(`${path}/generation/steer`, { content: 'This should require a running turn' }, { expect: 409 });
   assert.match(steer.error, /没有进行中的回复/);
+  const english = { headers: { 'X-LoopForge-Language': 'en' } };
+  const englishSteer = await post(`${path}/generation/steer`, { content: 'This should require a running turn' }, { ...english, expect: 409 });
+  assert.equal(englishSteer.error, 'There is no reply in progress.');
   const diagnostics = await get(`${path}/generations/${newId('missing-generation')}/diagnostics`, { expect: 404 });
   assert.match(diagnostics.error, /没有可用的诊断记录/);
+  const englishDiagnostics = await get(`${path}/generations/${newId('missing-generation')}/diagnostics`, { ...english, expect: 404 });
+  assert.equal(englishDiagnostics.error, 'No diagnostics are available for this reply.');
   assert.deepEqual((await get(path)).messages, session.messages);
   // No native CLI approvals are pending without a generation.
   assert.deepEqual(list(await get(`${path}/native-approvals`)), []);

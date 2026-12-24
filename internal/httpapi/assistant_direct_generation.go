@@ -28,6 +28,8 @@ func (h *assistantHandlers) claimDirectSharedGeneration(ctx context.Context, req
 		defer close(done)
 		ticker := time.NewTicker(500 * time.Millisecond)
 		defer ticker.Stop()
+		var lastVersion uint64
+		var lastCheckpoint time.Time
 		for {
 			select {
 			case <-stop:
@@ -51,7 +53,7 @@ func (h *assistantHandlers) claimDirectSharedGeneration(ctx context.Context, req
 					cancel()
 					return
 				}
-				if err := h.checkpointRunningGeneration(g, diagnostics); err != nil {
+				if err := h.tickRunningGeneration(g, 0, &lastVersion, &lastCheckpoint, diagnostics); err != nil {
 					diagnostics.terminate("CHECKPOINT_FAILED", "保存生成检查点失败："+err.Error(), actor)
 					cancel()
 					return

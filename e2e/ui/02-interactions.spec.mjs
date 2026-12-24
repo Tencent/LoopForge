@@ -4,11 +4,13 @@
 import { test, expect, watchErrors, openView } from './fixtures.mjs';
 import { get, post, put, del, list, cleanup, track, waitFor, waitRun } from '../lib/api.mjs';
 import { cfg } from '../lib/env.mjs';
-import { createWorkflow, createAgent, script, approval, agentNode, startRun, trackRun } from '../lib/fixtures.mjs';
+import { createWorkflow, createAgent, createRepository, repoSkip, script, approval, agentNode, startRun, trackRun } from '../lib/fixtures.mjs';
 
 test.afterAll(cleanup);
 
 test('requirement composer: create, find and dispatch a requirement from its drawer', async ({ page }) => {
+  test.skip(Boolean(repoSkip), repoSkip || '');
+  const repositoryId = await createRepository('ui-requirement-repo');
   const errors = watchErrors(page);
   const title = `E2E UI 需求 ${cfg.runTag}-${Date.now() % 100000}`;
   const description = '自动化 UI 测试创建，会被关闭。'.repeat(10);
@@ -24,6 +26,12 @@ test('requirement composer: create, find and dispatch a requirement from its dra
   await page.getByRole('listbox', { name: 'LOOP 流程', exact: true })
     .getByRole('option', { name: /E2E ui-requirement/ }).click();
   await expect(page.locator('#reqWorkflow')).toHaveValue(wf);
+  // The composer preselects all project repositories. Keep only the fixture.
+  await page.locator('#reqRepoChipToggle').click();
+  const otherRepositories = page.locator(`#reqRepository [data-remove-req-repo]:not([data-remove-req-repo="${repositoryId}"])`);
+  while (await otherRepositories.count()) await otherRepositories.first().click();
+  await expect(page.locator('#reqRepository')).toHaveAttribute('data-ids', JSON.stringify([repositoryId]));
+  await page.locator('#reqRepoChipToggle').click();
   const [created] = await Promise.all([
     page.waitForResponse(r => new URL(r.url()).pathname === '/api/issues' && r.request().method() === 'POST'),
     page.locator('#reqCreate').click(),
@@ -33,6 +41,7 @@ test('requirement composer: create, find and dispatch a requirement from its dra
   track(`issue ${issue.id}`, () => post(`/api/issues/${issue.id}/close`, {}, { expect: [200, 404, 409] }));
   expect(issue.source || 'local').toBe('local');
   expect(issue.workflowId).toBe(wf);
+  expect(issue.repositoryIds).toEqual([repositoryId]);
   expect(issue.title).toBe(title);
   await expect(page.locator('#requirementModal')).not.toHaveClass(/open/);
 
@@ -53,9 +62,20 @@ test('requirement composer: create, find and dispatch a requirement from its dra
 
   const dispatch = drawer.locator(`[data-dispatch-issue="${issue.id}"][data-workflow="${wf}"]`);
   await expect(dispatch).toBeVisible();
+  const [preflight] = await Promise.all([
+    page.waitForResponse(r => new URL(r.url()).pathname === `/api/issues/${issue.id}/dispatch-preflight` && r.request().method() === 'POST'),
+    dispatch.click(),
+  ]);
+  expect(preflight.ok()).toBe(true);
+  const readiness = await preflight.json();
+  expect(readiness.blocker || '').toBe('');
+  expect(readiness.steps).toContainEqual(expect.objectContaining({ id: 'only', type: 'script' }));
+  expect(list(await get(`/api/issues/${issue.id}/runs`))).toHaveLength(0);
+  const confirm = page.getByRole('dialog', { name: '启动 LOOP' }).getByRole('button', { name: '确认启动' });
+  await expect(confirm).toBeEnabled();
   const [dispatched] = await Promise.all([
     page.waitForResponse(r => new URL(r.url()).pathname === `/api/issues/${issue.id}/dispatch` && r.request().method() === 'POST'),
-    dispatch.click(),
+    confirm.click(),
   ]);
   expect(dispatched.ok()).toBe(true);
   const runId = await waitFor('UI-dispatched requirement run', async () => {
@@ -116,7 +136,7 @@ test('run detail: tabs render and a waiting approval is approved from the UI', a
 
   const errors = watchErrors(page);
   await page.goto(`/#/runs/${encodeURIComponent(id)}`);
-  const approve = page.locator('[data-approve="gate"]').first();
+  const approve = page.locator(`#runDetail [data-approve="${id}"][data-node="gate"]`).first();
   const gate = page.locator('[data-run-node="gate"]');
   await gate.click();
   await expect(approve).toBeVisible();
@@ -153,7 +173,7 @@ test('run detail: tabs render and a waiting approval is approved from the UI', a
   await expect(page.locator('[data-artifact]').first()).toBeVisible();
 
   await page.locator('[data-run-node="gate"]').click();
-  await page.locator('[data-approve="gate"]').first().click();
+  await approve.click();
   const run = await waitRun(id, r => r.status === 'succeeded', { label: 'succeeded after UI approval' });
   expect(run.nodes.finish.status).toBe('succeeded');
   await expect(page.locator('.run-status-wrap .status')).toContainText(/成功|完成|已完成|succeeded/, { timeout: 30_000 });
@@ -266,6 +286,11 @@ test('LOOP designer: all nodes stay in view when the AI assistant closes', async
     await expect.poll(nodesFit).toBe(true);
     await page.locator('#openAIOrchestrator').click();
     await expect(assistant).toBeVisible();
+    await expect.poll(paletteWidth).toBe(48);
+    await expect.poll(nodesFit).toBe(true);
+    await page.setViewportSize({ width: 1120, height: 820 });
+    await expect.poll(nodesFit).toBe(true);
+    await page.setViewportSize({ width: 1440, height: 900 });
     await expect.poll(paletteWidth).toBe(48);
     await expect.poll(nodesFit).toBe(true);
     await page.locator('#closeAIOrchestrator').click();

@@ -104,3 +104,83 @@ func TestAssistantDiagnosticAgentCLIEndpointKeepsOnlySchemeAndHost(t *testing.T)
 		t.Fatalf("hostless endpoint = %q", got)
 	}
 }
+
+func TestAssistantTickRunningGenerationThrottlesIdleHeartbeats(t *testing.T) {
+	st := cvAStore(t)
+	h := &assistantHandlers{deps: &deps{repo: st}}
+	const owner = 32
+	if err := st.PutAssistantSession(owner, domain.AssistantSession{ID: "idle-session"}); err != nil {
+		t.Fatal(err)
+	}
+	g := domain.AssistantGeneration{ID: "idle-turn", SessionID: "idle-session", UserID: owner, Status: "running", StartedAt: time.Now().UTC()}
+	if err := st.BeginAssistantGeneration(g); err != nil {
+		t.Fatal(err)
+	}
+	leaseAt := func() time.Time {
+		t.Helper()
+		var at time.Time
+		if err := st.DB.Table("assistant_generations").Select("updated_at").Where("generation_id = ?", g.ID).Row().Scan(&at); err != nil {
+			t.Fatal(err)
+		}
+		return at
+	}
+
+	oldInterval := assistantGenerationHeartbeatInterval
+	assistantGenerationHeartbeatInterval = 30 * time.Millisecond
+	t.Cleanup(func() { assistantGenerationHeartbeatInterval = oldInterval })
+
+	rec := newAssistantGenerationRecorder(g)
+	defer rec.close()
+	var lastVersion uint64
+	var lastCheckpoint time.Time
+
+	snap, ver := rec.snapshotWithVersion()
+	if err := h.tickRunningGeneration(snap, ver, &lastVersion, &lastCheckpoint, rec.diagnostics); err != nil {
+		t.Fatal(err)
+	}
+	firstLease := leaseAt()
+
+	// Immediate idle tick skips the DB write.
+	time.Sleep(5 * time.Millisecond)
+	snap, ver = rec.snapshotWithVersion()
+	if err := h.tickRunningGeneration(snap, ver, &lastVersion, &lastCheckpoint, rec.diagnostics); err != nil {
+		t.Fatal(err)
+	}
+	if !leaseAt().Equal(firstLease) {
+		t.Fatal("idle tick rewrote generation before heartbeat interval elapsed")
+	}
+
+	// Stream change writes immediately.
+	time.Sleep(5 * time.Millisecond)
+	rec.sink("thought", map[string]string{"kind": "status", "text": "waiting"})
+	snap, ver = rec.snapshotWithVersion()
+	if err := h.tickRunningGeneration(snap, ver, &lastVersion, &lastCheckpoint, rec.diagnostics); err != nil {
+		t.Fatal(err)
+	}
+	afterEventLease := leaseAt()
+	if !afterEventLease.After(firstLease) {
+		t.Fatal("stream event did not flush generation checkpoint")
+	}
+
+	// Diagnostic change writes immediately.
+	time.Sleep(5 * time.Millisecond)
+	rec.diagnostics.platform("cli.waiting", "waiting on LOOP", domain.User{})
+	snap, ver = rec.snapshotWithVersion()
+	if err := h.tickRunningGeneration(snap, ver, &lastVersion, &lastCheckpoint, rec.diagnostics); err != nil {
+		t.Fatal(err)
+	}
+	afterDiagLease := leaseAt()
+	if !afterDiagLease.After(afterEventLease) {
+		t.Fatal("diagnostic evidence change did not flush checkpoint")
+	}
+
+	// After the heartbeat interval, even an idle tick renews the lease.
+	time.Sleep(35 * time.Millisecond)
+	snap, ver = rec.snapshotWithVersion()
+	if err := h.tickRunningGeneration(snap, ver, &lastVersion, &lastCheckpoint, rec.diagnostics); err != nil {
+		t.Fatal(err)
+	}
+	if !leaseAt().After(afterDiagLease) {
+		t.Fatal("idle tick did not renew lease after heartbeat interval")
+	}
+}

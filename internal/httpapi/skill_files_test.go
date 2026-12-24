@@ -307,6 +307,46 @@ func TestSkillCreateStoresBodyAsSkillFile(t *testing.T) {
 	}
 }
 
+func TestSkillCreateJSONSizeLimits(t *testing.T) {
+	store := newSkillFileServer(t)
+	h := skillFileHandler(t, store)
+	skill := domain.SkillDefinition{ID: "large-body", Name: "Large body", ProjectID: "platform"}
+	// HTML in Markdown expands when encoding/json escapes '<', '>' and '&'.
+	const line = "<div>&amp;</div>\n"
+	maxBytes := int(domain.SkillFileMaxBytes)
+	skill.Content = strings.Repeat(line, maxBytes/len(line)) + strings.Repeat("x", maxBytes%len(line))
+	requestJSON[map[string]bool](t, h, http.MethodPut, "/api/skills", skill, http.StatusOK)
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/skills/large-body/files/SKILL.md", nil))
+	if rec.Code != http.StatusOK || rec.Body.String() != skill.Content {
+		t.Fatalf("SKILL.md download: status %d, size %d", rec.Code, rec.Body.Len())
+	}
+
+	skill.ID = "oversized-body"
+	skill.Content = strings.Repeat("x", maxBytes+1)
+	failure := requestJSON[map[string]string](t, h, http.MethodPut, "/api/skills", skill, http.StatusBadRequest)
+	if !strings.Contains(failure["error"], "10MB") {
+		t.Fatalf("expected the file-size error, got %q", failure["error"])
+	}
+	if _, ok := store.Skill(skill.ID); ok {
+		t.Fatal("rejected body created a skill")
+	}
+	skill.ID = "large-body"
+	skill.Name = "Rejected rename"
+	requestJSON[map[string]string](t, h, http.MethodPut, "/api/skills", skill, http.StatusBadRequest)
+	if saved, _ := store.Skill(skill.ID); saved.Name != "Large body" {
+		t.Fatal("oversized update changed the existing skill")
+	}
+
+	skill.ID = "oversized-metadata"
+	skill.Content = "# Small body"
+	skill.Description = strings.Repeat("x", 2<<20)
+	requestJSON[map[string]string](t, h, http.MethodPut, "/api/skills", skill, http.StatusBadRequest)
+	if _, ok := store.Skill(skill.ID); ok {
+		t.Fatal("rejected metadata created a skill")
+	}
+}
+
 func TestSkillPutPreservesServerFileManifest(t *testing.T) {
 	s := newSkillFileServer(t)
 	if err := s.PutSkill(domain.SkillDefinition{ID: "keep-skill", Name: "Keep", ProjectID: "platform", Content: "# keep"}); err != nil {

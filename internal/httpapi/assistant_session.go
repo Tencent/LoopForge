@@ -1,13 +1,16 @@
 package httpapi
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
+	"reflect"
 	"sort"
 	"strconv"
 	"strings"
@@ -25,14 +28,24 @@ import (
 // included because the viewer's project list does not contain the project.
 type readOnlyConversation struct {
 	domain.AssistantSession
-	ReadOnly    bool   `json:"readOnly"`
-	ProjectName string `json:"projectName,omitempty"`
+	ReadOnly        bool   `json:"readOnly"`
+	ProjectName     string `json:"projectName,omitempty"`
+	MessagesPartial bool   `json:"messagesPartial,omitempty"`
+	MessagesOffset  int    `json:"messagesOffset,omitempty"`
 }
+
+// assistantRecentMessages matches the chat transcript's first painted page.
+const assistantRecentMessages = 40
 
 func (h *assistantHandlers) listSessions(c *gin.Context) {
 	current, ok := h.requestUser(c.Request, true)
 	if !ok {
 		c.JSON(401, gin.H{"error": "请先登录后使用 AI 助手"})
+		return
+	}
+	messageQuery := strings.TrimSpace(c.Query("messageQuery"))
+	if messageQuery != "" && (utf8.RuneCountInString(messageQuery) < 2 || utf8.RuneCountInString(messageQuery) > 120) {
+		c.JSON(400, gin.H{"error": "搜索消息时请输入 2 至 120 个字符"})
 		return
 	}
 	items, err := listAssistantConversations(h.repo, current.ID)
@@ -114,6 +127,22 @@ func (h *assistantHandlers) listSessions(c *gin.Context) {
 				}
 			}
 			if linked {
+				filtered = append(filtered, item)
+			}
+		}
+		out = filtered
+	}
+	if messageQuery != "" {
+		ctx, cancel := context.WithTimeout(c.Request.Context(), 5*time.Second)
+		defer cancel()
+		matches, err := h.repo.MatchAssistantMessages(ctx, out, messageQuery)
+		if err != nil {
+			c.JSON(500, gin.H{"error": "搜索会话消息失败，请重试"})
+			return
+		}
+		filtered := out[:0]
+		for _, item := range out {
+			if matches[item.ID] {
 				filtered = append(filtered, item)
 			}
 		}
@@ -311,29 +340,68 @@ func (h *assistantHandlers) session(c *gin.Context) {
 	}
 	switch c.Request.Method {
 	case "GET":
-		item, err := loadAssistantConversation(h.repo, ownerID, id)
+		mode := c.Query("view")
+		if mode == "activity" {
+			h.sessionActivity(c, ownerID, id)
+			return
+		}
+		recent := mode == "recent"
+		var item assistantConversation
+		var messageTotal int
+		var err error
+		if mode == "title" {
+			session, found := h.repo.AssistantSessionMetadata(id)
+			if !found || session.UserID != ownerID {
+				c.JSON(404, gin.H{"error": "对话不存在"})
+				return
+			}
+			header := decorateRunSessionView(h.repo, session)
+			c.JSON(200, gin.H{"id": header.ID, "title": header.Title, "displayTitle": header.DisplayTitle, "titleEdited": header.TitleEdited, "titleGenerated": header.TitleGenerated})
+			return
+		}
+		if recent {
+			item, messageTotal, err = loadAssistantConversationRecent(h.repo, ownerID, id, assistantRecentMessages)
+		} else {
+			item, err = loadAssistantConversation(h.repo, ownerID, id)
+		}
 		if err != nil {
 			c.JSON(404, gin.H{"error": "对话不存在"})
 			return
 		}
-		if !item.Shared && !readOnly {
-			if job, ok := h.readGeneration(ownerID, id); !ok || job.Status != "running" {
-				if materializeWorkspaceImages(ownerID, &item) {
-					updated := item
-					updated.TitleEdited = false
-					if err := saveAssistantConversation(h.repo, ownerID, updated); err == nil {
-						if stored, err := loadAssistantConversation(h.repo, ownerID, id); err == nil {
-							item = stored
-						}
-					}
-				}
+		partial := recent && messageTotal > len(item.Messages)
+		// offset is the stored index of the first message in a recent tail, so
+		// the client can keep message positions (and the ids derived from them)
+		// stable when the full transcript replaces the tail.
+		offset := 0
+		if partial {
+			offset = messageTotal - len(item.Messages)
+		}
+		if !partial && !item.Shared && !readOnly && materializeWorkspaceImages(ownerID, &item, func() bool {
+			job, ok := h.readGeneration(ownerID, id)
+			return !ok || job.Status != "running"
+		}) {
+			// Another tab can send a turn during the filesystem scan. Publish
+			// the recovered media only if we still have that exact transcript.
+			saved, err := h.repo.SetAssistantSessionMedia(ownerID, id, item.UpdatedAt, item.Messages)
+			if err != nil || !saved {
+				h.queueConversationAttachments(item)
+			}
+			item, err = loadAssistantConversation(h.repo, ownerID, id)
+			if err != nil {
+				c.JSON(404, gin.H{"error": "对话不存在"})
+				return
+			}
+		}
+		if recent || mode == "transcript" {
+			for i := range item.Messages {
+				previewAssistantActivity(&item.Messages[i])
 			}
 		}
 		item.Executor = h.forkExecutor(c, item, current.ID)
 		item = sanitizeAssistantSessionForViewer(item, current.ID)
 		if readOnly {
 			project, _ := h.repo.Project(item.ProjectID)
-			c.JSON(200, readOnlyConversation{AssistantSession: item, ReadOnly: true, ProjectName: project.Name})
+			c.JSON(200, readOnlyConversation{AssistantSession: item, ReadOnly: true, ProjectName: project.Name, MessagesPartial: partial, MessagesOffset: offset})
 			return
 		}
 		if shared {
@@ -341,7 +409,14 @@ func (h *assistantHandlers) session(c *gin.Context) {
 				item.IssueID = run.ExecutionContext.IssueID
 			}
 		}
-		c.JSON(200, decorateRunSessionView(h.repo, item))
+		view := decorateRunSessionView(h.repo, item)
+		view.MessagesPartial = partial
+		view.MessagesOffset = offset
+		if item.IssueID != "" && item.RunID == "" && !item.Shared {
+			_, available := h.workbenchIssue(item.ProjectID, item.IssueID)
+			view.IssueUnavailable = !available
+		}
+		c.JSON(200, view)
 	case "PUT":
 		if job, ok := h.readGeneration(ownerID, id); ok && job.Status == "running" {
 			c.JSON(409, gin.H{"error": "生成期间不能改写会话"})
@@ -350,13 +425,37 @@ func (h *assistantHandlers) session(c *gin.Context) {
 		existing, _ := loadAssistantConversation(h.repo, ownerID, id)
 		var body struct {
 			assistantConversation
-			Effort         *string `json:"effort"`
-			ApprovalUserID int64   `json:"approvalUserId"`
+			Effort          *string `json:"effort"`
+			ApprovalUserID  int64   `json:"approvalUserId"`
+			MessagesPartial bool    `json:"messagesPartial"`
 		}
 		if !decodeLimit(c, &body, assistantRequestBodyLimit) || !requireAssistantApprovalUser(c, current.ID, body.ApprovalUserID) {
 			return
 		}
+		if body.MessagesPartial {
+			// A view=recent response holds only the tail. Saving it back would
+			// drop every earlier turn of the stored transcript.
+			c.JSON(409, gin.H{"error": "会话历史尚未加载完整，请稍候再试"})
+			return
+		}
 		conv := body.assistantConversation
+		// A metadata-only bind can use the latest history, but a version
+		// from an existing session must never create a new one after deletion.
+		legacy := conv.Messages != nil && conv.UpdatedAt.IsZero()
+		stale := !conv.UpdatedAt.IsZero() && (existing.ID == "" || conv.Messages != nil && !conv.UpdatedAt.Equal(existing.UpdatedAt))
+		if stale || legacy && len(conv.Messages) < len(existing.Messages) {
+			assistantSessionVersionConflict(c)
+			return
+		}
+		if !restoreAssistantActivities(conv.Messages, existing.Messages) {
+			c.JSON(409, gin.H{"error": "会话执行记录已更新，请重新打开后保存"})
+			return
+		}
+		if conv.Messages == nil && existing.ID != "" {
+			// A metadata update (such as binding a project) may omit messages;
+			// the stored transcript stays as it is.
+			conv.Messages = existing.Messages
+		}
 		if conv.ProjectID == "" {
 			conv.ProjectID = existing.ProjectID
 		}
@@ -443,7 +542,6 @@ func (h *assistantHandlers) session(c *gin.Context) {
 			if existing.Shared {
 				conv.Title = existing.Title
 			}
-			conv.UpdatedAt = time.Time{}
 		}
 		conv.UpdatedAt = time.Time{}
 		if conv.Title == "" {
@@ -464,9 +562,10 @@ func (h *assistantHandlers) session(c *gin.Context) {
 			conv.Executor = oldExecutor
 		}
 		if existing.ID != "" {
+			// The dedicated issue endpoint validates new bindings. A transcript
+			// update can keep the old binding even if its target disappeared.
 			conv.IssueID = existing.IssueID
-		}
-		if err := h.validateSessionIssue(c, conv.ProjectID, conv.IssueID, current.ID); err != nil {
+		} else if err := h.validateSessionIssue(c, conv.ProjectID, conv.IssueID, current.ID); err != nil {
 			c.JSON(403, gin.H{"error": err.Error()})
 			return
 		}
@@ -479,6 +578,10 @@ func (h *assistantHandlers) session(c *gin.Context) {
 				conv.Messages[i].AuthorID = current.ID
 				conv.Messages[i].AuthorName = current.LoginName
 			}
+		}
+		if legacy && !shared && legacyAssistantReceiptConflict(existing.Messages, conv.Messages) {
+			assistantSessionVersionConflict(c)
+			return
 		}
 		if conv.Model == "" {
 			conv.Model = existing.Model
@@ -502,9 +605,13 @@ func (h *assistantHandlers) session(c *gin.Context) {
 		if shared {
 			saveErr = h.repo.PutSharedAssistantReceipt(ownerID, conv, existing)
 		} else {
-			saveErr = saveAssistantConversation(h.repo, ownerID, conv)
+			saveErr = h.repo.PutAssistantSessionAtVersion(ownerID, prepareAssistantConversation(conv), &existing)
 		}
 		if saveErr != nil {
+			if errors.Is(saveErr, repo.ErrAssistantSessionVersion) {
+				assistantSessionVersionConflict(c)
+				return
+			}
 			if errors.Is(saveErr, repo.ErrAssistantExecutionLocked) || errors.Is(saveErr, repo.ErrAssistantPersonalWorkspaceProject) {
 				c.JSON(409, gin.H{"error": saveErr.Error()})
 				return
@@ -538,6 +645,79 @@ func (h *assistantHandlers) session(c *gin.Context) {
 	default:
 		c.JSON(405, gin.H{"error": "method not allowed"})
 	}
+}
+
+func assistantSessionVersionConflict(c *gin.Context) {
+	c.JSON(409, gin.H{"error": repo.ErrAssistantSessionVersion.Error(), "code": "session_version_conflict"})
+}
+
+// Without a version, a new receipt must match the stored history except for
+// the receipt fields themselves. Ordinary legacy history saves (including
+// ones carrying earlier, unchanged receipts) are not receipt submissions.
+func legacyAssistantReceiptConflict(stored, incoming []assistantMessage) bool {
+	receipt, changed := false, false
+	for i, message := range incoming {
+		var old assistantMessage
+		if i < len(stored) {
+			old = stored[i]
+		}
+		if message.Role == "user" && message.Content != old.Content && strings.HasPrefix(message.Content, "已通过 MCP 执行 ") {
+			receipt = true
+			if i >= len(stored) {
+				continue
+			}
+		}
+		if message.Role == "assistant" && (old.Role != message.Role || old.Content != message.Content) {
+			if saved, matches := legacyDraftReceipt(old.Content, message.Content); saved {
+				if !matches {
+					return true
+				}
+				receipt = true
+				message.Content = old.Content
+			}
+		}
+		if !reflect.DeepEqual(old, message) {
+			changed = true
+		}
+	}
+	return receipt && (changed || len(stored) == 0)
+}
+
+func legacyDraftReceipt(before, after string) (receipt, matches bool) {
+	parse := func(content string) (map[string]any, []any) {
+		var reply map[string]any
+		decoder := json.NewDecoder(strings.NewReader(content))
+		decoder.UseNumber()
+		if decoder.Decode(&reply) != nil {
+			return nil, nil
+		}
+		drafts, _ := reply["drafts"].([]any)
+		return reply, drafts
+	}
+	saved := func(d map[string]any) bool {
+		return d["saved"] == true || d["savedId"] != nil || d["savedResult"] != nil
+	}
+	old, previous := parse(before)
+	next, drafts := parse(after)
+	for i, raw := range drafts {
+		draft, _ := raw.(map[string]any)
+		if !saved(draft) {
+			continue
+		}
+		receipt = true
+		if i >= len(previous) {
+			return true, false
+		}
+		original, _ := previous[i].(map[string]any)
+		// An already recorded result is part of the history, not editable.
+		if !saved(original) {
+			for _, key := range []string{"saved", "savedId", "savedResult"} {
+				delete(draft, key)
+				delete(original, key)
+			}
+		}
+	}
+	return receipt, receipt && reflect.DeepEqual(old, next)
 }
 
 func assistantSessionBase() string {
@@ -606,6 +786,10 @@ func saveAssistantConversation(st *repo.Store, userID int64, conv assistantConve
 	if st == nil {
 		return os.ErrInvalid
 	}
+	return st.PutAssistantSession(userID, prepareAssistantConversation(conv))
+}
+
+func prepareAssistantConversation(conv assistantConversation) assistantConversation {
 	if conv.ID == "" {
 		conv.ID = newAssistantSessionID()
 	}
@@ -623,7 +807,7 @@ func saveAssistantConversation(st *repo.Store, userID int64, conv assistantConve
 	if runes := []rune(conv.Title); len(runes) > 36 {
 		conv.Title = string(runes[:36]) + "…"
 	}
-	return st.PutAssistantSession(userID, conv)
+	return conv
 }
 
 func loadAssistantConversation(st *repo.Store, userID int64, id string) (assistantConversation, error) {
@@ -635,6 +819,17 @@ func loadAssistantConversation(st *repo.Store, userID int64, id string) (assista
 		return assistantConversation{}, os.ErrNotExist
 	}
 	return item, nil
+}
+
+func loadAssistantConversationRecent(st *repo.Store, userID int64, id string, limit int) (assistantConversation, int, error) {
+	if st == nil {
+		return assistantConversation{}, 0, os.ErrNotExist
+	}
+	item, total, ok := st.AssistantSessionRecent(userID, id, limit)
+	if !ok {
+		return assistantConversation{}, 0, os.ErrNotExist
+	}
+	return item, total, nil
 }
 
 func listAssistantConversations(st *repo.Store, userID int64) ([]assistantConversation, error) {

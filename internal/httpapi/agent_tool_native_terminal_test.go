@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -157,5 +158,91 @@ func TestAssistantDeferredWorkCannotDependOnSessionCron(t *testing.T) {
 	prompt := assistantSystemPromptForMode(AssistantApprovalAuto)
 	if !strings.Contains(prompt, "平台持久化定时任务") || !strings.Contains(prompt, "未实际保存成功不得承诺") {
 		t.Fatal("missing durable scheduling contract")
+	}
+}
+
+func TestSubmitAssistantReplySchemaEnumUniqueAndSorted(t *testing.T) {
+	var assertUniqueEnums func(path string, node any)
+	assertUniqueEnums = func(path string, node any) {
+		switch v := node.(type) {
+		case map[string]any:
+			if rawEnum, ok := v["enum"]; ok {
+				items, ok := rawEnum.([]any)
+				if !ok {
+					t.Fatalf("%s.enum is not an array: %T", path, rawEnum)
+				}
+				seen := make(map[string]struct{}, len(items))
+				for _, item := range items {
+					key, _ := json.Marshal(item)
+					s := string(key)
+					if _, dup := seen[s]; dup {
+						t.Fatalf("%s.enum contains duplicate value %s", path, s)
+					}
+					seen[s] = struct{}{}
+				}
+			}
+			for k, child := range v {
+				assertUniqueEnums(path+"."+k, child)
+			}
+		case []any:
+			for i, child := range v {
+				assertUniqueEnums(path+"["+strconv.Itoa(i)+"]", child)
+			}
+		}
+	}
+
+	execModes := []assistantExecMode{
+		{},
+		{AutoWrite: true, ConfirmDangerous: true},
+		{AutoWrite: true, ReviewWrites: true},
+		{AutoWrite: true},
+	}
+	for _, mode := range []AgentToolMode{AgentToolReport, AgentToolClarify, AgentToolAssistant} {
+		for _, exec := range execModes {
+			for _, desc := range terminalToolDescriptors(mode, exec) {
+				var parsed any
+				if err := json.Unmarshal(desc.InputSchema, &parsed); err != nil {
+					t.Fatalf("mode=%s tool=%s invalid schema json: %v", mode, desc.Name, err)
+				}
+				assertUniqueEnums(desc.Name, parsed)
+			}
+		}
+	}
+
+	raw, err := json.Marshal(submitAssistantReplySchema(assistantExecMode{}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var parsed struct {
+		Properties struct {
+			Drafts struct {
+				Items struct {
+					Properties struct {
+						Tool struct {
+							Enum []string `json:"enum"`
+						} `json:"tool"`
+					} `json:"properties"`
+				} `json:"items"`
+			} `json:"drafts"`
+		} `json:"properties"`
+	}
+	if err := json.Unmarshal(raw, &parsed); err != nil {
+		t.Fatal(err)
+	}
+	enum := parsed.Properties.Drafts.Items.Properties.Tool.Enum
+	if len(enum) == 0 {
+		t.Fatal("drafts[].tool.enum must not be empty")
+	}
+	if !slices.IsSorted(enum) {
+		t.Fatalf("drafts[].tool.enum is not sorted: %v", enum)
+	}
+	count := 0
+	for _, name := range enum {
+		if name == "assistant_tasks_save" {
+			count++
+		}
+	}
+	if count != 1 {
+		t.Fatalf("assistant_tasks_save appeared %d times in drafts[].tool.enum, want 1", count)
 	}
 }

@@ -13,6 +13,8 @@ const (
 	ChannelWeCom    = "wecom"
 	ChannelFeishu   = "feishu"
 	ChannelDingTalk = "dingtalk"
+	// ChannelWeComWebhook only sends; it never connects.
+	ChannelWeComWebhook = "wecom_webhook"
 )
 
 // ErrChannelNotReady is returned for a channel kind without a registered or
@@ -112,6 +114,10 @@ type OutboundMessage struct {
 	// Card, when set on a Feishu or DingTalk push, is sent as an action
 	// card; Text stays the plain-text fallback.
 	Card *PushCard
+	// Markdown is the WeCom Markdown original of Text and Mentions the
+	// members to remind; only the WeCom group webhook uses them.
+	Markdown string
+	Mentions domain.BotMentions
 }
 
 // SendOutcome classifies a send by delivery evidence, not by error type.

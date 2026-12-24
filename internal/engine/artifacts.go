@@ -10,6 +10,7 @@ import (
 	"io/fs"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -24,14 +25,10 @@ const maxArtifactBytes = 1 << 20
 var artifactSeq atomic.Uint64
 
 func materializeInputs(workspace string, wf domain.WorkflowDefinition, node domain.WorkflowNode, run domain.Run, open ...func(string) (io.ReadCloser, error)) (string, error) {
-	sources := map[string]bool{}
-	for _, edge := range wf.Edges {
-		if edge.Target == node.ID {
-			sources[edge.Source] = true
-		}
+	sources, selected, stale := selectArtifactInputs(wf, node, run)
+	if err := runtime.RemoveArtifactInputs(workspace, stale); err != nil {
+		return "", err
 	}
-	prior := ancestors(wf, node.ID)
-	selected := latestInputArtifacts(run.Artifacts, sources, prior)
 	var manifest strings.Builder
 	for _, artifact := range selected {
 		if artifact.Name == "repository-patch" {
@@ -40,7 +37,7 @@ func materializeInputs(workspace string, wf domain.WorkflowDefinition, node doma
 			}
 			repoWorkspace := repositoryWorkspacePath(workspace, domain.RepositoryContext{WorkspaceDir: artifact.RepositoryDir})
 			summary := repositoryPatchSummary(artifact)
-			if workspaceHasRepoWork(repoWorkspace) {
+			if workspaceHasRepoWork(workspace, repoWorkspace) {
 				fmt.Fprintf(&manifest, "## %s / repository-patch (%s)\n\nSkipped applying; this run already owns the workspace. Read the files with git status / git diff.\n\n%s\n\n", artifact.NodeID, artifact.RepositoryDir, summary)
 				continue
 			}
@@ -124,37 +121,47 @@ func recoverMisplacedArtifacts(workspace, hostLocalPath string, node domain.Work
 	if normalizeExecutionScope(node.ExecutionScope) == domain.ExecutionScopeRepositories {
 		return nil
 	}
+	root, err := os.OpenRoot(workspace)
+	if err != nil {
+		return nil
+	}
+	defer root.Close()
 	var recovered []string
 	for _, contract := range node.ArtifactOutputs {
 		clean := filepath.Clean(contract.Path)
 		if clean == "." || filepath.IsAbs(clean) || strings.HasPrefix(clean, "..") {
 			continue
 		}
+		rel := filepath.ToSlash(clean)
+		if !fs.ValidPath(rel) {
+			continue
+		}
 		dest := filepath.Join(workspace, clean)
-		if _, err := os.Stat(dest); err == nil {
+		if _, err := root.Lstat(rel); err == nil {
+			continue
+		} else if !errors.Is(err, fs.ErrNotExist) {
 			continue
 		}
 		base := filepath.Base(clean)
-		candidates := []string{findNamedFile(workspace, base, 4)}
+		type recoverySource struct{ base, path string }
+		candidates := []recoverySource{{workspace, findNamedFile(workspace, base, 4)}}
 		if host := strings.TrimSpace(hostLocalPath); host != "" {
-			candidates = append(candidates, filepath.Join(host, clean), filepath.Join(host, base), findNamedFile(host, base, 2))
+			candidates = append(candidates,
+				recoverySource{host, filepath.Join(host, clean)},
+				recoverySource{host, filepath.Join(host, base)},
+				recoverySource{host, findNamedFile(host, base, 2)},
+			)
 		}
-		for _, src := range candidates {
-			if src == "" || src == dest {
+		for _, candidate := range candidates {
+			src := candidate.path
+			if src == "" || candidate.base == "" || src == dest {
 				continue
 			}
-			info, err := os.Stat(src)
-			if err != nil || !info.Mode().IsRegular() || info.Size() > domain.MaxSOPArtifactBytes {
+			data, ok := readRegularSource(candidate.base, src, domain.MaxSOPArtifactBytes)
+			if !ok {
 				continue
 			}
-			data, err := os.ReadFile(src)
-			if err != nil {
-				continue
-			}
-			if err := os.MkdirAll(filepath.Dir(dest), 0o755); err != nil {
-				continue
-			}
-			if err := os.WriteFile(dest, data, 0o644); err != nil {
+			if err := writeRecoveredArtifact(root, rel, data); err != nil {
 				continue
 			}
 			recovered = append(recovered, contract.Path+" ← "+src)
@@ -163,6 +170,79 @@ func recoverMisplacedArtifacts(workspace, hostLocalPath string, node domain.Work
 		}
 	}
 	return recovered
+}
+
+// readRegularSource reads candidate beneath base only when every path
+// component is a real directory/file, never a symbolic link. This prevents a
+// host checkout directory symlink from exposing files outside the checkout.
+func readRegularSource(base, candidate string, limit int64) ([]byte, bool) {
+	base, candidate = strings.TrimSpace(base), strings.TrimSpace(candidate)
+	if base == "" || candidate == "" {
+		return nil, false
+	}
+	rel, err := filepath.Rel(base, candidate)
+	if err != nil || rel == "." || rel == ".." || filepath.IsAbs(rel) || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return nil, false
+	}
+	rel = filepath.ToSlash(rel)
+	if !fs.ValidPath(rel) {
+		return nil, false
+	}
+	root, err := os.OpenRoot(base)
+	if err != nil {
+		return nil, false
+	}
+	defer root.Close()
+	parts := strings.Split(rel, "/")
+	prefix := ""
+	for i, part := range parts {
+		if prefix == "" {
+			prefix = part
+		} else {
+			prefix += "/" + part
+		}
+		info, err := root.Lstat(prefix)
+		if err != nil || info.Mode()&os.ModeSymlink != 0 {
+			return nil, false
+		}
+		if i < len(parts)-1 {
+			if !info.IsDir() {
+				return nil, false
+			}
+		} else if !info.Mode().IsRegular() || info.Size() > limit {
+			return nil, false
+		}
+	}
+	file, err := root.Open(rel)
+	if err != nil {
+		return nil, false
+	}
+	defer file.Close()
+	data, err := io.ReadAll(io.LimitReader(file, limit+1))
+	if err != nil || int64(len(data)) > limit {
+		return nil, false
+	}
+	return data, true
+}
+
+// writeRecoveredArtifact writes rel beneath the workspace root without
+// following a symlink out of it. os.Root rejects path escapes through links,
+// and O_EXCL refuses a file that appeared after the Lstat check.
+func writeRecoveredArtifact(root *os.Root, rel string, data []byte) error {
+	if dir := path.Dir(rel); dir != "." {
+		if err := root.MkdirAll(dir, 0o755); err != nil {
+			return err
+		}
+	}
+	file, err := root.OpenFile(rel, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+	if err != nil {
+		return err
+	}
+	if _, err := file.Write(data); err != nil {
+		_ = file.Close()
+		return err
+	}
+	return file.Close()
 }
 
 func findNamedFile(root, name string, maxDepth int) string {
@@ -211,19 +291,12 @@ func removeUntrackedHostLeak(host, path string) {
 	}
 }
 
-func (e *Engine) freezeAvailableArtifacts(runID string, node domain.WorkflowNode, workspace string, reported *reportedOutputs, output string) []domain.Artifact {
+func (e *Engine) freezeAvailableArtifacts(runID string, node domain.WorkflowNode, attempt, generation int, workspace string, outputs nodeOutputs, output string) []domain.Artifact {
 	current, ok := e.repo.RunProgress(runID)
-	if !ok {
+	if !ok || !shouldCommitNodeOutcome(current, current.Nodes[node.ID], generation, attempt, false) {
 		return nil
 	}
-	var outputs nodeOutputs = workspaceOutputs(workspace)
-	recovered := []string(nil)
-	if reported != nil {
-		outputs = reported
-		recovered = reported.takeRecovered()
-	} else {
-		recovered = recoverMisplacedArtifacts(workspace, current.Repository.LocalPath, node)
-	}
+	recovered := recoverNodeOutputs(outputs, workspace, current.Repository.LocalPath, node)
 	if len(recovered) > 0 {
 		e.observe(runID, node.ID, domain.TelemetryEvent{Category: "artifact", Name: "artifact.recovered", Phase: "progress", Message: "失败路径收回交付物：" + strings.Join(recovered, "；")})
 	}
@@ -231,9 +304,15 @@ func (e *Engine) freezeAvailableArtifacts(runID string, node domain.WorkflowNode
 	if err != nil || len(artifacts) == 0 {
 		return nil
 	}
-	if !e.updateRunAt(runID, false, func(r *domain.Run) {
+	saved := false
+	updated := e.updateRunAt(runID, false, func(r *domain.Run) {
+		if !shouldCommitNodeOutcome(*r, r.Nodes[node.ID], generation, attempt, false) {
+			return
+		}
 		r.Artifacts = append(r.Artifacts, artifacts...)
-	}) {
+		saved = true
+	})
+	if !updated || !saved {
 		return nil
 	}
 	for _, artifact := range artifacts {
@@ -296,7 +375,7 @@ func collectArtifactsMode(outputs nodeOutputs, run domain.Run, node domain.Workf
 	contracts := node.ArtifactOutputs
 	out := make([]domain.Artifact, 0, len(contracts)+2)
 	if len(contracts) == 0 && !bestEffort {
-		out = append(out, newArtifact(run.ID, node.ID, attempt, "result", "result.md", "text/markdown", []byte(output)))
+		out = append(out, newArtifact(run.ID, node.ID, attempt, "result", "result.md", "text/markdown", boundArtifactPayload([]byte(output))))
 	}
 	contractTargets := []domain.RepositoryContext{{}}
 	if normalizeExecutionScope(node.ExecutionScope) == domain.ExecutionScopeRepositories {
@@ -316,7 +395,7 @@ func collectArtifactsMode(outputs nodeOutputs, run domain.Run, node domain.Workf
 			}
 			mediaType := contract.MediaType
 			if mediaType == "" {
-				mediaType = "text/markdown"
+				mediaType = inferArtifactMediaType(contract.Path)
 			}
 			artifact := newArtifact(run.ID, node.ID, attempt, contract.Name, filepath.Clean(contract.Path), mediaType, nil)
 			content, blob, err := collectOutputFile(outputs, rel, artifact.ID)
@@ -353,6 +432,10 @@ func collectArtifactsMode(outputs nodeOutputs, run domain.Run, node domain.Workf
 		if len(patch) == 0 {
 			continue
 		}
+		if len(patch) > domain.MaxSOPArtifactBytes {
+			warn(fmt.Sprintf("跳过超大仓库变更清单 %s（%d 字节，超过 %d 字节上限）", rc.WorkspaceDir, len(patch), domain.MaxSOPArtifactBytes))
+			continue
+		}
 		name := "repository.patch"
 		if rc.WorkspaceDir != "" {
 			name = fmt.Sprintf("repository-%s.patch", rc.WorkspaceDir)
@@ -365,9 +448,21 @@ func collectArtifactsMode(outputs nodeOutputs, run domain.Run, node domain.Workf
 		if bestEffort {
 			return nil, nil
 		}
-		out = append(out, newArtifact(run.ID, node.ID, attempt, "result", "result.md", "text/markdown", []byte(output)))
+		out = append(out, newArtifact(run.ID, node.ID, attempt, "result", "result.md", "text/markdown", boundArtifactPayload([]byte(output))))
 	}
 	return out, nil
+}
+
+func boundArtifactPayload(body []byte) []byte {
+	if len(body) <= domain.MaxSOPArtifactBytes {
+		return body
+	}
+	const notice = "\n\n... [truncated: exceeded 20 MiB artifact limit]\n"
+	limit := domain.MaxSOPArtifactBytes - len(notice)
+	if limit < 0 {
+		limit = 0
+	}
+	return append(append([]byte(nil), body[:limit]...), notice...)
 }
 
 func reportedArtifactBlob(outputs nodeOutputs, rel string) (domain.ArtifactBlob, bool) {
@@ -377,8 +472,10 @@ func reportedArtifactBlob(outputs nodeOutputs, rel string) (domain.ArtifactBlob,
 	return domain.ArtifactBlob{}, false
 }
 
-func requiredNodeArtifacts(node domain.WorkflowNode, artifacts []domain.Artifact) []domain.Artifact {
-	required := make(map[string]bool)
+func requiredNodeArtifacts(wf domain.WorkflowDefinition, node domain.WorkflowNode, artifacts []domain.Artifact) []domain.Artifact {
+	// A collected routing artifact is evidence for the decision we commit.
+	// Even an optional contract must be retained once used for routing.
+	required := routingArtifactNames(wf, node.ID)
 	for _, contract := range node.ArtifactOutputs {
 		if contract.Required {
 			required[contract.Name] = true
@@ -425,6 +522,55 @@ func latestInputArtifacts(artifacts []domain.Artifact, direct, prior map[string]
 	return out
 }
 
+// Historical outputs remain auditable. Only the current successful attempt can
+// supply artifacts to downstream nodes.
+func currentNodeArtifacts(run domain.Run) []domain.Artifact {
+	var active []domain.Artifact
+	for _, artifact := range run.Artifacts {
+		if node := run.Nodes[artifact.NodeID]; node != nil && node.Status != "succeeded" {
+			continue
+		}
+		if !run.ArtifactIsStale(artifact) {
+			active = append(active, artifact)
+		}
+	}
+	return active
+}
+
+func selectArtifactInputs(wf domain.WorkflowDefinition, node domain.WorkflowNode, run domain.Run) (map[string]bool, []domain.Artifact, []string) {
+	direct := map[string]bool{}
+	for _, edge := range wf.Edges {
+		if edge.Target == node.ID {
+			direct[edge.Source] = true
+		}
+	}
+	prior := ancestors(wf, node.ID)
+	selected := latestInputArtifacts(currentNodeArtifacts(run), direct, prior)
+	paths := map[string]bool{}
+	for _, artifact := range selected {
+		paths[artifactInputRelPath(run, artifact)] = true
+	}
+	var stale []string
+	for _, artifact := range run.Artifacts {
+		if artifact.Name == "repository-patch" || !run.ArtifactIsStale(artifact) {
+			continue
+		}
+		// Retire a producer's previous inputs when that producer restarts.
+		// Its old aliases can still be in the shared checkout even though
+		// the producer is not an ancestor of itself.
+		if artifact.NodeID != node.ID && !includeArtifact(direct, prior, artifact) {
+			continue
+		}
+		rel := artifactInputRelPath(run, artifact)
+		if !paths[rel] {
+			stale = append(stale, rel)
+			paths[rel] = true
+		}
+	}
+	sort.Strings(stale)
+	return direct, selected, stale
+}
+
 func includeArtifact(direct, prior map[string]bool, artifact domain.Artifact) bool {
 	if direct[artifact.NodeID] {
 		return true
@@ -450,6 +596,19 @@ func setArtifactBody(art *domain.Artifact, content []byte) {
 	art.Size = int64(len(content))
 	art.SHA256 = fmt.Sprintf("%x", sha256.Sum256(content))
 	art.Content = string(content)
+}
+
+func inferArtifactMediaType(relPath string) string {
+	switch strings.ToLower(filepath.Ext(strings.TrimSpace(relPath))) {
+	case ".html", ".htm":
+		return "text/html"
+	case ".json":
+		return "application/json"
+	case ".svg":
+		return "image/svg+xml"
+	default:
+		return "text/markdown"
+	}
 }
 
 func appendArtifact(run *domain.Run, nodeID string, attempt int, name, path, mediaType string, content []byte) {

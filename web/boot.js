@@ -1,12 +1,23 @@
-// Apply the language before paint; boot-theme.js owns the theme.
-// i18n.js replaces this. Boot must still render if that script fails to load.
-window.lfT = window.lfT || ((zh) => zh);
+// Apply the language before paint and share it with requests and return pages.
 (() => {
   const root = document.documentElement;
-  let lang = 'zh';
+  const browserLanguage = typeof navigator === 'object' ? navigator.language : '';
+  const valid = value => value === 'en' || value === 'zh';
+  let lang = /^zh(?:-|$)/i.test(browserLanguage || '') ? 'zh' : 'en';
   try {
-    lang = localStorage.getItem('loopforge.lang') === 'en' ? 'en' : 'zh';
-  } catch (_) { /* Restricted storage still permits the default interface. */ }
+    const cookie = (document.cookie || '').match(/(?:^|;\s*)loopforge_lang=(en|zh)(?:;|$)/)?.[1];
+    if (valid(cookie)) lang = cookie;
+    const saved = localStorage.getItem('loopforge.lang');
+    if (valid(saved)) lang = saved;
+  } catch (_) { /* Restricted storage still permits the browser language. */ }
+  window.lfLanguageCookie = value => {
+    if (!valid(value)) return;
+    try {
+      document.cookie = `loopforge_lang=${value}; Path=/; Max-Age=31536000; SameSite=Lax${window.location?.protocol === 'https:' ? '; Secure' : ''}`;
+    } catch (_) { /* The browser can restrict cookies in embedded views. */ }
+  };
+  window.lfLanguageCookie(lang);
+  window.lfT = (zh, en) => (lang === 'en' && en !== undefined ? en : zh);
   root.dataset.lang = lang;
   root.lang = lang === 'en' ? 'en' : 'zh-CN';
   try {

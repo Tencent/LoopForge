@@ -71,7 +71,7 @@ var conversationGuardFiles = []string{
 	"home/.kimi-code/config.toml", "home/.config/opencode/opencode.json",
 	"home/.config/opencode/plugins/loopforge-approval.js",
 	"home/.pi/agent/extensions/loopforge-approval.ts",
-	"home/.zcode/cli/config.json",
+	"home/.zcode/cli/config.json", "home/" + qoderCNConfigPath,
 }
 
 func conversationGuardMounts(root string) ([]string, error) {
@@ -228,7 +228,7 @@ func (s *dockerSandbox) ensureDockerCLI(ctx context.Context, provider, home stri
 		}
 		installMode = "install"
 		if provider == AgentCLICursor && goruntime.GOOS == "linux" {
-			shared, err := prepareSharedCursorCLI(ctx, false)
+			shared, err := prepareSharedCursorCLI(ctx, false, nil)
 			// An unavailable shared directory must not block installation
 			// in the container. Probe any shared copy as the task user,
 			// since a different architecture or libc may need the installer.

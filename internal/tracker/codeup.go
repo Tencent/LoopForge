@@ -145,6 +145,7 @@ func (c *codeupClient) repositoryID() (int, error) {
 type codeupChangeRequest struct {
 	LocalID         int    `json:"localId"`
 	State           string `json:"state"`
+	Status          string `json:"status"`
 	DetailURL       string `json:"detailUrl"`
 	WebURL          string `json:"webUrl"`
 	SourceBranch    string `json:"sourceBranch"`
@@ -184,11 +185,12 @@ func (cr codeupChangeRequest) webURL(project string) string {
 	return domain.GongfengMRURL(project, cr.LocalID)
 }
 
-// delivery converts a change request into a delivery MR. Codeup's list response
-// exposes no source-branch head commit, so HeadSHA stays empty: an open MR then
-// satisfies the coverage gate, and merged MRs are classified by state alone.
+// 列表用 state，详情用 status。mergedRevision 是合并提交，不能用作源分支提交。
 func (cr codeupChangeRequest) delivery(project string) domain.DeliveryMR {
 	state := codeupMRState(cr.State)
+	if cr.State == "" {
+		state = codeupMRState(cr.Status)
+	}
 	return domain.DeliveryMR{
 		Project:       project,
 		IID:           cr.LocalID,
@@ -218,7 +220,12 @@ func (c *codeupClient) listChangeRequests(state string) ([]codeupChangeRequest, 
 		if err := c.request("GET", "/oapi/v1/codeup/organizations/"+c.org+"/changeRequests?"+q.Encode(), nil, &list); err != nil {
 			return nil, err
 		}
-		out = append(out, list...)
+		// 组织级查询也会返回来自 fork 的请求。两个仓库都必须与本次任务相符。
+		for _, cr := range list {
+			if cr.LocalID > 0 && cr.SourceProjectID == id && cr.TargetProjectID == id {
+				out = append(out, cr)
+			}
+		}
 		if len(list) < 100 {
 			break
 		}
@@ -258,38 +265,75 @@ func (c *codeupClient) mergeChangeRequest(localID int, message string) error {
 	if strings.TrimSpace(message) != "" {
 		body["mergeMessage"] = message
 	}
-	return c.request("POST", "/oapi/v1/codeup/organizations/"+c.org+"/repositories/"+c.repoPathEscape()+"/changeRequests/"+strconv.Itoa(localID)+"/merge", body, nil)
+	return c.request("POST", c.changeRequestPath(localID)+"/merge", body, nil)
 }
 
-func findCodeupChangeRequest(items []codeupChangeRequest, branch, target string) (codeupChangeRequest, bool) {
-	for _, cr := range items {
-		if domain.SameGitBranch(cr.SourceBranch, branch) && (target == "" || domain.SameGitBranch(cr.TargetBranch, target)) {
-			return cr, true
-		}
-	}
-	return codeupChangeRequest{}, false
-}
-
-// pickCodeupBranchMR returns the newest non-closed change request whose source
-// is branch, else the newest closed one (mirrors pickBranchMR).
-func pickCodeupBranchMR(items []codeupChangeRequest, sourceBranch string) (codeupChangeRequest, bool) {
+// Git 分支名区分大小写，优先选择仍可合并的请求。
+func pickCodeupBranchMR(items []codeupChangeRequest, branch, target string) (codeupChangeRequest, bool) {
 	var best codeupChangeRequest
-	found, bestClosed := false, false
-	for _, item := range items {
-		if s := strings.TrimSpace(item.SourceBranch); s != "" && !domain.SameGitBranch(s, sourceBranch) {
+	bestRank := 0
+	for _, cr := range items {
+		if cr.SourceBranch != branch || (target != "" && cr.TargetBranch != target) {
 			continue
 		}
-		closed := codeupMRState(item.State) == "closed"
-		switch {
-		case !found:
-		case bestClosed && !closed:
-		case bestClosed == closed && item.LocalID > best.LocalID:
+		var rank int
+		switch codeupMRState(cr.State) {
+		case "opened":
+			rank = 3
+		case "merged":
+			rank = 2
+		case "closed":
+			rank = 1
 		default:
 			continue
 		}
-		best, found, bestClosed = item, true, closed
+		if rank > bestRank || (rank == bestRank && cr.LocalID > best.LocalID) {
+			best, bestRank = cr, rank
+		}
 	}
-	return best, found
+	return best, bestRank > 0
+}
+
+func (c *codeupClient) changeRequestPath(localID int) string {
+	return "/oapi/v1/codeup/organizations/" + c.org + "/repositories/" + c.repoPathEscape() + "/changeRequests/" + strconv.Itoa(localID)
+}
+
+// 版本列表同时包含目标分支和源分支，按源分支版本号取最后一次提交。
+func (c *codeupClient) sourceHead(localID int) (string, error) {
+	var patches []struct {
+		Type     string `json:"relatedMergeItemType"`
+		Version  int    `json:"versionNo"`
+		CommitID string `json:"commitId"`
+	}
+	if err := c.request(http.MethodGet, c.changeRequestPath(localID)+"/diffs/patches", nil, &patches); err != nil {
+		return "", err
+	}
+	version, head := -1, ""
+	for _, patch := range patches {
+		if patch.Type == "MERGE_SOURCE" && patch.Version > version {
+			version, head = patch.Version, strings.TrimSpace(patch.CommitID)
+		}
+	}
+	if head == "" {
+		return "", fmt.Errorf("无法核验云效 MR !%d 的源提交", localID)
+	}
+	return head, nil
+}
+
+// 来源分支可在合并后继续推送。仅当目标已包含当前源分支时，才复用旧记录。
+func (c *codeupClient) branchAlreadyMerged(source, target string) (bool, error) {
+	query := url.Values{"from": {target}, "to": {source}, "sourceType": {"branch"}, "targetType": {"branch"}, "straight": {"false"}}
+	path := "/oapi/v1/codeup/organizations/" + c.org + "/repositories/" + c.repoPathEscape() + "/compares?" + query.Encode()
+	var comparison struct {
+		Commits []struct{} `json:"commits"`
+	}
+	if err := c.request(http.MethodGet, path, nil, &comparison); err != nil {
+		return false, err
+	}
+	if comparison.Commits == nil {
+		return false, fmt.Errorf("无法核验云效分支 %s 到 %s 的提交差异", source, target)
+	}
+	return len(comparison.Commits) == 0, nil
 }
 
 func (s *Service) codeupFindBranch(project, branch string) (domain.DeliveryMR, bool, error) {
@@ -301,7 +345,7 @@ func (s *Service) codeupFindBranch(project, branch string) (domain.DeliveryMR, b
 	if err != nil {
 		return domain.DeliveryMR{}, false, err
 	}
-	cr, ok := pickCodeupBranchMR(list, branch)
+	cr, ok := pickCodeupBranchMR(list, branch, "")
 	if !ok {
 		return domain.DeliveryMR{}, false, nil
 	}
@@ -319,17 +363,27 @@ func (s *Service) codeupMergeBranch(project, branch, target, title, description 
 	if err != nil {
 		return "", err
 	}
-	list, err := c.listChangeRequests("")
+	list, err := c.listChangeRequests("opened")
 	if err != nil {
 		return "", err
 	}
-	cr, found := findCodeupChangeRequest(list, branch, target)
-	if found && codeupMRState(cr.State) == "merged" {
-		return cr.ref(), nil
-	}
-	if !found || codeupMRState(cr.State) == "closed" {
+	cr, found := pickCodeupBranchMR(list, branch, target)
+	if !found || codeupMRState(cr.State) != "opened" {
 		if target == "" {
 			return "", ErrNoOpenMR
+		}
+		history, err := c.listChangeRequests("merged")
+		if err != nil {
+			return "", err
+		}
+		if previous, ok := pickCodeupBranchMR(history, branch, target); ok && codeupMRState(previous.State) == "merged" {
+			landed, err := c.branchAlreadyMerged(branch, target)
+			if err != nil {
+				return "", err
+			}
+			if landed {
+				return previous.ref(), nil
+			}
 		}
 		if strings.TrimSpace(title) == "" {
 			title = "LoopForge: " + branch + " → " + target
@@ -338,6 +392,9 @@ func (s *Service) codeupMergeBranch(project, branch, target, title, description 
 		if err != nil {
 			return "", err
 		}
+	}
+	if cr.LocalID <= 0 || cr.SourceProjectID != c.repoID || cr.TargetProjectID != c.repoID || cr.SourceBranch != branch || (target != "" && cr.TargetBranch != target) {
+		return "", fmt.Errorf("云效返回的合并请求与当前仓库或分支不匹配")
 	}
 	if err := c.mergeChangeRequest(cr.LocalID, title); err != nil {
 		return "", fmt.Errorf("merge MR !%d: %w", cr.LocalID, err)
@@ -357,32 +414,46 @@ func (s *Service) codeupFindBranchMRsInto(q domain.BranchMRQuery) ([]domain.Deli
 		return nil, fmt.Errorf("以%s查询云效失败：%w", identity, err)
 	}
 	var out []domain.DeliveryMR
+	hasOpen := false
 	for _, cr := range list {
-		if !domain.SameGitBranch(cr.SourceBranch, src) || !domain.SameGitBranch(cr.TargetBranch, target) {
+		if cr.SourceBranch != src || cr.TargetBranch != target {
 			continue
 		}
-		out = append(out, cr.delivery(project))
+		mr := cr.delivery(project)
+		if mr.State == "opened" {
+			hasOpen = true
+		}
+		out = append(out, mr)
+	}
+	// 当前已有开放请求时，门禁不需要查询历史合并请求的所有版本。
+	if !hasOpen {
+		for i := range out {
+			if out[i].State != "merged" {
+				continue
+			}
+			out[i].HeadSHA, err = c.sourceHead(out[i].IID)
+			if err != nil {
+				return nil, fmt.Errorf("核验云效 MR !%d 失败：%w", out[i].IID, err)
+			}
+		}
 	}
 	return out, nil
 }
 
-// refreshCodeupDelivery re-reads one change request's state for the background
-// delivery sync. Codeup's list response carries no merge timestamp, so mergedAt
-// stays zero; the classified state and target branch are still refreshed.
+// 直接按仓库和局部编号查询，避免每条历史记录都重新分页扫描整个组织。
 func (s *Service) refreshCodeupDelivery(store MRDeliveryStore, project string, localID int) error {
 	c, err := s.codeupClient(project)
 	if err != nil {
 		return err
 	}
-	list, err := c.listChangeRequests("")
-	if err != nil {
+	var cr codeupChangeRequest
+	if err := c.request(http.MethodGet, c.changeRequestPath(localID), nil, &cr); err != nil {
 		return err
 	}
-	for _, cr := range list {
-		if cr.LocalID == localID {
-			d := cr.delivery(project)
-			return store.UpdateMRDeliveryState(project, localID, d.GongfengState, d.TargetBranch, time.Time{}, time.Now().UTC())
-		}
+	d := cr.delivery(project)
+	if cr.LocalID != localID || d.GongfengState == "" || d.TargetBranch == "" {
+		return fmt.Errorf("云效 MR !%d 的详情不完整或编号不匹配", localID)
 	}
-	return fmt.Errorf("Codeup change request %s!%d not found", project, localID)
+	// 详情没有合并时间。保留已有时间，不用更新时间或查询时间代替。
+	return store.UpdateMRDeliveryState(project, localID, d.GongfengState, d.TargetBranch, time.Time{}, time.Now().UTC())
 }

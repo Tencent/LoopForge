@@ -3,7 +3,9 @@ package engine
 import (
 	"net/url"
 	"os"
+	"path"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -455,6 +457,66 @@ func TestWaitingRunArchivesPreviewAfterBuild(t *testing.T) {
 	}
 }
 
+func TestMultiRepositoryPreviewBuildArchivesItsAttempt(t *testing.T) {
+	store, err := repo.OpenTest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(store.Close)
+	wf := domain.WorkflowDefinition{
+		ID: "multi-preview", Name: "Multi preview", SandboxProfileID: "test-native",
+		Preview: &domain.PreviewContract{Enabled: true, ExecutorID: "mock"},
+		Nodes:   []domain.WorkflowNode{{ID: "approve", Type: "approval", Name: "Approve"}},
+	}
+	if err := store.PutWorkflow(wf); err != nil {
+		t.Fatal(err)
+	}
+	engine := New(store, runtime.NewManager(t.TempDir()))
+	enablePreview(t, engine, store)
+	var repositories []domain.RepositoryContext
+	for _, name := range []string{"shop", "admin"} {
+		source := t.TempDir()
+		if err := os.WriteFile(filepath.Join(source, "index.html"), []byte("<html>"+name+"</html>"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		repositories = append(repositories, domain.RepositoryContext{RepositoryID: name, Name: name, LocalPath: source})
+	}
+	run, err := engine.StartWithRepositoriesContext(wf.ID, "", repositories, domain.TelemetryContext{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, store, run.ID, "waiting")
+	plan := run.RepositoryPreviewBuild(1)
+	workspace := engine.RunWorkspace(run.ID)
+	for i, repository := range repositories {
+		entry := filepath.Join(workspace, path.Join(plan.SourcePath, domain.RepositoryPreviewSiteDir(i), plan.IndexFile))
+		if err := os.MkdirAll(filepath.Dir(entry), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(entry, []byte("<html>"+repository.Name+"</html>"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := engine.Approve(run.ID, "approve", ""); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, store, run.ID, "succeeded")
+	finished, _ := store.Run(run.ID)
+	if finished.BuiltPreviewSource() != plan.SourcePath || !strings.Contains(finished.Nodes[domain.PreviewBuildNodeID].Output, "admin") {
+		t.Fatalf("build did not publish its repository plan: %+v", finished.Nodes[domain.PreviewBuildNodeID])
+	}
+	var archived domain.RunPreview
+	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
+		archived, _ = store.PreviewByRun(run.ID)
+		if archived.Status == domain.PreviewReady || archived.Status == domain.PreviewFailed {
+			break
+		}
+	}
+	if archived.Status != domain.PreviewReady || archived.SourcePath != plan.SourcePath || archived.FileCount != 3 {
+		t.Fatalf("archive did not include both sites and their index: %+v", archived)
+	}
+}
+
 func TestWaitingRunnerPreviewDoesNotSkipEmptyControlPlane(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
@@ -470,12 +532,18 @@ func TestWaitingRunnerPreviewDoesNotSkipEmptyControlPlane(t *testing.T) {
 	}
 	run := domain.Run{
 		ID: "preview-waiting-runner", Status: "waiting",
-		ExecutionContext: domain.TelemetryContext{ExecutionMode: domain.ExecutionModeRunner, ExecutionRunnerID: "runner-preview"},
+		ExecutionContext: domain.TelemetryContext{
+			ExecutionMode: domain.ExecutionModeRunner, ExecutionRunnerID: "runner-preview",
+			WorkspaceRunID: "parent-preview", RunnerWorkspaceLayout: domain.RunnerWorkspaceLayoutShared,
+		},
 		WorkflowSnapshot: domain.WorkflowDefinition{Preview: &domain.PreviewContract{Enabled: true, Kind: "static", SourcePath: "dist", IndexFile: "index.html"}},
+		Repositories:     []domain.RepositoryContext{{Name: "shop", WorkspaceDir: "shop"}, {Name: "admin", WorkspaceDir: "admin"}},
 		Nodes: map[string]*domain.NodeRun{
-			domain.PreviewBuildNodeID: {NodeID: domain.PreviewBuildNodeID, Status: "succeeded"},
+			domain.PreviewBuildNodeID: {NodeID: domain.PreviewBuildNodeID, Status: "succeeded", Attempt: 1},
 		},
 	}
+	build := run.RepositoryPreviewBuild(1)
+	run.Artifacts = []domain.Artifact{{ID: "runner-site-index", RunID: run.ID, NodeID: domain.PreviewBuildNodeID, Attempt: 1, Name: build.Artifact().Name, Path: build.Artifact().Path}}
 	if err := store.PutRun(run); err != nil {
 		t.Fatal(err)
 	}
@@ -495,6 +563,9 @@ func TestWaitingRunnerPreviewDoesNotSkipEmptyControlPlane(t *testing.T) {
 	task, ok := store.RunnerTask("rt-preview-archive-" + run.ID)
 	if !ok || task.Status != domain.RunnerTaskQueued || task.Action != domain.RunnerTaskActionArchivePreview {
 		t.Fatalf("archive task = %+v ok=%v", task, ok)
+	}
+	if task.PreviewArchive == nil || task.PreviewArchive.SourcePath != build.SourcePath || task.PreviewArchive.WorkspaceRunID != "parent-preview" || task.Workspace != "runs/parent-preview/workspace" {
+		t.Fatalf("archive task did not use the build's source in the shared runner checkout: %+v", task)
 	}
 	kept, _ := store.Run(run.ID)
 	if !kept.WorkspaceCleanedAt.IsZero() {

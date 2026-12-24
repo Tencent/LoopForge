@@ -11,6 +11,7 @@ import (
 	"agentflow/internal/auth"
 	"agentflow/internal/domain"
 	"agentflow/internal/gongfeng"
+	"agentflow/internal/locale"
 
 	"github.com/gin-gonic/gin"
 )
@@ -47,11 +48,11 @@ func TestGenericWorkflowHelperBranches(t *testing.T) {
 	}
 
 	now := time.Now().UTC()
-	rules, err := h.cloneGenericTemplateRules([]domain.RuleDefinition{{ID: "cvb-r2-rule", Name: "Rule"}}, "platform", now)
+	rules, err := h.cloneGenericTemplateRules([]domain.RuleDefinition{{ID: "cvb-r2-rule", Name: "Rule"}}, "platform", now, locale.Chinese)
 	if err != nil || rules["cvb-r2-rule"] == "" {
 		t.Fatalf("rules = %#v %v", rules, err)
 	}
-	rules, err = h.cloneGenericTemplateRules([]domain.RuleDefinition{{ID: "cvb-r2-rule", Name: "Rule"}}, "platform", now)
+	rules, err = h.cloneGenericTemplateRules([]domain.RuleDefinition{{ID: "cvb-r2-rule", Name: "Rule"}}, "platform", now, locale.Chinese)
 	if err != nil || rules["cvb-r2-rule"] != "cvb-r2-rule" {
 		t.Fatalf("reused rules = %#v %v", rules, err)
 	}

@@ -99,7 +99,7 @@ function openGitHTTPCredentials(options = {}) {
     const codeup = platform.value === 'codeup';
     const labelOf = input => input.closest('.credential-field')?.querySelector('span');
     const usernameLabel = labelOf(username), tokenLabel = labelOf(token);
-    if (usernameLabel) usernameLabel.textContent = codeup ? 'HTTPS 克隆账号' : 'Git 认证用户名';
+    if (usernameLabel) usernameLabel.textContent = codeup ? 'HTTPS 克隆账号' : 'Git 认证用户名（选填）';
     if (tokenLabel) tokenLabel.textContent = codeup ? '个人访问令牌 PAT' : '个人访问令牌';
     username.placeholder = codeup ? '云效「个人设置 → HTTPS 密码」中的克隆账号' : gitHTTPDefaultUsername(platform.value);
   }
@@ -157,7 +157,12 @@ function openGitHTTPCredentials(options = {}) {
   function updateInstanceFields() {
     const manual = instanceField.hidden || instance.value === '@manual';
     manualFields.forEach(label => { label.hidden = !manual; });
-    if (!manual && instance.value.startsWith('http://')) username.closest('.credential-field').hidden = false;
+    if (!manual) {
+      const selected = instances.find(item => item.host === instance.value);
+      if (selected?.host === 'codeup.aliyun.com' || instance.value.startsWith('http://')) username.closest('.credential-field').hidden = false;
+      if (selected) platform.value = selected.host === 'codeup.aliyun.com' ? 'codeup' : selected.platform;
+    }
+    syncPlatformLabels();
     host.required = manual;
     instance.required = !instanceField.hidden;
     submit.disabled = busy || (!manual && !instance.value);
@@ -183,12 +188,18 @@ function openGitHTTPCredentials(options = {}) {
     setBusy(true);
     setStatus(method === 'PUT' ? '正在保存…' : '正在删除…');
     try {
+      if (method === 'PUT' && body.platform === 'codeup' && body.token) {
+        setStatus('正在校验令牌…');
+        const result = await verifyCodeupToken(body.token, body.username);
+        if (!result.valid) return setStatus(result.error, true);
+        if (user.id !== state.currentUser?.id) return setStatus(lfT('登录账号已切换，请刷新页面', 'Your account changed. Refresh the page.'), true);
+        setStatus('正在保存…');
+      }
       creds = await api(id ? `${endpoint}/${encodeURIComponent(id)}` : endpoint, {
         method, silent:true, ...(body ? {body:JSON.stringify(body)} : {}),
       });
-      const codeupRecord = creds.find(credential => credential.host === 'codeup.aliyun.com') || null;
-      state.codeupCredential = {userId:user.id, record:codeupRecord};
-      storeCredentialUser({...credentialUser(), id:user.id, gitHttpCredentialsConfigured:creds.length > 0, gitHubCredentialConfigured:creds.some(credential=>credential.host==='github.com'), codeupCredentialConfigured:!!codeupRecord});
+      if (body?.platform === 'codeup') state.codeupVerify = null;
+      storeCredentialUser({...rememberCodeupCredential(user,creds), gitHubCredentialConfigured:creds.some(credential=>credential.host==='github.com')});
       renderCredentialGitGroup();
       notifyCredentialsChanged();
       deleting = '';
@@ -282,16 +293,10 @@ function openGitHTTPCredentials(options = {}) {
     }
     syncPlatformLabels();
   });
-  platform.addEventListener('change', () => { username.placeholder = gitHTTPDefaultUsername(platform.value); });
   instance.addEventListener('change', updateInstanceFields);
   form.onsubmit = event => {
     event.preventDefault();
     if (submit.disabled) return;
-    if (platform.value === 'codeup' && !username.value.trim()) {
-      setStatus('请填写云效 HTTPS 克隆账号', true);
-      username.focus();
-      return;
-    }
     const selected = instanceField.hidden ? null : instances.find(item => item.host === instance.value);
     const body = selected ? {
       host:selected.host, platform:selected.platform, name:selected.host.slice(0, 80), token:token.value,
@@ -301,6 +306,20 @@ function openGitHTTPCredentials(options = {}) {
       username:username.value.trim() || (editing ? '' : gitHTTPDefaultUsername(platform.value)),
       token:token.value,
     };
+    if (globalThis.LoopForgeGitHTTPSHost(body.host) === 'codeup.aliyun.com') {
+      if (!username.value.trim()) {
+        setStatus('请填写云效 HTTPS 克隆账号', true);
+        username.focus();
+        return;
+      }
+      body.platform = 'codeup';
+      body.username = username.value.trim();
+      body.token = token.value.trim();
+    } else if (body.platform === 'codeup') {
+      setStatus(lfT('云效 Codeup 的主机必须是 codeup.aliyun.com', 'The Codeup host must be codeup.aliyun.com.'), true);
+      host.focus();
+      return;
+    }
     if (editing) body.id = editing.id;
     return request('PUT', body);
   };

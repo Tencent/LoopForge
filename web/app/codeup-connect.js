@@ -28,17 +28,37 @@ function codeupConnectHTML(){
   </div>`;
 }
 
-function mountCodeupRepoPicker(host,onSelect){
+async function mountCodeupRepoPicker(host,onSelect){
   if(!host)return;
-  const connected=codeupPickerConfigured();
+  const actor=state.currentUser?.id,user=userById(actor);
+  let connected=codeupPickerConfigured();
+  // 从项目页直接进入时，个人配置页可能还未加载过主机凭据。
+  if(!connected&&actor&&user?.gitHttpCredentialsConfigured){
+    const pending=document.createElement('div');
+    pending.setAttribute('role','status');
+    pending.textContent='正在读取凭据…';
+    host.replaceChildren(pending);
+    try{
+      const credentials=await api(`/api/users/${encodeURIComponent(actor)}/git-http-credentials`,{silent:true});
+      if(!pending.isConnected||state.currentUser?.id!==actor)return;
+      if(Array.isArray(credentials)){
+        const record=credentials.find(item=>item.host===CODEUP_HOST)||null;
+        state.codeupCredential={userId:actor,record};
+        connected=!!record;
+      }
+    }catch{
+      if(!pending.isConnected||state.currentUser?.id!==actor)return;
+    }
+  }
   host.innerHTML=(connected?'':codeupConnectHTML())
     +`<div data-codeup-org-row${connected?'':' hidden'}><label class="pa-field"><span>组织</span><select class="pa-input" data-codeup-org aria-label="云效组织"><option value="">请选择组织</option></select></label><p class="github-connect-status" data-codeup-org-status role="status"></p></div>`
     +`<button type="button" class="button ghost small" data-codeup-load${connected?'':' hidden'}>选择云效仓库</button>`
-    +`<p data-codeup-repo-hint${connected?' hidden':''}>连接后可选择组织内的仓库；也可以直接粘贴 https://codeup.aliyun.com/组织ID/仓库.git 地址。</p>`
+    +`<p data-codeup-repo-hint${connected?' hidden':''}>连接后可选择组织内的仓库；也可以直接粘贴 https://codeup.aliyun.com/组织ID/分组/仓库.git 地址。</p>`
     +'<div data-codeup-repo-list></div>';
   const orgRow=host.querySelector('[data-codeup-org-row]'),orgSelect=host.querySelector('[data-codeup-org]'),orgStatus=host.querySelector('[data-codeup-org-status]');
   const load=host.querySelector('[data-codeup-load]'),list=host.querySelector('[data-codeup-repo-list]');
-  let repositories=[],page=1,busy=false,organizationId='';
+  let repositories=[],page=1,organizationId='',generation=0;
+  const active=()=>list.isConnected&&state.currentUser?.id===actor;
 
   // The Codeup OpenAPI returns pathWithNamespace/webUrl/httpUrlToRepo; normalize
   // to the GitHub-picker shape (full_name/html_url/clone_url/default_branch).
@@ -65,23 +85,29 @@ function mountCodeupRepoPicker(host,onSelect){
     filter();
   };
   const fetchPage=async requested=>{
-    if(busy||!organizationId)return;
-    busy=true;load.disabled=true;
-    const actor=Number(state.currentUser?.id);
-    const more=list.querySelector('[data-codeup-more]');if(more)more.disabled=true;
+    if(!active()||load.disabled||!organizationId)return;
+    const current=generation;
+    const more=list.querySelector('[data-codeup-more]');
+    load.disabled=true;
+    if(more)more.disabled=true;
     try{
       const result=await api(`/api/auth/codeup/repositories?organizationId=${encodeURIComponent(organizationId)}&page=`+requested);
-      if(!host.isConnected||Number(state.currentUser?.id)!==actor)return;
+      if(!active()||current!==generation)return;
       const rows=(Array.isArray(result?.repositories)?result.repositories:[]).map(normalize);
       page=requested;repositories=requested===1?rows:repositories.concat(rows);
       paint(!!result?.hasMore);
-    }catch(error){list.textContent=error.message}
-    finally{busy=false;load.disabled=false;if(more)more.disabled=false}
+    }catch(error){
+      if(active()&&current===generation)list.textContent=error.message;
+    }finally{
+      if(active()&&current===generation){load.disabled=false;if(more)more.disabled=false}
+    }
   };
   const chooseOrganization=id=>{
+    // 旧请求即使更晚完成，也不能覆盖新列表或提前解锁新请求的按钮。
+    generation++;
     organizationId=String(id||'').trim();
     codeupRememberOrganization(organizationId);
-    repositories=[];page=1;list.innerHTML='';
+    repositories=[];page=1;list.innerHTML='';load.disabled=false;
     if(organizationId)fetchPage(1);
   };
   const orgManualHTML=message=>`<label class="pa-field"><span>组织 ID</span><input class="pa-input" type="text" data-codeup-org-manual placeholder="组织管理后台 → 基本信息中的组织 ID" autocomplete="off" spellcheck="false"></label><button type="button" class="button ghost small" data-codeup-org-apply>加载仓库</button><p class="github-connect-status" data-codeup-org-status role="status">${escapeHTML(message||'')}</p>`;
@@ -89,6 +115,7 @@ function mountCodeupRepoPicker(host,onSelect){
     const input=orgRow.querySelector('[data-codeup-org-manual]'),apply=orgRow.querySelector('[data-codeup-org-apply]');
     if(!input||!apply)return;
     const status=orgRow.querySelector('[data-codeup-org-status]');
+    load.hidden=true;
     apply.onclick=()=>{
       const id=input.value.trim();
       if(!id){if(status)status.textContent='请填写组织 ID';return}
@@ -96,11 +123,13 @@ function mountCodeupRepoPicker(host,onSelect){
     };
   };
   const fetchOrganizations=async()=>{
-    const actor=Number(state.currentUser?.id);
+    if(!active()||load.disabled)return;
+    load.disabled=true;
     orgStatus.textContent='正在读取组织…';
     try{
       const result=await api('/api/auth/codeup/organizations',{silent:true});
-      if(!host.isConnected||Number(state.currentUser?.id)!==actor)return;
+      if(!active())return;
+      load.disabled=false;
       const organizations=Array.isArray(result)?result:(Array.isArray(result?.organizations)?result.organizations:[]);
       if(!organizations.length)throw new Error('没有可用的组织');
       orgSelect.replaceChildren(new Option('请选择组织',''));
@@ -114,8 +143,9 @@ function mountCodeupRepoPicker(host,onSelect){
       if(stored&&[...orgSelect.options].some(option=>option.value===stored)){orgSelect.value=stored;chooseOrganization(stored)}
       orgSelect.onchange=()=>chooseOrganization(orgSelect.value);
     }catch(error){
-      if(!host.isConnected||Number(state.currentUser?.id)!==actor)return;
-      // The organization listing may be unavailable; a manually pasted organization ID keeps the picker usable.
+      if(!active())return;
+      load.disabled=false;
+      // 组织列表不可用时，允许手动输入组织 ID。
       orgRow.innerHTML=orgManualHTML(`组织列表暂不可用（${error.message}），可手动填写组织 ID。`);
       bindManualOrg();
     }
@@ -135,6 +165,7 @@ function mountCodeupRepoPicker(host,onSelect){
         const outcome=typeof verifyAndSaveCodeupToken==='function'
           ?await verifyAndSaveCodeupToken(pat,account)
           :{saved:false,result:{error:'凭据模块尚未加载'}};
+        if(!active())return;
         if(!outcome?.saved){status.textContent=(outcome?.result&&(outcome.result.error||gitTokenFailure(outcome.result)))||'云效令牌校验未通过';button.disabled=false;return}
         token.value='';
         connect.remove();

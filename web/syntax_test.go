@@ -55,7 +55,7 @@ func TestAppJSParses(t *testing.T) {
 	if err != nil {
 		t.Skip("node not installed; skipping app.js parse check")
 	}
-	for _, name := range appBundleFiles(t) {
+	for _, name := range append(appBundleFiles(t), "i18n-en.js") {
 		out, err := exec.Command(node, "--check", name).CombinedOutput()
 		if err != nil {
 			t.Fatalf("%s failed to parse: %v\n%s", name, err, out)
@@ -86,6 +86,9 @@ const clarificationNeedsConfirm = () => false;
 const conversationWorkspaceIssue = () => false;
 const isScriptWorkflowNode = node => node?.type==='script'||node?.type==='command';
 const cachedRun = () => null;
+let projectWritable = true;
+const issueProjectWritable = () => projectWritable;
+eval(code.slice(code.indexOf('function normalizeRunStatus('), code.indexOf('function runStatus(')));
 eval(code.slice(code.indexOf('function canRerunFromNode('), code.indexOf('function afRerunFromNode(')));
 eval(code.slice(code.indexOf('function issueActionButtons('), code.indexOf('function setIssueRunFilter(')));
 eval(code.slice(code.indexOf('function refreshRunSOPButtonHTML('), code.indexOf('function pausedRunPanelHTML(')));
@@ -108,6 +111,10 @@ assert.deepEqual(runNodeChoices({...chained,status:'waiting',nodes:{first:{statu
 assert.equal(canRerunFromHere({...chained,status:'waiting',nodes:{first:{status:'waiting_approval'},second:{status:'pending'}}},'second'),false);
 assert.deepEqual(runNodeChoices({...chained,nodes:{first:{status:'succeeded'},second:{status:'failed'}}}).map(n=>n.id),['first','second']);
 assert.equal(canRerunFromHere({...chained,nodes:{first:{status:'succeeded'},second:{status:'failed'}}},'second'),true);
+const branched={...run,workflowSnapshot:{id:'wf',nodes:[{id:'first'},{id:'yes'},{id:'no'}],edges:[{id:'no-edge',source:'first',target:'no',condition:{}},{id:'yes-edge',source:'first',target:'yes',condition:{}}]},nodes:{first:{status:'succeeded',routeDecision:{edgeKeyVersion:1,selectedEdges:{'id:yes-edge':true,'id:no-edge':false}}},yes:{status:'failed'},no:{status:'skipped'}}};
+assert.deepEqual(runNodeChoices(branched).map(n=>n.id),['first','yes']);
+branched.nodes.first.routeDecision={selectedEdges:{'0':false,'1':true}};
+assert.deepEqual(runNodeChoices(branched).map(n=>n.id),['first','yes']);
 const failed = issueActionButtons({id:'issue-1',run,stage:'failed'});
 assert.equal((failed.match(/class="issue-act /g)||[]).length, 1);
 assert.ok(failed.includes('处理失败'));
@@ -115,6 +122,13 @@ assert.ok(!failed.includes('data-resume-run') && !failed.includes('data-pass-nod
 const waiting = issueActionButtons({id:'issue-1',run:{...run,status:'waiting'},stage:'waiting'});
 assert.ok(waiting.includes('去确认'));
 assert.equal((waiting.match(/class="issue-act /g)||[]).length, 1);
+projectWritable = false;
+const readonly = issueActionButtons({id:'issue-1',run,stage:'failed'});
+assert.ok(readonly.includes('data-open-issue="issue-1"'));
+assert.equal((readonly.match(/<button/g)||[]).length, 1);
+assert.ok(!readonly.includes('issue-act-more'));
+assert.ok(!readonly.includes('data-rerun-from-here') && !readonly.includes('data-retrigger-issue') && !readonly.includes('data-trigger-issue'));
+projectWritable = true;
 state.data.workflows = [{id:'wf',version:2,revision:1}];
 assert.equal(refreshRunSOPButtonHTML({...run,workflowSnapshot:{}}), '');
 assert.ok(refreshRunSOPButtonHTML({...run,workflowSnapshot:{id:'wf',version:1,revision:1}}).includes('更新为最新 LOOP'));
@@ -348,15 +362,18 @@ func TestAccessGuideIsTheSingleOnboardingEntry(t *testing.T) {
 	}
 }
 
-func TestRunnerBindCommandBootstrapsWithProtocolFallback(t *testing.T) {
+func TestRunnerCommandsDownloadInstallerOnce(t *testing.T) {
 	html, err := os.ReadFile("index.html")
 	if err != nil {
 		t.Fatal(err)
 	}
 	page := string(html)
-	for _, want := range []string{"https://", "http://", "bindHttpsOrigin", "bindHttpOrigin", "--server", "bindServerHost"} {
+	for _, want := range []string{
+		`<pre id="bindCliCommand" class="mono">curl -fsSL '<span id="bindInstallURL"></span>' | bash -s -- --server '<span id="bindServerURL"></span>' --token`,
+		`<pre id="uninstallCliCommand" class="mono">curl -fsSL '<span id="uninstallInstallURL"></span>' | bash -s -- --uninstall</pre>`,
+	} {
 		if !strings.Contains(page, want) {
-			t.Fatalf("runner bind command is missing %q", want)
+			t.Fatalf("runner installer command is missing %q", want)
 		}
 	}
 }
@@ -423,6 +440,7 @@ const start = appCode.indexOf("function isLoopbackHost(");
 const end = appCode.indexOf("async function boot()");
 if (start < 0 || end < 0) process.exit(2);
 eval(appCode.slice(start, end));
+global.window = { __AGENTFLOW_APP_DOMAIN__: "oa.example.com" };
 const loginUrl = "https://sso.example.com/signin";
 const cases = [
   [{isGuest:true, hostname:"localhost", loginUrl}, false],
@@ -432,6 +450,8 @@ const cases = [
   [{isGuest:true, hostname:"loopforge.example.com", loginUrl}, false],
   [{isGuest:true, hostname:"loopforge.example.com", loginUrl, bypassAutoAuth:true}, false],
   [{isGuest:true, hostname:"loopforge.example.com", loginUrl, authErr:"exchange_failed"}, false],
+  [{isGuest:true, hostname:"oa.example.com", loginUrl}, true],
+  [{isGuest:true, hostname:"oa.example.com", loginUrl, accountDisabled:true}, false],
   [{isGuest:false, hostname:"loopforge.example.com", loginUrl}, false],
 ];
 for (const [input, want] of cases) {
@@ -486,6 +506,7 @@ func TestCredentialListAndWizard(t *testing.T) {
 const assert = require('node:assert/strict');
 const code = require('node:fs').readFileSync('` + appBundlePath(t) + `', 'utf8');
 const user = {id: 1, gitHubCredentialConfigured: true, codexApiKeyConfigured: true, codexBaseUrl: 'https://proxy.example.com/v1'};
+const lfT = zh => zh;
 const state = {currentUser: {id: 1}, data: {users: [user]}};
 const userById = id => state.data.users.find(u => u.id === id);
 const escapeHTML = v => String(v), toast = () => {};
@@ -654,6 +675,23 @@ assert.equal(calls.length, 0);
   assert.ok(cbStepTwo.indexOf('<select name="extra">') < cbStepTwo.indexOf('name="secret"'), 'the network environment is picked before the key');
   assert.ok(cbStepTwo.includes('href="https://tencent.sso.copilot.tencent.com/profile/keys" target="_blank" rel="noopener noreferrer" data-wizard-link="1" data-environment-link>前往iOA获取 API Key'));
   assert.ok(!cbStepTwo.includes('https://www.codebuddy.ai/"'));
+  const enterpriseURL = 'https://enterprise.example.test';
+  assert.ok(cbStepTwo.includes('value="cloudhosted"') && cbStepTwo.includes('value="selfhosted"'));
+  for (const edition of ['cloudhosted', 'selfhosted']) {
+    cred.wizard.extra = edition;
+    cred.wizard.secret = 'ck_fixture';
+    cred.wizard.baseUrl = '';
+    assert.match(credentialWizardStepTwoHTML(cbKind), /name="baseUrl" type="url" required/);
+    assert.equal(codeBuddyKeyURL(edition), '');
+    assert.equal(credentialWizardValid().ok, false);
+    cred.wizard.baseUrl = enterpriseURL;
+    assert.equal(credentialWizardValid().ok, true);
+    assert.deepEqual(credentialSavePayload(cbKind, cred.wizard), {
+      codeBuddyApiKey: 'ck_fixture', codeBuddyInternetEnvironment: edition, codeBuddyBaseUrl: enterpriseURL,
+    });
+  }
+  cred.wizard.secret = '';
+  cred.wizard.baseUrl = '';
   cred.wizard.extra = '';
   assert.ok(credentialWizardStepTwoHTML(cred.kind('codeBuddyApiKey')).includes('新增 CodeBuddy'));
   assert.ok(credentialWizardFootHTML().includes('保存执行器'));
@@ -700,6 +738,17 @@ assert.equal(calls.length, 0);
 	}
 }
 
+func TestCodeupRepoPicker(t *testing.T) {
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node not installed")
+	}
+	out, err := exec.Command(node, "codeup_connect_test.js").CombinedOutput()
+	if err != nil || !strings.Contains(string(out), "codeup picker ok") {
+		t.Fatalf("Codeup repository picker failed: %v\n%s", err, out)
+	}
+}
+
 func TestCodeupCredentialFlow(t *testing.T) {
 	node, err := exec.LookPath("node")
 	if err != nil {
@@ -708,6 +757,7 @@ func TestCodeupCredentialFlow(t *testing.T) {
 	script := `
 const assert = require('node:assert/strict');
 const code = require('node:fs').readFileSync('` + appBundlePath(t) + `', 'utf8');
+const lfT = zh => zh;
 const user = {id: 1};
 const state = {currentUser: {id: 1}, data: {users: [user]}};
 const userById = id => state.data.users.find(u => u.id === id);
@@ -717,7 +767,11 @@ let verifyResult = {valid: true, login: 'clone-account'};
 let list = [];
 const api = async (path, options = {}) => {
   calls.push({path, method: options.method || 'GET', body: options.body && JSON.parse(options.body)});
-  if (path === '/api/auth/codeup/verify') return verifyResult;
+  if (path === '/api/auth/codeup/verify') {
+    if (verifyResult instanceof Error) throw verifyResult;
+    return verifyResult;
+  }
+  if (path === '/api/users/1/git-http-credentials/c1' && options.method === 'DELETE') return list = [];
   if (path.endsWith('/git-http-credentials')) {
     if (options.method === 'PUT') {
       const body = JSON.parse(options.body);
@@ -738,6 +792,8 @@ eval(code.slice(code.indexOf('const CREDENTIAL_GROUPS='), code.indexOf('// 谁�
   assert.equal(credentialConfigured(kind, user), false);
   // A verified PAT is saved as the per-host Codeup credential with the clone account.
   const outcome = await verifyAndSaveCodeupToken('pt-token', 'clone-account');
+  assert.deepEqual(calls[0], {path: '/api/auth/codeup/verify', method: 'POST', body: {token: 'pt-token', username: 'clone-account'}});
+  assert.equal(credentialConfiguredCount(userById(1)), '已保存 1 类个人凭据');
   assert.equal(outcome.saved, true);
   const put = calls.filter(c => c.method === 'PUT').at(-1);
   assert.equal(put.path, '/api/users/1/git-http-credentials');
@@ -753,11 +809,16 @@ eval(code.slice(code.indexOf('const CREDENTIAL_GROUPS='), code.indexOf('// 谁�
   const failed = await verifyAndSaveCodeupToken('pt-bad', 'clone-account');
   assert.equal(failed.saved, false);
   assert.equal(calls.filter(c => c.method === 'PUT').length, before);
-  // The save → per-credential verify fallback (used when the dedicated verify
-  // route answers 404) verifies the stored credential.
+  // 校验接口不存在或返回异常时，保留已有令牌，不尝试写入或回滚。
+  for (verifyResult of [new Error('HTTP 404'), new Error('offline'), {}, {valid: 'false'}]) {
+    const start = calls.length;
+    const result = await verifyAndSaveCodeupToken('pt-other', 'another-user');
+    assert.equal(result.saved, false);
+    assert.deepEqual(calls.slice(start).map(c => c.method), ['POST']);
+    assert.equal(codeupCredentialRecord(userById(1)).username, 'clone-account');
+  }
   verifyResult = {valid: true, login: 'clone-account'};
-  const viaCredential = await verifyAndSaveCodeupTokenViaCredential('pt-token', 'clone-account');
-  assert.equal(viaCredential.saved, true);
+  await refreshCodeupStatus();
   assert.ok(calls.some(c => c.path === '/api/users/1/git-http-credentials/c1/verify' && c.method === 'POST'));
   // Deleting removes the per-host credential and clears the card.
   await deleteCredential('codeupToken');
@@ -869,6 +930,7 @@ func TestGenericTemplateRequirementPreflight(t *testing.T) {
 const assert = require('node:assert/strict');
 const code = require('node:fs').readFileSync('` + appBundlePath(t) + `', 'utf8');
 global.escapeHTML = value => String(value);
+global.lfT = chinese => chinese;
 global.state = {
   currentUser: {id: 7}, projectFilter: 'alpha',
   mcpMarket: [{id: '61', aliases: ['gongfeng'], url: 'https://mcp-gateway.example.com/gongfeng'}],
@@ -886,6 +948,8 @@ assert.deepEqual(rows.map(r => r.ok), [true, false, false]);
 assert.equal(rows[0].fix, 'settings');
 assert.equal(rows[2].fix, 'mcp');
 assert.equal(rows[2].nodeId, 'mr');
+assert.match(rows[1].effect, /可继续运行/);
+assert.match(rows[2].effect, /无法通过工蜂 MCP 创建 MR/);
 state.data.mcpServers = [{scope: 'project', projectId: 'alpha', marketId: '61'}];
 rows = genericRequirementRows(workflow);
 assert.deepEqual(rows.map(r => r.ok), [true, false, true]);
@@ -1081,7 +1145,7 @@ const state = { data: {} };
 eval(require('node:fs').readFileSync('app/git-ssh.js', 'utf8'));
 assert.equal(globalThis.LoopForgeGongfengRepository('Tencent/LoopForge', 'git.review.test'), null);
 eval(code.slice(code.indexOf('function repoProviderLabel('), code.indexOf('function parseGongfengRepoURL(')));
-eval(code.slice(code.indexOf('function parseGongfengRepoURL(raw){'), code.indexOf('function fillRepositoryFromLink(')));
+eval(code.slice(code.indexOf('function parseGongfengRepoURL('), code.indexOf('function fillRepositoryFromLink(')));
 const web = parseGongfengRepoURL('https://git.example.com/example/agent-flow');
 assert.equal(web.project, 'example/agent-flow');
 assert.equal(web.cloneUrl, 'https://git.example.com/example/agent-flow.git');
@@ -1166,9 +1230,9 @@ func TestRequirementDirectCreateUI(t *testing.T) {
 	composer := page[reqStart:reqEnd]
 	for _, want := range []string{
 		`id="reqStepDescribe"`, `id="reqFooter"`,
-		`id="chatInput"`, `placeholder="要做什么？例如：`, `id="reqRepoChip"`, `id="reqRepoPopover"`, `id="reqRepository"`, `id="reqBaseBranch"`,
+		`id="reqTitle"`, `id="chatInput"`, `placeholder="要做什么？例如：`, `id="reqRepoChip"`, `id="reqRepoPopover"`, `id="reqRepository"`, `id="reqBaseBranch"`,
 		`id="reqWorkflow"`, `LOOP 流程`, `id="reqTarget"`, `data-req-target="local"`, `data-req-target="tapd"`,
-		`id="reqCreate"`, `创建需求`, `id="reqCreateChat"`, `创建并去对话澄清`, `先写一句需求`,
+		`id="reqCreate"`, `创建需求`, `id="reqCreateChat"`, `创建并去对话澄清`, `请填写标题或描述`,
 	} {
 		if !strings.Contains(composer, want) {
 			t.Fatalf("requirement composer UI is missing %q", want)
@@ -1290,10 +1354,9 @@ func TestTAPDImportUI(t *testing.T) {
 	projectGroup := strings.Index(page, `<p>项目</p>`)
 	flowGroup := strings.Index(page, `<p>流程与任务</p>`)
 	agentGroup := strings.Index(page, `<p>Agent 能力</p>`)
-	runsNav := strings.Index(page, `data-view="runs"`)
 	projectsNav := strings.Index(page, `data-view="projects"`)
-	if flowGroup < 0 || agentGroup < 0 || !(flowGroup < runsNav && runsNav < agentGroup) {
-		t.Fatal("运行记录 must sit under 流程与任务")
+	if flowGroup < 0 || agentGroup <= flowGroup || !strings.Contains(page[flowGroup:agentGroup], `data-view="runs"`) {
+		t.Fatal("运行记录 also needs an entry under 流程与任务 in settings navigation")
 	}
 	if projectGroup < 0 || !(projectGroup < projectsNav && projectsNav < flowGroup) {
 		t.Fatal("项目配置 must sit under 项目, before 流程与任务")
@@ -1625,7 +1688,8 @@ assert.ok(code.includes('info.available'), 'standalone vscode must refuse to boo
 assert.ok(code.includes("'git.enabled': false"), 'vscode-web has no git CLI; keep builtin git off against the virtual folder');
 assert.ok(code.includes("params.set('changes'"), 'vscode-web must pass workspace git changes into the workspace folder query');
 assert.ok(code.includes('info.repositories'), 'vscode-web must use backend git roots instead of treating every top-level path as a repo');
-assert.ok(!code.includes("entry.type === 'directory'"), 'vscode-web must not treat workspace folders as nested git repositories');
+const repoKeys = code.slice(code.indexOf('info.repositories'), code.indexOf("params.set('changes'"));
+assert.ok(!repoKeys.includes("entry.type === 'directory'"), 'vscode-web must not treat workspace folders as nested git repositories');
 const extension = require('node:fs').readFileSync('extensions/agentflow-workspace/extension.js', 'utf8');
 const pkg = require('node:fs').readFileSync('extensions/agentflow-workspace/package.json', 'utf8');
 assert.ok(code.includes("'scm.defaultViewMode': 'list'"), 'vscode-web must keep native SCM list/tree toggle defaults');
@@ -1777,6 +1841,7 @@ const mockEl = () => ({
   dataset: {},
   innerHTML: '',
   appendChild: () => {},
+  setAttribute: () => {},
   addEventListener: () => {},
   querySelector: () => mockEl(),
   querySelectorAll: () => []
@@ -1784,6 +1849,7 @@ const mockEl = () => ({
 global.window = global;
 global.addEventListener = () => {};
 global.removeEventListener = () => {};
+global.lfT = zh => zh;
 global.matchMedia = () => ({ matches: false, addEventListener() {}, removeEventListener() {} });
 global.location = { origin: 'http://localhost', hash: '', href: 'http://localhost/', search: '' };
 global.document = {
@@ -1801,6 +1867,7 @@ global.localStorage = { getItem: () => null, setItem: () => {}, removeItem: () =
 global.fetch = () => Promise.resolve({ ok: true, json: () => Promise.resolve({}) });
 eval(code + '; global.state = state; global.renderIssues = renderIssues; global.issueMatchesStatusFilter = issueMatchesStatusFilter; global.issueFinished = issueFinished; global.issueRunHealth = issueRunHealth; global.issueStatusBucket = issueStatusBucket; global.deliveryLockedLabel = deliveryLockedLabel; global.reopenDeliveredButton = reopenDeliveredButton; global.canRetriggerIssue = canRetriggerIssue; global.issueOutcome = issueOutcome; global.issueCurrentStage = issueCurrentStage; global.issueListProgress = issueListProgress;');
 state.data = { issues: [], projects: [], repositories: [], workflows: [], runs: [], tasks: [] };
+state.issueSnapshotReady = true;
 state.listPages = {};
 renderIssues();
 state.data.issues = [{ id: 'iss-1', projectId: 'p1', number: 1, title: 'test', status: 'backlog' }];
@@ -1968,6 +2035,7 @@ global.window = {
   innerWidth: 1200,
   innerHeight: 800
 };
+global.lfT = zh => zh;
 global.matchMedia = () => ({ matches: false, addEventListener() {}, removeEventListener() {} });
 global.document = {
   hidden: false,
@@ -2025,6 +2093,15 @@ if (!readyPaneHtml.includes('data-dispatch-issue="iss-test-2"')) {
 if (!readyPaneHtml.includes('触发需求')) {
   console.error('clarifyPane ready does not contain 触发需求:', readyPaneHtml);
   process.exit(1);
+}
+const chatIssue = {...succeededIssue, sopMode: 'none'};
+const chatPaneHtml = clarifyPane(chatIssue, null);
+if (!chatPaneHtml.includes('data-chat-issue="iss-test-2"') || chatPaneHtml.includes('data-dispatch-issue') || chatPaneHtml.includes('触发需求执行 LOOP')) {
+  throw new Error('Clarification must continue in the linked chat for an issue without a LOOP');
+}
+const pendingChatHtml = clarifyPane({...pendingIssue, sopMode: 'none'}, null);
+if (!pendingChatHtml.includes('data-retry-clarify') || pendingChatHtml.includes('data-chat-issue') || pendingChatHtml.includes('触发需求执行 LOOP')) {
+  throw new Error('Write-back confirmation must precede the chat handoff');
 }
 // 4. Dispatched task active state handling
 const dispatchedIssue = {
@@ -2276,7 +2353,7 @@ func TestRunRetryContextSkipsScriptNodes(t *testing.T) {
 const assert = require('node:assert/strict');
 const code = require('node:fs').readFileSync('` + appBundlePath(t) + `', 'utf8');
 const start = code.indexOf('function failedNodeId(run){');
-const end = code.indexOf('function canManuallyPassFailedNode(');
+const end = code.indexOf('function nodeHasRoutingEdges(');
 assert.ok(start >= 0 && end > start);
 eval(code.slice(start, end));
 global.state = {data:{runs:[],workflows:[{id:'script-wf',nodes:[{id:'script',type:'command'}]}]}};
@@ -2287,7 +2364,7 @@ assert.equal(runRetryNeedsContext(scriptFail), false);
 assert.equal(runRetryNeedsContext(agentFail), true);
 assert.equal(runRetryNeedsContext(cancelled), false);
 assert.ok(code.includes("if(!context && !fromEl?.closest?.('[data-human-context-root]') && runRetryNeedsContext(run))"));
-assert.ok(code.includes("r.status==='failed'&&!gongfengIssueClosed(ctx.issue)"));
+assert.ok(code.includes("r.status==='failed'&&!runRecoveryKind(r.nodes?.[failedNodeId(r)])&&!gongfengIssueClosed(ctx.issue)"));
 `
 	out, err := exec.Command(node, "-e", script).CombinedOutput()
 	if err != nil {
@@ -2448,6 +2525,7 @@ func TestRunElapsedShowsExecutionTimeNotWallClock(t *testing.T) {
 const assert = require('node:assert/strict');
 const code = require('node:fs').readFileSync('` + appBundlePath(t) + `', 'utf8');
 eval(code.slice(code.indexOf('function duration('), code.indexOf('function metricsIssueSource(')));
+eval(code.slice(code.indexOf('function normalizeRunStatus('), code.indexOf('function runStatus(')));
 eval(code.slice(code.indexOf('function runFinishedAt('), code.indexOf('function relativeTime(')));
 const hour = 3600000, created = new Date(Date.now() - 45 * hour).toISOString();
 const settled = {status:'succeeded', createdAt:created, timing:{executionMs:5*hour, wallMs:45*hour, waitingMs:40*hour, asOf:new Date(Date.now()-hour).toISOString()}};
@@ -2479,9 +2557,11 @@ const assert = require('node:assert/strict');
 const code = require('node:fs').readFileSync('` + appBundlePath(t) + `', 'utf8');
 const escapeHTML = value => String(value??'').replace(/[&<>'"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;',"'":'&#39;','"':'&quot;'}[c]));
 const isScriptWorkflowNode = node => node?.type==='script'||node?.type==='command';
+const lfT = zh => zh;
 const cachedRun = () => null;
 const state = {authRequired:false, currentUser:null, data:{projects:[], issues:[]}};
 eval(code.slice(code.indexOf('function turnsExhausted('), code.indexOf('function failedNodeId(')));
+eval(code.slice(code.indexOf('function runAcceptsApproval('), code.indexOf('function runRecoveryGuidance(')));
 eval(code.slice(code.indexOf('function approvalCalloutHTML('), code.indexOf('async function retryWaitingNode(')));
 const node = {id:'summary', name:'交付汇总', type:'agent'};
 const nr = {status:'waiting_approval', activity:'等待人工确认', gateResult:{
@@ -2492,24 +2572,30 @@ const nr = {status:'waiting_approval', activity:'等待人工确认', gateResult
   findings:[{title:'合流检查失败', evidence:'build 241981168'}]
 }};
 const html = humanDecisionPanelHTML('run-1','summary',nr,node,[node]);
-assert.match(html, /human-gate-brief/);
-assert.match(html, /需要确认/);
+assert.match(html, /approval-question/);
+assert.match(html, /需要你确认/);
+assert.match(html, /你的答复（可选）/);
+assert.match(html, /<details class="approval-evidence">/);
+assert.ok(html.indexOf('data-approve') < html.indexOf('class="approval-evidence"'), 'questions and actions precede collapsed evidence');
 assert.match(html, /请打开流水线 &lt;build&gt; 判断失败原因/);
 assert.match(html, /Agent 判断依据/);
 assert.match(html, /合流检查 block=true/);
 assert.match(html, /摘要/);
 assert.match(html, /MR 559 未合并/);
-assert.match(html, /待确认项与证据/);
+assert.match(html, /待答事项/);
+assert.match(html, /逐项证据/);
+assert.ok(html.indexOf('MR 559 未合并') < html.indexOf('class="approval-evidence"'));
+assert.ok(html.indexOf('合流检查失败') < html.indexOf('class="approval-evidence"'));
 assert.match(html, /合流检查失败/);
 assert.match(html, /build 241981168/);
 assert.match(html, /确认通过，继续下游/);
 const callout = approvalCalloutHTML(node, nr, [node]);
-assert.match(callout, /需要确认/);
+assert.match(callout, /需要你确认/);
 assert.match(callout, /请打开流水线 &lt;build&gt; 判断失败原因/);
 assert.match(callout, /等待人工确认/);
 const bare = humanDecisionPanelHTML('run-1','summary',{status:'waiting_approval'},node,[node]);
-assert.match(bare, /判断依据/);
-assert.match(bare, /门禁未通过。请看产物和日志后决定。/);
+assert.doesNotMatch(bare, /class="approval-evidence"/);
+assert.match(bare, /请核对交付物和依据，再决定下一步。/);
 // Decision controls follow the server's run write guard (projectMemberWrites).
 state.authRequired = true;
 state.currentUser = {id:7, isPlatformAdmin:false};
@@ -2564,13 +2650,17 @@ const code = require('node:fs').readFileSync('` + appBundlePath(t) + `', 'utf8')
 const escapeHTML = value => String(value??'').replace(/[&<>'"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;',"'":'&#39;','"':'&quot;'}[c]));
 const isScriptWorkflowNode = node => node?.type==='script'||node?.type==='command';
 const relativeTime = () => '8 小时';
+const lfT = zh => zh;
 const runs = {};
 const cachedRun = id => runs[id]||null;
 const state = {data:{tasks:[{runId:'run-1',issueId:'iss-1'}], issues:[{id:'iss-1',title:'移除多余分组标题',projectId:'p1',number:31}], projects:[{id:'p1',key:'AF'}], workflows:[]}};
 eval(code.slice(code.indexOf('function huiIcon('), code.indexOf('// stage.key alone is not enough')));
+eval(code.slice(code.indexOf('function workflowDisplayName('), code.indexOf('function projectDefaultSOPField(')));
 eval(code.slice(code.indexOf('function waitingNodeId('), code.indexOf('function failedNodeId(')));
+eval(code.slice(code.indexOf('function runAcceptsApproval('), code.indexOf('function runRecoveryGuidance(')));
 eval(code.slice(code.indexOf('function restoredSOPResumeNode('), code.indexOf('function approvalCalloutHTML(')));
 eval(code.slice(code.indexOf('function approvalStatusBadgeHTML('), code.indexOf('function closeApprovalMoreMenus(')));
+eval(code.slice(code.indexOf('function issueKeyFor('), code.indexOf('function issueMatchesQuery(')));
 const between = (html, from, to) => html.slice(html.indexOf(from), html.indexOf(to, html.indexOf(from)));
 const node = {id:'gate', name:'confirm-brief', type:'agent'};
 const waiting = {id:'run-1', status:'waiting', workflowSnapshot:{nodes:[node]}, nodes:{gate:{status:'waiting_approval'}}};
@@ -2664,12 +2754,14 @@ func TestNotificationEditorsSeparateNodeRemindersAndSOPReports(t *testing.T) {
  const assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm');
  vm.runInThisContext(fs.readFileSync('app/notification-editor.js','utf8'));
  global.escapeHTML=x=>String(x);
+ global.lfT=(zh)=>zh;
  nodeBotCache.set('p',{bots:[{id:'b',name:'研发群',enabled:true,target:{name:'研发群',type:'group'}}]});
  const binding={botId:'b',scope:'node',events:['waiting','failed']};
  const wf={nodes:[{notifications:[{...binding,scope:'run',events:['succeeded'],contentMode:'ai'}]}]};
  normalizeWorkflowNotifications(wf);
  assert.equal(wf.nodes[0].notifications,undefined);assert.equal(wf.notifications.length,1);
  const sop=sopNotificationHTML(wf.notifications,{sourceType:'run',kind:'sop',projectId:'p'});
+ assert.match(sop,/待确认满 1 小时/);
  assert.match(sop,/汇总所有节点/);assert.ok(!sop.includes("data-sop-report-model"));assert.match(sop,/本次 LOOP 执行身份/);assert.match(sop,/data-sop-notification-bot/);assert.match(sop,/自定义完成汇报/);assert.ok(!sop.includes('data-notification-mode'));assert.ok(!sop.includes('<details open'));
  assert.match(sop,/接收者看到的消息示例/);assert.match(sop,/＋ 需求名称/);assert.match(sop,/用推荐格式/);
  assert.equal(recommendedSOPNotificationTemplate,'需求「{{issue.title}}」已完成\n\n{{ai.body}}\n\n{{url}}');
@@ -2704,7 +2796,7 @@ func TestCodexStyleLeftMiniRailLayout(t *testing.T) {
 		t.Fatal("#platformRail must sit before .platform-sidebar in DOM")
 	}
 
-	// 2. 左侧小栏只留 4 个日常入口和设置；流程模板、运行记录、定时任务收进设置导航。
+	// 2. 日常页面从左侧小栏直达；流程模板、运行记录和定时任务只在设置导航里。
 	for _, view := range []string{"collaboration", "observability", "issues", "approvals", "settings"} {
 		needle := `data-view="` + view + `"`
 		sub := page[railIdx:sidebarIdx]
@@ -2714,11 +2806,8 @@ func TestCodexStyleLeftMiniRailLayout(t *testing.T) {
 	}
 	for _, view := range []string{"sops", "runs", "aiSchedules"} {
 		needle := `data-view="` + view + `"`
-		if strings.Contains(page[railIdx:sidebarIdx], needle) {
-			t.Fatalf("#platformRail must not contain %s; it lives in the settings navigation", needle)
-		}
-		if !strings.Contains(page[sidebarIdx:], needle) {
-			t.Fatalf("settings navigation must contain %s", needle)
+		if strings.Contains(page[railIdx:sidebarIdx], needle) || !strings.Contains(page[sidebarIdx:], needle) {
+			t.Fatalf("%s must be reachable from the settings navigation only", needle)
 		}
 	}
 	// 图标栏第 2 位仍是统计；需求列表紧跟其后，两者都是日常工作入口。
@@ -2850,10 +2939,15 @@ func TestApprovalBadgeRefreshesOutsideApprovals(t *testing.T) {
 	if !strings.Contains(read("app/approvals.js"), "async function preloadApprovalBadge(){try{const runs=await api('/api/runs',{silent:true});") {
 		t.Fatal("preloadApprovalBadge must fetch /api/runs silently")
 	}
+	issues := strings.Join(strings.Fields(read("app/issues.js")), "")
+	for _, want := range []string{"if(!applyIssueSnapshot(ticket,{issues,tasks,runs}))return;updateApprovalBadge();", "refreshIssuesPending=null;renderIssues()"} {
+		if !strings.Contains(issues, want) {
+			t.Fatalf("app/issues.js must refresh the approval badge and requirements after loading runs: missing %q", want)
+		}
+	}
 	for file, want := range map[string]string{
-		"app/issues.js": "state.data.runs=runs;updateApprovalBadge();renderIssues();",
-		"app/runs.js":   "state.data.runs=list;updateApprovalBadge();renderRuns();",
-		"app/sops.js":   "state.data.runs=runs;updateApprovalBadge();renderSOPCatalog()",
+		"app/runs.js": "state.data.runs=list;updateApprovalBadge();renderRuns();",
+		"app/sops.js": "state.data.runs=runs;updateApprovalBadge();renderSOPCatalog()",
 	} {
 		if !strings.Contains(strings.Join(strings.Fields(read(file)), ""), want) {
 			t.Fatalf("%s must refresh the approval badge after loading runs: missing %q", file, want)

@@ -57,7 +57,7 @@ func TestApplyQoderCNCredential(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(home, ".qoder-cn"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	seed := `{"mcpServers":{"gw":{"url":"http://127.0.0.1:1/mcp"}},"permissions":{"allow":["mcp__gw"]},"hooks":{"PreToolUse":[]},"general":{"defaultPermissionMode":"bypass_permissions"}}`
+	seed := `{"model":{"other":"keep"},"mcpServers":{"gw":{"url":"http://127.0.0.1:1/mcp"}},"permissions":{"allow":["mcp__gw"]},"hooks":{"PreToolUse":[]},"general":{"defaultPermissionMode":"bypass_permissions"}}`
 	if err := os.WriteFile(filepath.Join(home, ".qoder-cn", "settings.json"), []byte(seed), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -80,23 +80,30 @@ func TestApplyQoderCNCredential(t *testing.T) {
 	if doc["mcpServers"].(map[string]any)["gw"] == nil || doc["permissions"] == nil || doc["hooks"] == nil || doc["general"] == nil {
 		t.Fatalf("merge lost keys: %v", doc)
 	}
-	data, _ := os.ReadFile(filepath.Join(home, ".qoder-cn", "settings.json"))
+	data, err := os.ReadFile(filepath.Join(home, qoderCNConfigPath))
+	if err != nil {
+		t.Fatal(err)
+	}
 	if strings.Contains(string(data), "pat-secret") {
 		t.Fatalf("PAT leaked into settings.json:\n%s", data)
 	}
 
-	// An unset or "default" model keeps the CLI's own choice.
+	// 复用同一份 HOME，确保默认模型不会沿用上一轮显式选择的模型。
 	for _, model := range []string{"", "default"} {
-		h := t.TempDir()
-		_, env, err := ApplyAgentCLICredential(AgentCLIQoderCN, ProviderCredential{APIKey: "k"}, AgentCLIOptions{Model: model}, HostAgentCLIHome(h), "/h", []string{"qodercn", "-p", "x"})
+		if err := os.WriteFile(filepath.Join(home, qoderCNConfigPath), data, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		_, env, err := ApplyAgentCLICredential(AgentCLIQoderCN, ProviderCredential{APIKey: "k"}, AgentCLIOptions{Model: model}, HostAgentCLIHome(home), "/w/home", argv)
 		if err != nil {
 			t.Fatal(err)
 		}
 		if _, ok := env["QODERCN_MODEL"]; ok {
 			t.Errorf("model %q must keep the CLI default: %v", model, env)
 		}
-		if doc := readJSONFile(t, filepath.Join(h, ".qoder-cn", "settings.json")); doc["model"] != nil {
-			t.Errorf("model %q wrote a selection: %v", model, doc)
+		doc := readJSONFile(t, filepath.Join(home, qoderCNConfigPath))
+		settings, _ := doc["model"].(map[string]any)
+		if settings["name"] != nil || settings["other"] != "keep" || doc["mcpServers"] == nil || doc["hooks"] == nil {
+			t.Errorf("切回默认模型 %q 后配置异常: %v", model, doc)
 		}
 	}
 
@@ -136,25 +143,57 @@ func TestWriteAgentCLIMCPConfigQoderCN(t *testing.T) {
 }
 
 func TestQoderCNConversationApprovalPreservesMCPAndModel(t *testing.T) {
-	root := t.TempDir()
-	home := AgentCLIHome{Base: root, Rel: "home"}
-	if err := WriteAgentCLIMCPConfig(AgentCLIQoderCN, home, map[string]any{"agentflow_session": map[string]any{"type": "http", "url": "http://127.0.0.1/mcp"}}, AgentCLIMCPOptions{}); err != nil {
+	// 模拟平台生成配置、远程执行机器接收文件并切换本地网关。
+	const path = "home/" + qoderCNConfigPath
+	if !slices.Contains(conversationGuardFiles, path) {
+		t.Fatal("含审批钩子的配置文件必须受沙箱写保护")
+	}
+	platform, root := t.TempDir(), t.TempDir()
+	entries := map[string]any{"agentflow_session": map[string]any{"type": "http", "url": "https://platform.example/mcp"}}
+	if err := WriteAgentCLIMCPConfig(AgentCLIQoderCN, AgentCLIHome{Base: platform, Rel: "home"}, entries, AgentCLIMCPOptions{}); err != nil {
 		t.Fatal(err)
 	}
+	data, err := os.ReadFile(filepath.Join(platform, path))
+	if err != nil {
+		t.Fatal(err)
+	}
+	pool := &ConversationProcessPool{}
+	req := ConversationProcessRequest{
+		Operation: "sync", SourceRoot: platform,
+		Files: []ConversationFile{{Path: path, Data: data, Rewrite: true, Mode: 0600}},
+	}
+	if _, err := pool.Handle(t.Context(), root, "", nil, req, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := replaceConversationGateway(root, "https://platform.example", "http://127.0.0.1:1234"); err != nil {
+		t.Fatal(err)
+	}
+	home := AgentCLIHome{Base: root, Rel: "home"}
 	if _, err := InstallConversationApproval(root, AgentCLIQoderCN, CommandSpec{Argv: []string{"qodercn"}}); err != nil {
 		t.Fatal(err)
 	}
-	doc := readJSONFile(t, filepath.Join(root, "home", ".qoder-cn", "settings.json"))
+	doc := readJSONFile(t, filepath.Join(root, path))
 	if doc["hooks"].(map[string]any)["PreToolUse"] == nil || doc["mcpServers"] == nil {
 		t.Fatalf("lost approval or MCP: %v", doc)
 	}
-	// Credential binding happens after approval and must retain the guard.
+	// 绑定模型后，执行机器上的审批钩子和已改写的网关地址都必须保留。
 	if _, _, err := ApplyAgentCLICredential(AgentCLIQoderCN, ProviderCredential{APIKey: "k"}, AgentCLIOptions{Model: "m"}, home, filepath.Join(root, "home"), []string{"qodercn"}); err != nil {
 		t.Fatal(err)
 	}
-	doc = readJSONFile(t, filepath.Join(root, "home", ".qoder-cn", "settings.json"))
+	doc = readJSONFile(t, filepath.Join(root, path))
 	if doc["hooks"].(map[string]any)["PreToolUse"] == nil || doc["mcpServers"] == nil || doc["model"].(map[string]any)["name"] != "m" {
 		t.Fatalf("binding replaced approval/MCP/model: %v", doc)
+	}
+	server := doc["mcpServers"].(map[string]any)["agentflow_session"].(map[string]any)
+	if server["url"] != "http://127.0.0.1:1234/mcp" {
+		t.Fatalf("执行机器未使用本地网关: %v", server)
+	}
+	if _, _, err := ApplyAgentCLICredential(AgentCLIQoderCN, ProviderCredential{APIKey: "k"}, AgentCLIOptions{}, home, filepath.Join(root, "home"), []string{"qodercn"}); err != nil {
+		t.Fatal(err)
+	}
+	doc = readJSONFile(t, filepath.Join(root, path))
+	if doc["model"] != nil || doc["hooks"] == nil || doc["mcpServers"] == nil {
+		t.Fatalf("清除唯一的模型配置后应保留审批和 MCP: %v", doc)
 	}
 }
 

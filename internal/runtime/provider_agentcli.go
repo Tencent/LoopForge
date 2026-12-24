@@ -202,7 +202,7 @@ func agentCLICommand(kind string, o AgentCLICommandOptions, input *AgentCLIConve
 	}
 	switch kind {
 	case AgentCLIOpenCode:
-		argv = []string{binary, "run", "--format", "json", "--thinking"}
+		argv = append([]string{binary}, openCodeRunArgs...)
 		if model != "" {
 			argv = append(argv, "-m", "agentflow/"+model)
 		}
@@ -331,7 +331,8 @@ func agentCLICommand(kind string, o AgentCLICommandOptions, input *AgentCLIConve
 		if readOnly {
 			disallowed = qoderCNChatDisallowedTools
 		}
-		argv = []string{binary, "-p", prompt, "--output-format", "stream-json", "--disallowed-tools", disallowed}
+		argv = append([]string{binary, "-p"}, promptArgs...)
+		argv = append(argv, "--output-format", "stream-json", "--disallowed-tools", disallowed)
 		if !readOnly {
 			// SOP and workspace turns bypass permissions; AI 对话 keeps the
 			// native approval hook and denies the chat tool set instead.
@@ -356,7 +357,7 @@ func agentCLIPromptInput(kind, prompt string, input *AgentCLIConversationInput, 
 	}
 	if long {
 		switch kind {
-		case AgentCLIOpenCode, AgentCLIPi, AgentCLIDeepSeek:
+		case AgentCLIOpenCode, AgentCLIPi, AgentCLIDeepSeek, AgentCLIQoderCN:
 			return nil, strings.NewReader(prompt), nil
 		case AgentCLIAntigravity:
 			if input != nil {
@@ -446,7 +447,9 @@ func WriteKimiConversationAgent(path, systemPrompt string, readOnly bool) error 
 	if readOnly {
 		denied = strings.Join(kimiChatDisallowedTools, ", ")
 	}
-	content := "---\nname: agentflow-chat\ndescription: LoopForge AI 对话\ndisallowedTools: [" + denied + "]\n---\n" + body + "\n"
+	// Kimi binds this profile to the session. Let its catalog resolve role
+	// names at each launch so roles mentioned on later turns can be dispatched.
+	content := "---\nname: agentflow-chat\ndescription: LoopForge AI 对话\nsubagents: [\"*\"]\ndisallowedTools: [" + denied + "]\n---\n" + body + "\n"
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return err
 	}

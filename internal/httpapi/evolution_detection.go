@@ -11,6 +11,7 @@ import (
 
 	"agentflow/internal/domain"
 	"agentflow/internal/evolution"
+	"agentflow/internal/locale"
 	"agentflow/internal/repo"
 	"agentflow/internal/runeval"
 
@@ -101,6 +102,7 @@ func (h *evolutionHandlers) sweepSOPDetections(ctx context.Context, evaluate sop
 		log.Printf("SOP detection projects: %v", err)
 		return
 	}
+	now := time.Now().UTC()
 	scannedProjects := map[string]bool{}
 	for _, project := range projects {
 		if ctx.Err() != nil {
@@ -109,10 +111,15 @@ func (h *evolutionHandlers) sweepSOPDetections(ctx context.Context, evaluate sop
 		if project.Config.EnabledAt.IsZero() {
 			continue
 		}
+		if budget := h.projectBudgetStatus(project.ID, now); budget.Exceeded {
+			log.Printf("SOP detection project %s skipped: %s", project.ID, budget.Reason)
+			scannedProjects[project.ID] = true
+			continue
+		}
 		scannedProjects[project.ID] = true
 		var disabledWFIDs []string
 		for wfID, pol := range h.repo.EvoSOPPolicies(project.ID) {
-			if !pol.Enabled && strings.TrimSpace(wfID) != "" {
+			if (!pol.Enabled || evolution.IsSOPPolicySleeping(pol, now)) && strings.TrimSpace(wfID) != "" {
 				disabledWFIDs = append(disabledWFIDs, wfID)
 			}
 		}
@@ -137,7 +144,7 @@ func (h *evolutionHandlers) sweepSOPDetections(ctx context.Context, evaluate sop
 	since := time.Now().UTC().AddDate(0, 0, -evoDefaultWindowDays)
 	policiesByProject := map[string]map[string]domain.EvoSOPPolicy{}
 	for _, policy := range h.repo.AllEnabledEvoSOPPolicies() {
-		if scannedProjects[policy.ProjectID] {
+		if scannedProjects[policy.ProjectID] || evolution.IsSOPPolicySleeping(policy, now) {
 			continue
 		}
 		if policiesByProject[policy.ProjectID] == nil {
@@ -148,6 +155,10 @@ func (h *evolutionHandlers) sweepSOPDetections(ctx context.Context, evaluate sop
 	for projectID, wfPolicies := range policiesByProject {
 		if ctx.Err() != nil {
 			return
+		}
+		if budget := h.projectBudgetStatus(projectID, now); budget.Exceeded {
+			log.Printf("SOP policy detection project %s skipped: %s", projectID, budget.Reason)
+			continue
 		}
 		wfIDs := make([]string, 0, len(wfPolicies))
 		for wfID := range wfPolicies {
@@ -235,7 +246,8 @@ func (h *evolutionHandlers) detectSOPRunWithConfig(ctx context.Context, projectI
 	if err != nil || !claimed {
 		return err
 	}
-	scanCtx, cancel := context.WithTimeout(ctx, sopDetectionTimeout)
+	lang := locale.Language(run.ExecutionContext.Language)
+	scanCtx, cancel := context.WithTimeout(locale.WithContext(ctx, lang), sopDetectionTimeout)
 	defer cancel()
 	rec.Result, err = evaluate(scanCtx, projectID, cfg, run)
 	if ctx.Err() != nil {
@@ -255,11 +267,15 @@ func (h *evolutionHandlers) detectSOPRunWithConfig(ctx context.Context, projectI
 	if err != nil {
 		rec.Status = domain.RunEvalFailed
 		rec.Error = domain.TrimEvoText(err.Error(), 400)
+		if lang == locale.English {
+			rec.Error = englishErrorMessage(rec.Error, http.StatusInternalServerError)
+		}
 	}
 	return h.repo.FinishSOPDetection(rec)
 }
 
 func (h *evolutionHandlers) evaluateSOPTrace(ctx context.Context, projectID string, cfg domain.SOPDetectionConfig, run domain.Run) (domain.RunEvalResult, error) {
+	lang := locale.Language(run.ExecutionContext.Language)
 	user, exists := h.repo.User(cfg.ConfiguredBy)
 	if !exists || !h.speakerProjectWriter(projectID, user, cfg.ConfiguredBy) {
 		return domain.RunEvalResult{}, fmt.Errorf("检测配置账号已失去项目权限")
@@ -273,14 +289,14 @@ func (h *evolutionHandlers) evaluateSOPTrace(ctx context.Context, projectID stri
 		return domain.RunEvalResult{}, err
 	}
 	evidence := runeval.SOPTraceCandidates(run, tools)
-	system, prompt := runeval.SOPTracePrompt(run.Status, evidence)
+	system, prompt := runeval.SOPTracePrompt(lang, run.Status, evidence)
 	raw, _, err := runAssistantCLI(ctx, assistantCLIRequest{
 		Prompt: prompt, SystemPrompt: system, Model: model, UserID: user.ID, ReviewOnly: true,
 	}, user, func(assistantStreamEvent) {})
 	if err != nil {
-		return domain.RunEvalResult{}, fmt.Errorf("检测模型调用失败，请检查模型、执行器及账号配置")
+		return domain.RunEvalResult{}, fmt.Errorf("%s", lang.Text("检测模型调用失败，请检查模型、执行器及账号配置", "The trace review model failed. Check the model, executor, and account configuration."))
 	}
-	return runeval.ParseSOPTraceResult(raw, evidence)
+	return runeval.ParseSOPTraceResult(lang, raw, evidence)
 }
 
 func (h *evolutionHandlers) publishSOPDetection(projectID string, run domain.Run, rec domain.RunEvalRecord) error {
@@ -296,6 +312,7 @@ func (h *evolutionHandlers) publishSOPDetection(projectID string, run domain.Run
 		runs = append(runs, run)
 	}
 	input := h.diagnoseInput(projectID, days, runs, h.repo.EvoLevel)
+	input.Language = locale.Language(run.ExecutionContext.Language)
 	input.SOPDetections[run.ID] = rec
 	findings := h.repo.EvoFindings(projectID, domain.EvoFindingOpen, domain.EvoFindingProposed)
 	queue := h.repo.EvoQueue(projectID)

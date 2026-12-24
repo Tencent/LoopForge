@@ -1,6 +1,11 @@
 package domain
 
-import "testing"
+import (
+	"strings"
+	"testing"
+
+	"agentflow/internal/locale"
+)
 
 func TestNotificationTemplateDefaults(t *testing.T) {
 	cases := []struct {
@@ -29,5 +34,26 @@ func TestRenderNotificationUsesScheduleDefaultTemplate(t *testing.T) {
 	content, source, err := RenderNotification(binding, NotificationContext{SourceType: "schedule_job", Values: map[string]string{"task.name": "日报", "status": "已完成"}})
 	if err != nil || source != "template" || content != "### 日报 · 已完成\n\n"+NotificationURLMarker {
 		t.Fatalf("%q %s %v", content, source, err)
+	}
+}
+
+func TestEnglishNotificationDefaultsKeepProjectContent(t *testing.T) {
+	binding := NotificationBinding{Scope: "run", Events: []string{"succeeded"}}
+	ctx := NotificationContext{
+		Language: locale.English,
+		Values:   map[string]string{"issue.title": "退款边界", "status": "Succeeded"},
+		Result:   "Verified all five cases.",
+	}
+	text, source, err := RenderNotification(binding, ctx)
+	if err != nil || source != "template" || text != "### LOOP completed for 退款边界\n\nVerified all five cases.\n\n"+NotificationURLMarker {
+		t.Fatalf("localized run notification: %q, %s, %v", text, source, err)
+	}
+	binding.ContentMode = "ai"
+	binding.AIInstruction = "保留交接清单"
+	instructions := NotificationAIInstructions([]NotificationBinding{binding, {ContentMode: "ai"}}, locale.English)
+	for _, want := range []string{"# Notification content", binding.AIInstruction, "Summarize the completed work"} {
+		if !strings.Contains(instructions, want) {
+			t.Fatalf("missing %q in %q", want, instructions)
+		}
 	}
 }

@@ -50,6 +50,26 @@ describe("pickers and activity", () => {
     fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
   });
 
+  test("marks unavailable linked requirement inside mention picker", () => {
+    const editor = { current: document.createElement("textarea") };
+    render(
+      <MentionPicker
+        projectId="p1"
+        trigger={{ query: "", start: 0, end: 1 }}
+        onSelect={vi.fn()}
+        onClose={vi.fn()}
+        editor={editor}
+        issueId="deleted-issue"
+        issueUnavailable
+        onManageIssue={vi.fn()}
+        canManageIssue
+      />,
+    );
+    const contextButton = screen.getByRole("button", { name: /会话主需求/ });
+    expect(contextButton).toHaveClass("is-unavailable");
+    expect(contextButton).toHaveTextContent("关联需求不可用");
+  });
+
   test("filters and selects models and permission modes", async () => {
     const user = userEvent.setup();
     const selectModel = vi.fn();

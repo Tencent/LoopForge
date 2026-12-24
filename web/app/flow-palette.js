@@ -53,24 +53,32 @@ const flowPalette=(()=>{
   const ROLE_TINTS=['79 107 255','236 72 153','16 163 127','217 119 6','139 92 246','14 165 233','220 38 38','101 163 13'];
   function roleTint(id){let h=0;for(const ch of String(id||''))h=(h*31+ch.charCodeAt(0))>>>0;return ROLE_TINTS[h%ROLE_TINTS.length]}
   const initial=name=>(String(name||'?').trim()[0]||'?').toUpperCase();
-  function roleDesc(a){
+  function roleDesc(a,owners){
     const exec=(state.data?.executors||[]).find(x=>x.id===a.executorId);
     const model=a.model||exec?.model||exec?.name||'未选模型';
     if(catalogGeneric(state.workflow))return `${model} · 通用模板`;
     const projectId=state.workflow?.projectId||state.projectFilter||'';
-    if(a.projectId===projectId)return `${model} · 本项目`;
+    // Same-named roles, owned here or shared in, lead with what tells them apart
+    // so the narrow palette does not cut it off.
+    const lead=owners?.has(a.id)?`${owners.get(a.id)} · `:'';
+    if(a.projectId===projectId)return lead?`${lead}${model}`:`${model} · 本项目`;
     const owner=(state.data?.projects||[]).find(p=>p.id===a.projectId)?.name||a.projectId;
-    return `${model} · 共享自 ${owner}`;
+    return lead+lfT(`${model} · 共享自 ${owner}`,`${model} · Shared from ${owner}`);
   }
   const matches=(q,...texts)=>!q||texts.join(' ').toLowerCase().includes(q);
 
   function render(){
     const host=document.getElementById('flowPaletteRoles');if(!host)return;
     const input=document.getElementById('flowPaletteQ'),raw=(input?.value||'').trim(),q=raw.toLowerCase();
-    const roles=workflowAgents().map(a=>({id:a.id,name:a.name||a.id,desc:roleDesc(a)})).filter(r=>matches(q,r.name,r.desc));
-    const all=workflowAgents().length;
-    host.innerHTML=roles.map(r=>`<div class="fd-pal-item" role="button" tabindex="0" draggable="true" data-add="agent" data-agent-id="${escapeHTML(r.id)}" data-tip="${escapeHTML(r.name)}"><span class="fd-tile" style="--tint:${roleTint(r.id)}">${escapeHTML(initial(r.name))}</span><div class="fd-pal-text"><b>${escapeHTML(r.name)}</b><small>${escapeHTML(r.desc)}</small></div><span class="fd-grip">${icon('grip',14)}</span></div>`).join('')
-      ||(!q&&!all?`<div class="fd-pal-none">${state.workflow?'这个项目还没有角色':'先选择一条 LOOP'}${state.workflow&&!catalogGeneric(state.workflow)?'<button type="button" class="fd-link" data-pal-agents>去角色定义</button>':''}</div>`:'');
+    const available=workflowAgents();
+    const owners=agentOwnerLabels(available);
+    // The owner label lists at most the first nodes using a role; search covers all of them.
+    const nodes=q?agentReferenceNodes():new Map();
+    const nodeNames=id=>(nodes.get(id)||[]).map(n=>n.name||n.id).join(' ');
+    const roles=available.map(a=>({id:a.id,name:a.name||a.id,desc:roleDesc(a,owners)})).filter(r=>matches(q,r.name,r.desc,nodeNames(r.id)));
+    const all=available.length;
+    host.innerHTML=roles.map(r=>`<div class="fd-pal-item" role="button" tabindex="0" draggable="true" data-add="agent" data-agent-id="${escapeHTML(r.id)}" data-tip="${escapeHTML(owners.has(r.id)?`${r.name} · ${r.desc}`:r.name)}"><span class="fd-tile" style="--tint:${roleTint(r.id)}">${escapeHTML(initial(r.name))}</span><div class="fd-pal-text"><b>${escapeHTML(r.name)}</b><small>${escapeHTML(r.desc)}</small></div><span class="fd-grip">${icon('grip',14)}</span></div>`).join('')
+      ||(!q&&!all?`<div class="fd-pal-none">${state.workflow?(globalThis.lfT?.('这个项目还没有角色','This project has no roles yet')||'这个项目还没有角色'):'先选择一条 LOOP'}${state.workflow&&!catalogGeneric(state.workflow)?'<button type="button" class="fd-link" data-pal-agents>去角色定义</button>':''}</div>`:'');
     const count=document.getElementById('flowPaletteRoleCount');if(count)count.textContent=all?String(roles.length):'';
     let shown=roles.length;
     document.querySelectorAll('#flowPaletteBody .fd-pal-group').forEach(group=>{
@@ -80,7 +88,7 @@ const flowPalette=(()=>{
       group.hidden=!visibleItems;shown+=visibleItems;
     });
     const empty=document.getElementById('flowPaletteEmpty');
-    if(empty){empty.hidden=!!shown||!q;empty.textContent=`没有匹配「${raw}」的节点`}
+    if(empty){empty.hidden=!!shown||!q;empty.textContent=window.lfT(`没有匹配「${raw}」的节点`,`No nodes match “${raw}”`)}
     const pal=document.getElementById('flowPalette');
     pal?.classList.toggle('readonly',typeof flowReadOnly==='function'&&flowReadOnly());
   }
@@ -159,7 +167,7 @@ const flowPalette=(()=>{
       return `<div class="fd-pop-gh">${escapeHTML(g.title)}</div>`+items.map(w=>{
         const status=workflowStatus(w),current=w.id===cur,name=w.name||'未命名 LOOP';
         const meta=[status.label,workflowVersionLabel(w),`${(w.nodes||[]).length} 步`].filter(Boolean).join(' · ');
-        return `<button type="button" class="fd-pop-item ${current?'cur':''}" role="option" aria-selected="${current}" data-switch-workflow="${escapeHTML(w.id)}"><span class="fd-sd ${status.cls}"></span><span class="fd-pop-text"><span class="fd-pop-title"><b>${escapeHTML(name)}</b><span class="fd-pop-copy" role="button" tabindex="0" data-copy-sop-name="${escapeHTML(name)}" aria-label="复制 LOOP 名称" title="复制 LOOP 名称">${icon('copy',14,1.7)}</span></span><small>${escapeHTML(meta)}</small></span>${current?`<span class="fd-ck">${icon('check',15,2.2)}</span>`:''}</button>`;
+        return `<button type="button" class="fd-pop-item ${current?'cur':''}" role="option" aria-selected="${current}" data-switch-workflow="${escapeHTML(w.id)}"><span class="fd-sd ${status.cls}"></span><span class="fd-pop-text"><span class="fd-pop-title"><b${w.name?' data-i18n-skip':''}>${escapeHTML(name)}</b><span class="fd-pop-copy" role="button" tabindex="0" data-copy-sop-name="${escapeHTML(name)}" aria-label="复制 LOOP 名称" title="复制 LOOP 名称">${icon('copy',14,1.7)}</span></span><small>${escapeHTML(meta)}</small></span>${current?`<span class="fd-ck">${icon('check',15,2.2)}</span>`:''}</button>`;
       }).join('');
     }).join('')||`<div class="fd-pal-empty">没有匹配的 LOOP</div>`;
   }
@@ -184,7 +192,7 @@ const flowPalette=(()=>{
     });
     const q=document.getElementById('flowSwitchQ');
     q?.addEventListener('input',renderSwitcher);
-    q?.addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();document.querySelector('#flowSwitchList [data-switch-workflow]')?.click()}});
+    q?.addEventListener('keydown',e=>{if(e.key==='Enter'&&!e.isComposing&&e.keyCode!==229){e.preventDefault();document.querySelector('#flowSwitchList [data-switch-workflow]')?.click()}});
     document.getElementById('flowSwitchList')?.addEventListener('click',e=>{
       const copy=e.target.closest('[data-copy-sop-name]');
       if(copy){

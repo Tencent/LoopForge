@@ -23,6 +23,7 @@ func TestVerifyRunMRsRequiresAnMRCarryingThePushedTip(t *testing.T) {
 	}}
 	pushed := map[string]pushedWork{"svc": {Tip: "new", Ahead: 2}, "docs": {Tip: "-", Ahead: 0}, "ro": {Tip: "x", Ahead: 5}}
 	pending := func(rc domain.RepositoryContext) (pushedWork, error) { return pushed[rc.RepositoryID], nil }
+	credentials := map[string]domain.GitHTTPExecutionCredential{"github.com": {Token: "push-token"}}
 	var looked []string
 	var mrs []domain.DeliveryMR
 	e := &Engine{FindBranchMRsInto: func(q domain.BranchMRQuery) ([]domain.DeliveryMR, error) {
@@ -31,14 +32,14 @@ func TestVerifyRunMRsRequiresAnMRCarryingThePushedTip(t *testing.T) {
 	}}
 	fails := func(want string) {
 		t.Helper()
-		err := e.verifyRunMRs(run, "push-token", pending)
+		err := e.verifyRunMRs(run, credentials, pending)
 		if err == nil || errors.Is(err, errMRUnverifiable) || !strings.Contains(err.Error(), want) {
 			t.Fatalf("want a self-correctable failure containing %q, got %v", want, err)
 		}
 	}
 	passes := func() {
 		t.Helper()
-		if err := e.verifyRunMRs(run, "push-token", pending); err != nil {
+		if err := e.verifyRunMRs(run, credentials, pending); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -66,21 +67,46 @@ func TestVerifyRunMRsRequiresAnMRCarryingThePushedTip(t *testing.T) {
 	lookupDown := &Engine{FindBranchMRsInto: func(domain.BranchMRQuery) ([]domain.DeliveryMR, error) {
 		return nil, errors.New("401 Bad credentials")
 	}}
-	if err := lookupDown.verifyRunMRs(run, "", pending); !errors.Is(err, errMRUnverifiable) || !strings.Contains(err.Error(), "401 Bad credentials") {
+	if err := lookupDown.verifyRunMRs(run, nil, pending); !errors.Is(err, errMRUnverifiable) || !strings.Contains(err.Error(), "401 Bad credentials") {
 		t.Fatalf("a failed lookup goes to a person: %v", err)
 	}
-	if err := (&Engine{}).verifyRunMRs(run, "", pending); !errors.Is(err, errMRUnverifiable) {
+	if err := (&Engine{}).verifyRunMRs(run, nil, pending); !errors.Is(err, errMRUnverifiable) {
 		t.Fatalf("no MR lookup configured goes to a person: %v", err)
 	}
 	ssh := domain.Run{Repositories: []domain.RepositoryContext{{RepositoryID: "ssh", Provider: domain.RepositoryProviderSSH, WorkspaceDir: "ssh", WorkBranch: "feat", DefaultBranch: "main"}}}
-	if err := e.verifyRunMRs(ssh, "", func(domain.RepositoryContext) (pushedWork, error) { return pushedWork{Tip: "t", Ahead: 1}, nil }); !errors.Is(err, errMRUnverifiable) || !strings.Contains(err.Error(), "ssh：托管平台不支持自动核验 MR") {
+	if err := e.verifyRunMRs(ssh, nil, func(domain.RepositoryContext) (pushedWork, error) { return pushedWork{Tip: "t", Ahead: 1}, nil }); !errors.Is(err, errMRUnverifiable) || !strings.Contains(err.Error(), "ssh：托管平台不支持自动核验 MR") {
 		t.Fatalf("a host without MR lookup goes to a person: %v", err)
 	}
-	if err := e.verifyRunMRs(run, "", func(domain.RepositoryContext) (pushedWork, error) { return pushedWork{}, errors.New("exit status 2") }); err == nil || errors.Is(err, errMRUnverifiable) {
+	if err := e.verifyRunMRs(run, nil, func(domain.RepositoryContext) (pushedWork, error) { return pushedWork{}, errors.New("exit status 2") }); err == nil || errors.Is(err, errMRUnverifiable) {
 		t.Fatalf("an unreadable remote fails the gate: %v", err)
 	}
-	if err := e.verifyRunMRs(domain.Run{}, "", pending); err != nil {
+	if err := e.verifyRunMRs(domain.Run{}, nil, pending); err != nil {
 		t.Fatalf("a run without repositories has no MR to verify: %v", err)
+	}
+}
+
+func TestMRGateIsolatesHostCredentials(t *testing.T) {
+	run := domain.Run{Repositories: []domain.RepositoryContext{
+		{RepositoryID: "one", GongfengProjectID: "github:org/app", WorkBranch: "work", DefaultBranch: "main"},
+		{RepositoryID: "two", GongfengProjectID: "codeup:org/team/app", WorkBranch: "work", DefaultBranch: "main"},
+	}}
+	credentials := map[string]domain.GitHTTPExecutionCredential{
+		"github.com":          {Token: "github-only"},
+		domain.CodeupRepoHost: {Token: "codeup-only"},
+	}
+	for _, want := range []string{"codeup-only", ""} {
+		seen := map[string]string{}
+		e := &Engine{FindBranchMRsInto: func(q domain.BranchMRQuery) ([]domain.DeliveryMR, error) {
+			seen[q.RemoteProject] = q.GitToken
+			return []domain.DeliveryMR{{State: "opened"}}, nil
+		}}
+		err := e.verifyRunMRs(run, credentials, func(domain.RepositoryContext) (pushedWork, error) {
+			return pushedWork{Tip: "new", Ahead: 1}, nil
+		})
+		if err != nil || len(seen) != 2 || seen["github:org/app"] != "github-only" || seen["codeup:org/team/app"] != want {
+			t.Fatalf("unexpected credential selection: %v, %v", seen, err)
+		}
+		delete(credentials, domain.CodeupRepoHost)
 	}
 }
 
@@ -139,11 +165,11 @@ func TestMRGateRejectsAnEarlierMergedMROnAReusedWorkBranch(t *testing.T) {
 	mrs := []domain.DeliveryMR{{URL: "https://github.com/o/app/pull/1", State: "merged", TargetBranch: "main", HeadSHA: previous}}
 	e := &Engine{FindBranchMRsInto: func(domain.BranchMRQuery) ([]domain.DeliveryMR, error) { return mrs, nil }}
 	run := domain.Run{Repositories: []domain.RepositoryContext{rc}}
-	if err := e.verifyRunMRs(run, "push-token", pending); err == nil || !strings.Contains(err.Error(), "不包含本轮推送的 "+tip) {
+	if err := e.verifyRunMRs(run, nil, pending); err == nil || !strings.Contains(err.Error(), "不包含本轮推送的 "+tip) {
 		t.Fatalf("the previous merged MR must not cover this run's push: %v", err)
 	}
 	mrs = append(mrs, domain.DeliveryMR{URL: "https://github.com/o/app/pull/2", State: "opened", TargetBranch: "main", HeadSHA: tip})
-	if err := e.verifyRunMRs(run, "push-token", pending); err != nil {
+	if err := e.verifyRunMRs(run, nil, pending); err != nil {
 		t.Fatalf("a new MR carrying the tip must pass: %v", err)
 	}
 }

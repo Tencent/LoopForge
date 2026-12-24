@@ -205,6 +205,60 @@ func TestConversationWorkspacePreservesOnSaveFailureAndWhileActive(t *testing.T)
 		t.Fatal("successful retry of snapshot never reclaimed")
 	}
 }
+
+func TestIdleSandboxReclaimedWhileWorkspaceCheckpointRetries(t *testing.T) {
+	t.Parallel()
+	e, id := checkpointFixture(t)
+	run, _ := e.repo.RunState(id)
+	root := e.RunWorkspace(id)
+	gitfile := filepath.Join(root, ".git")
+	if err := os.WriteFile(gitfile, []byte("gitdir: /outside\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	sandbox := &recordingSandbox{workspace: root}
+	e.runEnvs[id] = &runEnvironment{sandbox: sandbox}
+	now := run.UpdatedAt.Add(3 * time.Hour)
+	e.cleanupWorkspace(run, now)
+	meta, ok := e.repo.WorkspaceCheckpoint(id)
+	if !ok || meta.Error == "" || meta.SaveRetryAt == nil || !meta.SaveRetryAt.After(now) {
+		t.Fatalf("expected a failed checkpoint with backoff: %+v", meta)
+	}
+
+	token, err := e.repo.BeginWorkspaceUse(id, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := e.discardIdleRunContainers(t.Context(), now); n != 0 || sandbox.closed {
+		t.Fatal("discarded a sandbox during an active workspace lease")
+	}
+	if err := e.repo.FinishWorkspaceUse(id, token, now, nil, ""); err != nil {
+		t.Fatal(err)
+	}
+
+	if n := e.discardIdleRunContainers(t.Context(), now); n != 1 || !sandbox.closed {
+		t.Fatalf("idle sandbox retained during checkpoint backoff: discarded=%d", n)
+	}
+	run, _ = e.repo.RunState(id)
+	after, _ := e.repo.WorkspaceCheckpoint(id)
+	if !run.WorkspaceCleanedAt.IsZero() || after.Error != meta.Error || after.SaveRetryAt == nil || !after.SaveRetryAt.Equal(*meta.SaveRetryAt) {
+		t.Fatalf("discarding the sandbox changed workspace or checkpoint state: %+v", after)
+	}
+	body, err := os.ReadFile(filepath.Join(root, "README.md"))
+	if err != nil || string(body) != "uncommitted" {
+		t.Fatalf("unsaved file changed: %q %v", body, err)
+	}
+
+	if err := os.Remove(gitfile); err != nil {
+		t.Fatal(err)
+	}
+	e.cleanupWorkspace(run, *after.SaveRetryAt)
+	cleaned, _ := e.repo.RunState(id)
+	saved, _ := e.repo.WorkspaceCheckpoint(id)
+	if cleaned.WorkspaceCleanedAt.IsZero() || saved.SavedAt == nil || saved.Error != "" {
+		t.Fatalf("workspace was not reclaimed after a successful retry: %+v", saved)
+	}
+}
+
 func TestConversationWorkspaceCannotReclaimRunningNodes(t *testing.T) {
 	t.Parallel()
 	e, id := checkpointFixture(t)

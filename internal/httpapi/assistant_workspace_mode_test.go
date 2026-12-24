@@ -13,8 +13,26 @@ import (
 	"time"
 
 	"agentflow/internal/domain"
+	"agentflow/internal/locale"
 	"agentflow/internal/runtime"
 )
+
+func TestWorkspacePromptGuidesShallowClones(t *testing.T) {
+	for _, lang := range []locale.Language{locale.Chinese, locale.English} {
+		t.Run(string(lang), func(t *testing.T) {
+			session := &AgentToolSession{
+				RuntimeMode: domain.AssistantModeWorkspace,
+				ctx:         locale.WithContext(t.Context(), lang),
+			}
+			prompt := agentToolSessionInstructions(session)
+			for _, command := range []string{"git clone --depth=1", "git fetch --unshallow origin", "git remote set-branches --add origin " + lang.Text("<新分支>", "<new-branch>")} {
+				if !strings.Contains(prompt, command) {
+					t.Errorf("workspace instructions omit %q", command)
+				}
+			}
+		})
+	}
+}
 
 func TestRuntimeModeSwitchDoesNotNarrateInternalHandoff(t *testing.T) {
 	s := &AgentToolSession{}
@@ -592,6 +610,24 @@ func TestNativeApprovalRecognizesCLIGatewayAliases(t *testing.T) {
 	}
 	if _, err := g.callTool(withAgentToolToken(context.Background(), s.Token), s, json.RawMessage(`{"name":"agents_save","arguments":{}}`)); err == nil {
 		t.Fatal("native gateway exception bypassed workspace restrictions")
+	}
+}
+
+func TestNativeWorkspaceApprovalBlocksSubagentTurnControls(t *testing.T) {
+	gateway := &agentToolGateway{}
+	session := &AgentToolSession{Mode: AgentToolAssistant, RuntimeMode: domain.AssistantModeWorkspace, ExpiresAt: time.Now().Add(time.Minute)}
+	for _, name := range subagentBlockedTools {
+		for _, subagent := range []bool{false, true} {
+			raw, _ := json.Marshal(map[string]any{"name": name, "input": map[string]any{}, "subagent": subagent})
+			result := gateway.approveNativeTool(context.Background(), session, raw)
+			if wantAllow := !subagent; result.Allow != wantAllow || result.Pending {
+				t.Errorf("tool %s, subagent = %v: %+v", name, subagent, result)
+			}
+		}
+	}
+	ordinary := json.RawMessage(`{"name":"mcp__agentflow_session__workbench_publish_artifact","subagent":true,"input":{}}`)
+	if result := gateway.approveNativeTool(context.Background(), session, ordinary); !result.Allow {
+		t.Fatalf("subagent gateway tool blocked: %+v", result)
 	}
 }
 

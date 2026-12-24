@@ -85,7 +85,7 @@ func TestGitAuthAndPatchHelpers(t *testing.T) {
 	if !strings.Contains(summary, "binary") || !strings.Contains(summary, "old.go -> new.go") {
 		t.Fatalf("summary = %s", summary)
 	}
-	if _, ok := revListCount("", "", ""); ok {
+	if _, ok := (&workspaceInspection{}).revListCount("", ""); ok {
 		t.Fatal("empty revisions accepted")
 	}
 	if SandboxEnv("")["GIT_TERMINAL_PROMPT"] != "0" || SandboxEnv("oauth2:secret")[gitHTTPPassEnv] != "secret" {
@@ -135,7 +135,7 @@ func TestGitPathClassifiers(t *testing.T) {
 	if onWorkBranch(context.Background(), dir, "") || onWorkBranch(context.Background(), t.TempDir(), "main") {
 		t.Fatal("invalid workspace treated as work branch")
 	}
-	if _, err := fetchExistingWorkBranch(context.Background(), dir, ""); err == nil {
+	if _, err := fetchExistingWorkBranch(context.Background(), dir, "", false); err == nil {
 		t.Fatal("empty existing branch accepted")
 	}
 	if _, err := PushExistingWorkBranch(context.Background(), dir, "", "x"); err == nil {

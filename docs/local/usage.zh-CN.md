@@ -2,7 +2,7 @@
 
 [English](usage.md) | 简体中文
 
-> **旧版（Legacy）。** LoopForge Local 在编码 Agent 中独立运行内置的 Classic 和 Portable 工作流，无需启动 LoopForge 服务端。已有项目可以继续使用已发布的版本。
+> **计划下线（仅限 Local 版）。** LoopForge Local（`loopforge-cli`）已计划下线，后续不再维护（不再新增功能或发布新版本）。本次下线仅针对 LoopForge Local，自主部署的 **LoopForge 平台版** 不受影响并继续正常迭代。已有项目仍可继续使用已发布版本；新项目建议直接使用平台版（可通过下方 MCP 方式在编码 Agent 中接入）。
 
 ## 通过 MCP 连接 LoopForge
 

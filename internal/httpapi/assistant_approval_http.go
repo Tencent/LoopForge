@@ -183,6 +183,7 @@ type approvalHTTPTarget struct {
 	Endpoint string
 	APIKey   string
 	Model    string
+	authMode string
 }
 
 func resolveApprovalHTTPTarget(user domain.User, model string) (approvalHTTPTarget, bool) {
@@ -201,9 +202,10 @@ func resolveApprovalHTTPTarget(user domain.User, model string) (approvalHTTPTarg
 		}
 	}
 	var protocol, baseURL, apiKey string
+	var authMode string
 	switch engine {
 	case assistantEngineClaude:
-		apiKey = strings.TrimSpace(user.ClaudeCodeAPIKey)
+		apiKey, authMode = domain.SplitClaudeCodeCredential(user.ClaudeCodeAPIKey)
 		baseURL = strings.TrimSpace(user.ClaudeCodeBaseURL)
 		protocol = runtime.AgentCLIProtocolMessages
 	case assistantEngineCodex:
@@ -232,7 +234,11 @@ func resolveApprovalHTTPTarget(user domain.User, model string) (approvalHTTPTarg
 			}
 		}
 	}
-	return buildApprovalHTTPTarget(protocol, baseURL, apiKey, modelID)
+	target, ok := buildApprovalHTTPTarget(protocol, baseURL, apiKey, modelID)
+	if ok {
+		target.authMode = authMode
+	}
+	return target, ok
 }
 
 func resolveApprovalCustomAPITarget(cfg domain.ApprovalReviewAPIConfig) (approvalHTTPTarget, bool) {
@@ -447,11 +453,16 @@ func postApprovalHTTP(ctx context.Context, target approvalHTTPTarget, payload ma
 		return nil, 0, err
 	}
 	schemes := []string{"bearer"}
-	switch target.Protocol {
-	case runtime.AgentCLIProtocolMessages:
-		schemes = []string{"x-api-key", "bearer"}
-	case runtime.AgentCLIProtocolGemini:
-		schemes = []string{"x-goog-api-key", "bearer"}
+	switch target.authMode {
+	case domain.ClaudeCodeAuthAPIKey:
+		schemes = []string{"x-api-key"}
+	case "":
+		switch target.Protocol {
+		case runtime.AgentCLIProtocolMessages:
+			schemes = []string{"x-api-key", "bearer"}
+		case runtime.AgentCLIProtocolGemini:
+			schemes = []string{"x-goog-api-key", "bearer"}
+		}
 	}
 	var lastStatus int
 	var lastErr error

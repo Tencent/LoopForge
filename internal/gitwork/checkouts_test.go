@@ -10,6 +10,28 @@ import (
 	"testing"
 )
 
+func TestUnboundWorkspaceRepositoriesKeepRelativeClonePaths(t *testing.T) {
+	root := t.TempDir()
+	for _, dir := range []string{"receipts/.git", "teams/ledger/.git", ".agentflow/cache/.git", "drafts"} {
+		if err := os.MkdirAll(filepath.Join(root, dir), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var paths []string
+	for _, repo := range UnboundWorkspaceRepositories(root) {
+		paths = append(paths, repo.WorkspaceDir)
+	}
+	if !slices.Equal(paths, []string{"receipts", "teams/ledger"}) {
+		t.Fatalf("discovered %v", paths)
+	}
+	if err := os.Mkdir(filepath.Join(root, ".git"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if roots := UnboundWorkspaceRepositories(root); len(roots) != 0 {
+		t.Fatalf("root checkout should keep its existing label: %v", roots)
+	}
+}
+
 func TestCheckoutsFindsClonesBelowTheWorkspace(t *testing.T) {
 	root := t.TempDir()
 	git := func(dir string, args ...string) string {

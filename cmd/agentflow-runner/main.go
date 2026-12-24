@@ -31,8 +31,8 @@ func main() {
 	token := flag.String("token", "", "runner bootstrap token (or AGENTFLOW_RUNNER_BOOTSTRAP_TOKEN)")
 	name := flag.String("name", "", "runner display name (default: hostname)")
 	statePath := flag.String("state", "", "state file path (default: ~/.agentflow-runner/state.json)")
-	workspace := flag.String("workspace", "", "default workspace root for tasks without their own path")
-	concurrency := flag.Int("concurrency", 1, "maximum concurrent tasks")
+	workspace := flag.String("workspace", "", "workspace root (defaults to AGENTFLOW_RUNNER_WORKSPACE or ~/.agentflow-runner/workspace)")
+	concurrency := flag.Int("concurrency", 1, "fallback task concurrency for platform runners and servers without a personal machine limit")
 	heartbeat := flag.Duration("heartbeat", 30*time.Second, "heartbeat interval")
 	longPoll := flag.Duration("long-poll", 35*time.Second, "client-side long-poll timeout; must exceed the server's")
 	autoUpdate := flag.Bool("auto-update", true, "check for platform updates before claiming queued work")
@@ -41,12 +41,16 @@ func main() {
 	flag.Parse()
 	loadDotEnv()
 
+	workspaceRoot := strings.TrimSpace(os.Getenv("AGENTFLOW_RUNNER_WORKSPACE"))
+	if strings.TrimSpace(*workspace) != "" {
+		workspaceRoot = *workspace
+	}
 	cfg := runner.Config{
 		ServerURL:              firstNonEmpty(*server, os.Getenv("AGENTFLOW_SERVER_URL")),
 		BootstrapToken:         firstNonEmpty(*token, os.Getenv("AGENTFLOW_RUNNER_BOOTSTRAP_TOKEN")),
 		StatePath:              firstNonEmpty(*statePath, os.Getenv("AGENTFLOW_RUNNER_STATE_PATH")),
 		Name:                   firstNonEmpty(*name, os.Getenv("AGENTFLOW_RUNNER_NAME")),
-		DefaultWorkspaceRoot:   firstNonEmpty(*workspace, os.Getenv("AGENTFLOW_RUNNER_WORKSPACE")),
+		DefaultWorkspaceRoot:   workspaceRoot,
 		MaxConcurrency:         *concurrency,
 		HeartbeatInterval:      *heartbeat,
 		LongPollTimeout:        *longPoll,
@@ -61,7 +65,7 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	log.Printf("agentflow-runner %s connecting to %s (concurrency=%d)", runner.Version(), cfg.ServerURL, cfg.MaxConcurrency)
+	log.Printf("agentflow-runner %s connecting to %s", runner.Version(), cfg.ServerURL)
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()

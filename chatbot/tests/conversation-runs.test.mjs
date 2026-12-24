@@ -41,7 +41,7 @@ test("branchCompareUrl points at the work branch on Codeup", () => {
     baseBranch: "main",
     workBranch: "feature/fix-1",
   };
-  // Codeup links to the work branch tree; the compare page URL is not stable.
+  // 即使基准分支不同，也链接到云效工作分支。
   assert.equal(
     branchCompareUrl(repository),
     "https://codeup.aliyun.com/org123/ai/loopforge/tree/feature/fix-1",
@@ -52,7 +52,9 @@ test("branchCompareUrl points at the work branch on Codeup", () => {
   );
   assert.equal(codeupRepoPath("https://codeup.aliyun.com/org123/ai/loopforge"), "org123/ai/loopforge");
   assert.equal(codeupRepoPath("git@codeup.aliyun.com:org123/ai/loopforge.git"), "org123/ai/loopforge");
+  assert.equal(codeupRepoPath("ssh://git@codeup.aliyun.com:22/org123/sub/ai/loopforge.git"), "org123/sub/ai/loopforge");
   assert.equal(codeupRepoPath("https://codeup.aliyun.com/org123"), "");
+  assert.equal(codeupRepoPath("https://codeup.aliyun.com/org123/app"), "");
   assert.equal(codeupRepoPath("https://github.com/o/r.git"), "");
 });
 

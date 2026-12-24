@@ -25,10 +25,10 @@ func TestParseCodeupRepositoryURL(t *testing.T) {
 		t.Fatalf("nested: %+v %v", got, ok)
 	}
 	for _, raw := range []string{
-		"https://codeup.aliyun.com/" + org + "/app",            // missing group segment
-		"https://codeup.aliyun.com/" + org,                     // org only
-		"https://codeup.aliyun.com/../team/app",                // traversal
-		"https://codeup.aliyun.com/" + org + "/../app",         // traversal segment
+		"https://codeup.aliyun.com/" + org + "/app",                  // missing group segment
+		"https://codeup.aliyun.com/" + org,                           // org only
+		"https://codeup.aliyun.com/../team/app",                      // traversal
+		"https://codeup.aliyun.com/" + org + "/../app",               // traversal segment
 		"https://user:secret@codeup.aliyun.com/" + org + "/team/app", // embedded credentials
 		"https://codeup.aliyun.com.attacker.invalid/" + org + "/team/app",
 		"https://github.com/" + org + "/team/app", // github stays two-segment

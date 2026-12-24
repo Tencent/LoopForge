@@ -240,3 +240,4 @@
 }
 .bot-channel-fixed{display:flex;align-items:center;gap:8px;min-height:32px}
 .bot-entry-actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}
+.notification-mentions{margin:12px 0 0;padding:10px 12px;border:1px solid var(--border,#e5e7eb);border-radius:8px;background:var(--bg,#f6f8fb);min-width:0}.notification-mentions legend{padding:0 4px;font-size:12px;font-weight:600}.notification-mentions label{display:block;margin-top:8px;font-size:12px}.notification-mentions .input{display:block;width:100%;margin-top:6px;box-sizing:border-box;resize:vertical;font:inherit;min-height:56px;height:auto}.notification-mentions label.bot-check{display:flex;gap:7px;align-items:center}.notification-mentions .prop-hint{margin:8px 0 0}

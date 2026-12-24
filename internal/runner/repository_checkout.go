@@ -56,7 +56,8 @@ func checkoutRepositoryForPreparation(ctx context.Context, workspace string, rep
 	if err := runtime.RestoreLegacyProjectAgentConfig(ctx, workspace); err != nil {
 		return err
 	}
-	if _, ok := gitwork.RevParse(ctx, workspace, "HEAD"); !ok {
+	head, ok := gitwork.RevParse(ctx, workspace, "HEAD")
+	if !ok {
 		// A killed clone leaves .git before there are refs or checked-out files.
 		// Never remove an index, refs or source files from a damaged checkout.
 		if err := removeIncompleteClone(ctx, workspace); err != nil {
@@ -71,6 +72,17 @@ func checkoutRepositoryForPreparation(ctx context.Context, workspace string, rep
 		// The name was validated when this checkout was created; reusing it only
 		// needs the local branch, because the remote copy is the one we pushed.
 		return checkoutCreatedRepositoryBranch(ctx, workspace, repository)
+	}
+	ref, branch := strings.TrimSpace(repository.Ref), strings.TrimSpace(repository.WorkBranch)
+	if ref != "" && branch != "" && branch != ref {
+		repoCtx := repositoryGitContext(ctx, *repository)
+		if _, created := gitwork.RevParse(repoCtx, workspace, "refs/heads/"+branch); !created {
+			// An interrupted fresh clone can have a base checkout without the
+			// generated branch. Finish it if it is still at the base.
+			if base, _ := gitwork.RevParse(repoCtx, workspace, "refs/remotes/origin/"+ref); head == base {
+				return checkoutGeneratedRepositoryBranch(repoCtx, workspace, branch, true)
+			}
+		}
 	}
 	if refresh {
 		return refreshCleanRepository(ctx, workspace, repository)

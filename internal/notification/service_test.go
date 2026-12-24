@@ -51,6 +51,18 @@ func serviceFixture(t *testing.T) (*Service, *fakeProvider, domain.NotificationB
 	}
 	return svc, provider, bot, run
 }
+
+func requireDeliveryEvent(t *testing.T, items []domain.NotificationDelivery, event string) domain.NotificationDelivery {
+	t.Helper()
+	for _, item := range items {
+		if item.EventType == event {
+			return item
+		}
+	}
+	t.Fatalf("missing %s delivery in %+v", event, items)
+	return domain.NotificationDelivery{}
+}
+
 func TestNotificationSendAndExpire(t *testing.T) {
 	t.Run("send", func(t *testing.T) {
 		svc, f, bot, _ := serviceFixture(t)
@@ -179,7 +191,8 @@ func TestNodeRemindersIgnoreLegacyAIAndCompletion(t *testing.T) {
 				}
 				return
 			}
-			if f.sent != 1 || len(items) != 1 || items[0].Status != "sent" || items[0].ContentSource != "template" || strings.Contains(f.content, "模型编写") {
+			item := requireDeliveryEvent(t, items, event)
+			if f.sent != 1 || item.Status != "sent" || item.ContentSource != "template" || strings.Contains(f.content, "模型编写") {
 				t.Fatalf("expected standard %s reminder: %+v %s", event, items, f.content)
 			}
 
@@ -210,8 +223,15 @@ func TestLegacyWaitingPolicyStandardizedAfterApproval(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if err := svc.Store.DB.Model(&domain.NotificationDelivery{}).Where("run_id = ? AND event_type = ?", run.ID, domain.NotificationEventWaitingReminder).
+		Update("next_attempt_at", time.Now().UTC().Add(-time.Second)).Error; err != nil {
+		t.Fatal(err)
+	}
+	if processed, err := svc.ProcessOne(context.Background()); !processed || err != nil {
+		t.Fatalf("process overdue follow-up: processed=%v err=%v", processed, err)
+	}
 	items, _ := svc.Store.NotificationDeliveries(bot.ProjectID)
-	if f.sent != 0 || len(items) != 1 || items[0].Status != "expired" {
+	if f.sent != 0 || len(items) != 2 || items[0].Status != "expired" || items[1].Status != "expired" {
 		t.Fatalf("event policy dropped reminder %+v %s", items, f.content)
 	}
 }
@@ -280,7 +300,8 @@ func TestUnifiedSOPBotCoversNodesWithoutBindings(t *testing.T) {
 				t.Fatal(err)
 			}
 			items, _ := svc.Store.NotificationDeliveries(bot.ProjectID)
-			if len(items) != 1 || f.sent != 1 || items[0].EventType != tc.trigger || items[0].BotID != bot.ID || strings.Contains(f.content, "仅供完成") || !strings.Contains(f.content, "当前步骤") {
+			item := requireDeliveryEvent(t, items, tc.trigger)
+			if f.sent != 1 || item.BotID != bot.ID || strings.Contains(f.content, "仅供完成") || !strings.Contains(f.content, "当前步骤") {
 				t.Fatalf("%+v %s", items, f.content)
 			}
 		})

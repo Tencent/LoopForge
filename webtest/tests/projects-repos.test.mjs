@@ -2,6 +2,27 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { loadApp, settle } from '../lib/load-app.mjs';
 
+test('current-project shortcut reveals read-only permissions and separates direct runs from requirements', async (t) => {
+  const app = await loadApp();
+  t.after(app.close);
+  app.evaluate(`{
+    state.currentView='projects';state.authRequired=true;state.currentUser={id:8};
+    Object.assign(state.data.projects[0],{ownerId:2,members:[{userId:8,role:'viewer'}]});
+    state.data.issues=[];state.data.runs=[{id:'run-direct',executionContext:{projectId:'project-1'}}];
+    renderProjectAdmin();
+  }`);
+  app.document.querySelector('#currentProjectSettings').click();
+  const head = app.document.querySelector('#projectAdminHead');
+  assert.match(head.textContent, /项目配置只读/);
+  assert.match(head.textContent, /0 个需求.*1 次 LOOP 运行/);
+  assert.match(head.textContent, /平台需求和已同步的 Issue/);
+  assert.equal(head.querySelector('[data-project-metric="issues"]').getAttribute('href'), '?projectId=project-1#/issues');
+  assert.equal(head.querySelector('[data-project-metric="runs"]').getAttribute('href'), '?projectId=project-1#/runs');
+  assert.equal(app.document.querySelector('#projectAdminForm [name="name"]').disabled, true);
+  assert.equal(app.document.querySelector('[data-pa-ident-edit]').hidden, true);
+  assert.equal(app.evaluate(`projectAdminDirty()`), false);
+});
+
 test('project identity, filtering, payload validation, and project form behavior are deterministic', async (t) => {
   const app = await loadApp();
   t.after(app.close);
@@ -85,6 +106,83 @@ test('project identity, filtering, payload validation, and project form behavior
   assert.equal(app.evaluate(`state.data.projects[0].description`), 'Updated project scope');
 });
 
+test('switching the active project retargets the open settings form and its actions', async t => {
+  const app = await loadApp();
+  t.after(app.close);
+  app.evaluate(`
+    state.data.projects.push({...state.data.projects[0], id:'second', name:'Second project'});
+    state.projectFilter='project-1';
+    switchView('projects');
+    openProjectAdminDetail('project-1','members');
+  `);
+  const form = app.document.querySelector('#projectAdminForm');
+  assert.equal(await app.evaluate("selectProject('second')"), true);
+  assert.equal(app.window.location.hash, '#/projects/second/members');
+  assert.equal(form.dataset.projectFor, 'second');
+  assert.equal(form.querySelector('[data-project-delete]').dataset.projectDelete, 'second');
+
+  form.elements.description.value = 'Unsaved description';
+  form.elements.description.dispatchEvent(new app.window.Event('input', { bubbles: true }));
+  app.evaluate('afConfirm=async()=>false');
+  assert.equal(await app.evaluate("selectProject('project-1')"), false);
+  assert.equal(app.evaluate('state.projectFilter'), 'second');
+  assert.equal(form.elements.description.value, 'Unsaved description');
+  app.evaluate('afConfirm=async()=>true');
+  assert.equal(await app.evaluate("selectProject('')"), true);
+  assert.equal(app.window.location.hash, '#/projects');
+  assert.equal(app.document.querySelector('#projectDetailView').hidden, true);
+});
+
+test('Back after switching the project on the settings page stays consistent', async t => {
+  const app = await loadApp();
+  t.after(app.close);
+  app.evaluate(`
+    state.currentUser={id:1,loginName:'owner',isPlatformAdmin:true};
+    state.data.projects.push({...state.data.projects[0], id:'second', name:'Second project'});
+    state.currentView='projects';
+    openProjectAdminDetail('project-1','members');
+  `);
+  await settle(2);
+  assert.equal(app.evaluate('state.projectAdminDetailId'), 'project-1');
+  assert.equal(await app.evaluate(`selectProject('second')`), true);
+  await settle(2);
+  assert.equal(app.window.location.hash, '#/projects/second/members');
+  assert.equal(app.evaluate('state.projectAdminDetailId'), 'second');
+  // 按浏览器「返回」后不允许出现表单/删除按钮仍指旧项目、切换器却显示新项目的错位。
+  app.window.history.back();
+  await settle(6);
+  const detail = app.evaluate('state.projectAdminDetailId');
+  const filter = app.evaluate('state.projectFilter');
+  assert.equal(filter, 'second', 'the switcher keeps the new project');
+  if (detail) assert.equal(detail, 'second', 'an open settings detail always follows the switcher');
+  const route = app.evaluate('parseProjectAdminRoute(location.hash)');
+  if (route && route.id) assert.equal(route.id, 'second', 'a projects-route hash always matches the switcher');
+  assert.notEqual(detail, 'project-1', 'no stale project-1 detail after Back');
+});
+
+test('a LOOP link to another project opens that LOOP from the open settings page', async t => {
+  const app = await loadApp();
+  t.after(app.close);
+  app.evaluate(`
+    state.currentUser={id:1,loginName:'owner',isPlatformAdmin:true};
+    state.data.projects.push({...state.data.projects[0], id:'second', name:'Second project'});
+    state.data.workflows.push({id:'flow-2',projectId:'second',name:'Second Flow',description:'',nodes:[],edges:[]});
+    state.currentView='projects';
+    openProjectAdminDetail('project-1','members');
+  `);
+  await settle(2);
+  assert.equal(app.evaluate('state.projectAdminDetailId'), 'project-1');
+  assert.equal(app.evaluate('activeViewName()'), 'projects');
+  app.window.location.hash = '#/flow/flow-2';
+  await settle(6);
+  assert.equal(app.evaluate('state.currentView'), 'flow', 'the LOOP view opens');
+  assert.equal(app.evaluate('state.workflow?.id'), 'flow-2', 'the linked LOOP is open');
+  assert.equal(app.evaluate('state.projectFilter'), 'second', 'the project switched with the link');
+  assert.equal(app.window.location.hash, '#/flow/flow-2', 'the flow route survives the switch');
+  assert.equal(app.evaluate('state.projectAdminDetailId'), 'second', 'the settings page follows for later');
+});
+
+
 test('repository drawer detects Git SSH URLs and persists a default repository', async (t) => {
   const app = await loadApp();
   t.after(app.close);
@@ -136,8 +234,8 @@ test('repository drawer saves AI and prefix naming settings', async (t) => {
   t.after(app.close);
   app.router.put('/api/repositories', (call) => call.body);
   app.router.get('/api/executor-models', {
-    codebuddy: { models: [{ id: 'hy4std', name: 'Hy4' }] },
-    codex: { models: [{ id: 'gpt-5.6-sol', name: 'GPT-5.6 Sol' }] },
+    codebuddy: { configured: true, models: [{ id: 'hy4std', name: 'Hy4' }] },
+    codex: { configured: true, models: [{ id: 'gpt-5.6-sol', name: 'GPT-5.6 Sol' }] },
     claude: { models: [] },
   });
   app.evaluate(`
@@ -212,6 +310,113 @@ test('repository drawer saves AI and prefix naming settings', async (t) => {
   assert.deepEqual(updates().at(-1).body.workBranchNaming, { mode: 'prefix', prefix: 'bugfix/' });
 });
 
+test('AI branch naming offers only CLIs configured for the user', async (t) => {
+  const app = await loadApp();
+  t.after(app.close);
+  app.router.put('/api/repositories', (call) => call.body);
+  app.router.get('/api/executor-models', {
+    codebuddy: { configured: true, models: [{ id: 'hy4std', name: 'Hy4' }] },
+    codex: { configured: false, models: [{ id: 'gpt-5.6-sol', name: 'GPT-5.6 Sol' }] },
+    claude: { configured: false, models: [] },
+  });
+  app.evaluate(`
+    state.projectAdminDetailId='project-1';
+    state.projectDraftFor='project-1';
+    state.data.executors=[{id:'codebuddy',kind:'codebuddy',name:'CodeBuddy'},{id:'codex',kind:'codex',name:'Codex'},{id:'claude',kind:'claude-code',name:'Claude Code'}];
+    state.data.repositories=[{
+      id:'branch-repo', projectId:'project-1', provider:'github',
+      name:'payments', cloneUrl:'https://github.com/acme/payments.git', defaultBranch:'main',
+      workBranchNaming:{mode:'prefix',prefix:'feature/'}
+    }];
+    state.data.projects[0].defaultRepositoryId='branch-repo';
+    state.projectDraft=projectDraftFrom(state.data.projects[0]);
+    state.projectDraftBase=clone(state.projectDraft);
+    openRepoDrawer('branch-repo');
+  `);
+  const form = app.document.querySelector('#repoDrawerForm');
+  const fields = form.elements;
+  const options = () => Array.from(fields.workBranchExecutorId.options, option => [option.value, option.text, option.disabled]);
+  const updates = () => app.router.calls.filter(c => c.method === 'PUT' && c.path === '/api/repositories');
+  fields.workBranchNamingMode.value = 'ai';
+  fields.workBranchNamingMode.dispatchEvent(new app.window.Event('change', { bubbles: true }));
+  await settle(6);
+  assert.deepEqual(options(), [['', '选择 CLI', false], ['codebuddy', 'CodeBuddy', false]],
+    'CLIs the user cannot run are not offered, as in the role editor');
+
+  // A CLI that is not usable cannot be saved as a new choice.
+  fields.workBranchExecutorId.add(new app.window.Option('Codex', 'codex'));
+  fields.workBranchExecutorId.value = 'codex';
+  fields.workBranchExecutorId.dispatchEvent(new app.window.Event('change', { bubbles: true }));
+  fields.workBranchModelChoice.value = 'gpt-5.6-sol';
+  form.dispatchEvent(new app.window.Event('submit', { bubbles: true, cancelable: true }));
+  await settle(8);
+  assert.equal(updates().length, 0, 'an unconfigured CLI is rejected before saving');
+  assert.match(app.document.body.textContent, /请选用已配置的 CLI/);
+
+  // A stored CLI the current editor has not configured stays visible but
+  // disabled, and saving other fields keeps it.
+  app.evaluate(`
+    state.data.repositories[0].workBranchNaming={mode:'ai',executorId:'codex',model:'gpt-5.6-sol',prompt:''};
+    openRepoDrawer('branch-repo');
+  `);
+  await settle(6);
+  assert.deepEqual(options(), [['', '选择 CLI', false], ['codex', 'Codex（未配置）', true], ['codebuddy', 'CodeBuddy', false]]);
+  assert.equal(fields.workBranchExecutorId.value, 'codex');
+  fields.defaultBranch.value = 'trunk';
+  form.dispatchEvent(new app.window.Event('submit', { bubbles: true, cancelable: true }));
+  await settle(8);
+  assert.equal(updates().length, 1);
+  assert.equal(updates().at(-1).body.defaultBranch, 'trunk');
+  assert.deepEqual(updates().at(-1).body.workBranchNaming, { mode: 'ai', executorId: 'codex', model: 'gpt-5.6-sol', prompt: '' });
+});
+
+test('AI branch naming says the CLI list is loading instead of not configured', async (t) => {
+  const app = await loadApp();
+  t.after(app.close);
+  let release;
+  app.router.get('/api/executor-models', () => new Promise(resolve => {
+    release = () => resolve({ codebuddy: { configured: true, models: [{ id: 'hy4std', name: 'Hy4' }] } });
+  }));
+  app.evaluate(`
+    state.projectAdminDetailId='project-1';
+    state.projectDraftFor='project-1';
+    state.data.executors=[{id:'codebuddy',kind:'codebuddy',name:'CodeBuddy'},{id:'codex',kind:'codex',name:'Codex'}];
+    state.data.repositories=[{
+      id:'saved-ai', projectId:'project-1', provider:'github',
+      name:'payments', cloneUrl:'https://github.com/acme/payments.git', defaultBranch:'main',
+      workBranchNaming:{mode:'ai',executorId:'codebuddy',model:'hy4std',prompt:''}
+    },{
+      id:'prefix-repo', projectId:'project-1', provider:'github',
+      name:'ledger', cloneUrl:'https://github.com/acme/ledger.git', defaultBranch:'main',
+      workBranchNaming:{mode:'prefix',prefix:'feature/'}
+    }];
+    state.projectDraft=projectDraftFrom(state.data.projects[0]);
+    state.projectDraftBase=clone(state.projectDraft);
+    openRepoDrawer('saved-ai');
+  `);
+  const fields = app.document.querySelector('#repoDrawerForm').elements;
+  const options = () => Array.from(fields.workBranchExecutorId.options, option => [option.value, option.text, option.disabled]);
+  await settle(2);
+  assert.deepEqual(options(), [['', '选择 CLI', false], ['codebuddy', 'CodeBuddy（检查配置中）', true]],
+    'a saved CLI is not reported as unconfigured before the catalog answers');
+  assert.equal(fields.workBranchExecutorId.value, 'codebuddy');
+  release();
+  await settle(6);
+  assert.deepEqual(options(), [['', '选择 CLI', false], ['codebuddy', 'CodeBuddy', false]]);
+  assert.equal(fields.workBranchExecutorId.value, 'codebuddy');
+
+  // Switching a prefix repository to AI while the catalog reloads shows the
+  // checking placeholder rather than "no configured CLI".
+  app.evaluate(`closeRepoDrawer({restoreFocus:false});openRepoDrawer('prefix-repo');`);
+  fields.workBranchNamingMode.value = 'ai';
+  fields.workBranchNamingMode.dispatchEvent(new app.window.Event('change', { bubbles: true }));
+  await settle(2);
+  assert.deepEqual(options(), [['', '检查配置中…', false]]);
+  release();
+  await settle(6);
+  assert.deepEqual(options(), [['', '选择 CLI', false], ['codebuddy', 'CodeBuddy', false]]);
+});
+
 test('project owner deletes a project from its danger zone and the list moves on', async (t) => {
   const app = await loadApp();
   t.after(app.close);
@@ -239,4 +444,37 @@ test('project owner deletes a project from its danger zone and the list moves on
   assert.notEqual(app.evaluate(`state.projectFilter`), 'okr-system');
   assert.equal(app.evaluate(`localStorage.getItem('agentflow.activeProject')`), app.evaluate(`state.projectFilter`));
   assert.equal(app.evaluate(`state.projectAdminDetailId||''`), '');
+});
+
+test('switching the top-bar project moves an open project detail page to that project', async (t) => {
+  const app = await loadApp();
+  t.after(app.close);
+  app.evaluate(`
+    state.currentUser={id:1,loginName:'owner',isPlatformAdmin:true};
+    state.data.projects.push({id:'project-2',name:'TestForge',key:'TF',ownerId:1,members:[]});
+    state.currentView='projects';
+    openProjectAdminDetail('project-1','tapd');
+  `);
+  await settle(2);
+  assert.equal(app.evaluate(`state.projectAdminDetailId`), 'project-1');
+  const before = app.evaluate(`state.projectFilter`);
+  app.evaluate(`state.projectDraft.name='改了一半'; afConfirm=async()=>false`);
+  assert.equal(await app.evaluate(`selectProject('project-2')`), false, 'declining the unsaved-edit prompt stays put');
+  assert.equal(app.evaluate(`state.projectAdminDetailId`), 'project-1');
+  assert.equal(app.evaluate(`state.projectFilter`), before);
+  assert.equal(app.evaluate(`state.projectDraft.name`), '改了一半', 'the unsaved name is kept');
+  app.evaluate(`afConfirm=async()=>true`);
+  assert.equal(await app.evaluate(`selectProject('project-2')`), true);
+  await settle(2);
+  assert.equal(app.evaluate(`state.projectAdminDetailId`), 'project-2', 'the detail page follows the switcher');
+  assert.equal(app.evaluate(`state.projectAdminTab`), 'tapd', 'the open tab is kept');
+  assert.equal(app.window.location.hash, '#/projects/project-2/advanced');
+  assert.equal(app.evaluate(`parseProjectAdminRoute('#/projects/project-2/tapd').tab`), 'tapd', 'existing bookmarks still select Advanced settings');
+  const deleteButton = app.document.querySelector('#projectAdminForm [data-project-delete]');
+  assert.equal(deleteButton?.dataset.projectDelete, 'project-2', 'the danger zone targets the new project');
+  assert.equal(app.window.history.state?.paDetail, true, '返回 still pops the detail entry instead of pushing another');
+
+  assert.equal(await app.evaluate(`selectProject('')`), true);
+  await settle(2);
+  assert.equal(app.evaluate(`state.projectAdminDetailId`), null, 'clearing the project returns to the list');
 });

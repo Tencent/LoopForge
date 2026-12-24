@@ -3,6 +3,7 @@ package repo
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"time"
@@ -96,6 +97,9 @@ func (r *CatalogRepo) PutSkillFiles(skillID string, files []SkillFileInput) erro
 // ErrSkillExists is returned when creating a skill with an existing ID.
 var ErrSkillExists = errors.New("skill id already exists")
 
+// ErrSkillChanged is returned when an update no longer matches the stored skill.
+var ErrSkillChanged = errors.New("skill changed")
+
 // CreateSkill stores an optional initial body as SKILL.md in the file table.
 func (r *CatalogRepo) CreateSkill(v domain.SkillDefinition) error {
 	v.FileRefs = nil
@@ -119,7 +123,8 @@ func insertSkill(tx *gorm.DB, v domain.SkillDefinition) error {
 
 // PutSkillSnapshot writes the skill row and its complete file set in one
 // transaction, so a failed install or update leaves no partial skill and no
-// half-replaced files. With create=true the id must not exist yet.
+// half-replaced files. Creation requires a new id. Updates require the
+// authorized snapshot to still match the stored project and revision.
 func (r *CatalogRepo) PutSkillSnapshot(v domain.SkillDefinition, files []SkillFileInput, create bool) error {
 	if v.ID == "" || v.Name == "" {
 		return errors.New("skill id and name are required")
@@ -127,6 +132,7 @@ func (r *CatalogRepo) PutSkillSnapshot(v domain.SkillDefinition, files []SkillFi
 	if len(files) == 0 {
 		return errors.New("no skill files to store")
 	}
+	previousUpdatedAt := v.UpdatedAt
 	now := time.Now().UTC()
 	v.UpdatedAt = now
 	return r.DB.Transaction(func(tx *gorm.DB) error {
@@ -134,10 +140,27 @@ func (r *CatalogRepo) PutSkillSnapshot(v domain.SkillDefinition, files []SkillFi
 			if err := insertSkill(tx, v); err != nil {
 				return err
 			}
-		} else if err := upsert(tx, "skills", map[string]any{
-			"id": v.ID, "name": v.Name, "payload": mustJSON(v), "updated_at": timePtr(now),
-		}); err != nil {
-			return err
+		} else {
+			var row skillRow
+			if err := r.locking(tx).Where("id = ?", v.ID).Take(&row).Error; err != nil {
+				if errors.Is(err, gorm.ErrRecordNotFound) {
+					return ErrSkillChanged
+				}
+				return err
+			}
+			var current domain.SkillDefinition
+			if err := json.Unmarshal(row.Payload, &current); err != nil {
+				return err
+			}
+			if current.ProjectID != v.ProjectID || !current.UpdatedAt.Equal(previousUpdatedAt) {
+				return ErrSkillChanged
+			}
+			v.ID = row.ID
+			if err := tx.Model(&row).Updates(map[string]any{
+				"name": v.Name, "payload": mustJSON(v), "updated_at": timePtr(now),
+			}).Error; err != nil {
+				return err
+			}
 		}
 		if err := tx.Where("skill_id = ?", v.ID).Delete(&skillFileRow{}).Error; err != nil {
 			return err

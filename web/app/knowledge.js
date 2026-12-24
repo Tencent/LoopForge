@@ -67,9 +67,39 @@
       defaultAllowedTools: [],
       guide: '登录 WeKnora 控制台在「设置 → API Key」生成只读或检索密钥，填写服务基础地址（例如 http://host:8080）与 API Key，使用 X-API-Key 请求头鉴权。',
       brandTone: 'weknora',
-      iconHTML: '<svg viewBox="0 0 36 36" width="24" height="24" aria-hidden="true"><path fill="#112233" d="M18.6 7.5c2.5 2.7 4 6.2 4.1 9.9-2.8.5-5.6.5-8.1-.1 2.2-2.6 3.5-6 4-9.8Z"/><path fill="#112233" d="M10.5 19.3c4.6 1.2 10.6.5 17.1-2.5-1.4 3-3.1 4.8-5.1 5.6-3.9.4-8.2-.7-12-3.1Z"/><path fill="#e5b13a" d="M4 23.8c6.7-2.2 13.8-1 22.8 1.5-7.8-.2-15.4-1.3-22.8-1.5Z"/><path fill="#112233" d="M6.8 25.3c5.6.2 12.6 1.7 19.1 1.4-6.3 2.4-13.2.8-19.1-1.4Z"/></svg>',
+      iconHTML: '<svg viewBox="0 0 36 36" width="22" height="22" aria-hidden="true"><path fill="currentColor" d="M18.6 7.5c2.5 2.7 4 6.2 4.1 9.9-2.8.5-5.6.5-8.1-.1 2.2-2.6 3.5-6 4-9.8Z"/><path fill="currentColor" d="M10.5 19.3c4.6 1.2 10.6.5 17.1-2.5-1.4 3-3.1 4.8-5.1 5.6-3.9.4-8.2-.7-12-3.1Z"/><path fill="#e5b13a" d="M4 23.8c6.7-2.2 13.8-1 22.8 1.5-7.8-.2-15.4-1.3-22.8-1.5Z"/><path fill="currentColor" d="M6.8 25.3c5.6.2 12.6 1.7 19.1 1.4-6.3 2.4-13.2.8-19.1-1.4Z"/></svg>',
     },
   ];
+
+  const EXTRA_TYPE_BRANDS = {
+    siyuan: {
+      brandTone: 'siyuan',
+      iconHTML: '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7.5 12 3l8 4.5-8 4.5-8-4.5Z"/><path d="M4 12.5 12 17l8-4.5"/><path d="M4 17.5 12 22l8-4.5"/></svg>',
+    },
+    mcp: {
+      brandTone: 'mcp',
+      iconHTML: '<svg class="agent-icon harness-icon" data-icon="connector" width="17" height="17" aria-hidden="true" focusable="false"></svg>',
+    },
+  };
+
+  function connectorBrandVisual(typeName, vendorKey) {
+    const vKey = String(vendorKey || '').trim().toLowerCase();
+    const tKey = String(typeName || '').trim().toLowerCase();
+    const vendor = (vKey && KB_VENDORS.find(v => v.key === vKey)) || KB_VENDORS.find(v => v.type === tKey);
+    if (vendor) return { brandTone: vendor.brandTone, iconHTML: vendor.iconHTML };
+    const extra = EXTRA_TYPE_BRANDS[tKey];
+    if (extra) return extra;
+    return {
+      brandTone: 'default',
+      iconHTML: '<svg class="agent-icon harness-icon" data-icon="connector" width="17" height="17" aria-hidden="true" focusable="false"></svg>',
+    };
+  }
+
+  function connectorBrandIconHTML(typeName, vendorKey, sizeClass) {
+    const vis = connectorBrandVisual(typeName, vendorKey);
+    const cls = sizeClass ? `kb-vendor-icon ${sizeClass}` : 'kb-vendor-icon';
+    return `<div class="${cls}" data-brand="${kbEsc(vis.brandTone)}" aria-hidden="true">${vis.iconHTML}</div>`;
+  }
 
   const kbState = {
     connectorTypes: [],
@@ -277,7 +307,7 @@
             placeholder: 'X-API-Key: your-key',
             required: false,
             secret: true,
-            help: '每行填写一个 Header: Value（例如 Authorization: <TOKEN> 或 X-Lark-MCP-TAT: xxx），保存后加密存储',
+            help: typeof lfT === 'function' ? lfT('每行填写一个 Header: Value（例如 Authorization: <TOKEN> 或 X-Lark-MCP-TAT: xxx），保存后加密存储', 'One Header: Value per line (e.g. Authorization: <TOKEN> or X-Lark-MCP-TAT: xxx). Encrypted on save.') : '每行填写一个 Header: Value（例如 Authorization: <TOKEN> 或 X-Lark-MCP-TAT: xxx），保存后加密存储',
           },
           {
             key: 'allowedTools',
@@ -290,6 +320,11 @@
         ],
       },
     ];
+  }
+
+  // English count phrase: "1 doc" / "2 docs".
+  function kbPlural(n, one, many) {
+    return `${n} ${Number(n) === 1 ? one : many}`;
   }
 
   function kbEsc(s) {
@@ -418,6 +453,7 @@
     if (typeof requestAnimationFrame === 'function') requestAnimationFrame(reveal);
     else reveal();
     drawer.querySelectorAll('[data-kb-drawer-close]').forEach(el => el.addEventListener('click', closeKBDrawer));
+    window.AgentFlowHarnessIcons?.hydrate?.(drawer);
     const first = kbConnDrawerFocusables(drawer)[0];
     if (first && typeof first.focus === 'function') first.focus();
   }
@@ -482,7 +518,7 @@
       const vendorKey = String(formConn?.config?.extra?.vendorKey || '').trim().toLowerCase();
       const vendorRec = (key === 'allowedTools' && vendorKey) ? vendorMetaFor(vendorKey)?.defaultAllowedTools : null;
       const fillBtn = Array.isArray(vendorRec) && vendorRec.length
-        ? ` <button type="button" class="btn sm ghost" data-kb-fill-tools="${kbEsc(vendorRec.join(', '))}">填入推荐白名单</button>`
+        ? ` <button type="button" class="kb-btn xs" data-kb-fill-tools="${kbEsc(vendorRec.join(', '))}">填入推荐白名单</button>`
         : '';
       return `
         <div class="kb-field" data-kb-field-wrap="${kbEsc(key)}">
@@ -505,7 +541,7 @@
     const toolsHTML = tools.length
       ? `<div class="kb-chip-row"><span class="kb-muted">只读工具：</span>${tools.map(t => `<code class="kb-chip">${kbEsc(t)}</code>`).join('')}</div>`
       : '';
-    const srcNote = sources.length ? ` · 发现 ${sources.length} 个子知识库` : '';
+    const srcNote = sources.length ? lfT(` · 发现 ${sources.length} 个子知识库`, ` · ${kbPlural(sources.length, 'sub-source', 'sub-sources')} found`) : '';
     return `
       <div class="kb-check-banner ok">
         <div><strong>探测通过 · 连接正常</strong> · ${latency} ms${srcNote}</div>
@@ -521,12 +557,12 @@
     }
     return `
       <div class="kb-sources-box">
-        <div class="kb-sources-head"><strong>可用子知识库</strong><span>共 ${sources.length} 项</span></div>
+        <div class="kb-sources-head"><strong>可用子知识库</strong><span>${lfT(`共 ${sources.length} 项`, `${sources.length} total`)}</span></div>
         <div class="kb-sources-grid">
           ${sources.map(src => `
             <div class="kb-source-pill">
-              <div class="kb-source-title">${kbEsc(src.name || src.id)}</div>
-              <div class="kb-source-sub"><code>${kbEsc(src.id)}</code>${src.docCount != null ? ` · ${Number(src.docCount)} 篇文档` : ''}</div>
+              <div class="kb-source-title" data-i18n-data>${kbEsc(src.name || src.id)}</div>
+              <div class="kb-source-sub"><code>${kbEsc(src.id)}</code>${src.docCount != null ? ` · ${lfT(`${Number(src.docCount)} 篇文档`, kbPlural(Number(src.docCount), 'doc', 'docs'))}` : ''}</div>
             </div>
           `).join('')}
         </div>
@@ -687,8 +723,13 @@
     const typeOptions = types.map(t => `<option value="${kbEsc(t.type)}" ${t.type === initialType ? 'selected' : ''}>${kbEsc(t.name)} (${kbEsc(t.type)})</option>`).join('');
 
     const guideHTML = vendorMeta?.guide
-      ? `<div class="kb-vendor-guide"><strong>${kbEsc(vendorMeta.name)}接入指引（${kbEsc(vendorMeta.badge)}）</strong><span>${kbEsc(vendorMeta.guide)}</span></div>`
+      ? `<div class="kb-vendor-guide"><strong>${lfT(`${kbEsc(vendorMeta.name)}接入指引（${kbEsc(vendorMeta.badge)}）`, `Setup guide: ${kbEsc(vendorMeta.name)} (${kbEsc(vendorMeta.badge)})`)}</strong><span>${kbEsc(vendorMeta.guide)}</span></div>`
       : '';
+    // A new draft's default name is product copy. Input values are not rewritten
+    // by the DOM pass, and an existing connector keeps the name that was saved.
+    const connectorName = (!activeEditingConn && typeof window.lfTranslateExact === 'function')
+      ? window.lfTranslateExact(formTargetConn?.name || '')
+      : (formTargetConn?.name || '');
 
     const bodyHTML = `
       ${guideHTML}
@@ -699,7 +740,7 @@
       </div>
       <div class="kb-field">
         <label for="kbConnName">连接器名称 <span class="kb-req">*</span></label>
-        <input id="kbConnName" class="kb-input" type="text" value="${kbEsc(formTargetConn?.name || '')}" placeholder="例如：Obsidian 个人笔记 / 飞书知识库" autocomplete="off">
+        <input id="kbConnName" class="kb-input" type="text" value="${kbEsc(connectorName)}" placeholder="例如：Obsidian 个人笔记 / 飞书知识库" autocomplete="off">
       </div>
       <div id="kbDynamicFields" class="kb-dynamic-fields">${renderDynamicFieldsHTML(initialMeta, formTargetConn)}</div>
       <div class="kb-drawer-row">
@@ -866,16 +907,21 @@
     const confirmingDelete = kbState.confirmDeleteId === conn.id;
     const callCount = Number(usage?.callCount || 0);
 
+    const iconHTML = connectorBrandIconHTML(conn.type, conn.config?.extra?.vendorKey);
+
     return `
-      <article class="sh-card kb-card" data-kb-card="${kbEsc(conn.id)}" data-connector-id="${kbEsc(conn.id)}">
+      <article class="kb-panel kb-card" data-kb-card="${kbEsc(conn.id)}" data-connector-id="${kbEsc(conn.id)}">
         <div class="kb-card-top">
-          <div class="kb-card-title-group">
-            <h3>${kbEsc(conn.name)}</h3>
-            <div class="kb-card-badges">
-              <span class="hui-badge" data-size="sm" data-tone="neutral">${kbEsc(meta?.name || conn.type)}</span>
-              <span class="hui-badge" data-size="sm" data-tone="${conn.enabled ? 'success' : 'neutral'}">${conn.enabled ? '已启用' : '已停用'}</span>
-              ${renderConnectorAuthBadgeHTML(conn)}
-              ${kbState.usage ? `<button type="button" class="hui-badge kb-usage-badge-btn" data-size="sm" data-tone="neutral" data-kb-conn-calls="${kbEsc(conn.id)}" title="查看该连接器的调用明细">调用 ${callCount} 次</button>` : ''}
+          <div class="kb-card-head-main">
+            ${iconHTML}
+            <div class="kb-card-title-group">
+              <h3 data-i18n-data>${kbEsc(conn.name)}</h3>
+              <div class="kb-card-badges">
+                <span class="hui-badge" data-size="sm" data-tone="neutral">${kbEsc(meta?.name || conn.type)}</span>
+                <span class="hui-badge" data-size="sm" data-tone="${conn.enabled ? 'success' : 'neutral'}">${conn.enabled ? '已启用' : '已停用'}</span>
+                ${renderConnectorAuthBadgeHTML(conn)}
+                ${kbState.usage ? `<button type="button" class="hui-badge kb-usage-badge-btn" data-size="sm" data-tone="neutral" data-kb-conn-calls="${kbEsc(conn.id)}" title="查看该连接器的调用明细">${lfT(`调用 ${callCount} 次`, kbPlural(callCount, 'call', 'calls'))}</button>` : ''}
+              </div>
             </div>
           </div>
           <div class="kb-row-actions">
@@ -891,7 +937,7 @@
         <div class="kb-card-meta">
           <div class="kb-endpoint-line"><span>服务地址：</span><code>${kbEsc(conn.endpoint)}</code></div>
           <span class="kb-muted">ID: <code>${kbEsc(conn.id)}</code></span>
-          ${conn.config?.timeoutSec ? `<span class="kb-muted">超时: ${Number(conn.config.timeoutSec)}s</span>` : ''}
+          ${conn.config?.timeoutSec ? `<span class="kb-muted">${lfT('超时', 'Timeout')}: ${Number(conn.config.timeoutSec)}s</span>` : ''}
         </div>
         ${renderConnectorExtraHTML(conn, meta)}
         ${checkRes ? renderCheckBannerHTML(checkRes) : ''}
@@ -916,36 +962,36 @@
           <button type="button" class="kb-btn xs" data-kb-edit="${kbEsc(conn.id)}">编辑配置</button>
         `
         : `
-          <button type="button" class="kb-btn xs primary" data-kb-vendor-setup="${kbEsc(v.key)}">快速配置</button>
+          <button type="button" class="kb-btn xs soft" data-kb-vendor-setup="${kbEsc(v.key)}">快速配置</button>
         `;
 
       return `
         <div class="kb-vendor-card ${stateClass}" data-vendor-key="${kbEsc(v.key)}" data-vendor-state="${isConfigured ? 'configured' : 'unconfigured'}">
-          <div class="kb-vendor-main">
-            <div class="kb-vendor-icon" data-brand="${kbEsc(v.brandTone)}">${v.iconHTML}</div>
-            <div class="kb-vendor-info">
-              <div class="kb-vendor-title-row">
-                <strong class="kb-vendor-name">${kbEsc(v.name)}</strong>
-                <span class="hui-badge" data-size="sm" data-tone="neutral">${kbEsc(v.badge)}</span>
-                ${statusBadgeHTML}
-              </div>
-              <p class="kb-vendor-desc">${kbEsc(v.desc)}</p>
-              ${isConfigured ? `<div class="kb-vendor-meta">已绑定连接器：${kbEsc(conn.name)}</div>` : ''}
+          <div class="kb-vendor-head">
+            <div class="kb-vendor-icon" data-brand="${kbEsc(v.brandTone)}" aria-hidden="true">${v.iconHTML}</div>
+            <div class="kb-vendor-heading">
+              <strong class="kb-vendor-name">${kbEsc(v.name)}</strong>
+              <span class="kb-vendor-sub">${kbEsc(v.badge)}</span>
             </div>
+            ${statusBadgeHTML}
           </div>
-          <div class="kb-vendor-actions">
-            ${actionsHTML}
+          <p class="kb-vendor-desc">${kbEsc(v.desc)}</p>
+          <div class="kb-vendor-foot">
+            <div class="kb-vendor-meta">${isConfigured ? `${lfT('已绑定连接器：', 'Connector: ')}<span data-i18n-data>${kbEsc(conn.name)}</span>` : `<span class="kb-vendor-hint">原生直连</span>`}</div>
+            <div class="kb-vendor-actions">
+              ${actionsHTML}
+            </div>
           </div>
         </div>
       `;
     }).join('');
 
     return `
-      <section class="sh-card kb-vendor-section" aria-label="常用知识库模板">
-        <div class="kb-vendor-section-head">
+      <section class="kb-vendor-section" aria-label="常用知识库模板">
+        <div class="kb-section-head">
           <div>
             <h2>常用知识库 · 快速接入</h2>
-            <p class="kb-muted">统一原生只读连接器，免 OAuth 回调并自动管理鉴权、子库范围隔离与出处引用；思源笔记、RAGFlow、乐享等可从「添加连接器」继续接入。</p>
+            <p class="kb-muted">统一原生只读连接器，免 OAuth 回调并自动管理鉴权、子库范围隔离与出处引用；思源笔记、通用知识 MCP 等可从「添加连接器」继续接入。</p>
           </div>
         </div>
         <div class="kb-vendor-grid">
@@ -958,35 +1004,46 @@
   function renderEmptyStateHTML() {
     const types = kbState.connectorTypes.length ? kbState.connectorTypes : defaultConnectorTypes();
     return `
-      <div class="sh-card kb-empty-panel">
-        <div class="kb-empty-head">
-          <h2>还没有接入个人知识库连接器</h2>
-          <p class="kb-muted">可从上方常用知识库模板快速配置，或选择一个连接器类型接入你的自有知识库；配置仅对你本人可见，可在 AI 对话、SOP 节点与手动运行中引用。</p>
+      <section class="kb-panel kb-empty-panel" aria-label="可用连接器类型">
+        <div class="kb-panel-head kb-empty-head">
+          <div class="kb-empty-head-main">
+            <span class="kb-empty-icon" aria-hidden="true"><svg class="agent-icon harness-icon" data-icon="connector" width="18" height="18" aria-hidden="true" focusable="false"></svg></span>
+            <div>
+              <h2>还没有接入个人知识库连接器</h2>
+              <p class="kb-muted">可从上方常用知识库模板快速配置，或选择一个连接器类型接入你的自有知识库；配置仅对你本人可见，可在 AI 对话、SOP 节点与手动运行中引用。</p>
+            </div>
+          </div>
+          <span class="kb-panel-meta">${lfT(`支持 ${types.length} 种类型`, `${types.length} connector types`)}</span>
         </div>
         <div class="kb-type-grid">
           ${types.map(t => `
             <div class="kb-type-card">
-              <div class="kb-type-card-top">
-                <strong>${kbEsc(t.name)}</strong>
-                <code>${kbEsc(t.type)}</code>
+              <div class="kb-type-card-main">
+                ${connectorBrandIconHTML(t.type, '', 'is-sm')}
+                <div class="kb-type-card-copy">
+                  <div class="kb-type-card-top">
+                    <strong>${kbEsc(t.name)}</strong>
+                    <code>${kbEsc(t.type)}</code>
+                  </div>
+                  <p class="kb-muted">${kbEsc(t.description || '')}</p>
+                </div>
               </div>
-              <p class="kb-muted">${kbEsc(t.description || '')}</p>
-              <button type="button" class="kb-btn primary xs" data-kb-add-type="${kbEsc(t.type)}">接入此类型</button>
+              <button type="button" class="kb-btn xs" data-kb-add-type="${kbEsc(t.type)}">接入此类型</button>
             </div>
           `).join('')}
         </div>
-      </div>
+      </section>
     `;
   }
 
   function formatUsageCallerKindLabel(kind) {
     switch (String(kind || '').toLowerCase()) {
       case 'sop': return 'SOP';
-      case 'space': return '协作空间';
-      case 'clarify': return '需求澄清';
-      case 'scheduled': return '定时任务';
-      case 'report': return '分析报告';
-      default: return '个人对话';
+      case 'space': return lfT('协作空间', 'Workspace');
+      case 'clarify': return lfT('需求澄清', 'Requirement clarification');
+      case 'scheduled': return lfT('定时任务', 'Scheduled task');
+      case 'report': return lfT('分析报告', 'Analysis report');
+      default: return lfT('个人对话', 'Personal chat');
     }
   }
 
@@ -1003,25 +1060,48 @@
     const kind = String(c.kind || 'chat').toLowerCase();
     const kindLabel = formatUsageCallerKindLabel(kind);
     if (kind === 'sop') {
-      const label = c.workflowName || c.workflowId || 'SOP 运行';
+      const label = c.workflowName || c.workflowId || lfT('SOP 运行', 'SOP run');
       const subParts = [];
       if (c.agentName || c.agentId) subParts.push(c.agentName || c.agentId);
       if (c.nodeName || c.nodeId) subParts.push(c.nodeName || c.nodeId);
-      return { kind, kindLabel, label, subLabel: subParts.join(' · ') };
+      return { kind, kindLabel, label, subLabel: callerSubLabel(subParts.join(' · '), kind) };
     }
     if (kind === 'space') {
-      return { kind, kindLabel, label: c.spaceTitle || c.spaceId || '协作空间', subLabel: '' };
+      return { kind, kindLabel, label: c.spaceTitle || c.spaceId || kindLabel, subLabel: '' };
     }
     if (kind === 'clarify') {
-      return { kind, kindLabel, label: c.issueTitle || c.sessionTitle || c.issueId || '需求澄清', subLabel: '' };
+      return { kind, kindLabel, label: c.issueTitle || c.sessionTitle || c.issueId || kindLabel, subLabel: '' };
     }
     if (kind === 'scheduled') {
-      return { kind, kindLabel, label: c.sessionTitle || '定时任务', subLabel: '' };
+      return { kind, kindLabel, label: c.sessionTitle || kindLabel, subLabel: '' };
     }
     if (kind === 'report') {
-      return { kind, kindLabel, label: c.sessionTitle || c.issueTitle || '分析报告', subLabel: '' };
+      return { kind, kindLabel, label: c.sessionTitle || c.issueTitle || kindLabel, subLabel: '' };
     }
-    return { kind, kindLabel, label: c.sessionTitle || '个人对话', subLabel: '' };
+    return { kind, kindLabel, label: c.sessionTitle || kindLabel, subLabel: '' };
+  }
+
+  // The caller badge already names the kind, and built-in LOOPs often give the
+  // role and the node the same name, so drop parts that would only repeat
+  // ("开发实现 · 开发实现", or the server's "个人对话" next to the 个人对话 badge).
+  const CALLER_KIND_ZH = { space: '协作空间', clarify: '需求澄清', scheduled: '定时任务', report: '分析报告', chat: '个人对话' };
+  function callerSubLabel(subLabel, kind) {
+    const kindNames = [formatUsageCallerKindLabel(kind), kind === 'sop' ? '' : (CALLER_KIND_ZH[kind] || CALLER_KIND_ZH.chat)];
+    const parts = [];
+    for (const part of String(subLabel || '').split(' · ').map(p => p.trim())) {
+      if (!part || parts.includes(part) || kindNames.includes(part)) continue;
+      parts.push(part);
+    }
+    return parts.join(' · ');
+  }
+
+  // Top callers come from the server, which falls back to the Chinese kind name
+  // (or "SOP 运行") when a caller has no title; show the localized name instead.
+  function callerPillLabel(label, kind) {
+    const text = String(label || '').trim();
+    if (!text || (kind !== 'sop' && text === (CALLER_KIND_ZH[kind] || CALLER_KIND_ZH.chat))) return formatUsageCallerKindLabel(kind);
+    if (kind === 'sop' && text === 'SOP 运行') return lfT('SOP 运行', 'SOP run');
+    return text;
   }
 
   function callerJumpAttrs(target) {
@@ -1101,14 +1181,17 @@
     return `
       <div class="kb-usage-caller-pills">
         ${callers.map(c => {
-          const kindLabel = formatUsageCallerKindLabel(c.kind);
+          const kind = String(c.kind || 'chat').toLowerCase();
+          const kindLabel = formatUsageCallerKindLabel(kind);
+          const label = callerPillLabel(c.label, kind);
+          const subLabel = callerSubLabel(c.subLabel, kind);
           const countText = Number(c.callCount || 0) > 1 ? ` ×${Number(c.callCount)}` : '';
-          const titleText = c.subLabel ? `${kindLabel} · ${c.label} (${c.subLabel})` : `${kindLabel} · ${c.label}`;
+          const titleText = subLabel ? `${kindLabel} · ${label} (${subLabel})` : `${kindLabel} · ${label}`;
           const jumpAttr = callerJumpAttrs(c);
           if (jumpAttr) {
-            return `<button type="button" class="kb-usage-caller-pill is-link" ${jumpAttr} title="${kbEsc(titleText)}"><span class="kb-usage-caller-tag">${kbEsc(kindLabel)}</span><span class="kb-usage-caller-name">${kbEsc(c.label)}${c.subLabel ? ` · ${kbEsc(c.subLabel)}` : ''}</span>${countText ? `<span class="kb-usage-caller-cnt">${kbEsc(countText)}</span>` : ''}</button>`;
+            return `<button type="button" class="kb-usage-caller-pill is-link" ${jumpAttr} title="${kbEsc(titleText)}" data-i18n-data><span class="kb-usage-caller-tag">${kbEsc(kindLabel)}</span><span class="kb-usage-caller-name" data-i18n-skip>${kbEsc(label)}${subLabel ? ` · ${kbEsc(subLabel)}` : ''}</span>${countText ? `<span class="kb-usage-caller-cnt">${kbEsc(countText)}</span>` : ''}</button>`;
           }
-          return `<span class="kb-usage-caller-pill" title="${kbEsc(titleText)}"><span class="kb-usage-caller-tag">${kbEsc(kindLabel)}</span><span class="kb-usage-caller-name">${kbEsc(c.label)}${c.subLabel ? ` · ${kbEsc(c.subLabel)}` : ''}</span>${countText ? `<span class="kb-usage-caller-cnt">${kbEsc(countText)}</span>` : ''}</span>`;
+          return `<span class="kb-usage-caller-pill" title="${kbEsc(titleText)}" data-i18n-data><span class="kb-usage-caller-tag">${kbEsc(kindLabel)}</span><span class="kb-usage-caller-name" data-i18n-skip>${kbEsc(label)}${subLabel ? ` · ${kbEsc(subLabel)}` : ''}</span>${countText ? `<span class="kb-usage-caller-cnt">${kbEsc(countText)}</span>` : ''}</span>`;
         }).join('')}
       </div>
     `;
@@ -1126,10 +1209,10 @@
               <th>文档</th>
               <th>所属连接器</th>
               <th>主要调用方</th>
-              <th>检索命中</th>
-              <th>正文读取</th>
-              <th>已引用</th>
-              <th>总调用</th>
+              <th class="is-num">检索命中</th>
+              <th class="is-num">正文读取</th>
+              <th class="is-num">已引用</th>
+              <th class="is-num">总调用</th>
             </tr>
           </thead>
           <tbody>
@@ -1141,16 +1224,16 @@
                 <tr class="kb-usage-doc-row" data-kb-usage-doc="${kbEsc(doc.documentId)}" data-kb-usage-doc-conn="${kbEsc(doc.connectorId)}" data-kb-usage-doc-label="${kbEsc(docLabel)}">
                   <td>
                     <button type="button" class="kb-usage-doc-link" data-kb-filter-doc="${kbEsc(doc.documentId)}" data-kb-filter-conn="${kbEsc(doc.connectorId)}" data-kb-filter-label="${kbEsc(docLabel)}" title="查看该文档的调用明细">
-                      <span class="kb-usage-doc-title">${kbEsc(docLabel)}</span>
+                      <span class="kb-usage-doc-title" data-i18n-data>${kbEsc(docLabel)}</span>
                     </button>
-                    ${subLabel ? `<div class="kb-muted kb-usage-doc-sub">${kbEsc(subLabel)}</div>` : ''}
+                    ${subLabel ? `<div class="kb-muted kb-usage-doc-sub" data-i18n-data>${kbEsc(subLabel)}</div>` : ''}
                   </td>
-                  <td>${kbEsc(connLabel)}</td>
+                  <td data-i18n-data>${kbEsc(connLabel)}</td>
                   <td>${renderTopCallersHTML(doc.topCallers)}</td>
-                  <td>${Number(doc.searchHitCount || 0)}</td>
-                  <td>${Number(doc.readCount || 0)}</td>
-                  <td>${Number(doc.citedCount || 0)}</td>
-                  <td><strong>${Number(doc.callCount || 0)}</strong></td>
+                  <td class="is-num">${Number(doc.searchHitCount || 0)}</td>
+                  <td class="is-num">${Number(doc.readCount || 0)}</td>
+                  <td class="is-num">${Number(doc.citedCount || 0)}</td>
+                  <td class="is-num"><strong>${Number(doc.callCount || 0)}</strong></td>
                 </tr>
               `;
             }).join('')}
@@ -1167,7 +1250,7 @@
     const hasFilter = Boolean(f.connectorId || f.documentId || f.callerKind || f.query);
 
     const connOptions = kbState.connectors.map(c =>
-      `<option value="${kbEsc(c.id)}"${f.connectorId === c.id ? ' selected' : ''}>${kbEsc(c.name)}</option>`
+      `<option value="${kbEsc(c.id)}"${f.connectorId === c.id ? ' selected' : ''} data-i18n-data>${kbEsc(c.name)}</option>`
     ).join('');
 
     const filterBarHTML = `
@@ -1183,7 +1266,7 @@
           <option value="chat"${f.callerKind === 'chat' ? ' selected' : ''}>对话 / 助手</option>
         </select>
         <input type="search" class="kb-input kb-usage-search" data-kb-usage-filter="query" value="${kbEsc(f.query)}" placeholder="搜索文档、调用方或检索词…" aria-label="搜索调用明细">
-        ${f.documentId ? `<span class="kb-usage-doc-chip"><span>文档：${kbEsc(f.documentLabel || f.documentId)}</span><button type="button" class="kb-usage-chip-close" data-kb-clear-doc-filter aria-label="清除文档筛选">×</button></span>` : ''}
+        ${f.documentId ? `<span class="kb-usage-doc-chip"><span>${lfT('文档：', 'Document: ')}<span data-i18n-data>${kbEsc(f.documentLabel || f.documentId)}</span></span><button type="button" class="kb-usage-chip-close" data-kb-clear-doc-filter aria-label="清除文档筛选">×</button></span>` : ''}
         ${hasFilter ? '<button type="button" class="kb-btn xs" data-kb-clear-usage-filters>重置筛选</button>' : ''}
       </div>
     `;
@@ -1215,8 +1298,8 @@
                 const jumpAttr = callerJumpAttrs(ev.caller);
                 const actionLabel = ev.action === 'read' ? '正文读取' : '检索命中';
                 const callerLabelHTML = jumpAttr
-                  ? `<button type="button" class="kb-usage-caller-jump" ${jumpAttr}><span class="kb-usage-caller-main">${kbEsc(callerInfo.label)}</span>${callerInfo.subLabel ? `<span class="kb-muted kb-usage-doc-sub">${kbEsc(callerInfo.subLabel)}</span>` : ''}</button>`
-                  : `<div class="kb-usage-caller-main">${kbEsc(callerInfo.label)}</div>${callerInfo.subLabel ? `<div class="kb-muted kb-usage-doc-sub">${kbEsc(callerInfo.subLabel)}</div>` : ''}`;
+                  ? `<button type="button" class="kb-usage-caller-jump" ${jumpAttr} data-i18n-data><span class="kb-usage-caller-main">${kbEsc(callerInfo.label)}</span>${callerInfo.subLabel ? `<span class="kb-muted kb-usage-doc-sub">${kbEsc(callerInfo.subLabel)}</span>` : ''}</button>`
+                  : `<div data-i18n-data><div class="kb-usage-caller-main">${kbEsc(callerInfo.label)}</div>${callerInfo.subLabel ? `<div class="kb-muted kb-usage-doc-sub">${kbEsc(callerInfo.subLabel)}</div>` : ''}</div>`;
                 return `
                   <tr data-kb-usage-event="${kbEsc(String(ev.id || ''))}">
                     <td class="kb-usage-time">${kbEsc(formatUsageTime(ev.calledAt))}</td>
@@ -1227,8 +1310,8 @@
                       </div>
                     </td>
                     <td>
-                      <div class="kb-usage-doc-title">${kbEsc(docLabel)}</div>
-                      ${docSub ? `<div class="kb-muted kb-usage-doc-sub">${kbEsc(docSub)}</div>` : ''}
+                      <div class="kb-usage-doc-title" data-i18n-data>${kbEsc(docLabel)}</div>
+                      ${docSub ? `<div class="kb-muted kb-usage-doc-sub" data-i18n-data>${kbEsc(docSub)}</div>` : ''}
                     </td>
                     <td>
                       <div class="kb-usage-action-badges">
@@ -1244,7 +1327,7 @@
           </table>
         </div>
         <div class="kb-usage-events-foot">
-          <span class="kb-muted">已显示 ${items.length} / 共 ${Number(events.total || items.length)} 条（单用户保留最近 30 天内最多 2000 条）</span>
+          <span class="kb-muted">${lfT(`已显示 ${items.length} / 共 ${Number(events.total || items.length)} 条（单用户保留最近 30 天内最多 2000 条）`, `Showing ${items.length} of ${Number(events.total || items.length)} (up to 2,000 records from the last 30 days are kept per user)`)}</span>
           ${events.hasMore ? `<button type="button" class="kb-btn xs" data-kb-usage-load-more${kbState.usageEventsLoading ? ' disabled' : ''}>${kbState.usageEventsLoading ? '加载中…' : '加载更多'}</button>` : ''}
         </div>
       `;
@@ -1267,11 +1350,11 @@
     const contentHTML = activeTab === 'events' ? renderUsageEventsTabHTML() : renderUsageDocsTabHTML(docs);
 
     return `
-      <section class="sh-card kb-usage-section" data-kb-usage-section aria-label="知识库与文档调用统计">
-        <div class="kb-usage-head">
+      <section class="kb-panel kb-usage-section" data-kb-usage-section aria-label="知识库与文档调用统计">
+        <div class="kb-panel-head kb-usage-head">
           <div>
             <h2>知识库与文档调用统计</h2>
-            <p class="kb-muted">累计调用 ${totalCalls} 次 · 文档命中/读取 ${totalDocCalls} 次 · 已引用 ${totalCited} 次</p>
+            <p class="kb-muted">${lfT(`累计调用 ${totalCalls} 次 · 文档命中/读取 ${totalDocCalls} 次 · 已引用 ${totalCited} 次`, `${kbPlural(totalCalls, 'call', 'calls')} in total · ${kbPlural(totalDocCalls, 'document hit/read', 'document hits/reads')} · cited ${kbPlural(totalCited, 'time', 'times')}`)}</p>
           </div>
           <div class="kb-usage-head-actions">
             <div class="kb-usage-tabs" role="tablist" aria-label="统计视图">
@@ -1281,7 +1364,7 @@
             <button type="button" class="kb-btn xs" data-kb-reset-usage>清空统计</button>
           </div>
         </div>
-        ${contentHTML}
+        <div class="kb-usage-body">${contentHTML}</div>
       </section>
     `;
   }
@@ -1330,20 +1413,37 @@
 
     const notice = `
       <div class="kb-notice">
-        <span><strong>个人隔离</strong>：连接器与凭据仅归属当前账号，其他成员无法查看或调用。</span>
-        <span><strong>只读安全代理</strong>：密钥 AES-GCM 加密托管，沙箱通过无状态代理检索并标注出处，支持按工具白名单精准放行只读工具。</span>
+        <div class="kb-notice-item">
+          <span class="kb-notice-icon" aria-hidden="true"><svg class="agent-icon harness-icon" data-icon="lock" width="15" height="15" aria-hidden="true" focusable="false"></svg></span>
+          <span>${lfT('<strong>个人隔离</strong>：连接器与凭据仅归属当前账号，其他成员无法查看或调用。', '<strong>Private to you</strong>: connectors and credentials belong to your account only; other members cannot view or use them.')}</span>
+        </div>
+        <div class="kb-notice-item">
+          <span class="kb-notice-icon" aria-hidden="true"><svg class="agent-icon harness-icon" data-icon="gate" width="15" height="15" aria-hidden="true" focusable="false"></svg></span>
+          <span>${lfT('<strong>只读安全代理</strong>：密钥 AES-GCM 加密托管，沙箱通过无状态代理检索并标注出处，支持按工具白名单精准放行只读工具。', '<strong>Read-only secure proxy</strong>: keys are stored with AES-GCM encryption; the sandbox searches through a stateless proxy that labels every source, and a tool allowlist can admit only the read-only tools you choose.')}</span>
+        </div>
       </div>
     `;
 
     let body = '';
     if (kbState.loading && !kbState.connectors.length) {
-      body = '<div class="sh-card kb-panel"><p class="kb-muted">正在加载个人知识库连接器…</p></div>';
+      body = '<div class="kb-panel kb-state-panel"><p class="kb-muted">正在加载个人知识库连接器…</p></div>';
     } else if (kbState.error && !kbState.connectors.length) {
-      body = `<div class="sh-card kb-panel"><div class="kb-check-banner err">${kbEsc(kbState.error)}</div></div>`;
+      body = `<div class="kb-panel kb-state-panel"><div class="kb-check-banner err">${kbEsc(kbState.error)}</div></div>`;
     } else if (!kbState.connectors.length) {
       body = renderVendorGalleryHTML() + renderEmptyStateHTML() + renderUsageSummaryHTML();
     } else {
-      body = renderVendorGalleryHTML() + `<div class="kb-connector-list">${kbState.connectors.map(renderConnectorCardHTML).join('')}</div>` + renderUsageSummaryHTML();
+      const configuredSection = `
+        <section class="kb-connectors-section" aria-label="已接入连接器">
+          <div class="kb-section-head">
+            <div class="kb-section-title-row">
+              <h2>已接入连接器</h2>
+              <span class="kb-section-count">${kbState.connectors.length}</span>
+            </div>
+          </div>
+          <div class="kb-connector-list">${kbState.connectors.map(renderConnectorCardHTML).join('')}</div>
+        </section>
+      `;
+      body = configuredSection + renderVendorGalleryHTML() + renderUsageSummaryHTML();
     }
 
     const activeEl = document.activeElement;
@@ -1353,6 +1453,7 @@
 
     root.innerHTML = notice + body;
     bindKnowledgeRootEvents(root);
+    window.AgentFlowHarnessIcons?.hydrate?.(root);
 
     if (restoreSearchFocus) {
       const nextInput = root.querySelector('[data-kb-usage-filter="query"]');
@@ -1421,7 +1522,7 @@
           });
           kbState.checksByConn[id] = res;
           if (Array.isArray(res?.sources)) kbState.sourcesByConn[id] = res.sources;
-          kbToast(res.ok ? `连接正常（${res.latencyMs || 0} ms）` : (res.error || '连接失败'), !res.ok);
+          kbToast(res.ok ? lfT(`连接正常（${res.latencyMs || 0} ms）`, `Connection OK (${res.latencyMs || 0} ms)`) : (res.error || '连接失败'), !res.ok);
           renderKnowledgeView();
         } catch (err) {
           kbState.checksByConn[id] = { ok: false, error: err.message };
@@ -1566,6 +1667,8 @@
   }
 
   function bindHeaderActions() {
+    const actions = document.getElementById('kbHeadActions');
+    if (actions) window.AgentFlowHarnessIcons?.hydrate?.(actions);
     const refreshBtn = document.getElementById('kbRefreshBtn');
     if (refreshBtn && !refreshBtn.dataset.kbBound) {
       refreshBtn.dataset.kbBound = '1';

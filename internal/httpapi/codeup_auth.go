@@ -147,10 +147,37 @@ func (h *codeupHandlers) repositories(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"repositories": repositories, "hasMore": len(repositories) == 100, "page": page})
 }
 
-// verifyCodeupToken checks a saved Codeup credential against the current-user
-// endpoint. It is the Codeup branch of verifyGitHTTPToken and always answers
-// with a structured result.
+// 仅校验候选令牌。校验失败或连接中断时，已保存的凭据保持不变。
+func (h *codeupHandlers) verify(c *gin.Context) {
+	if _, ok := h.current(c); !ok {
+		return
+	}
+	var input struct {
+		Token    string `json:"token"`
+		Username string `json:"username"`
+	}
+	if !decodeLimit(c, &input, 16<<10) {
+		return
+	}
+	cred, err := gitHTTPCredentialFromInput(gitHTTPCredentialInput{
+		Host: domain.CodeupRepoHost, Name: "Codeup", Username: input.Username, Token: input.Token,
+	})
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gitTokenVerifyResult{Error: err.Error()})
+		return
+	}
+	if cred.Token == "" {
+		c.JSON(http.StatusBadRequest, gitTokenVerifyResult{Error: "请填写云效个人访问令牌"})
+		return
+	}
+	c.JSON(http.StatusOK, verifyCodeupToken(c.Request.Context(), cred, h.client))
+}
+
+// 已保存凭据和未保存的候选令牌使用相同的用户接口。
 func verifyCodeupToken(ctx context.Context, cred domain.GitHTTPCredentialSecret, client *http.Client) gitTokenVerifyResult {
+	if cred.Host != domain.CodeupRepoHost {
+		return gitTokenVerifyResult{Error: "云效 Codeup 的主机必须是 codeup.aliyun.com"}
+	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, cred.APIBase()+"/oapi/v1/platform/user", nil)
 	if err != nil {
 		return gitTokenVerifyResult{Error: "无效的校验请求"}
@@ -158,7 +185,7 @@ func verifyCodeupToken(ctx context.Context, cred domain.GitHTTPCredentialSecret,
 	req.Header.Set(cred.APIAuthHeader())
 	res, err := client.Do(req)
 	if err != nil {
-		return gitTokenVerifyResult{Error: fmt.Sprintf("无法连接 %s：%v", cred.Host, err)}
+		return gitTokenVerifyResult{Error: "无法连接云效 Codeup，请稍后重试"}
 	}
 	defer res.Body.Close()
 	if res.StatusCode != http.StatusOK {

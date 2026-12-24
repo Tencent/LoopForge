@@ -41,18 +41,21 @@ func applyQoderCNCredential(home AgentCLIHome, homeEnv, key, baseURL, protocol, 
 		"QODERCN_PERSONAL_ACCESS_TOKEN": key,
 		"QODERCN_CONFIG_DIR":            homeEnv + "/.qoder-cn",
 	}
-	// An unset or "default" model keeps the CLI's own choice; a named one
-	// travels both as QODERCN_MODEL and as settings.json model.name.
+	// 私有 HOME 会跨轮复用。切回默认模型时也要清除上次写入的模型名。
 	model = strings.TrimSpace(model)
 	named := model != "" && model != "default"
 	if named {
 		env["QODERCN_MODEL"] = model
 	}
 	if err := mergeQoderCNSettings(home, func(document map[string]any) {
+		settings, _ := document["model"].(map[string]any)
 		if !named {
+			delete(settings, "name")
+			if settings != nil && len(settings) == 0 {
+				delete(document, "model")
+			}
 			return
 		}
-		settings, _ := document["model"].(map[string]any)
 		if settings == nil {
 			settings = map[string]any{}
 		}

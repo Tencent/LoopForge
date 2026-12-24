@@ -43,7 +43,7 @@ test('platform admin panel loads metrics, searches, filters, grants, revokes, an
   assert.equal(app.evaluate(`state.currentView`), 'agents');
 });
 
-test('platform admin tabs separate all five settings sections and support keyboard navigation', async (t) => {
+test('platform admin tabs separate all settings sections and support keyboard navigation', async (t) => {
   const app = await loadApp();
   t.after(app.close);
   app.evaluate(`state.currentUser={...state.data.users[0],isGuest:false,isPlatformAdmin:true}`);
@@ -51,7 +51,8 @@ test('platform admin tabs separate all five settings sections and support keyboa
   app.router.get('/api/platform/accounts', { signupEnabled: true, accounts: [1, 2, 3].map((id) => ({ userId: id, loginName: `user${id}`, admin: id === 1, password: true, codeBuddyApiKeyConfigured: false })) });
   app.router.get(/^\/api\/platform\/codebuddy-key/, { configured: true, internetEnvironment: '', models: ['glm-5.1'], updatedBy: 'owner', catalog: [{ id: 'glm-5.1', name: 'GLM-5.1' }, { id: 'kimi-k2.6', name: 'Kimi-K2.6' }] });
   app.router.get('/api/platform/public-url', { source: 'env', value: 'https://loopforge.example.com', envValue: 'https://loopforge.example.com' });
-  app.evaluate(`renderPlatformAdminPanel()`);
+  app.router.get('/api/sync/config', { gongfengMcpUrl: 'https://mcp.example/gongfeng', tapdMcpUrl: 'https://mcp.example/tapd', autoSyncIntervalSec: 600 });
+  app.evaluate(`state.data.projects[0].autoSyncEnabled=true;renderPlatformAdminPanel()`);
   await settle(8);
   const host = app.document.querySelector('#platformAdminPanel');
   const panel = (id) => host.querySelector(`[data-platform-panel="${id}"]`);
@@ -74,6 +75,11 @@ test('platform admin tabs separate all five settings sections and support keyboa
   assert.deepEqual(shown(), ['gitHostTrust']);
   assert.ok(panel('gitHostTrust').querySelector('#platformSSHHostTrustCard'));
   arrow('ArrowRight');
+  assert.deepEqual(shown(), ['externalSync']);
+  assert.match(panel('externalSync').textContent, /外部同步连接配置/);
+  assert.equal(host.querySelector('#platformSyncForm').elements.autoSyncIntervalSec.value, '600');
+  assert.match(host.querySelector('[data-sync-config-meta]').textContent, /1 个项目/);
+  arrow('ArrowRight');
   assert.deepEqual(shown(), ['publicUrl']);
   assert.match(panel('publicUrl').textContent, /https:\/\/loopforge\.example\.com/);
   assert.equal(tab('publicUrl').getAttribute('aria-selected'), 'true');
@@ -90,6 +96,29 @@ test('platform admin tabs separate all five settings sections and support keyboa
   app.evaluate(`renderPlatformAdminPanel()`);
   await settle(6);
   assert.deepEqual(shown(), ['admins'], 'the open tab survives a re-render');
+});
+
+test('platform external sync form saves only platform connection settings', async (t) => {
+  const app = await loadApp();
+  t.after(app.close);
+  app.evaluate(`state.currentUser={...state.data.users[0],isGuest:false,isPlatformAdmin:true}`);
+  app.router.get('/api/sync/config', { gongfengProjectId: '1001', gongfengMcpUrl: 'https://mcp.example/gongfeng', tapdMcpUrl: 'https://mcp.example/tapd', autoSyncIntervalSec: 300 });
+  app.router.put('/api/sync/config', call => call.body);
+  app.evaluate(`renderPlatformAdminPanel()`);
+  await settle(8);
+  app.document.querySelector('[data-platform-tab="externalSync"]').click();
+  const form = app.document.querySelector('#platformSyncForm');
+  assert.equal(form.elements.gongfengMcpUrl.value, 'https://mcp.example/gongfeng');
+  assert.equal(form.elements.tapdMcpUrl.value, 'https://mcp.example/tapd');
+  form.elements.gongfengMcpUrl.value = 'https://mcp.example/gongfeng-v2';
+  form.elements.autoSyncIntervalSec.value = '120';
+  form.dispatchEvent(new app.window.Event('submit', { bubbles: true, cancelable: true }));
+  await settle(6);
+  const call = app.router.calls.find(c => c.method === 'PUT' && c.path === '/api/sync/config');
+  assert.equal(call.body.gongfengProjectId, '1001');
+  assert.equal(call.body.gongfengMcpUrl, 'https://mcp.example/gongfeng-v2');
+  assert.equal(call.body.autoSyncIntervalSec, 120);
+  assert.equal('autoSyncEnabled' in call.body, false);
 });
 
 test('clearing the public address requires confirmation and reports the resulting source', async (t) => {
@@ -271,6 +300,61 @@ test('platform admins create accounts and reset passwords from the page', async 
   search.value = 'octo';
   search.dispatchEvent(new app.window.Event('input', { bubbles: true }));
   assert.equal(card.querySelectorAll('[data-account-row]').length, 1);
+});
+
+// Issue #11: 停用 a departed member after a danger confirm, show the status,
+// and 启用 again; an administrator has no 停用 on their own row.
+test('platform admins disable and enable accounts from the member list', async (t) => {
+  const app = await loadApp();
+  t.after(app.close);
+  app.evaluate(`state.currentUser={...state.data.users[0],id:1,loginName:'owner',isGuest:false,isPlatformAdmin:true}`);
+  let accounts = [
+    { userId: 1, loginName: 'owner', admin: true, password: true },
+    { userId: 2, loginName: 'leaver', admin: false, password: true },
+  ];
+  app.router.get('/api/platform/admins', []);
+  app.router.get('/api/platform/accounts', () => ({ accounts, signupEnabled: false }));
+  app.router.put('/api/platform/accounts/2/disabled', (call) => {
+    accounts = accounts.map((a) => (a.userId === 2 ? { ...a, disabled: call.body.disabled, disabledBy: call.body.disabled ? 'owner' : '', disabledAt: call.body.disabled ? '2026-11-30T08:00:00Z' : undefined } : a));
+    return accounts[1];
+  });
+  app.evaluate(`renderPlatformAdminPanel()`);
+  await settle(8);
+  const card = app.document.querySelector('#platformAccountsCard');
+  const row = (id) => card.querySelector(`[data-account-row="${id}"]`);
+  assert.match(card.textContent, /离职后可以停用账号/);
+  assert.ok(!row(1).querySelector('[data-disable-account]'), 'no 停用 on your own account');
+  const disable = row(2).querySelector('[data-disable-account="2"]');
+  assert.equal(disable.textContent, '停用');
+
+  // Cancelling the confirm changes nothing.
+  disable.click();
+  await settle(2);
+  const modal = app.document.querySelector('#confirmModal');
+  assert.match(modal.textContent, /停用账号 leaver/);
+  assert.match(modal.textContent, /API Token 同时失效/);
+  assert.match(modal.textContent, /都会保留/);
+  app.document.querySelector('#confirmCancelBtn').click();
+  await settle(2);
+  assert.equal(app.router.calls.filter((c) => c.path === '/api/platform/accounts/2/disabled').length, 0);
+
+  row(2).querySelector('[data-disable-account="2"]').click();
+  await settle(2);
+  app.document.querySelector('#confirmOkBtn').click();
+  await settle(6);
+  const call = app.router.calls.find((c) => c.path === '/api/platform/accounts/2/disabled');
+  assert.deepEqual(call.body, { disabled: true });
+  assert.ok(row(2).classList.contains('is-disabled'));
+  assert.match(row(2).textContent, /已停用/);
+  assert.match(row(2).querySelector('.source-disabled').title, /owner/);
+  assert.ok(!row(2).querySelector('[data-reset-account]'), 'a disabled account has no 重置密码');
+
+  row(2).querySelector('[data-enable-account="2"]').click();
+  await settle(6);
+  assert.deepEqual(app.router.calls.filter((c) => c.path === '/api/platform/accounts/2/disabled').at(-1).body, { disabled: false });
+  assert.ok(!row(2).classList.contains('is-disabled'));
+  assert.ok(row(2).querySelector('[data-disable-account="2"]'));
+  assert.ok(row(2).querySelector('[data-reset-account="2"]'));
 });
 
 test('platform admins share a CodeBuddy key limited to the models they pick', async (t) => {

@@ -2,7 +2,7 @@
 
 English | [简体中文](usage.zh-CN.md)
 
-> **Legacy.** LoopForge Local runs built-in Classic and Portable workflows inside your coding assistant without a LoopForge server. You can keep using a published version for existing projects.
+> **Deprecated — planned sunset (Local only).** LoopForge Local (`loopforge-cli`) is planned to be sunset and is no longer actively maintained (no new features or releases are planned). This applies only to LoopForge Local; the self-hosted **LoopForge platform** is unaffected and continues active development. Existing projects can continue using a published version, and new setups are recommended to use the platform (with MCP integration below).
 
 ## Connect to LoopForge with MCP
 

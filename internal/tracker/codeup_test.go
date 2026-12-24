@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"agentflow/internal/domain"
 	"agentflow/internal/repo"
@@ -69,7 +70,7 @@ const (
 // codeupTestServer simulates the Codeup OpenAPI: repository id resolution, the
 // organization-scoped change-request list, create and merge. It records writes
 // and the decoded create/merge bodies for assertions.
-func codeupTestServer(t *testing.T, listJSON string) (*httptest.Server, *[]string, *map[string]any, *map[string]any) {
+func codeupTestServer(t *testing.T, listJSON string, compareJSON ...string) (*httptest.Server, *[]string, *map[string]any, *map[string]any) {
 	t.Helper()
 	var writes []string
 	var createBody, mergeBody map[string]any
@@ -86,10 +87,21 @@ func codeupTestServer(t *testing.T, listJSON string) (*httptest.Server, *[]strin
 				t.Errorf("list must filter by the resolved repository id, got %q", r.URL.RawQuery)
 			}
 			_, _ = w.Write([]byte(listJSON))
+		case r.Method == http.MethodGet && r.URL.EscapedPath() == codeupTestRepoBase+"/compares":
+			if r.URL.Query().Get("from") != "master" || r.URL.Query().Get("to") != "feature/work" || len(compareJSON) != 1 {
+				t.Errorf("unexpected comparison: %s", r.URL.RawQuery)
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			_, _ = w.Write([]byte(compareJSON[0]))
+		case r.Method == http.MethodGet && r.URL.EscapedPath() == codeupTestRepoBase+"/changeRequests/5/diffs/patches":
+			_, _ = w.Write([]byte(`[{"relatedMergeItemType":"MERGE_SOURCE","versionNo":2,"commitId":"current"},{"relatedMergeItemType":"MERGE_SOURCE","versionNo":1,"commitId":"old"},{"relatedMergeItemType":"MERGE_TARGET","versionNo":3,"commitId":"target"}]`))
+		case r.Method == http.MethodGet && r.URL.EscapedPath() == codeupTestRepoBase+"/changeRequests/6/diffs/patches":
+			_, _ = w.Write([]byte(`[]`))
 		case r.Method == http.MethodPost && r.URL.EscapedPath() == codeupTestRepoBase+"/changeRequests":
 			writes = append(writes, "POST create")
 			_ = json.NewDecoder(r.Body).Decode(&createBody)
-			_, _ = w.Write([]byte(`{"localId":21,"state":"UNDER_REVIEW","sourceBranch":"feature/work","targetBranch":"master","detailUrl":"https://codeup.aliyun.com/` + codeupTestOrg + `/team/app/change/21"}`))
+			_, _ = w.Write([]byte(`{"sourceProjectId":2813489,"targetProjectId":2813489,"localId":21,"state":"UNDER_REVIEW","sourceBranch":"feature/work","targetBranch":"master","detailUrl":"https://codeup.aliyun.com/` + codeupTestOrg + `/team/app/change/21"}`))
 		case r.Method == http.MethodPost && strings.HasPrefix(r.URL.EscapedPath(), codeupTestRepoBase+"/changeRequests/") && strings.HasSuffix(r.URL.EscapedPath(), "/merge"):
 			id := strings.TrimSuffix(strings.TrimPrefix(r.URL.EscapedPath(), codeupTestRepoBase+"/changeRequests/"), "/merge")
 			writes = append(writes, "POST merge "+id)
@@ -131,7 +143,7 @@ func TestCodeupEnsureAndMergeBranchMR(t *testing.T) {
 
 	t.Run("merge existing open without create", func(t *testing.T) {
 		s, _ := codeupTestStore(t)
-		list := `[{"localId":7,"state":"TO_BE_MERGED","sourceBranch":"feature/work","targetBranch":"master","detailUrl":"https://codeup.aliyun.com/` + codeupTestOrg + `/team/app/change/7"}]`
+		list := `[{"sourceProjectId":2813489,"targetProjectId":2813489,"localId":7,"state":"TO_BE_MERGED","sourceBranch":"feature/work","targetBranch":"master","detailUrl":"https://codeup.aliyun.com/` + codeupTestOrg + `/team/app/change/7"}]`
 		srv, writes, _, mergeBody := codeupTestServer(t, list)
 		s.codeupAPIBase = srv.URL
 		ref, err := s.EnsureAndMergeBranchMR(project, "feature/work", "master", "", "")
@@ -148,8 +160,8 @@ func TestCodeupEnsureAndMergeBranchMR(t *testing.T) {
 
 	t.Run("short-circuit already merged", func(t *testing.T) {
 		s, _ := codeupTestStore(t)
-		list := `[{"localId":9,"state":"MERGED","sourceBranch":"feature/work","targetBranch":"master","mergedRevision":"abc"}]`
-		srv, writes, _, _ := codeupTestServer(t, list)
+		list := `[{"sourceProjectId":2813489,"targetProjectId":2813489,"localId":9,"state":"MERGED","sourceBranch":"feature/work","targetBranch":"master","mergedRevision":"abc"}]`
+		srv, writes, _, _ := codeupTestServer(t, list, `{"commits":[]}`)
 		s.codeupAPIBase = srv.URL
 		ref, err := s.EnsureAndMergeBranchMR(project, "feature/work", "master", "", "")
 		if err != nil || ref != "!9" {
@@ -164,10 +176,10 @@ func TestCodeupEnsureAndMergeBranchMR(t *testing.T) {
 func TestCodeupFindBranchMRAndInto(t *testing.T) {
 	s, r := codeupTestStore(t)
 	list := `[
-		{"localId":7,"state":"UNDER_REVIEW","sourceBranch":"feature/work","targetBranch":"master","detailUrl":"https://codeup.aliyun.com/` + codeupTestOrg + `/team/app/change/7"},
-		{"localId":5,"state":"MERGED","sourceBranch":"feature/work","targetBranch":"master","mergedRevision":"old"},
-		{"localId":8,"state":"CLOSED","sourceBranch":"feature/work","targetBranch":"master"},
-		{"localId":9,"state":"UNDER_DEV","sourceBranch":"other","targetBranch":"master"}
+		{"sourceProjectId":2813489,"targetProjectId":2813489,"localId":7,"state":"UNDER_REVIEW","sourceBranch":"feature/work","targetBranch":"master","detailUrl":"https://codeup.aliyun.com/` + codeupTestOrg + `/team/app/change/7"},
+		{"sourceProjectId":2813489,"targetProjectId":2813489,"localId":5,"state":"MERGED","sourceBranch":"feature/work","targetBranch":"master","mergedRevision":"old"},
+		{"sourceProjectId":2813489,"targetProjectId":2813489,"localId":8,"state":"CLOSED","sourceBranch":"feature/work","targetBranch":"master"},
+		{"sourceProjectId":2813489,"targetProjectId":2813489,"localId":9,"state":"UNDER_DEV","sourceBranch":"other","targetBranch":"master"}
 	]`
 	srv, _, _, _ := codeupTestServer(t, list)
 	s.codeupAPIBase = srv.URL
@@ -190,6 +202,79 @@ func TestCodeupFindBranchMRAndInto(t *testing.T) {
 	for _, mr := range into {
 		if mr.TargetBranch != "master" || mr.Project != r.GongfengProjectID {
 			t.Fatalf("unexpected MR in result: %+v", mr)
+		}
+	}
+}
+
+func TestCodeupBranchReuseAndForks(t *testing.T) {
+	const merged = `{"localId":9,"state":"MERGED","sourceBranch":"feature/work","targetBranch":"master","sourceProjectId":2813489,"targetProjectId":2813489}`
+	const fork = `{"localId":33,"state":"UNDER_REVIEW","sourceBranch":"feature/work","targetBranch":"master","sourceProjectId":22,"targetProjectId":2813489}`
+	const wrongTarget = `{"localId":34,"state":"UNDER_REVIEW","sourceBranch":"feature/work","targetBranch":"master","sourceProjectId":2813489,"targetProjectId":22}`
+	const open = `{"localId":8,"state":"UNDER_REVIEW","sourceBranch":"feature/work","targetBranch":"master","sourceProjectId":2813489,"targetProjectId":2813489}`
+	for _, tc := range []struct{ list, comparison, want string }{
+		{"[" + merged + "," + fork + "," + wrongTarget + "," + open + "]", "", "POST merge 8"},
+		{"[" + merged + "," + fork + "]", `{"commits":[{"id":"new"}]}`, "POST create,POST merge 21"},
+		{"[" + fork + "," + wrongTarget + "]", "", "POST create,POST merge 21"},
+		{"[" + merged + "]", `{}`, ""},
+	} {
+		s, r := codeupTestStore(t)
+		srv, writes, _, _ := codeupTestServer(t, tc.list, tc.comparison)
+		s.codeupAPIBase = srv.URL
+		_, err := s.EnsureAndMergeBranchMR(r.GongfengProjectID, "feature/work", "master", "", "")
+		if (err != nil) != (tc.want == "") || strings.Join(*writes, ",") != tc.want {
+			t.Fatalf("list=%s writes=%v err=%v", tc.list, *writes, err)
+		}
+	}
+}
+
+func TestCodeupGateReadsMergedSourceVersion(t *testing.T) {
+	for _, id := range []string{"5", "6"} {
+		s, r := codeupTestStore(t)
+		list := `[{"localId":7,"sourceProjectId":123,"targetProjectId":2813489,"state":"UNDER_REVIEW","sourceBranch":"feature/work","targetBranch":"master"},
+		  {"localId":` + id + `,"sourceProjectId":2813489,"targetProjectId":2813489,"state":"MERGED","sourceBranch":"feature/work","targetBranch":"master","mergedRevision":"merge-result"}]`
+		srv, _, _, _ := codeupTestServer(t, list)
+		s.codeupAPIBase = srv.URL
+		mrs, err := s.FindBranchMRsInto(domain.BranchMRQuery{ProjectID: "pub", RemoteProject: r.GongfengProjectID, SourceBranch: "feature/work", TargetBranch: "master"})
+		if id == "6" {
+			if err == nil || len(mrs) != 0 {
+				t.Fatalf("unknown source accepted: %+v", mrs)
+			}
+		} else if err != nil || len(mrs) != 1 || mrs[0].HeadSHA != "current" {
+			t.Fatalf("unexpected source %+v %v", mrs, err)
+		}
+	}
+}
+
+func TestCodeupRefreshByLocalIDStopsPollingMerged(t *testing.T) {
+	s, r := codeupTestStore(t)
+	store := s.projectAuth.(*repo.Store)
+	project := r.GongfengProjectID
+	if err := store.EnsureMRDeliveryState(project, 3001, domain.GongfengMRURL(project, 3001), ""); err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != "GET" || r.URL.EscapedPath() != codeupTestRepoBase+"/changeRequests/3001" {
+			t.Errorf("unexpected lookup: %s", r.URL)
+		}
+		_, _ = w.Write([]byte(`{"localId":3001,"status":"MERGED","targetBranch":"master","updateTime":"2025-01-01T01:02:03Z"}`))
+	}))
+	defer srv.Close()
+	s.codeupAPIBase = srv.URL
+	if err := s.refreshCodeupDelivery(store, project, 3001); err != nil {
+		t.Fatal(err)
+	}
+	key := domain.MRDeliveryKey{Project: project, IID: 3001}
+	row := store.MRDeliveryStatesMap([]domain.MRDeliveryKey{key})[key]
+	if row.State != "merged" || row.TargetBranch != "master" || !row.MergedAt.IsZero() {
+		t.Fatalf("unexpected merged state: %+v", row)
+	}
+	pending, err := store.MRDeliveryStatesNeedingRefresh(time.Now().Add(time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, mr := range pending {
+		if mr.MRProject == project && mr.MRIID == 3001 {
+			t.Fatal("terminal MR was queued again")
 		}
 	}
 }

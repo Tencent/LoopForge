@@ -2,6 +2,7 @@ import React, { useState, useRef } from "react";
 import { createRoot } from "react-dom/client";
 import { flushSync } from "react-dom";
 import ReferenceInput from "./ReferenceInput";
+import { uiText } from "./display-copy.js";
 import inputStyles from "./reference-input.css?inline";
 import mentionStyles from "./mention-context.css?inline";
 import iconStyles from "./harness-icons.css?inline";
@@ -61,8 +62,10 @@ function PromptEditor({ value, onChange, onError }) {
         </footer>
       </div>
       <p id="schedule-prompt-hint" className="schedule-field-hint">
-        到点以与主页 AI 对话相同的完全权限执行提示词，可按需读写平台、启动
-        LOOP、操作工作区及浏览器。
+        {uiText(
+          "到点以与主页 AI 对话相同的完全权限执行提示词，可按需读写平台、启动 LOOP、操作工作区及浏览器。",
+          "Runs at the scheduled time with the same full permissions as main AI chat — can read/write platform data, start LOOPs, and use workspaces and browser.",
+        )}
       </p>
     </div>
   );
@@ -79,6 +82,7 @@ export function mountPromptEditor(host, { value, onChange, onError }) {
     container = document.createElement("div");
   style.textContent = inputStyles + mentionStyles + iconStyles + styles;
   shadow.append(style, container);
+  window.lfTranslateRoot?.(shadow);
   const root = createRoot(container);
   let current = value,
     revision = 0,

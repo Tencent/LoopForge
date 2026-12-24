@@ -59,6 +59,17 @@ test('English mode translates every page title and the copy the app renders into
   window.close();
 });
 
+test('the profile appearance group and each theme are translated in English', async (t) => {
+  const app = await loadApp({ dispatchReady: false });
+  t.after(app.close);
+  const segment = app.evaluate('themeSegmentHTML()');
+  const window = await englishPage('<html><body>' + segment + '</body></html>');
+  t.after(() => window.close());
+  const document = window.document;
+  assert.equal(document.querySelector('#uppThemeLabel').textContent, 'Appearance');
+  assert.deepEqual(Array.from(document.querySelectorAll('[data-theme-pref]'), el => el.textContent.trim()), ['Light', 'Dark', 'System default']);
+});
+
 test('English mode translates the LOOP evaluation and writeback action', async (t) => {
   const app = await loadApp({ dispatchReady: false });
   t.after(app.close);
@@ -89,11 +100,11 @@ test('English mode translates the 个人配置 credential panel and the hints th
     '请先在个人配置中配置自己的 CodeBuddy API Key', '请先配置个人 CodeBuddy API Key',
     '使用仓库进行需求分析、访问私有代码或提交 PR 前，请先配置 Git 访问令牌。LOOP 使用需求责任人的 Token，未指定时使用项目 Owner 的 Token。',
     // The shared-key refusal lists the allowed models, so only its two sentences are in the dictionary.
-    '未配置个人 CodeBuddy API Key 时只能使用平台管理员允许的模型（glm-5.1、kimi-k2.6）。要使用其他模型，请先在个人配置中配置自己的 CodeBuddy API Key']) {
+    '平台共享 CodeBuddy 支持以下模型（glm-5.1、kimi-k2.6）。使用其他模型时，请选择已配置个人凭据的执行器']) {
     assert.doesNotMatch(window.lfTranslate(text), HAN, text);
   }
-  assert.equal(window.lfTranslate('未配置个人 CodeBuddy API Key 时只能使用平台管理员允许的模型（glm-5.1、kimi-k2.6）。要使用其他模型，请先在个人配置中配置自己的 CodeBuddy API Key'),
-    'Without a personal CodeBuddy API key you can only use the models a platform admin allowed (glm-5.1, kimi-k2.6). To use other models, set your own CodeBuddy API key in Personal settings first');
+  assert.equal(window.lfTranslate('平台共享 CodeBuddy 支持以下模型（glm-5.1、kimi-k2.6）。使用其他模型时，请选择已配置个人凭据的执行器'),
+    'Platform-shared CodeBuddy supports these models (glm-5.1, kimi-k2.6). For other models, select an executor with your own credentials');
   window.close();
 });
 

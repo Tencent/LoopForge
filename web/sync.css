@@ -298,7 +298,7 @@
 /* 分页 */
 #aiSchedulesView .sched-exec-pager { display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;padding:12px 20px;border-top:1px solid var(--hui-border-soft);font-size:13px;color:var(--hui-secondary); }
 #aiSchedulesView .sched-exec-pager[hidden] { display:none; }
-#aiSchedulesView .sched-exec-page-size { display:inline-flex;align-items:center;gap:8px; }
+#aiSchedulesView .sched-exec-page-size { display:inline-flex;align-items:center;gap:8px;flex-shrink:0;white-space:nowrap; }
 #aiSchedulesView .sched-exec-page-size select { height:30px;min-width:84px;font-size:13px; }
 #aiSchedulesView .sched-exec-pages { display:flex;align-items:center;gap:4px; }
 #aiSchedulesView .sched-exec-page { display:grid;place-items:center;min-width:30px;height:30px;padding:0 6px;border:1px solid transparent;border-radius:7px;background:transparent;color:var(--hui-text);font:400 13px/1 var(--hui-sans);font-variant-numeric:tabular-nums;cursor:pointer; }
@@ -324,6 +324,8 @@
 #scheduleModal .schedule-head[hidden], #scheduleModal .schedule-job-list[hidden] { display:none; }
 #scheduleModal .schedule-fields>div>label:not(.schedule-check) { font-size:12.5px;font-weight:500; }
 #scheduleModal .schedule-field-hint { font-size:12px; }
+#scheduleModal .schedule-field-hint:empty { display:none; }
+#scheduleModal .schedule-session-settings > summary { margin-bottom:8px; cursor:pointer; color:var(--hui-text); }
 #scheduleModal .schedule-session-keep { margin-top:12px; }
 #scheduleModal .schedule-session-keep[hidden] { display:none; }
 #scheduleModal .schedule-job-main b { font-size:13px; }
@@ -366,6 +368,22 @@
 .shared-schedule-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 12px; }
 .shared-schedule-origin, .shared-schedule-diff small { color: var(--hui-muted); font-size: 12px; }
 .shared-schedule-origin { display: block; margin-top: 4px; }
+.schedule-ref-warning-badge { margin-left: 6px; vertical-align: middle; }
+.schedule-ref-warning-banner { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; margin-top: 8px; padding: 10px 12px; border-radius: var(--hui-r-md, 8px); border: 1px solid var(--hui-warn-border, rgba(217, 119, 6, 0.35)); background: var(--hui-warn-soft, rgba(245, 158, 11, 0.1)); color: var(--hui-text, #111827); font-size: 12.5px; line-height: 1.5; }
+.schedule-ref-warning-banner[hidden] { display: none; }
+.schedule-ref-warning-banner b { display: block; color: var(--hui-warn, #b45309); margin-bottom: 2px; }
+.schedule-ref-warning-banner .button { flex-shrink: 0; }
+.shared-schedule-preflight { margin-top: 10px; padding: 10px 12px; border-radius: var(--hui-r-md, 8px); border: 1px solid var(--hui-border, #e5e7eb); background: var(--hui-soft, #f9fafb); font-size: 12.5px; line-height: 1.5; }
+.shared-schedule-preflight[hidden] { display: none; }
+.shared-schedule-preflight.is-warn { border-color: var(--hui-warn-border, rgba(217, 119, 6, 0.35)); background: var(--hui-warn-soft, rgba(245, 158, 11, 0.08)); }
+.shared-schedule-preflight.is-danger { border-color: var(--hui-danger-border, rgba(220, 38, 38, 0.35)); background: var(--hui-danger-soft, rgba(220, 38, 38, 0.08)); }
+.shared-schedule-preflight-title { display: block; font-weight: 600; margin-bottom: 6px; color: var(--hui-text, #111827); }
+.shared-schedule-preflight.is-warn .shared-schedule-preflight-title { color: var(--hui-warn, #b45309); }
+.shared-schedule-preflight.is-danger .shared-schedule-preflight-title { color: var(--hui-danger, #b91c1c); }
+.shared-schedule-preflight-list { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 5px; }
+.shared-schedule-preflight-list li { display: flex; align-items: baseline; gap: 6px; flex-wrap: wrap; }
+.shared-schedule-preflight-via { color: var(--hui-muted, #6b7280); font-size: 12px; }
+.shared-schedule-confirm { display: flex; align-items: flex-start; gap: 8px; margin-top: 10px; padding-top: 8px; border-top: 1px solid var(--hui-border, rgba(0, 0, 0, 0.08)); font-weight: 500; cursor: pointer; }
 .shared-schedule-values { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 14px; margin: 16px 0; }
 .shared-schedule-parameter-rows { display: grid; gap: 10px; }
 .shared-schedule-parameter-row { display: grid; grid-template-columns: 1fr 1fr 90px 1fr auto auto; gap: 8px; align-items: end; padding: 12px; border: 1px solid var(--hui-border); border-radius: 10px; }
@@ -398,3 +416,18 @@
 .shared-schedule-version-editor .shared-schedule-diff pre { max-height:180px; }
 @media(max-width:720px) { .shared-schedule-version-editor .shared-schedule-section-head { align-items:flex-start;flex-direction:column;gap:10px; } }
 #sharedScheduleVersionEditor .shared-schedule-version-select { display:flex;flex:none;align-items:center;gap:12px;margin:0;white-space:nowrap; }
+
+/* Settings modal latest-execution bar, save-and-run footer, and row jump pill */
+.schedule-latest-exec { display:flex;flex-direction:column;gap:8px;padding:12px 14px;border:1px solid var(--hui-border,var(--line));border-radius:10px;background:var(--hui-canvas,var(--bg-soft)); }
+.schedule-latest-exec-head { display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px 12px; }
+.schedule-latest-exec-meta { display:flex;align-items:center;flex-wrap:wrap;gap:8px;font-size:12px;color:var(--hui-secondary,var(--muted-2)); }
+.schedule-latest-exec-meta b { color:var(--hui-text,var(--text));font-weight:600; }
+.schedule-latest-exec-actions { display:inline-flex;align-items:center;flex-wrap:wrap;gap:6px;flex:none; }
+.schedule-latest-exec-summary { margin:0;font-size:12px;line-height:1.5;color:var(--hui-secondary,var(--muted-2));overflow-wrap:anywhere; }
+.schedule-latest-exec-summary.is-error { color:var(--hui-error,var(--red)); }
+.schedule-form-action-buttons { display:inline-flex;align-items:center;gap:8px;margin-left:auto;flex-wrap:wrap; }
+.schedule-open-after-run { font-size:12px;font-weight:500;color:var(--hui-secondary,var(--muted-2)); }
+.schedule-latest-btn { white-space:nowrap; }
+.schedule-latest-btn[data-tone="info"] { color:var(--hui-info);border-color:color-mix(in srgb,var(--hui-info) 30%,var(--hui-border));background:color-mix(in srgb,var(--hui-info) 8%,var(--hui-surface)); }
+.schedule-latest-btn[data-tone="success"] { color:var(--hui-success);border-color:color-mix(in srgb,var(--hui-success) 30%,var(--hui-border));background:color-mix(in srgb,var(--hui-success) 8%,var(--hui-surface)); }
+.schedule-latest-btn[data-tone="error"] { color:var(--hui-error);border-color:color-mix(in srgb,var(--hui-error) 30%,var(--hui-border));background:color-mix(in srgb,var(--hui-error) 8%,var(--hui-surface)); }

@@ -35,7 +35,7 @@ func TestEvolutionReplayRejectsExternalWorkflows(t *testing.T) {
 			w.Nodes[0].Type = "script"
 			w.Nodes[0].Script = "exit 0"
 		}, "script"},
-		{"nested SOP", func(w *domain.WorkflowDefinition, _ *domain.AgentDefinition, _ *domain.Run) { w.Nodes[0].Type = "sop" }, "sop"},
+		{"nested LOOP", func(w *domain.WorkflowDefinition, _ *domain.AgentDefinition, _ *domain.Run) { w.Nodes[0].Type = "sop" }, "sop 类型（脚本、命令和子 LOOP 不在首版范围内）"},
 		{"external credential", func(w *domain.WorkflowDefinition, _ *domain.AgentDefinition, _ *domain.Run) {
 			w.Nodes[0].CredentialEnv = map[string]string{"TOKEN": "deployment"}
 		}, "外部凭据"},
@@ -79,21 +79,61 @@ func TestEvolutionReplayRejectsExternalWorkflows(t *testing.T) {
 	if err := e.ValidateEvolutionReplay(domain.Run{WorkflowID: wf.ID}); err != nil {
 		t.Fatal(err)
 	}
-	// Local command verification gates without bound repos or external credentials are allowed in replay.
+	// Command verification gates are ONLY allowed in replay when the workflow runs
+	// in a cloud non-privileged Docker sandbox (where gate commands execute inside
+	// an ephemeral `--network none` container while Agent keeps model API access).
 	cmdAgent := agent
 	cmdAgent.ID = "replay-safe-cmd"
 	cmdAgent.Verification = []domain.VerificationGate{{ID: "command", Mode: "command", Commands: []string{"exit 0"}, ExecutionScope: "run"}}
-	cmdWF := wf
-	cmdWF.ID = "replay-safety-cmd"
-	cmdWF.Nodes = []domain.WorkflowNode{{ID: "work", Type: "agent", AgentID: cmdAgent.ID}}
 	if err := st.PutAgent(cmdAgent); err != nil {
 		t.Fatal(err)
 	}
-	if err := st.PutWorkflow(cmdWF); err != nil {
+	// 1. Native sandbox must reject command gate in replay.
+	cmdNativeWF := wf
+	cmdNativeWF.ID = "replay-cmd-native"
+	cmdNativeWF.Nodes = []domain.WorkflowNode{{ID: "work", Type: "agent", AgentID: cmdAgent.ID}}
+	if err := st.PutWorkflow(cmdNativeWF); err != nil {
 		t.Fatal(err)
 	}
-	if err := e.ValidateEvolutionReplay(domain.Run{WorkflowID: cmdWF.ID}); err != nil {
-		t.Fatalf("expected local command verification gate to be allowed in replay, got: %v", err)
+	if err := e.ValidateEvolutionReplay(domain.Run{WorkflowID: cmdNativeWF.ID}); err == nil || !strings.Contains(err.Error(), "非特权 Docker") {
+		t.Fatalf("expected command gate on native sandbox to be rejected, got: %v", err)
+	}
+	// 2. Privileged Docker sandbox must reject command gate in replay.
+	dockerFile := &domain.SandboxDockerfile{Content: "FROM alpine:3.20\n"}
+	privDocker := domain.SandboxProfile{ID: "docker-priv", Name: "Priv Docker", Driver: domain.SandboxDriverDocker, Privileged: true, NetworkDisabled: true, Dockerfile: dockerFile}
+	if err := st.PutSandbox(privDocker); err != nil {
+		t.Fatal(err)
+	}
+	cmdPrivWF := cmdNativeWF
+	cmdPrivWF.ID = "replay-cmd-docker-priv"
+	cmdPrivWF.SandboxProfileID = privDocker.ID
+	if err := st.PutWorkflow(cmdPrivWF); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.ValidateEvolutionReplay(domain.Run{WorkflowID: cmdPrivWF.ID}); err == nil || !strings.Contains(err.Error(), "非特权 Docker") {
+		t.Fatalf("expected command gate on privileged docker sandbox to be rejected, got: %v", err)
+	}
+	// 3. Non-privileged Docker sandbox (e.g. generic-docker) allows command gate in cloud replay
+	// because gateExec runs the gate command in an ephemeral `--network none` container.
+	stdDocker := domain.SandboxProfile{ID: "docker-std", Name: "Std Docker", Driver: domain.SandboxDriverDocker, Dockerfile: dockerFile}
+	if err := st.PutSandbox(stdDocker); err != nil {
+		t.Fatal(err)
+	}
+	cmdStdDockerWF := cmdNativeWF
+	cmdStdDockerWF.ID = "replay-cmd-docker-std"
+	cmdStdDockerWF.SandboxProfileID = stdDocker.ID
+	if err := st.PutWorkflow(cmdStdDockerWF); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.ValidateEvolutionReplay(domain.Run{WorkflowID: cmdStdDockerWF.ID}); err != nil {
+		t.Fatalf("expected command gate on non-privileged docker sandbox to be allowed, got: %v", err)
+	}
+	// 4. Remote runner execution mode must reject command gate in replay even with a Docker profile.
+	if err := e.ValidateEvolutionReplay(domain.Run{
+		WorkflowID:       cmdStdDockerWF.ID,
+		ExecutionContext: domain.TelemetryContext{ExecutionMode: domain.ExecutionModeRunner},
+	}); err == nil || !strings.Contains(err.Error(), "非特权 Docker") {
+		t.Fatalf("expected remote runner command gate in replay to be rejected, got: %v", err)
 	}
 }
 
@@ -186,9 +226,10 @@ func TestEvolutionReplayRunnerDispatchHasNoExternalBindings(t *testing.T) {
 	runner := cvERunner(t, e, "restricted-runner", domain.RunnerStatusOnline, "codex")
 	run := cvERunnerRun("restricted-dispatch", runner.ID)
 	run.ExecutionContext.ProjectID, run.ExecutionContext.Purpose = "welcome", domain.RunPurposeEvolutionReplay
+	run = leaseRunnerDispatch(t, e, run)
 	node := domain.WorkflowNode{ID: "work", Type: "agent"}
 	sb := &runEnvironment{credentials: runtime.RunCredentials{Codex: runtime.ProviderCredential{APIKey: "model-test"}}}
-	if _, err := e.dispatchRunnerTask(context.Background(), runner.ID, run, node, sb, "workspace", domain.ExecutorDefinition{Kind: "codex"}, domain.AgentDefinition{ID: "role"}, domain.AgentAssetBundle{}, "test", "inv", runtime.InvocationOptions{}, nil); err == nil || !strings.Contains(err.Error(), "本机登录") {
+	if _, err := e.dispatchRunnerTask(context.Background(), runner.ID, run, run.Generation, node, sb, "workspace", domain.ExecutorDefinition{Kind: "codex"}, domain.AgentDefinition{ID: "role"}, domain.AgentAssetBundle{}, "test", "inv", runtime.InvocationOptions{}, nil); err == nil || !strings.Contains(err.Error(), "本机登录") {
 		t.Fatalf("replay used machine login: %v", err)
 	}
 	runner.Runtimes[0].AuthMode = domain.RuntimeAuthPersonal
@@ -196,7 +237,7 @@ func TestEvolutionReplayRunnerDispatchHasNoExternalBindings(t *testing.T) {
 	if err := e.repo.PutRunner(runner); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := e.dispatchRunnerTask(context.Background(), runner.ID, run, node, sb, "workspace", domain.ExecutorDefinition{Kind: "codex"}, domain.AgentDefinition{ID: "role"}, domain.AgentAssetBundle{}, "test", "inv", runtime.InvocationOptions{}, nil); err == nil || !strings.Contains(err.Error(), domain.RunnerVersionEvolutionReplay) {
+	if _, err := e.dispatchRunnerTask(context.Background(), runner.ID, run, run.Generation, node, sb, "workspace", domain.ExecutorDefinition{Kind: "codex"}, domain.AgentDefinition{ID: "role"}, domain.AgentAssetBundle{}, "test", "inv", runtime.InvocationOptions{}, nil); err == nil || !strings.Contains(err.Error(), domain.RunnerVersionEvolutionReplay) {
 		t.Fatalf("old runner must be rejected for evolution replay: %v", err)
 	}
 	runner.RunnerVersion = domain.RunnerVersionEvolutionReplay
@@ -205,7 +246,7 @@ func TestEvolutionReplayRunnerDispatchHasNoExternalBindings(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	if _, err := e.dispatchRunnerTask(ctx, runner.ID, run, node, sb, "workspace", domain.ExecutorDefinition{Kind: "codex"}, domain.AgentDefinition{ID: "role"}, domain.AgentAssetBundle{}, "test", "inv", runtime.InvocationOptions{}, nil); !errors.Is(err, context.Canceled) {
+	if _, err := e.dispatchRunnerTask(ctx, runner.ID, run, run.Generation, node, sb, "workspace", domain.ExecutorDefinition{Kind: "codex"}, domain.AgentDefinition{ID: "role"}, domain.AgentAssetBundle{}, "test", "inv", runtime.InvocationOptions{}, nil); !errors.Is(err, context.Canceled) {
 		t.Fatalf("dispatch: %v", err)
 	}
 	tasks := e.repo.RunnerTasks()
