@@ -4049,18 +4049,17 @@ async function recheckViewedReview(runId){
       throw new Error(lfT('对比版本已变化或无法核实，请重新查看代码变更后确认。','The comparison changed or cannot be verified. Review the changes again.'));
     }
   }
-  const working=viewedWorkingVersions.get(runId);
-  if(working){
-    for(const scope of ['staged','unstaged']){
-      if(!working[scope])throw new Error(lfT('工作区变更无法核实，请重新查看代码变更。','Working changes cannot be verified. Review them again.'));
-      const latest=await api(reviewEndpoint(runId)+'?base=working&scope='+scope+'&maxBytes=1',{silent:true});
-      if(latest?.base!=='working'||latest.scope!==scope||latest.runId!==runId||!Array.isArray(latest.repositories)||
-        latest.repositories.some(s=>s.problem!=='read_only'&&(s.problem||!s.state||!s.headSha))||
-        workingReviewVersion(latest.repositories)!==working[scope]){
-        throw new Error(lfT('工作区变更已变化或无法核实，请重新查看代码变更后确认。','Working changes changed or cannot be verified. Review them again.'));
-      }
-    }
+  // Only the committed HEAD and the staged tree can be delivered. Unstaged
+  // edits (including test outputs) are informational, not an approval fence.
+  const staged=viewedWorkingVersions.get(runId);
+  if(staged===undefined)return;
+  if(!staged)throw new Error(lfT('暂存版本无法核实，请重新查看代码变更。','Cannot verify the index. Review changes again.'));
+  const latest=await api(reviewEndpoint(runId)+'?base=working&scope=staged&maxBytes=1',{silent:true});
+  if(latest?.base!=='working'||latest.scope!=='staged'||latest.runId!==runId||!Array.isArray(latest.repositories)||
+    workingReviewVersion(latest.repositories)!==staged.stamp){
+    throw new Error(lfT('工作区变更已变化或无法核实，请重新查看代码变更后确认。','The staged version changed or cannot be verified. Review the changes again.'));
   }
+  return staged.proof;
 }
 function targetReviewHTML(section,index){
   const s=section,short=sha=>escapeHTML(String(sha||'').slice(0,8));
@@ -4109,7 +4108,8 @@ function workingReviewHTML(s,index,scope){
     runner_unavailable:lfT('执行机器未返回工作区变更，请确认 Runner 在线并已升级。','No working changes returned. Check that the Runner is online and up to date.'),
   };
   let out=`<h3>${escapeHTML(s.repository||s.repositoryId||lfT('仓库','Repository'))}</h3>`;
-  if(s.problem)return out+warning(names[s.problem]||lfT('无法核实工作区变更，不能视为没有改动。','Working changes cannot be verified; changes may exist.'));
+  if(s.problem==='patch_unavailable')out+=warning(lfT('仅能核实文件清单，差异正文不可用。','File list verified, but patch text is unavailable.'));
+  else if(s.problem)return out+warning(names[s.problem]||lfT('无法核实工作区变更，不能视为没有改动。','Working changes cannot be verified; changes may exist.'));
   if(!s.headSha||!s.state||!Array.isArray(s.files))return out+warning(lfT('缺少工作区版本或文件清单，无法确认变更。','Missing the work revision or file inventory.'));
   out+=`<p class="review-diff-note">${scope==='staged'?lfT('当前工作提交 → 暂存区','Work commit → index'):lfT('暂存区 → 工作区（含未跟踪文件）','Index → working tree (including untracked files)')} · <code>${escapeHTML(s.headSha.slice(0,8))}</code></p>`;
   if(s.filtered)out+=warning(lfT(`已排除 ${s.filtered} 条受限或非交付路径。`,`${s.filtered} restricted or excluded paths omitted.`));
@@ -4145,7 +4145,7 @@ async function previewReviewDiff(runId,opener,mode='target'){
       if(data?.base!=='target'||data.runId!==runId||!Array.isArray(data.repositories)||!data.repositories.length)throw new Error(lfT('未返回目标版本，请确认平台和 Runner 版本。','No target comparison returned. Check server and Runner versions.'));
       const rows=data.repositories,stamp=reviewVersion(rows);
       const changed=viewedReviewVersions.has(runId)&&viewedReviewVersions.get(runId)!==stamp;
-      if(rows.some(s=>!s.problem&&s.headSha&&s.targetSha))viewedReviewVersions.set(runId,stamp);
+      // Keep unverified targets explicit. Never substitute a recorded baseline.
       const notice=changed?`<p class="review-diff-truncated">${lfT('与上次查看的版本不同或核对状态已变化，请重新确认。','Compared revisions or verification status changed. Please review again.')}</p>`:'';
       const scopes=['staged','unstaged'],working={};
       const reads=await Promise.allSettled(scopes.map(scope=>api(endpoint+'?base=working&scope='+scope+'&maxBytes=1048576',{silent:true,signal})));
@@ -4165,12 +4165,13 @@ async function previewReviewDiff(runId,opener,mode='target'){
           }
         });
       }
-      const stamps={};
-      for(const scope of scopes){
-        const list=working[scope];
-        stamps[scope]=list.every(s=>s.problem==='read_only'||(!s.problem&&s.state&&s.headSha&&Array.isArray(s.files)))?workingReviewVersion(list):null;
-      }
-      viewedWorkingVersions.set(runId,stamps);
+      if(rows.some(s=>!s.problem&&s.headSha&&s.targetSha))viewedReviewVersions.set(runId,stamp);
+      else viewedReviewVersions.delete(runId);
+      const writable=working.staged.filter(s=>s.problem!=='read_only');
+      const verified=writable.every(s=>!s.problem&&s.repositoryId&&s.state&&s.headSha&&Array.isArray(s.files));
+      const proof=Object.fromEntries(writable.map(s=>[s.repositoryId,s.state]));
+      viewedWorkingVersions.set(runId,verified&&Object.keys(proof).length===writable.length
+        ?{stamp:workingReviewVersion(working.staged),proof}:null);
       let filter='all',unstagedOpen=false;
       const group=(label,contents)=>`<div class="review-diff-group"><h3>${escapeHTML(label)}</h3>${contents}</div>`;
       const workingSections=scope=>working[scope].map((s,i)=>`<section class="artifact-review-diff" data-i18n-skip>${workingReviewHTML(s,i,scope)}</section>`).join('');
@@ -4199,7 +4200,7 @@ async function previewReviewDiff(runId,opener,mode='target'){
             new URLSearchParams({base:'target',repositoryId:s.repositoryId,maxBytes:'1048576',offset:String(s.nextOffset||0),headSha:s.headSha,targetSha:s.targetSha});
           const page=await api(endpoint+'?'+query,{silent:true,signal});
           if(signal.aborted)return;
-          const next=page?.repositories?.[0],same=kind==='working'?workingReviewVersion([next])===workingReviewVersion([s]):reviewVersion([next])===reviewVersion([s]);
+          const next=page?.repositories?.[0],same=next&&(kind==='working'?page.scope===scope&&workingReviewVersion([next])===workingReviewVersion([s]):reviewVersion([next])===reviewVersion([s]));
           if(page?.base!==(kind==='working'?'working':'target')||page.runId!==runId||page.repositories?.length!==1||!next?.diff||next.problem||!same){
             throw new Error(lfT('对比已变化或无法续读，请刷新。','Comparison changed or unavailable. Refresh to continue.'));
           }
@@ -4456,7 +4457,7 @@ async function previewArtifact(run,artifactId,opener){
 async function runAction(id,action,body){
   if(action!=='cancel'&&queuedRunActionBlocked(id))return;
   try{
-    if(action==='approve')await recheckViewedReview(id);
+    if(action==='approve')body={...body,reviewedCode:await recheckViewedReview(id)};
     if(action==='retry'||action==='resume')await requestRunActivation(id,action,body);
     else await api(`/api/runs/${encodeURIComponent(id)}/${action}`,{method:'POST',body:JSON.stringify(body)});
     const run=await syncRunControlState(id);

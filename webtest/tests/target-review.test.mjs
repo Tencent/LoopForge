@@ -138,3 +138,19 @@ test('working patch pages retain their state and reject a changed snapshot',asyn
   assert.match($('.artifact-body').textContent,/loaded-tail/);
   assert.equal($('[data-working-more]'),null);
 });
+
+test('approve sends the staged state even if the target is unverified; unstaged drafts are not a gate',async t=>{
+  const app=await loadApp();t.after(app.close);
+  let draft='1',posted;
+  app.router.get(route,call=>{
+    const q=call.url.searchParams;
+    if(q.get('base')==='target')return response({repositoryId:'api',repository:'example',problem:'target_unavailable'});
+    return q.get('scope')==='staged'?working('staged'):working('unstaged',{state:draft.repeat(64)});
+  });
+  app.router.post('/api/runs/demo/approve',call=>{posted=call.body;return {ok:true}});
+  await app.evaluate("previewReviewDiff('demo')");
+  assert.match(app.document.querySelector('#artifactPreview').textContent,/无法核实交付目标/);
+  draft='2';
+  await app.evaluate("runAction('demo','approve',{nodeId:'accept'})");
+  assert.deepEqual(JSON.parse(JSON.stringify(posted)).reviewedCode,{api:'1'.repeat(64)});
+});
