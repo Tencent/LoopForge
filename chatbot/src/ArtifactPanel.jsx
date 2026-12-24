@@ -18,6 +18,7 @@ import "./artifact-panel.css";
 const FileText = (props) => <HarnessIcon name="doc" {...props} />;
 const FileImage = (props) => <HarnessIcon name="image" {...props} />;
 const FileCode = (props) => <HarnessIcon name="stage-ide" {...props} />;
+const Chart = (props) => <HarnessIcon name="chart" {...props} />;
 const Presentation = (props) => <HarnessIcon name="monitor" {...props} />;
 const Globe = (props) => <HarnessIcon name="globe" {...props} />;
 const GitBranch = (props) => <HarnessIcon name="workflow" {...props} />;
@@ -37,6 +38,7 @@ export function artifactIcon(a) {
       html: Globe,
       slides: Presentation,
       ppt: Presentation,
+      echarts: Chart,
       sop: GitBranch,
       "merge-request": MergeRequest,
       role: UserRound,

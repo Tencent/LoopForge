@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"io/fs"
+	"os"
 	"os/exec"
 	"regexp"
 	"strings"
@@ -42,6 +43,13 @@ func TestEChartsVendoredAndEmbedded(t *testing.T) {
 	}
 	if !strings.Contains(string(charts), "OBS_ECHARTS_VERSION='6.1.0'") || !strings.Contains(string(charts), "'/vendor/echarts/echarts.min.js?v='") {
 		t.Fatal("obs-charts.js must load the vendored ECharts 6.1.0 from the same origin")
+	}
+	chatRuntime, err := os.ReadFile("../chatbot/src/echarts-runtime.js")
+	if err != nil {
+		t.Fatalf("chat ECharts runtime missing: %v", err)
+	}
+	if !strings.Contains(string(chatRuntime), `ECHARTS_VERSION = "6.1.0"`) || !strings.Contains(string(chatRuntime), "/vendor/echarts/echarts.min.js?v=") {
+		t.Fatal("chat ECharts runtime must load the same vendored ECharts 6.1.0 from the same origin")
 	}
 }
 

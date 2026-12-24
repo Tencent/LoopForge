@@ -122,8 +122,8 @@ export function collectArtifacts(session, { language: locale = globalThis.docume
   const uploadedSource = english ? "Uploaded file" : "上传的文件";
   const referenceSource = english ? "Code reference" : "代码引用";
   const blockNames = english
-    ? { svg: "image", mermaid: "diagram", html: "page", slides: "presentation", ppt: "presentation" }
-    : { svg: "图像", mermaid: "流程图", html: "网页", slides: "演示文稿", ppt: "演示文稿" };
+    ? { svg: "image", mermaid: "diagram", echarts: "chart", html: "page", slides: "presentation", ppt: "presentation" }
+    : { svg: "图像", mermaid: "流程图", echarts: "图表", html: "网页", slides: "演示文稿", ppt: "演示文稿" };
   const artifacts = [];
   const seen = new Set();
   const offset = messageOffset(session);
@@ -234,6 +234,7 @@ export function collectArtifacts(session, { language: locale = globalThis.docume
       const extension =
         {
           mermaid: "mmd",
+          echarts: "json",
           svg: "svg",
           html: "html",
           javascript: "js",
