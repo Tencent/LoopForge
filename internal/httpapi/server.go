@@ -432,6 +432,7 @@ func newWithNotifications(s *repo.Store, e *engine.Engine, syncSvc *tracker.Serv
 	g.PUT("/api/projects", api.projects.projects)
 	g.POST("/api/projects", api.projects.projects)
 	g.GET("/api/projects/:id", api.projects.project)
+	g.PATCH("/api/projects/:id/members", api.projects.patchMembers)
 	g.GET("/api/projects/:id/credentials", api.credentials.list)
 	g.POST("/api/projects/:id/credentials", api.credentials.save)
 	g.PUT("/api/projects/:id/credentials/:credentialId", api.credentials.save)
