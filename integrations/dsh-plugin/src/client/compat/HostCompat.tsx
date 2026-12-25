@@ -54,6 +54,16 @@ const DSH_REFERENCES = `
 [data-trigger-menu] > nav ~ nav { display: none !important; }
 `
 
+// DSH 0.3 also lists installed plugins under `@`. LoopForge conversations do
+// not take those mentions; the Plugins page is unchanged. These rules exist
+// only while a LoopForge conversation is on screen, so other chats keep DSH's
+// own `@` menu.
+const DSH_PLUGINS = `
+[data-trigger-menu] [id^="dsh-slash-option-plugin-"],
+[data-trigger-menu] [class*="_sectionTitle"]:has(+ [id^="dsh-slash-option-plugin-"]),
+[data-trigger-menu] [data-source="plugin"] { display: none !important; }
+`
+
 // `/` commands LoopForge does not use: the four DSH loop commands the Host
 // shadows (registered without a built-in face, so they are the icon-less
 // command rows), DSH's model picker (the LoopForge model button replaces it)
@@ -88,7 +98,7 @@ const GUIDE = `
 [data-sidebar-right-guide] > :has([data-sidebar-right-guide-entry="terminal"]) { display: none !important; }
 `
 
-const CSS = `${HOST_RULES.map(rule => rule.selector).join(',\n')} { display: none !important; }\n${HERO_OPTIONS}\n${ATTACHMENTS}\n${DSH_REFERENCES}\n${UNUSED_COMMANDS}\n${TRAJECTORY}\n${GUIDE}\n${LOOPFORGE_SESSION_ICON_CSS}`
+const CSS = `${HOST_RULES.map(rule => rule.selector).join(',\n')} { display: none !important; }\n${HERO_OPTIONS}\n${ATTACHMENTS}\n${DSH_REFERENCES}\n${DSH_PLUGINS}\n${UNUSED_COMMANDS}\n${TRAJECTORY}\n${GUIDE}\n${LOOPFORGE_SESSION_ICON_CSS}`
 
 // The composer's own hint offers "@ files or sessions", which a LoopForge
 // conversation does not take. DSH draws the hint in a separate element and has

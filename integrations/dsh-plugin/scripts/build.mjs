@@ -26,7 +26,7 @@ const host = {
 const requireShim = {
   name: 'page-require',
   setup(b) {
-    b.onResolve({ filter: /^react(\/jsx-runtime)?$/ }, args => ({ path: args.path, namespace: 'page' }))
+    b.onResolve({ filter: /^react(-dom)?(\/jsx-runtime)?$/ }, args => ({ path: args.path, namespace: 'page' }))
     b.onLoad({ filter: /.*/, namespace: 'page' }, args => ({
       contents: `module.exports = __pageRequire(${JSON.stringify(args.path)})`,
       loader: 'js',

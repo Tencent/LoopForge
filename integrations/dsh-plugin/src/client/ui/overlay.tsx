@@ -1,7 +1,14 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react'
+import { createPortal } from 'react-dom'
 
-// Anchored overlays rendered inside the plugin's own component (fixed
-// positioning escapes clipping without touching document.body).
+// Anchored overlays. They portal to document.body: DSH 0.3's composer seat
+// uses `will-change: transform`, which turns `position: fixed` into
+// coordinates relative to that seat and lets the conversation clip the menu.
+// The portal host carries `.lf` so theme tokens still apply.
+
+function OverlayHost({ children }: { children: ReactNode }) {
+  return createPortal(<div className="lf lf-overlay">{children}</div>, document.body)
+}
 
 type Placement = 'bottom-start' | 'bottom-end' | 'top-start' | 'top-end'
 const GAP = 6
@@ -97,9 +104,11 @@ export function Popover({ anchor, open, leaving, onClose, placement = 'bottom-st
 
   if (!open) return null
   return (
-    <div ref={ref} className={`lf-pop${leaving ? ' is-leaving' : ''}${className ? ` ${className}` : ''}`} style={style} role="dialog" aria-label={label}>
-      {children}
-    </div>
+    <OverlayHost>
+      <div ref={ref} className={`lf-pop${leaving ? ' is-leaving' : ''}${className ? ` ${className}` : ''}`} style={style} role="dialog" aria-label={label}>
+        {children}
+      </div>
+    </OverlayHost>
   )
 }
 
@@ -133,7 +142,7 @@ export function Tooltip({ text, children }: { text?: string; children: ReactNode
   return (
     <span ref={host} className="lf-tip-host" onPointerEnter={show} onPointerLeave={hide} onFocus={show} onBlur={hide}>
       {children}
-      {at && text ? <span className="lf-tip" role="tooltip" style={at}>{text}</span> : null}
+      {at && text ? <OverlayHost><span className="lf-tip" role="tooltip" style={at}>{text}</span></OverlayHost> : null}
     </span>
   )
 }
