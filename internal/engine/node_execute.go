@@ -1278,7 +1278,14 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 			err = nil
 		}
 		var submitted *domain.GateResult
-		if err == nil && requiresSubmit {
+		if err != nil && requiresSubmit {
+			// 执行器以错误结束时，也可能已经通过 submit_gate_result 提交了阻断结论。
+			// 优先采用门禁结果里的真实原因，避免错误栏只显示泛化的执行器报错。
+			if gateResult, gateErr := readGateResultFrom(outputs, submitPath); gateErr == nil && gateResult != nil {
+				submitted, err = gateResult, nil
+			}
+		}
+		if err == nil && requiresSubmit && submitted == nil {
 			submitted, err = readGateResultFrom(outputs, submitPath)
 			if err != nil || submitted == nil {
 				firstProblem := lang.Text("未调用 submit_gate_result", "The agent did not call submit_gate_result")
