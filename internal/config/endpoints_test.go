@@ -99,3 +99,28 @@ func TestPrivateAgentToolGatewayUnlessOverridden(t *testing.T) {
 		t.Fatalf("explicit override lost: %s", got)
 	}
 }
+
+func TestCombinedOwnerEndpointsAndStableIdentity(t *testing.T) {
+	clearEndpointEnv(t)
+	t.Setenv("AGENTFLOW_WORKSPACE_HOST", "")
+	ep, err := LoadEndpoints("all", ":18080")
+	if err != nil || ep.ControlURL != "http://127.0.0.1:18080" {
+		t.Fatalf("all endpoints: %#v, %v", ep, err)
+	}
+	t.Setenv("AGENTFLOW_CONTROL_URL", "http://owner.internal:18080/")
+	ep, _ = LoadEndpoints("all", ":18080")
+	if ep.ControlURL != "http://owner.internal:18080" {
+		t.Fatalf("advertised URL: %q", ep.ControlURL)
+	}
+	api, _ := LoadEndpoints("api", ":18080")
+	if api.ControlURL != "" {
+		t.Fatal("API-only process advertised workspace ownership")
+	}
+	if WorkspaceHost("old-container") != "old-container" {
+		t.Fatal("hostname fallback lost")
+	}
+	t.Setenv("AGENTFLOW_WORKSPACE_HOST", " stable-storage-owner ")
+	if WorkspaceHost("old-container") != "stable-storage-owner" || WorkspaceHost("new-container") != "stable-storage-owner" {
+		t.Fatal("container restart changed stable workspace identity")
+	}
+}

@@ -97,7 +97,7 @@ func CreateWorkspaceCheckpoint(root string) ([]byte, error) {
 
 func CreateWorkspaceCheckpointContext(ctx context.Context, root string) ([]byte, error) {
 	var buffer bytes.Buffer
-	err := CreateWorkspaceCheckpointToContext(ctx, root, &checkpointBoundedWriter{writer: &buffer, left: WorkspaceCheckpointMaxBytes})
+	err := CreateWorkspaceCheckpointToContext(ctx, root, &checkpointBoundedWriter{writer: &buffer, left: WorkspaceCheckpointMaxBytes, stage: "inline RPC"})
 	if err != nil {
 		return nil, err
 	}
@@ -124,13 +124,14 @@ func CreateWorkspaceCheckpointToContext(ctx context.Context, root string, destin
 		return err
 	}
 	defer base.Close()
-	zipped, err := gzip.NewWriterLevel(&checkpointBoundedWriter{writer: destination, left: WorkspaceCheckpointArchiveMaxBytes}, gzip.BestSpeed)
+	zipped, err := gzip.NewWriterLevel(&checkpointBoundedWriter{writer: destination, left: WorkspaceCheckpointArchiveMaxBytes, stage: "compressed archive"}, gzip.BestSpeed)
 	if err != nil {
 		return err
 	}
-	writer := tar.NewWriter(&checkpointBoundedWriter{writer: zipped, left: workspaceCheckpointExpandedMax})
+	writer := tar.NewWriter(&checkpointBoundedWriter{writer: zipped, left: workspaceCheckpointExpandedMax, stage: "expanded tar"})
 	var expanded int64
 	entries := 0
+	var largest []CheckpointFileSize
 	tracker := &checkpointGitTracker{ctx: ctx, root: root, base: base}
 	err = fs.WalkDir(base.FS(), ".", func(path string, entry fs.DirEntry, walkErr error) (err error) {
 		if ctxErr := ctx.Err(); ctxErr != nil {
@@ -195,13 +196,14 @@ func CreateWorkspaceCheckpointToContext(ctx context.Context, root string, destin
 		if err != nil {
 			return err
 		}
+		largest = recordCheckpointFile(largest, path, header.Size)
 		entries++
 		if entries > 100000 {
-			return fmt.Errorf("workspace checkpoint exceeds file count limit")
+			return checkpointLimit("archive entries", 100000, int64(entries), "entries")
 		}
 		expanded += header.Size
 		if expanded > workspaceCheckpointExpandedMax {
-			return fmt.Errorf("workspace checkpoint exceeds expanded size limit")
+			return checkpointLimit("expanded tar", workspaceCheckpointExpandedMax, expanded, "bytes")
 		}
 		if err = writer.WriteHeader(header); err != nil {
 			return err
@@ -215,13 +217,13 @@ func CreateWorkspaceCheckpointToContext(ctx context.Context, root string, destin
 	closeTar := writer.Close()
 	closeZip := zipped.Close()
 	if err != nil {
-		return err
+		return checkpointSources(err, largest)
 	}
 	if closeTar != nil {
-		return closeTar
+		return checkpointSources(closeTar, largest)
 	}
 	if closeZip != nil {
-		return closeZip
+		return checkpointSources(closeZip, largest)
 	}
 	return nil
 }
@@ -483,7 +485,10 @@ func replaceRestoredWorkspaceWithRaceHook(stage, root string, beforeRename func(
 }
 
 func RestoreWorkspaceCheckpoint(root string, content []byte) error {
-	if len(content) == 0 || len(content) > WorkspaceCheckpointMaxBytes {
+	if len(content) > WorkspaceCheckpointMaxBytes {
+		return checkpointLimit("inline RPC", WorkspaceCheckpointMaxBytes, int64(len(content)), "bytes")
+	}
+	if len(content) == 0 {
 		return fmt.Errorf("invalid workspace checkpoint size")
 	}
 	return RestoreWorkspaceCheckpointFrom(root, bytes.NewReader(content))
@@ -568,12 +573,15 @@ func unpackWorkspaceCheckpoint(base *os.Root, source io.Reader) ([]checkpointDir
 			return nil, fmt.Errorf("invalid checkpoint entry: %s", path)
 		}
 		if len(seen) >= 100000 {
-			return nil, fmt.Errorf("checkpoint exceeds file count limit")
+			return nil, checkpointLimit("archive entries", 100000, int64(len(seen)+1), "entries")
 		}
 		seen[path] = true
 		expanded += header.Size
-		if header.Size < 0 || expanded > workspaceCheckpointExpandedMax {
-			return nil, fmt.Errorf("checkpoint expanded size exceeds limit")
+		if header.Size < 0 {
+			return nil, fmt.Errorf("invalid checkpoint entry size")
+		}
+		if expanded > workspaceCheckpointExpandedMax {
+			return nil, checkpointLimit("expanded tar", workspaceCheckpointExpandedMax, expanded, "bytes")
 		}
 		if err = restoreCheckpointEntry(base, path, header, reader); err != nil {
 			return nil, err
@@ -586,8 +594,11 @@ func unpackWorkspaceCheckpoint(base *os.Root, source io.Reader) ([]checkpointDir
 	if _, err = io.Copy(io.Discard, limited); err != nil {
 		return nil, err
 	}
-	if limited.N == 0 || compressed.N == 0 {
-		return nil, fmt.Errorf("checkpoint expanded size exceeds limit")
+	if compressed.N == 0 {
+		return nil, checkpointLimit("compressed archive", WorkspaceCheckpointArchiveMaxBytes, WorkspaceCheckpointArchiveMaxBytes+1, "bytes")
+	}
+	if limited.N == 0 {
+		return nil, checkpointLimit("expanded tar", workspaceCheckpointExpandedMax, workspaceCheckpointExpandedMax+1, "bytes")
 	}
 	return directories, nil
 }
@@ -638,7 +649,10 @@ func EmptyWorkspaceCheckpoint() []byte {
 }
 
 func ValidateWorkspaceCheckpoint(content []byte) error {
-	if len(content) == 0 || len(content) > WorkspaceCheckpointMaxBytes {
+	if len(content) > WorkspaceCheckpointMaxBytes {
+		return checkpointLimit("inline RPC", WorkspaceCheckpointMaxBytes, int64(len(content)), "bytes")
+	}
+	if len(content) == 0 {
 		return fmt.Errorf("invalid workspace checkpoint size")
 	}
 	return ValidateWorkspaceCheckpointFrom(bytes.NewReader(content))
@@ -663,15 +677,37 @@ func ValidateWorkspaceCheckpointFrom(source io.Reader) error {
 // Bound both compressed bytes in memory and the complete tar stream, including
 // headers/padding. An archive accepted by capture must fit the restore limit.
 type checkpointBoundedWriter struct {
-	writer io.Writer
-	left   int64
+	writer  io.Writer
+	left    int64
+	written int64
+	stage   string
 }
 
 func (w *checkpointBoundedWriter) Write(p []byte) (int, error) {
 	if int64(len(p)) > w.left {
-		return 0, fmt.Errorf("workspace checkpoint exceeds size limit; keep original workspace")
+		return 0, checkpointLimit(w.stage, w.left+w.written, w.written+int64(len(p)), "bytes")
 	}
 	n, err := w.writer.Write(p)
 	w.left -= int64(n)
+	w.written += int64(n)
 	return n, err
+}
+
+// IsPermanentWorkspaceCheckpointError reports whether a checkpoint capture
+// failure comes from a workspace limit or unsupported filesystem metadata that
+// retrying unchanged files cannot resolve on its own.
+func IsPermanentWorkspaceCheckpointError(message string) bool {
+	for _, needle := range []string{
+		"workspace checkpoint exceeds size limit",
+		"workspace checkpoint exceeds expanded size limit",
+		"workspace checkpoint exceeds file count limit",
+		"external Git worktree metadata cannot be checkpointed",
+		"unsupported checkpoint file",
+		"git output exceeds limit",
+	} {
+		if strings.Contains(message, needle) {
+			return true
+		}
+	}
+	return false
 }

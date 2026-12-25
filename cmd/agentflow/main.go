@@ -194,7 +194,7 @@ func main() {
 			executeRuns = parsed
 		}
 	}
-	e.ConfigureExecution(instanceID, host, leaseTTL, executeRuns)
+	e.ConfigureExecution(instanceID, config.WorkspaceHost(host), leaseTTL, executeRuns)
 	e.ConfigureCloudRunnerPool(engine.CloudRunnerPool{
 		Label:    os.Getenv("AGENTFLOW_CLOUD_RUNNER_LABEL"),
 		Projects: engine.ParseCloudRunnerProjects(os.Getenv("AGENTFLOW_CLOUD_RUNNER_PROJECTS")),
@@ -242,7 +242,10 @@ func main() {
 		endpoints = endpoints.WithPrivateAgentToolGateway("http://" + agentToolLn.Addr().String())
 		config.SetCurrent(endpoints)
 		log.Printf("agent tool gateway=%s", endpoints.AgentToolGateway)
-		e.ConfigureControl(engine.ControlConfig{Token: endpoints.ControlToken, FallbackURL: endpoints.WorkerFallbackURL, APIURL: endpoints.APIBase})
+		e.ConfigureControl(engine.ControlConfig{Role: role, URL: endpoints.ControlURL, Token: endpoints.ControlToken, FallbackURL: endpoints.WorkerFallbackURL, APIURL: endpoints.APIBase})
+		if role == "all" && executeRuns {
+			e.StartInstanceHeartbeat(claimCtx)
+		}
 		listenAddr := endpoints.ListenAddr
 		syncSvc = tracker.NewService()
 		token := *mcpToken

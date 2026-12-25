@@ -474,3 +474,41 @@ Asset evolution adds optional manual DDL and a separately applied product-templa
 Run `python3 scripts/test-install.py -v` for installer regression tests covering sudo selection, direct Docker access, unattended permission failures, repeated installation, image mode and access URLs. With a locally built platform image, `LOOPFORGE_INSTALL_TEST_IMAGE=your-image bash scripts/test-install-live.sh` verifies real root and UID 65534 installations, non-loopback HTTP access, first-account creation and repeated installation in isolated Compose projects on random ports. This live test requires a Linux root test runner to drop privileges; it removes its own containers and volumes afterwards. To also exercise real sudo inside a disposable UID 1000 installer container, build `scripts/testdata/install-sudo.Dockerfile` with `--build-arg LOOPFORGE_TEST_BASE=your-image`, then pass that test image as `LOOPFORGE_INSTALL_SUDO_TEST_IMAGE`. The production installer itself does not require root.
 
 From the repository root, run `bash scripts/test-container.sh` after installing `e2e/` dependencies and Chromium. It builds the production image, creates an isolated Compose project and database on ports 8093/33317, provisions test accounts, explicitly applies the observability baseline and public catalog, checks bundled CLIs and cross-platform runner/gate binaries, and runs the public browser suite. Its containers and volumes are removed afterwards. Override `LOOPFORGE_CONTAINER_TEST_PORT` and `LOOPFORGE_CONTAINER_MYSQL_PORT` when those ports are in use. Model calls are disabled for this clean-install check.
+
+### Persistent workspace ownership
+
+Combined (`all`) processes advertise their control endpoint just like Workers.
+Set `AGENTFLOW_CONTROL_URL` to a private address reachable by the other platform
+processes and use the same `AGENTFLOW_CONTROL_TOKEN`. The loopback default is
+only suitable for callers on the same network namespace.
+
+Set `AGENTFLOW_WORKSPACE_HOST` to a stable, unique identity for the owner of a
+persistent workspace volume. Keep that identity and the workspace root across
+container replacements; never share it between machines with different storage.
+Existing run bindings are not rewritten automatically. Before recovering an old
+binding, verify that its original owner is stopped, its run and workspace leases
+are inactive, the expected directory is on the mounted volume, and uncommitted
+files have been backed up. Use a reviewed maintenance procedure to reconcile the
+binding; do not assign an old hostname to unrelated storage or mark an unsaved
+workspace as cleaned merely to stop retries.
+
+### Checkpoint limits and recoverable caches
+
+Capture errors identify the inline RPC (12 MiB), compressed archive (512 MiB),
+expanded tar stream (2 GiB), transfer chunk (4 MiB), or entry-count (100,000)
+budget. Capture diagnostics show at most five largest regular files observed
+before the failure, using relative quoted paths; they are not a complete disk
+usage report. Existing inline snapshots and chunked transfers keep their formats.
+
+A stopped run whose checkpoint cannot be saved can release its admission slot
+without setting `workspace_cleaned_at`: the files and checkpoint retry state must
+remain available. This is not permission to delete the checkout.
+
+Do not automatically remove `.git` or exclude Maven's `.m2`: a checkout may depend
+on Git objects for recovery or on locally installed, unavailable artifacts.
+Before pruning a reproducible cache, inventory its size, check whether any files
+are tracked or locally authored, verify that its dependencies can be downloaded
+again, and back up uncommitted source and irreplaceable artifacts. Prefer placing
+future dependency caches outside the checkpoint root. If project-specific capture
+exclusions are added later, they must preserve tracked files and pass an offline
+restore/rebuild test; directory names alone do not prove reproducibility.

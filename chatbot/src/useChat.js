@@ -121,6 +121,10 @@ function withSessionTitle(session, source) {
 }
 
 export function useChat() {
+  const generationPollMissing = useRef(null);
+  const [generationPollEpoch, wakeGenerationPoll] = useState(0);
+  const pollingAuthBlocked = useRef(false);
+  const [pollingPaused, setPollingPaused] = useState(false);
   const stopRequestRef = useRef(null);
   const accountDefaultsRef = useRef(null);
   const draftExecutorPicked = useRef(false);
@@ -172,6 +176,11 @@ export function useChat() {
     // A queued message sent with "send now": it interrupts the running reply
     // and stays on screen until the server's follow-up turn has started.
     [steering, setSteering] = useState(null);
+  const pausePollingForLogin = useCallback(() => {
+    pollingAuthBlocked.current = true;
+    setPollingPaused(true);
+    setError(uiText("登录已失效，请重新登录后刷新页面。", "Your session expired. Sign in again and reload this page."));
+  }, []);
   // The users endpoint returns a complete snapshot. Credentials omitted
   // after deletion must not survive in the authenticated user's profile.
   const user = useMemo(() => identity && { ...identity, ...users.find(row => row.id === identity.id) }, [identity, users]);
@@ -217,8 +226,10 @@ export function useChat() {
     const titlesAtRequest = renamedTitles.current;
     const mode = recent ? "recent" : view;
     const path = sessionPath(id) + (mode ? `?view=${mode}` : "");
-    return mergeRenamedTitle(await api(path), titlesAtRequest);
-  }, [mergeRenamedTitle]);
+    if (pollingAuthBlocked.current) throw Object.assign(new Error("请重新登录"), { status: 401 });
+    try { return mergeRenamedTitle(await api(path), titlesAtRequest); }
+    catch (error) { if (error.status === 401) pausePollingForLogin(); throw error; }
+  }, [mergeRenamedTitle, pausePollingForLogin]);
   const activityRequests = useRef(new Map());
   const loadActivity = useCallback((id, index, ref, cursor = 0, dispatch = "") => {
     const query = new URLSearchParams({ view: "activity", index, ref, cursor });
@@ -233,8 +244,11 @@ export function useChat() {
   }, []);
   const refreshSessions = useCallback(async () => {
     const titlesAtRequest = renamedTitles.current;
-    const rows = (await api("/api/assistant/sessions") || [])
-      .map((row) => mergeRenamedTitle(row, titlesAtRequest));
+    if (pollingAuthBlocked.current) return [];
+    let response;
+    try { response = await api("/api/assistant/sessions"); }
+    catch (error) { if (error.status === 401) pausePollingForLogin(); throw error; }
+    const rows = (response || []).map((row) => mergeRenamedTitle(row, titlesAtRequest));
     setSessions(rows);
     const row = rows.find((item) => item.id === currentId.current);
     if (row?.title) {
@@ -244,7 +258,8 @@ export function useChat() {
           : prev,
       );
     }
-  }, [mergeRenamedTitle]);
+    return rows;
+  }, [mergeRenamedTitle, pausePollingForLogin]);
   const changeURL = useCallback((id) => {
     const url = new URL(location.href);
     url.searchParams.delete("issueId");
@@ -466,16 +481,16 @@ export function useChat() {
     };
   }, [activeId, identityKnown, readSession, syncProject]);
   useEffect(() => {
-    if (!ready) return;
+    if (!ready || pollingPaused) return;
     const timer = setInterval(
       () => void refreshSessions().catch(() => {}),
       10000,
     );
     return () => clearInterval(timer);
-  }, [ready, refreshSessions]);
+  }, [ready, refreshSessions, pollingPaused]);
   const titlePrompt = (session?.messages || []).find((message) => message.role === "user")?.content || "";
   useEffect(() => {
-    if (!ready || !session?.id || session.titleEdited || session.titleGenerated) return;
+    if (!ready || pollingPaused || !session?.id || session.titleEdited || session.titleGenerated) return;
     if (!titlePrompt.trim()) return;
     let cancelled = false;
     const timer = setInterval(async () => {
@@ -505,22 +520,29 @@ export function useChat() {
       clearInterval(timer);
       clearTimeout(stop);
     };
-  }, [readSession, ready, session?.id, session?.title, session?.titleEdited, session?.titleGenerated, titlePrompt]);
+  }, [readSession, ready, session?.id, session?.title, session?.titleEdited, session?.titleGenerated, titlePrompt, pollingPaused]);
   const openedId = session?.id;
   useEffect(() => {
-    if (!ready || !activeId || openedId !== activeId) return;
+    if (generation?.id && generationPollMissing.current === activeId) {
+      generationPollMissing.current = null;
+      wakeGenerationPoll((epoch) => epoch + 1);
+    }
+  }, [generation?.id, activeId]);
+  useEffect(() => {
+    if (!ready || pollingPaused || !activeId || openedId !== activeId) return;
     let cancelled = false,
       timer,
       source,
       cursor = 0,
       genId = null,
       loaded = null,
-      connectionError = "";
+      connectionError = "",
+      missingGenerationDelay = 2000;
     let accumulated = { answer: "", thinking: "", tools: [] };
     const isCurrent = (revision) =>
       !cancelled && currentId.current === activeId && generationRevision.current === revision;
     const schedulePoll = (delay) => {
-      if (cancelled || currentId.current !== activeId) return;
+      if (cancelled || pollingAuthBlocked.current || currentId.current !== activeId) return;
       clearTimeout(timer);
       timer = setTimeout(poll, delay);
     };
@@ -644,14 +666,37 @@ export function useChat() {
         );
         if (!isCurrent(revision)) return schedulePoll(200);
         generationFound = true;
+        missingGenerationDelay = 2000;
         await consume(g, revision);
         if (!isCurrent(revision)) return schedulePoll(200);
         if (g.status === "running" && connect(revision)) return;
         schedulePoll(g.status === "running" ? 200 : 2000);
       } catch (e) {
         if (!isCurrent(revision)) return schedulePoll(200);
-        // No reply was ever started here: nothing can be running.
-        if (e.status === 404 && !generationFound) setGenerationKnown(activeId);
+        if (e.status === 401) {
+          source?.close();
+          pausePollingForLogin();
+          return;
+        }
+        if (e.status === 404 && !generationFound) {
+          generationPollMissing.current = activeId;
+          setGenerationKnown(activeId);
+          // An existing shared conversation may start a turn on another
+          // client. Back off while it exists, but stop stale tabs whose
+          // conversation disappeared. Neither case discards local drafts.
+          try {
+            const rows = await refreshSessions();
+            if (!rows.some((row) => row.id === activeId)) {
+              // Shared/read-only conversations need not appear in this user's
+              // list. Confirm disappearance using the session endpoint itself.
+              try { await readSession(activeId, { view: "title" }); }
+              catch (missing) { if (missing.status === 404 || missing.status === 401) return; }
+            }
+          } catch { /* authentication pauses all polling; network errors retry */ }
+          schedulePoll(missingGenerationDelay);
+          missingGenerationDelay = Math.min(missingGenerationDelay * 2, 60000);
+          return;
+        }
         else {
           connectionError = e.status ? e.message : "连接暂时中断，正在重连…";
           setError(connectionError);
@@ -665,7 +710,7 @@ export function useChat() {
       clearTimeout(timer);
       source?.close();
     };
-  }, [activeId, openedId, readSession, ready, refreshSessions, setGenerationKnown]);
+  }, [activeId, openedId, readSession, ready, refreshSessions, setGenerationKnown, generationPollEpoch, pausePollingForLogin, pollingPaused]);
   const selectProject = useCallback(
     async (id, { external = false } = {}) => {
       const current = sessionRef.current;
