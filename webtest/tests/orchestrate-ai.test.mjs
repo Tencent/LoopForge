@@ -235,3 +235,81 @@ test('AI orchestrator never falls back to removed local sandbox and preserves au
   assert.equal(explicitShell.sandboxProfileId, 'proj-native');
   assert.equal(!!explicitShell.autoSelectSandbox, false);
 });
+
+test('deleting from the designer requires a confirmed, current and writable saved workflow', async (t) => {
+  const app = await loadApp();
+  t.after(app.close);
+  app.evaluate(`switchView('flow');
+    const wf={id:'draft-qa',name:'QA',projectId:state.projectFilter,status:'draft',nodes:[],edges:[]};
+    state.data.workflows.push(wf);state.workflow=structuredClone(wf);markWorkflowClean();renderAll();
+    setAIOrchestratorOpen(true);
+    window.confirmations=[];afConfirm=async opt=>{window.confirmations.push(opt);return false}`);
+  const { send } = bridge(app);
+  const current = {type:'agentflow-sop-designer-request-delete', ...plain(app.evaluate('aiOrchestratorContext()'))};
+  const exists = () => app.evaluate("state.data.workflows.some(w=>w.id==='draft-qa')");
+  let deletes = 0;
+  app.router.delete('/api/workflows/draft-qa', () => { deletes++; return {ok:true}; });
+  await send({...current, workflowId:'another'});
+  await send({...current, projectId:'other'});
+  await send({type:'agentflow-sop-designer-reply',draft:{tool:'workflows_delete',body:{id:'draft-qa'}}});
+  app.evaluate('state.workflowDirty=true');
+  await send(current);
+  app.evaluate('state.workflowDirty=false;state.workflow.status="archived";markWorkflowClean()');
+  await send(current);
+  assert.equal(app.evaluate('window.confirmations.length'), 0);
+  app.evaluate('state.workflow.status="draft";markWorkflowClean()');
+  await send(current);
+  assert.equal(app.evaluate('window.confirmations[0].danger'), true);
+  assert.match(app.evaluate('window.confirmations[0].message'), /QA/);
+  app.evaluate("afConfirm=async()=>{state.workflowDirty=true;return true}");
+  await send(current);
+  assert.ok(exists());
+  assert.equal(deletes, 0);
+  // Background metrics may replace the catalog while the user is confirming.
+  app.evaluate(`state.workflowDirty=false;afConfirm=async()=>{
+    state.data.workflows=state.data.workflows.map(w=>w.id==='draft-qa'?{...w,revision:2}:w);
+    return true;
+  }`);
+  await send(current);
+  assert.equal(deletes, 0);
+  app.evaluate(`state.data.workflows=state.data.workflows.map(w=>w.id==='draft-qa'?{...w,revision:undefined}:w);
+    afConfirm=async()=>{state.data.workflows=structuredClone(state.data.workflows);return true}`);
+  await send(current);
+  assert.equal(deletes, 1);
+  assert.equal(exists(), false);
+  assert.equal(app.evaluate('activeViewName()'), 'sops');
+});
+
+test('a streamed insertion avoids wide-spaced saved cards and leaves them in place', async t => {
+  const app = await loadApp();
+  t.after(app.close);
+  app.evaluate(`switchView('flow');
+    state.workflow.nodes = ['a','b','c','d','e'].map((id,i) => ({
+      id, type:'approval', name:id, position:{x:80 + 320*i, y:80}
+    }));
+    state.workflow.edges = [];
+    renderAll()`);
+  app.document.querySelector('#openAIOrchestrator')?.click();
+  const {send} = bridge(app);
+  const before = plain(app.evaluate('state.workflow'));
+  const extra = {id:'extra',name:'Extra',type:'approval'};
+  const requestId = 'space-test';
+  await send({type:'agentflow-sop-designer-begin',requestId});
+  const buffer = JSON.stringify({drafts:[{tool:'workflows_save',body:{operations:[{op:'add_node',node:extra}]}}]});
+  await send({type:'agentflow-sop-designer-draft',requestId,buffer});
+  const check = () => {
+    const nodes = plain(app.evaluate('state.workflow.nodes'));
+    assert.equal(nodes.length, 6);
+    const added = nodes.find(n => n.id === 'extra').position;
+    for (const n of before.nodes) {
+      assert.deepEqual(nodes.find(v => v.id === n.id).position, n.position);
+      assert.ok(Math.abs(added.x - n.position.x) >= 244 || Math.abs(added.y - n.position.y) >= 132, 'overlap with ' + n.id);
+    }
+  };
+  check();
+  const body = {...before, nodes:[...before.nodes,extra], edges:[
+    {id:'in',source:'d',target:'extra',when:'success'}, {id:'out',source:'extra',target:'e',when:'success'}
+  ]};
+  await send({type:'agentflow-sop-designer-reply',requestId,draft:{body}});
+  check();
+});

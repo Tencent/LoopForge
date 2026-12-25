@@ -10,7 +10,7 @@ vi.mock("../src/api.js", async (original) => ({
 }));
 import SopDesigner from "../src/SopDesigner.jsx";
 import {
-  BEGIN, BEGUN, CONFIGURE_ROLE, CONTEXT, DRAFT, END, NEW_CONVERSATION, PLACE, READY, REPLY, RESET,
+  REQUEST_DELETE, isDeleteWorkflowRequest, BEGIN, BEGUN, CONFIGURE_ROLE, CONTEXT, DRAFT, END, NEW_CONVERSATION, PLACE, READY, REPLY, RESET,
   beginOnCanvas, designerParams, draftSummary, isDesignerSurface, latestSession, postToCanvas, replyDraft, scenarioPage,
 } from "../src/sop-designer.js";
 
@@ -21,6 +21,15 @@ const draftReply = (body, warnings = []) => ({
 });
 
 describe("sop-designer helpers", () => {
+  test("only an explicit whole-workflow request can open the native dialog", () => {
+    for (const text of ["/delete", "删除当前流程", "请帮我删除这条流程。", "Delete this workflow"]) {
+      expect(isDeleteWorkflowRequest(text)).toBe(true);
+    }
+    for (const text of ["删除当前流程的第三个节点", "删除当前流程？", "do not delete this workflow", "/delete other"]) {
+      expect(isDeleteWorkflowRequest(text)).toBe(false);
+    }
+  });
+
   test("parse the surface URL", () => {
     expect(designerParams("?surface=sop-designer&projectId=p&workflowId=w")).toEqual({ surface: "sop-designer", projectId: "p", workflowId: "w" });
     expect(isDesignerSurface("?surface=sop-designer")).toBe(true);
@@ -110,6 +119,15 @@ describe("SopDesigner", () => {
       if (path.startsWith("/api/assistant/sessions/")) return stored;
       throw new Error("unexpected " + path);
     });
+  });
+
+  test("requesting deletion sends only the current identity, without calling the model", async () => {
+    render(<SopDesigner search="?surface=sop-designer&projectId=p1&workflowId=sop-a" canvas={canvas} />);
+    fireEvent.change(await screen.findByLabelText("描述要编排的流程"), { target: { value: "删除当前流程" } });
+    fireEvent.click(screen.getByLabelText("发送编排要求"));
+    expect(posted.at(-1)).toEqual({ type: REQUEST_DELETE, projectId: "p1", workflowId: "sop-a" });
+    expect(send).not.toHaveBeenCalled();
+    expect(posted.some(item => item.type === BEGIN)).toBe(false);
   });
 
   afterEach(() => {

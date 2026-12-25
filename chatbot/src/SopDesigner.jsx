@@ -11,7 +11,7 @@ import { conversationEngine, defaultEngine, engineBrand, engineModels, engineOfM
 import { credentialHint } from "./credentials.js";
 import { displayCopy } from "./display-copy.js";
 import {
-  CONFIGURE_ROLE, CONTEXT, DRAFT, END, MODEL_KEY, NEW_CONVERSATION, PLACE, READY, REPLY, RESET, SURFACE,
+  REQUEST_DELETE, isDeleteWorkflowRequest, CONFIGURE_ROLE, CONTEXT, DRAFT, END, MODEL_KEY, NEW_CONVERSATION, PLACE, READY, REPLY, RESET, SURFACE,
   beginOnCanvas, designerParams, draftSummary, latestSession, postToCanvas, replyDraft, scenarioPage,
 } from "./sop-designer.js";
 import "./sop-designer.css";
@@ -336,6 +336,12 @@ export default function SopDesigner({ search = location.search, canvas = window.
   async function send(value = text) {
     const content = value.trim();
     if (!content || busy) return;
+    if (isDeleteWorkflowRequest(content)) {
+      postToCanvas(REQUEST_DELETE, context, canvas);
+      setText("");
+      setError("");
+      return;
+    }
     if (!context.projectId) {
       setError("先在顶栏选择项目");
       return;
@@ -512,7 +518,7 @@ export default function SopDesigner({ search = location.search, canvas = window.
                 <HarnessIcon name="chat-stop" size={14} />
               </button>
             ) : (
-              <button type="submit" className="send-button" aria-label="发送编排要求" disabled={busy || !text.trim() || !modelAvailable}>
+              <button type="submit" className="send-button" aria-label="发送编排要求" disabled={busy || !text.trim() || (!modelAvailable && !isDeleteWorkflowRequest(text))}>
                 <HarnessIcon name="chat-send" size={20} />
               </button>
             )}
