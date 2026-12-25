@@ -80,6 +80,22 @@ describe("turn-navigator model", () => {
     });
   });
 
+  test("strips link markup in linear time when a link target never closes", () => {
+    // A streamed half link, or a link with a title, leaves "](" followed by a run of
+    // URL characters and no closing ")". That input used to backtrack exponentially
+    // (about 4 s at 29 characters, doubling per character) and froze the chat page.
+    // 29 characters: seconds on the old pattern, well under a millisecond now.
+    const url = `https://example.com/${"a".repeat(9)}`;
+    const started = performance.now();
+    expect(stripMarkdownForPreview(`[文档](${url} "title")`)).toBe(`[文档](${url} "title")`);
+    expect(stripMarkdownForPreview(`回复写到一半：[文档](${url}`)).toBe(`回复写到一半：[文档](${url}`);
+    expect(performance.now() - started).toBeLessThan(1000);
+
+    expect(stripMarkdownForPreview("见 [链接](https://a.b/x) 和 [维基](https://w.org/A_(b)_c)。")).toBe(
+      "见 链接 和 维基。",
+    );
+  });
+
   test("strips markdown syntax cleanly and handles attachments, references, and live streaming", () => {
     expect(
       stripMarkdownForPreview(
