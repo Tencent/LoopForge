@@ -1,6 +1,6 @@
 {
   "name": "loopforge-dsh",
-  "version": "0.0.1-rc.1",
+  "version": "0.0.1-rc.2",
   "description": "LoopForge for DeepSeek Harness: conversations in the LoopForge folder are answered by the LoopForge platform assistant, with its runs, artifacts and approvals beside them.",
   "type": "module",
   "license": "MIT",
