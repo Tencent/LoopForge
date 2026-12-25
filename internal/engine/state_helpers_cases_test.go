@@ -366,3 +366,23 @@ func TestSafeGitRefAndNodeFormattingHelpers(t *testing.T) {
 		t.Fatal("gate command joining")
 	}
 }
+
+func TestJoinGateCommandsKeepsFailFastForMultilineScript(t *testing.T) {
+	script := "actual=$(cat <<'EOF'\n  keep leading spaces\n\n  second line\nEOF\n)\n[ \"$actual\" = \"  keep leading spaces\" ]"
+	joined := joinGateCommands([]string{script}, nil)
+	if joined != "set -e\n"+script {
+		t.Fatalf("multiline script must get fail-fast prefix with indentation and blank lines intact: %q", joined)
+	}
+	if got := joinGateCommands([]string{"echo one"}, nil); got != "echo one" {
+		t.Fatalf("single-line command changed: %q", got)
+	}
+	if got := joinGateCommands([]string{"set -e\necho one"}, nil); got != "set -e\necho one" {
+		t.Fatalf("existing set -e prefix must not be doubled: %q", got)
+	}
+	if got := joinGateCommands([]string{"set -eu\necho one"}, nil); got != "set -eu\necho one" {
+		t.Fatalf("existing set -eu prefix must not be doubled: %q", got)
+	}
+	if got := joinGateCommands([]string{"echo one", "echo two"}, nil); got != "set -e\necho one\necho two" {
+		t.Fatalf("multi-command gate joining changed: %q", got)
+	}
+}
