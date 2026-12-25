@@ -274,8 +274,11 @@ func (b *eventBatcher) flush(ctx context.Context) {
 	if len(pending) == 0 {
 		return
 	}
-	if err := b.client.SendEvents(ctx, b.taskID, pending); err != nil {
-		// Re-queue for the next batch; seq keys make the retry idempotent.
+	if sent, err := b.client.sendEventBatches(ctx, b.taskID, pending); err != nil {
+		// Keep the unacknowledged suffix ahead of output added during I/O.
+		// Sequence keys make a retry safe if a response was lost.
+		clear(pending[:sent])
+		pending = pending[sent:]
 		b.mu.Lock()
 		b.buf = append(pending, b.buf...)
 		b.size = 0
