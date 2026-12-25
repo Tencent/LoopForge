@@ -288,6 +288,13 @@ func (e *Engine) dispatchRunnerTask(ctx context.Context, runnerID string, run do
 		}
 	}
 	bindRunnerRepositories(invocation, run, sb.credentialSnapshot().GitUserName, sb.credentialSnapshot().GitUserEmail)
+	if e.isMRStep(run.WorkflowSnapshot, node) {
+		pin, err := deliveryPins(run, run.WorkflowSnapshot, node)
+		if err != nil {
+			return "", err
+		}
+		invocation.DeliveryReview = pin
+	}
 	if nr := run.Nodes[node.ID]; domain.IsPreviewBuildNode(node.ID) && nr != nil {
 		invocation.RepositoryPreview = run.RepositoryPreviewBuild(nr.Attempt)
 	}
@@ -490,6 +497,15 @@ func (e *Engine) dispatchRunnerScript(ctx context.Context, runnerID string, run 
 	invocation := &domain.RunnerInvocation{
 		RunID: run.ID, NodeID: nodeID, Artifacts: artifacts, ArtifactDirectory: artifactDirectory, Assets: assets, MCPCallServers: assets.MCPServers, HumanContext: run.HumanContext}
 	bindRunnerRepositories(invocation, run, gitUserName, gitUserEmail)
+	for _, node := range run.WorkflowSnapshot.Nodes {
+		if node.ID == nodeID && e.isMRStep(run.WorkflowSnapshot, node) {
+			pin, err := deliveryPins(run, run.WorkflowSnapshot, node)
+			if err != nil {
+				return "", err
+			}
+			invocation.DeliveryReview = pin
+		}
+	}
 	reported := sb.reportedOutputs(nodeID)
 	e.setRunnerArtifactInputs(run, nodeID, invocation, reported)
 	if reported != nil {

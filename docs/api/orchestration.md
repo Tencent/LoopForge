@@ -151,6 +151,16 @@ curl -N -u "$AGENTFLOW_USER:$AGENTFLOW_PASS" \
   "$AGENTFLOW_URL/api/runs/run-1/stream?after=0&logsAfter=0"
 ```
 
+### 通过 MCP 审查已提交的代码
+
+验收时调用 `runs_review_diff`，传入 `{"path":{"id":"run-example"},"query":{"base":"target","repositoryId":"repo-example","maxBytes":"65536"}}`。用当前查看人的托管平台凭据核对工作分支对应的同仓开放 PR；未创建时用运行的目标分支。按 `mergeBase → headSha` 计算，不把目标分支单独的改动列为本次变更。检查 `targetSha`、`remoteHead`（如未返回或与本地不同，不代表远端 PR 的内容）、`checkedAt` 和未提交数量。目标、历史或 Runner 能力无法核实时会返回 `problem`，不能认定没有变更。不会自动恢复或修改工作区。
+
+省略仓库 ID 时按运行顺序共享补丁字节预算。文件清单和增删统计来自 `files`，与补丁截断无关，`filtered` 是另行排除的路径数量。若 `truncated` 为真，有 `nextOffset` 时用同一仓库、`base=target`、`offset=nextOffset` 和原 `headSha`、`targetSha` 续读；未分配到正文预算的仓库单独从头查询。版本变化后重新对比，不能拼接不同版本。兼容旧客户端，省略 `base` 或传 `recorded` 仍为原始检出基线，可能包含开发期间同步的上游变更。
+
+验收前未提交的变更可用同一工具显式传 `base=working`，再分别传 `scope=staged` 或 `scope=unstaged`。前者是工作提交到暂存区，后者是暂存区到工作区（含可见的未跟踪文件）；它们都不是远端 PR 内容。分页时带同一仓库、scope、`nextOffset`、`headSha` 和返回的 `state`。工作区变化、Runner 不支持或读取受限时必须重新核对，不能当作无变更；该操作不修改工作区和真实暂存区。
+
+代码验收后接 MR 的流程，调用 `runs_approve` 时将核对过的每个可写仓库 `repositoryId` 与 `scope=staged` 返回的 `state` 一并提交，例如 `{"nodeId":"accept","reviewedCode":{"repo-example":"<state>"}}`。未附带版本时核对本轮人工节点记录的快照。工作提交或暂存树变化返回 409，需重新审查；不能自动改用新版本继续审批。未暂存内容不属于本次批准范围。目标分支未核实时需明确告知用户，由用户决定，不能改用原始基线冒充交付差异。
+
 ## 日志、遥测与下载
 
 ### 游标分页
