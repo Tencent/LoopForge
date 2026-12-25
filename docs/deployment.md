@@ -347,7 +347,18 @@ After upgrading, the machine owner can resume a conversation already bound to th
 
 After the base tables have been created, run `bash scripts/install-schema-extensions.sh` for the Compose database. It installs absent `run_telemetry.adapter` and `run_logs.level` columns and their indexes from upstream migration `001_run_obs_generated_columns.sql`, then replays the `INSERT IGNORE` starter catalog and the built-in catalog updates in `033_generic_sop_mr_node.sql`, `038_generic_sop_host_credentials.sql`, `043_loop_terminology.sql` and `044_product_delivery_review_rework.sql`, in that order. The rewrites are repeatable and apply only to matching defaults. The installer runs it before printing the address, and `./start.sh pull` runs it again after recreating containers, so an older data volume upgraded to a newer image picks up the columns the new code reads and the built-in LOOP graphs the new code ships. Application startup does not run data migrations.
 
-For an external MySQL deployment, review that migration and check column existence before applying its corresponding statements. Stored generated columns can rebuild large existing tables; schedule the operation accordingly.
+**Missing `run_telemetry.adapter` or `run_logs.level`?** GORM AutoMigrate does not create these MySQL generated columns. The full analytics view reports the first missing column and keeps other metrics available. For Compose, run `bash scripts/install-observability-schema.sh` to add only the missing columns and their indexes.
+
+For external MySQL, check both columns in the platform database before running [migration 001](../migrations/001_run_obs_generated_columns.sql).
+
+```sql
+SELECT TABLE_NAME, COLUMN_NAME, EXTRA
+FROM information_schema.columns
+WHERE TABLE_SCHEMA = DATABASE()
+  AND (TABLE_NAME, COLUMN_NAME) IN (('run_telemetry', 'adapter'), ('run_logs', 'level'));
+```
+
+Each row should show `STORED GENERATED`. Apply only the `ALTER TABLE` statement for each missing row. For example, if only `run_telemetry.adapter` exists, run only the `run_logs` statement. Replaying the whole script after a partial installation can fail on a duplicate column. Adding stored columns can rebuild large tables, so schedule a maintenance window. Repeat the check and refresh analytics.
 
 ### Which migrations an upgrade needs
 

@@ -165,6 +165,24 @@ test('overview ratios use the selected period cohort and remain independent of t
   assert.equal(stat(app,'delivered'),'0');assert.equal(stat(app,'sop-success'),'—');assert.equal(stat(app,'human-rate'),'—');
 });
 
+test('a missing coverage column shows the migration without hiding other metrics, then clears on refresh', async t => {
+  const app=await loadApp();t.after(app.close);prepare(app);
+  let missingGeneratedColumn='run_telemetry.adapter';
+  app.router.get(/^\/api\/analytics\?/,()=>({...snapshot('7'),coverage:{missingGeneratedColumn}}));
+  await app.evaluate("switchObsTab('delivery')");
+  const warning=()=>app.document.querySelector('#obsBody [role="alert"]');
+  assert.match(warning().textContent,/run_telemetry\.adapter/);
+  assert.match(warning().textContent,/migrations\/001_run_obs_generated_columns\.sql/);
+  assert.ok(app.document.querySelector('#obsBody [data-obs-card="deliveries"]'));
+  assert.equal(app.document.querySelector('#exportObsReport').disabled,false);
+  missingGeneratedColumn='run_logs.level';
+  await app.evaluate('refreshObs()');
+  assert.match(warning().textContent,/run_logs\.level/);
+  missingGeneratedColumn=undefined;
+  await app.evaluate('refreshObs()');
+  assert.equal(warning(),null);
+});
+
 test('partial query failures are surfaced instead of showing zero metrics, and real empty data stays compact', async t => {
   const app=await loadApp();t.after(app.close);prepare(app);
   app.router.get(/^\/api\/analytics\?/,()=>({...snapshot(),dataErrors:['delivery read failed']}));

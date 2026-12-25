@@ -1,6 +1,7 @@
 package repo
 
 import (
+	"errors"
 	"fmt"
 	"sort"
 	"strconv"
@@ -9,6 +10,7 @@ import (
 
 	"agentflow/internal/domain"
 	"agentflow/internal/gitwork"
+	"github.com/go-sql-driver/mysql"
 	"gorm.io/gorm"
 )
 
@@ -570,6 +572,9 @@ func (r *AnalyticsRepo) analyticsWithRuns(filter domain.AnalyticsFilter, prefetc
 			if adapters, levels, err := queryAnalyticsCoverage(r.DB, includedRunIDs); err == nil {
 				out.Coverage.AdapterEvents = adapters
 				out.Coverage.LogLevels = levels
+			} else {
+				// The rest of the snapshot is still usable without these distributions.
+				out.Coverage.MissingGeneratedColumn = missingCoverageColumn(err)
 			}
 		} else {
 			r.computeAnalyticsCoverage(includedRunIDs, &out.Coverage)
@@ -874,6 +879,22 @@ func (r *AnalyticsRepo) computeAnalyticsCoverage(runIDs []string, coverage *doma
 			coverage.LogLevels[level]++
 		}
 	}
+}
+
+// Only the two generated columns in the coverage query belong to migration 001.
+// Keep unrelated schema errors and raw driver messages out of the response.
+func missingCoverageColumn(err error) string {
+	var sqlErr *mysql.MySQLError
+	if !errors.As(err, &sqlErr) || sqlErr.Number != 1054 {
+		return ""
+	}
+	switch {
+	case strings.Contains(sqlErr.Message, "'adapter'"):
+		return "run_telemetry.adapter"
+	case strings.Contains(sqlErr.Message, "'level'"):
+		return "run_logs.level"
+	}
+	return ""
 }
 
 // queryAnalyticsCoverage groups telemetry adapters and log levels using the

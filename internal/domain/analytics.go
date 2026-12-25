@@ -262,10 +262,11 @@ type AnalyticsFailure struct {
 }
 
 type AnalyticsCoverage struct {
-	RunsWithTelemetry int            `json:"runsWithTelemetry"`
-	RunsWithLogs      int            `json:"runsWithLogs"`
-	AdapterEvents     map[string]int `json:"adapterEvents"`
-	LogLevels         map[string]int `json:"logLevels"`
+	RunsWithTelemetry      int            `json:"runsWithTelemetry"`
+	RunsWithLogs           int            `json:"runsWithLogs"`
+	AdapterEvents          map[string]int `json:"adapterEvents"`
+	LogLevels              map[string]int `json:"logLevels"`
+	MissingGeneratedColumn string         `json:"missingGeneratedColumn,omitempty"`
 }
 
 type AnalyticsDelivery struct {
