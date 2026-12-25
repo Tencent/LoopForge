@@ -113,8 +113,11 @@ func TestAntigravityRunnerLoginLifecycle(t *testing.T) {
 		t.Fatal("previous API billing mode was retained")
 	}
 	copy := filepath.Join(root, "home", login.dir, login.file)
-	if info, err := os.Stat(copy); err != nil || info.Mode().Perm() != 0600 {
-		t.Fatal("login copy must be private")
+	unifiedCopy := filepath.Join(root, "home", login.dir, antigravityUnifiedTokenFile)
+	for _, p := range []string{copy, unifiedCopy} {
+		if info, err := os.Stat(p); err != nil || info.Mode().Perm() != 0600 {
+			t.Fatalf("login copy %s must be private: %v", p, err)
+		}
 	}
 	if err := os.WriteFile(copy, []byte(agyRefreshedLogin), 0600); err != nil {
 		t.Fatal(err)
@@ -125,8 +128,10 @@ func TestAntigravityRunnerLoginLifecycle(t *testing.T) {
 	if raw, err := os.ReadFile(source); err != nil || !sameAgyFixtureJSON(raw, []byte(agyRefreshedLogin)) {
 		t.Fatal("refreshed login was not saved to its source")
 	}
-	if _, err := os.Stat(copy); !os.IsNotExist(err) {
-		t.Fatal("isolated credential copy survived cleanup")
+	for _, p := range []string{copy, unifiedCopy} {
+		if _, err := os.Stat(p); !os.IsNotExist(err) {
+			t.Fatalf("isolated credential copy %s survived cleanup", p)
+		}
 	}
 	cleanup, _, err = prepareConversationRunnerLogin(root, login, true)
 	if err != nil {
@@ -267,5 +272,131 @@ printf 'Fetching available models...\n' >&2
 	}
 	if raw, _ := os.ReadFile(source); !sameAgyFixtureJSON(raw, []byte(agyRefreshedLogin)) {
 		t.Fatal("model query lost its refreshed credential")
+	}
+}
+
+func TestAntigravityUnifiedKeyringFallbackAndWriteback(t *testing.T) {
+	setAgyIdentityFixture(t, "owner@example.test")
+
+	t.Run("prefers unified account and writes back to unified", func(t *testing.T) {
+		store := map[string]string{
+			antigravityUnifiedKeyringAccount: agyOriginalLogin,
+		}
+		data, fileName, keep, err := antigravityKeyringLoginWithFallback(
+			func(account string) (string, error) {
+				v, ok := store[account]
+				if !ok {
+					return "", os.ErrNotExist
+				}
+				return v, nil
+			},
+			func(account, value string) error {
+				store[account] = value
+				return nil
+			},
+		)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if fileName != antigravityUnifiedTokenFile || !sameAgyFixtureJSON(data, []byte(agyOriginalLogin)) {
+			t.Fatalf("unexpected fileName=%q", fileName)
+		}
+		if err := keep([]byte(agyRefreshedLogin)); err != nil {
+			t.Fatal(err)
+		}
+		if !sameAgyFixtureJSON([]byte(store[antigravityUnifiedKeyringAccount]), []byte(agyRefreshedLogin)) {
+			t.Fatal("refreshed login was not written back to unified account")
+		}
+		if _, ok := store[antigravityKeyringAccount]; ok {
+			t.Fatal("legacy account should not have been created")
+		}
+	})
+
+	t.Run("falls back to legacy account when unified missing", func(t *testing.T) {
+		store := map[string]string{
+			antigravityKeyringAccount: agyOriginalLogin,
+		}
+		data, fileName, keep, err := antigravityKeyringLoginWithFallback(
+			func(account string) (string, error) {
+				v, ok := store[account]
+				if !ok {
+					return "", os.ErrNotExist
+				}
+				return v, nil
+			},
+			func(account, value string) error {
+				store[account] = value
+				return nil
+			},
+		)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if fileName != antigravityTokenFile || !sameAgyFixtureJSON(data, []byte(agyOriginalLogin)) {
+			t.Fatalf("unexpected fileName=%q", fileName)
+		}
+		if err := keep([]byte(agyRefreshedLogin)); err != nil {
+			t.Fatal(err)
+		}
+		if !sameAgyFixtureJSON([]byte(store[antigravityKeyringAccount]), []byte(agyRefreshedLogin)) {
+			t.Fatal("refreshed login was not written back to legacy account")
+		}
+	})
+}
+
+func TestAntigravityUnifiedFileLoginLifecycle(t *testing.T) {
+	if antigravityUnifiedTokenFile != "antigravity-oauth-token-unified" {
+		t.Fatalf("unexpected unified token filename: %q", antigravityUnifiedTokenFile)
+	}
+	setAgyIdentityFixture(t, "owner@example.test")
+	host := t.TempDir()
+	t.Setenv("HOME", host)
+	t.Setenv("SSH_CONNECTION", "test-remote-session")
+	configDir := filepath.Join(host, ".gemini", "antigravity-cli")
+	if err := os.MkdirAll(configDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	const legacyOldLogin = `{"token":{"access_token":"stale-access","refresh_token":"stale-refresh","expiry":"2026-11-01T00:00:00Z"},"auth_method":"consumer","id_token_email":"old@example.test"}`
+	legacySource := filepath.Join(configDir, "antigravity-oauth-token")
+	if err := os.WriteFile(legacySource, []byte(legacyOldLogin), 0600); err != nil {
+		t.Fatal(err)
+	}
+	source := filepath.Join(configDir, "antigravity-oauth-token-unified")
+	if err := os.WriteFile(source, []byte(agyOriginalLogin), 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	root := t.TempDir()
+	login, _ := runnerLoginSpec(AgentCLIAntigravity)
+	cleanup, _, err := prepareConversationRunnerLogin(root, login, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	unifiedCopy := filepath.Join(root, "home", login.dir, "antigravity-oauth-token-unified")
+	legacyCopy := filepath.Join(root, "home", login.dir, "antigravity-oauth-token")
+	for _, p := range []string{unifiedCopy, legacyCopy} {
+		if info, err := os.Stat(p); err != nil || info.Mode().Perm() != 0600 {
+			t.Fatalf("expected private staged file %s: %v", p, err)
+		}
+		if raw, err := os.ReadFile(p); err != nil || !sameAgyFixtureJSON(raw, []byte(agyOriginalLogin)) {
+			t.Fatalf("staged file %s did not prefer unified login: %v", p, err)
+		}
+	}
+	if err := os.WriteFile(unifiedCopy, []byte(agyRefreshedLogin), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := cleanup(); err != nil {
+		t.Fatal(err)
+	}
+	if raw, err := os.ReadFile(source); err != nil || !sameAgyFixtureJSON(raw, []byte(agyRefreshedLogin)) {
+		t.Fatal("refreshed unified file login was not saved to source")
+	}
+	if raw, err := os.ReadFile(legacySource); err != nil || !sameAgyFixtureJSON(raw, []byte(legacyOldLogin)) {
+		t.Fatal("legacy file should remain untouched when unified login is active")
+	}
+	for _, p := range []string{unifiedCopy, legacyCopy} {
+		if _, err := os.Stat(p); !os.IsNotExist(err) {
+			t.Fatalf("staged credential %s survived cleanup", p)
+		}
 	}
 }

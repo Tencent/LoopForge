@@ -75,15 +75,19 @@ func TestWritebackProbeAntigravityLiveRefresh(t *testing.T) {
 		}
 		return record, err
 	}
-	original, err := readAntigravityKeyring()
+	original, tokenFile, _, err := antigravityKeyringLoginWithFallback(readAntigravityKeyringAccount, writeAntigravityKeyringAccount)
 	if err != nil {
 		t.Fatal("cannot read existing Antigravity login")
 	}
-	initial, err := decode([]byte(original))
+	keyringAccount := antigravityKeyringAccount
+	if tokenFile == antigravityUnifiedTokenFile {
+		keyringAccount = antigravityUnifiedKeyringAccount
+	}
+	initial, err := decode(original)
 	if err != nil || initial.Token.Refresh == "" {
 		t.Fatal("existing Antigravity login has no refresh token")
 	}
-	expectedHost := []byte(original)
+	expectedHost := append([]byte(nil), original...)
 	if err := os.WriteFile(filepath.Join(root, "original.json"), expectedHost, 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -94,7 +98,10 @@ func TestWritebackProbeAntigravityLiveRefresh(t *testing.T) {
 			t.Error("official CLI produced an invalid credential")
 			return false
 		}
-		current, keep, err := antigravityKeyringLogin(readAntigravityKeyring, writeAntigravityKeyring)
+		current, keep, err := antigravityKeyringLogin(
+			func() (string, error) { return readAntigravityKeyringAccount(keyringAccount) },
+			func(value string) error { return writeAntigravityKeyringAccount(keyringAccount, value) },
+		)
 		if err != nil {
 			keepRecovery = true
 			t.Error("cannot re-read host Antigravity login; private responses retained")
@@ -112,7 +119,7 @@ func TestWritebackProbeAntigravityLiveRefresh(t *testing.T) {
 			return false
 		}
 		err = keep(raw)
-		stored, readErr := readAntigravityKeyring()
+		stored, readErr := readAntigravityKeyringAccount(keyringAccount)
 		if err != nil || readErr != nil {
 			keepRecovery = true
 			t.Error("could not preserve refreshed Antigravity login; private responses retained")
@@ -159,7 +166,7 @@ func TestWritebackProbeAntigravityLiveRefresh(t *testing.T) {
 			delete(token, "refresh_token")
 		}
 		raw, err := json.Marshal(doc)
-		path := filepath.Join(dir, antigravityTokenFile)
+		path := filepath.Join(dir, tokenFile)
 		if err == nil {
 			err = os.WriteFile(path, raw, 0600)
 		}
