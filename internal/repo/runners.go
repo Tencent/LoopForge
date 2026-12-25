@@ -686,7 +686,7 @@ func (r *RunnersRepo) ClaimRunnerTask(runnerID string, providers []string, now t
 	}
 	var claimed domain.RunnerTask
 	var found bool
-	err := r.DB.Transaction(func(tx *gorm.DB) error {
+	claim := func(tx *gorm.DB) error {
 		var rows []runnerTaskRow
 		// Select only what the lease update needs; see RunnerTasks.
 		if err := r.locking(tx).Select("id", "attempt").
@@ -719,6 +719,13 @@ func (r *RunnersRepo) ClaimRunnerTask(runnerID string, providers []string, now t
 		claimed = runnerTaskFromRow(row)
 		found = true
 		return nil
+	}
+	// READ COMMITTED keeps the row lock but lets a concurrent sweep insert
+	// requeued tasks into the dispatch index. MySQL 1213 rolls back the
+	// entire transaction, so each retry must select a candidate again.
+	err := RetryDeadlock(func() error {
+		claimed, found = domain.RunnerTask{}, false
+		return r.DB.Transaction(claim, r.admissionTxOptions()...)
 	})
 	if err != nil {
 		return domain.RunnerTask{}, false, err
@@ -877,9 +884,12 @@ func (r *RunnersRepo) CancelRunnerTask(id string, now time.Time) error {
 func (r *RunnersRepo) ExpireRunnerTasks(now time.Time) ([]domain.RunnerTask, error) {
 	const queuedOfflineGrace = 2 * time.Minute
 	var recovered []domain.RunnerTask
+	// Skip tasks being claimed or renewed until the next sweep. SKIP LOCKED
+	// alone still takes gap locks under REPEATABLE READ, so use READ COMMITTED
+	// to let claims insert new lease index entries during the sweep.
 	err := r.DB.Transaction(func(tx *gorm.DB) error {
 		var rows []runnerTaskRow
-		if err := r.locking(tx).
+		if err := r.lockingSkipLocked(tx).
 			Where("status IN ? AND lease_until IS NOT NULL AND lease_until < ?", []string{domain.RunnerTaskLeased, domain.RunnerTaskRunning}, now).
 			Find(&rows).Error; err != nil {
 			return err
@@ -914,7 +924,7 @@ func (r *RunnersRepo) ExpireRunnerTasks(now time.Time) ([]domain.RunnerTask, err
 		// past the grace period so awaitRunnerTask does not hang forever with no logs.
 		var queuedRows []runnerTaskRow
 		cutoff := now.Add(-queuedOfflineGrace)
-		if err := r.locking(tx).
+		if err := r.lockingSkipLocked(tx).
 			Where("status = ? AND runner_id <> '' AND updated_at < ?", domain.RunnerTaskQueued, cutoff).
 			Find(&queuedRows).Error; err != nil {
 			return err
@@ -962,7 +972,7 @@ func (r *RunnersRepo) ExpireRunnerTasks(now time.Time) ([]domain.RunnerTask, err
 			}
 		}
 		return nil
-	})
+	}, r.admissionTxOptions()...)
 	return recovered, err
 }
 
