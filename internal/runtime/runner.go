@@ -395,6 +395,17 @@ func executorReportedError(adapterResult, raw string) error {
 	}
 	msg := strings.TrimSpace(adapterResult)
 	if msg == "" {
+		// 终态结果为空时，从原始输出里提取首行可读错误，避免错误栏只有空泛文案。
+		for _, line := range strings.Split(raw, "\n") {
+			candidate := strings.TrimSpace(line)
+			if candidate == "" || strings.HasPrefix(candidate, "{") {
+				continue
+			}
+			msg = candidate
+			break
+		}
+	}
+	if msg == "" {
 		return fmt.Errorf("executor reported an error")
 	}
 	if i := strings.IndexByte(msg, '\n'); i >= 0 {
