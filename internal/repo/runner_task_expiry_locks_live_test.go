@@ -29,6 +29,26 @@ func TestMySQLRunnerTaskExpiryLocks(t *testing.T) {
 
 	// Pause one transaction just after it locks its candidates. Run the other
 	// on a separate connection before allowing the first UPDATE to proceed.
+	overlap := func(t *testing.T, first, second func()) {
+		t.Helper()
+		const hook = "test:overlap_runner_task_updates"
+		entered := false
+		updates := s.DB.Callback().Update()
+		if err := updates.Before("gorm:update").Register(hook, func(tx *gorm.DB) {
+			if tx.Statement.Table == "runner_tasks" && !entered {
+				entered = true
+				second()
+			}
+		}); err != nil {
+			t.Fatal(err)
+		}
+		defer updates.Remove(hook)
+		first()
+		if !entered {
+			t.Fatal("transactions did not overlap")
+		}
+	}
+
 	// Both orders must work: a claim inserts a lease, and expiry inserts a
 	// queued task into the same provider's dispatch range.
 	for _, order := range []string{"claim first", "sweep first"} {
@@ -64,22 +84,7 @@ func TestMySQLRunnerTaskExpiryLocks(t *testing.T) {
 			if order == "sweep first" {
 				first, second = sweep, claim
 			}
-			const hook = "test:overlap_runner_claim_and_expiry"
-			entered := false
-			updates := s.DB.Callback().Update()
-			if err := updates.Before("gorm:update").Register(hook, func(tx *gorm.DB) {
-				if tx.Statement.Table == "runner_tasks" && !entered {
-					entered = true
-					second()
-				}
-			}); err != nil {
-				t.Fatal(err)
-			}
-			defer updates.Remove(hook)
-			first()
-			if !entered {
-				t.Fatal("transactions did not overlap")
-			}
+			overlap(t, first, second)
 			if task, ok := s.RunnerTask(expired); !ok || task.Status != domain.RunnerTaskQueued || task.LeaseOwner != "" {
 				t.Fatalf("expired task: status=%q owner=%q", task.Status, task.LeaseOwner)
 			}
@@ -88,6 +93,32 @@ func TestMySQLRunnerTaskExpiryLocks(t *testing.T) {
 			}
 		})
 	}
+
+	t.Run("independent claims", func(t *testing.T) {
+		prefix := fmt.Sprintf("poll-%d", time.Now().UnixNano())
+		first, second := prefix+"-a", prefix+"-b"
+		rows := []runnerTaskRow{
+			{ID: first, RunnerID: first, Provider: prefix, Status: domain.RunnerTaskQueued, Created: &old, Updated: &old},
+			{ID: second, Provider: prefix, Status: domain.RunnerTaskQueued, Created: &now, Updated: &now},
+		}
+		if err := s.DB.Create(&rows).Error; err != nil {
+			t.Fatal(err)
+		}
+		defer s.DB.Where("id IN ?", []string{first, second}).Delete(&runnerTaskRow{})
+
+		ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+		defer cancel()
+		store := newStore(s.DB.WithContext(ctx))
+		claim := func(id string) {
+			task, ok, err := store.ClaimRunnerTask(id, []string{prefix}, now, time.Minute)
+			if err != nil || !ok || task.ID != id || task.Attempt != 1 || task.LeaseOwner != id {
+				t.Fatalf("claim for %q: id=%q attempt=%d owner=%q ok=%v err=%v", id, task.ID, task.Attempt, task.LeaseOwner, ok, err)
+			}
+		}
+		// The first runner can take either task. Its locking read must leave
+		// the untargeted second task available to the other runner.
+		overlap(t, func() { claim(first) }, func() { claim(second) })
+	})
 
 	t.Run("renewal in progress", func(t *testing.T) {
 		prefix := fmt.Sprintf("renew-%d", time.Now().UnixNano())

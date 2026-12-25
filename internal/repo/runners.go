@@ -687,23 +687,37 @@ func (r *RunnersRepo) ClaimRunnerTask(runnerID string, providers []string, now t
 	var claimed domain.RunnerTask
 	var found bool
 	claim := func(tx *gorm.DB) error {
-		var rows []runnerTaskRow
-		// Select only what the lease update needs; see RunnerTasks.
-		if err := r.locking(tx).Select("id", "attempt").
+		eligible := tx.Model(&runnerTaskRow{}).
 			Where("status = ? AND (runner_id = '' OR runner_id = ?) AND provider IN ?", domain.RunnerTaskQueued, runnerID, allowed).
-			Order("created_at").Limit(1).
-			Find(&rows).Error; err != nil {
-			return err
+			Session(&gorm.Session{})
+		// A locking filesort can lock the dispatch index before the primary
+		// key, inverting the order of another claim's lease update. Find the
+		// oldest ID without locks, then lock and recheck only that primary key.
+		var candidate runnerTaskRow
+		for {
+			var ids []string
+			if err := eligible.Order("created_at, id").Limit(1).Pluck("id", &ids).Error; err != nil {
+				return err
+			}
+			if len(ids) == 0 {
+				return nil
+			}
+			res := r.locking(eligible).Select("id", "attempt").Where("id = ?", ids[0]).Find(&candidate)
+			if res.Error != nil {
+				return res.Error
+			}
+			if res.RowsAffected != 0 {
+				break
+			}
+			// Another poller or the sweep won. READ COMMITTED gives the next
+			// lookup a fresh snapshot without holding a dispatch gap lock.
 		}
-		if len(rows) == 0 {
-			return nil
-		}
-		taskID := rows[0].ID
+		taskID := candidate.ID
 		res := tx.Model(&runnerTaskRow{}).
 			Where("id = ? AND status = ?", taskID, domain.RunnerTaskQueued).
 			Updates(map[string]any{
 				"status": domain.RunnerTaskLeased, "lease_owner": runnerID,
-				"lease_until": now.Add(leaseTTL), "attempt": rows[0].Attempt + 1,
+				"lease_until": now.Add(leaseTTL), "attempt": candidate.Attempt + 1,
 				"desired_state": "", "updated_at": now,
 			})
 		if res.Error != nil {
