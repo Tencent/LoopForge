@@ -40,7 +40,7 @@ Saved values take effect immediately, with no restart. After each save the page 
 
 - Start a conversation from the **LoopForge** folder in the sidebar.
 - The model button combines four choices: CLI › model › reasoning effort › approval mode. The row above the composer shows *machine › project*.
-- `@` searches LoopForge roles, skills, issues, Loops, runs and repositories. In a project conversation it also lists knowledge bases you can attach.
+- `@` searches LoopForge roles, skills, issues, Loops, runs and repositories. In a project conversation it also lists knowledge bases you can attach. DSH conversations, files and plugins stay in other chats' `@` menus.
 - When something needs your decision (a write outside the workspace, a Loop gate, or a platform write to confirm), a reminder appears above the composer. Click **去处理** to open the right panel at **待处理**.
 
 ## When something fails
@@ -85,7 +85,7 @@ src/client/                  browser, registered with the page's module loader
 The plugin follows the DSH plugin guide (`cordis-plugin-development`):
 
 - it imports no DSH client package;
-- it writes no DOM outside its own components;
+- it writes no DOM outside its own components, except overlays portaled to the page so DSH's transformed composer cannot trap them;
 - every visible string goes through the locale service;
 - every registration is owned by a Cordis effect.
 

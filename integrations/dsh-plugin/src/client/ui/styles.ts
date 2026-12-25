@@ -92,6 +92,7 @@ export const CSS = String.raw`
 [aria-expanded="true"] > .lf-chevron { transform: rotate(180deg); }
 
 /* —— Popover / listbox —— */
+.lf-overlay { position: absolute; width: 0; height: 0; overflow: visible; }
 .lf-pop {
   position: fixed; z-index: 2147483000; min-width: 200px; max-width: min(420px, calc(100vw - 16px));
   padding: 4px; border-radius: var(--lf-r-md); background: var(--lf-menu);

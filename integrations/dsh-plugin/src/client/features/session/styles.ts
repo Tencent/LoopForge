@@ -43,9 +43,9 @@ body[data-ds-dark-theme] .lf-brand.is-dark { display: inline-block; }
 .lfc-trigger.is-loading { cursor: default; }
 .lfc-trigger .lf-chevron { width: 14px; height: 14px; }
 
-.lfc-pop { width: 460px; padding: 0; overflow: hidden; }
+.lf-pop.lfc-pop { width: min(460px, calc(100vw - 16px)); max-width: min(460px, calc(100vw - 16px)); padding: 0; overflow: hidden; }
 .lfc-picker { display: flex; flex-direction: column; }
-.lfc-body { display: grid; grid-template-columns: 148px minmax(0, 1fr); min-height: 260px; }
+.lfc-body { display: grid; grid-template-columns: 176px minmax(0, 1fr); min-height: 260px; }
 .lfc-rail { display: flex; flex-direction: column; gap: 1px; padding: 6px; border-right: .5px solid var(--lf-line); background: color-mix(in srgb, var(--lf-sunken) 55%, transparent); overflow-y: auto; max-height: 340px; }
 .lfc-engine { display: flex; align-items: center; gap: 8px; height: 32px; padding: 0 8px; border: 0; border-radius: 8px; background: none; color: var(--lf-fg2); font: inherit; text-align: left; cursor: pointer; transition: background var(--lf-fast) var(--lf-ease), color var(--lf-fast); }
 .lfc-engine:hover:not(:disabled) { background: var(--lf-hover); color: var(--lf-fg); }
