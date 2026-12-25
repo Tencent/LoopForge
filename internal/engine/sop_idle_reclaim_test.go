@@ -717,3 +717,243 @@ func TestResumePausedChildActivityAcceptsLegacyMarker(t *testing.T) {
 		}
 	}
 }
+
+func TestSOPFailedCheckpointReleasesAdmissionWhilePreservingFiles(t *testing.T) {
+	t.Parallel()
+	t.Run("cancelled local run with permanent worktree error releases slot, promotes queue, and later reclaims", func(t *testing.T) {
+		e, s := newRecoveryEngine(t)
+		ec := domain.TelemetryContext{ProjectID: "cancel-perm", ExecutionMode: domain.ExecutionModeCloud}
+		run := stoppedSOPForReclaim(t, s, ec, "cancelled", false)
+		freeOthers := putSOPSlotHolders(t, s, ec, repo.ProjectRunLimit-1)
+		defer freeOthers()
+		queued := domain.Run{ID: "queued-behind-cancelled", Status: "running", WorkflowID: run.WorkflowID, WorkflowSnapshot: run.WorkflowSnapshot, ExecutionContext: ec, Nodes: map[string]*domain.NodeRun{}}
+		if err := s.PutRun(queued); err != nil {
+			t.Fatal(err)
+		}
+		if got, _ := s.RunState(queued.ID); got.Status != "queued" {
+			t.Fatalf("expected second run to queue behind cancelled run, got %q", got.Status)
+		}
+
+		root := e.RunWorkspace(run.ID)
+		writeSOPIdleFile(t, root)
+		gitfile := filepath.Join(root, ".git")
+		if err := os.WriteFile(gitfile, []byte("gitdir: /outside\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		now := time.Now().UTC()
+		e.cleanupWorkspace(run, now)
+
+		got, _ := s.RunState(run.ID)
+		meta, ok := s.WorkspaceCheckpoint(run.ID)
+		if !ok || got.AdmissionState != "released" || !got.WorkspaceCleanedAt.IsZero() || meta.Error == "" || meta.SaveRetryAt == nil {
+			t.Fatalf("expected slot released with preserved files: admission=%q, cleaned=%v, meta=%+v", got.AdmissionState, got.WorkspaceCleanedAt, meta)
+		}
+		if !slices.ContainsFunc(got.Events, func(ev domain.RunEvent) bool { return ev.Type == "admission.released" }) {
+			t.Fatalf("missing admission.released event: %+v", got.Events)
+		}
+		promoted, err := s.PromoteQueuedRuns()
+		if err != nil || !slices.Contains(promoted, queued.ID) {
+			t.Fatalf("queued run did not promote after slot release: promoted=%v, err=%v", promoted, err)
+		}
+		if body, err := os.ReadFile(filepath.Join(root, "kept.txt")); err != nil || string(body) != sopIdleFile {
+			t.Fatalf("unsaved files lost: %q, %v", body, err)
+		}
+		if !slices.Contains(e.liveSandboxRunIDs(), run.ID) {
+			t.Fatal("unsaved workspace dropped from liveSandboxRunIDs")
+		}
+		// Removing the blocker still lets the next retry archive and reclaim files cleanly.
+		if err := os.Remove(gitfile); err != nil {
+			t.Fatal(err)
+		}
+		e.cleanupWorkspace(got, *meta.SaveRetryAt)
+		cleaned, _ := s.RunState(run.ID)
+		after, _ := s.WorkspaceCheckpoint(run.ID)
+		if cleaned.WorkspaceCleanedAt.IsZero() || cleaned.AdmissionState != "released" || after.SavedAt == nil || after.Error != "" {
+			t.Fatalf("retry did not reclaim files cleanly: cleaned=%v, admission=%q, meta=%+v", cleaned.WorkspaceCleanedAt, cleaned.AdmissionState, after)
+		}
+	})
+
+	for _, status := range []string{"failed", "waiting"} {
+		t.Run("idle "+status+" run with permanent 409 error releases slot and re-enters admission", func(t *testing.T) {
+			e, s := newRecoveryEngine(t)
+			runner := domain.Runner{
+				ID: "runner-" + status, Status: domain.RunnerStatusOnline,
+				Runtimes: []domain.RunnerRuntime{{Provider: "terminal", Status: domain.RuntimeStatusOnline}},
+			}
+			if err := s.PutRunner(runner); err != nil {
+				t.Fatal(err)
+			}
+			ec := domain.TelemetryContext{ProjectID: "p-" + status, ExecutionMode: domain.ExecutionModeRunner, ExecutionRunnerID: runner.ID}
+			run := stoppedSOPForReclaim(t, s, ec, status, false)
+			now := time.Now().UTC()
+			e.WorkspaceCheckpointTransport = func(context.Context, domain.Run, domain.RunnerWorkspaceRequest) (domain.RunnerWorkspaceResponse, error) {
+				return domain.RunnerWorkspaceResponse{Status: 409, Error: "workspace checkpoint exceeds size limit; keep original workspace"}, nil
+			}
+			// Before the 1-hour idle timeout, neither checkpoint nor slot release runs.
+			e.cleanupWorkspace(run, now)
+			if fresh, _ := s.RunState(run.ID); fresh.AdmissionState != "held" {
+				t.Fatalf("fresh %s run lost its slot: %q", status, fresh.AdmissionState)
+			}
+
+			run = setSOPIdleTime(t, s, run, now.Add(-2*time.Hour))
+			e.cleanupWorkspace(run, now)
+			got, _ := s.RunState(run.ID)
+			meta, _ := s.WorkspaceCheckpoint(run.ID)
+			if got.AdmissionState != "released" || !got.WorkspaceCleanedAt.IsZero() || meta.Error == "" || meta.SaveRetryAt == nil {
+				t.Fatalf("idle %s run did not release slot on permanent 409: admission=%q, cleaned=%v, meta=%+v", status, got.AdmissionState, got.WorkspaceCleanedAt, meta)
+			}
+
+			// Re-activating when slots are full queues without losing preserved files.
+			freeSlot := putSOPSlotHolders(t, s, ec, repo.ProjectRunLimit)
+			defer freeSlot()
+			var err error
+			if status == "failed" {
+				err = e.Retry(run.ID, "", "", "")
+			} else {
+				err = e.Approve(run.ID, "work", "")
+			}
+			if err != nil {
+				t.Fatalf("reactivate %s run: %v", status, err)
+			}
+			queued, _ := s.RunState(run.ID)
+			if queued.Status != "queued" || queued.AdmissionState != "queued" || !queued.WorkspaceCleanedAt.IsZero() {
+				t.Fatalf("reactivated run did not re-enter admission: status=%q, admission=%q, cleaned=%v", queued.Status, queued.AdmissionState, queued.WorkspaceCleanedAt)
+			}
+		})
+	}
+
+	t.Run("persistent offline runner releases slot after bounded retries while active terminal keeps slot", func(t *testing.T) {
+		for _, tc := range []struct {
+			name        string
+			resp        domain.RunnerWorkspaceResponse
+			transportEr error
+			wantRelease bool
+		}{
+			{
+				name:        "offline runner",
+				transportEr: errors.New("runner workspace unavailable"),
+				wantRelease: true,
+			},
+			{
+				name:        "active terminal",
+				resp:        domain.RunnerWorkspaceResponse{Status: 409, Code: domain.WorkspaceErrorTerminalActive, Error: "workspace terminal is still active"},
+				wantRelease: false,
+			},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				e, s := newRecoveryEngine(t)
+				runner := domain.Runner{ID: "runner-" + safeRunnerPath(tc.name), Status: domain.RunnerStatusOffline}
+				if err := s.PutRunner(runner); err != nil {
+					t.Fatal(err)
+				}
+				ec := domain.TelemetryContext{ProjectID: "p-transient", ExecutionMode: domain.ExecutionModeRunner, ExecutionRunnerID: runner.ID}
+				run := stoppedSOPForReclaim(t, s, ec, "failed", false)
+				now := time.Now().UTC()
+				run = setSOPIdleTime(t, s, run, now.Add(-2*time.Hour))
+				e.WorkspaceCheckpointTransport = func(context.Context, domain.Run, domain.RunnerWorkspaceRequest) (domain.RunnerWorkspaceResponse, error) {
+					return tc.resp, tc.transportEr
+				}
+
+				for attempt := 1; attempt <= failedCheckpointAdmissionReleaseFailures; attempt++ {
+					run, _ = s.RunState(run.ID)
+					e.cleanupWorkspace(run, now)
+					got, _ := s.RunState(run.ID)
+					meta, _ := s.WorkspaceCheckpoint(run.ID)
+					if attempt < failedCheckpointAdmissionReleaseFailures {
+						if got.AdmissionState != "held" {
+							t.Fatalf("attempt %d prematurely released slot: %q", attempt, got.AdmissionState)
+						}
+					} else if tc.wantRelease {
+						if got.AdmissionState != "released" || !got.WorkspaceCleanedAt.IsZero() {
+							t.Fatalf("attempt %d did not release slot: admission=%q, cleaned=%v", attempt, got.AdmissionState, got.WorkspaceCleanedAt)
+						}
+					} else if got.AdmissionState != "held" {
+						t.Fatalf("active terminal error must never release slot: admission=%q", got.AdmissionState)
+					}
+					if meta.SaveRetryAt == nil {
+						t.Fatalf("attempt %d missing SaveRetryAt: %+v", attempt, meta)
+					}
+					now = meta.SaveRetryAt.Add(time.Second)
+				}
+			})
+		}
+	})
+
+	t.Run("already backed-off stuck run releases slot on first sweep", func(t *testing.T) {
+		e, s := newRecoveryEngine(t)
+		ec := domain.TelemetryContext{ProjectID: "backed-off", ExecutionMode: domain.ExecutionModeCloud}
+		run := stoppedSOPForReclaim(t, s, ec, "waiting", false)
+		now := time.Now().UTC()
+		run = setSOPIdleTime(t, s, run, now.Add(-24*time.Hour))
+		retryAt := now.Add(5 * time.Hour)
+		if err := s.DB.Create(&repo.WorkspaceCheckpoint{
+			RunID:        run.ID,
+			LastUsedAt:   now.Add(-24 * time.Hour),
+			Error:        "workspace checkpoint request failed (HTTP 409): workspace checkpoint exceeds file count limit",
+			SaveFailures: 12,
+			SaveRetryAt:  &retryAt,
+		}).Error; err != nil {
+			t.Fatal(err)
+		}
+		e.cleanupWorkspace(run, now)
+		got, _ := s.RunState(run.ID)
+		if got.AdmissionState != "released" || !got.WorkspaceCleanedAt.IsZero() {
+			t.Fatalf("already backed-off run kept its slot: admission=%q, cleaned=%v", got.AdmissionState, got.WorkspaceCleanedAt)
+		}
+	})
+}
+
+func TestCancelledRunnerRunWithoutWorkspaceCleansUpAndReleasesSlot(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name           string
+		status         string
+		materializeDir bool
+		wantCleaned    bool
+	}{
+		{"cancelled unmaterialized", "cancelled", false, true},
+		{"succeeded unmaterialized", "succeeded", false, true},
+		{"cancelled missing entry inside existing root", "cancelled", true, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e, s := newRecoveryEngine(t)
+			runner := domain.Runner{ID: "runner-unmat", Status: domain.RunnerStatusOnline}
+			if err := s.PutRunner(runner); err != nil {
+				t.Fatal(err)
+			}
+			ec := domain.TelemetryContext{ProjectID: "unmat", ExecutionMode: domain.ExecutionModeRunner, ExecutionRunnerID: runner.ID}
+			run := stoppedSOPForReclaim(t, s, ec, tc.status, false)
+			root := filepath.Join(t.TempDir(), "runner-workspace")
+			if tc.materializeDir {
+				writeSOPIdleFile(t, root)
+			}
+			transfers := &runtime.CheckpointTransfers{}
+			t.Cleanup(transfers.Close)
+			e.WorkspaceCheckpointTransport = func(ctx context.Context, _ domain.Run, req domain.RunnerWorkspaceRequest) (domain.RunnerWorkspaceResponse, error) {
+				if req.Operation == domain.RunnerWorkspaceOperationCheckpointStatus {
+					return runtime.WorkspaceCheckpointStatus(root), nil
+				}
+				if tc.materializeDir && req.Operation == domain.RunnerWorkspaceOperationCheckpointExport {
+					return domain.RunnerWorkspaceResponse{Status: 404, Code: domain.WorkspaceErrorMissing, Error: "a file disappeared during export"}, nil
+				}
+				return transfers.Handle(ctx, root, req), nil
+			}
+			e.cleanupWorkspace(run, time.Now().UTC())
+			got, _ := s.RunState(run.ID)
+			task, exists := s.RunnerTask("rt-cleanup-" + run.ID)
+			if tc.wantCleaned {
+				if got.WorkspaceCleanedAt.IsZero() || got.AdmissionState != "released" || !exists || task.Action != domain.RunnerTaskActionCleanupRun {
+					t.Fatalf("expected unmaterialized %s run to clean up and release slot: cleaned=%v, admission=%q, task=%+v", tc.status, got.WorkspaceCleanedAt, got.AdmissionState, task)
+				}
+				meta, _ := s.WorkspaceCheckpoint(run.ID)
+				if meta.SavedAt == nil || meta.Error != "" {
+					t.Fatalf("expected empty checkpoint saved cleanly: %+v", meta)
+				}
+				return
+			}
+			if !got.WorkspaceCleanedAt.IsZero() || got.AdmissionState != "held" || exists {
+				t.Fatalf("missing entry inside existing checkout must back off without releasing: cleaned=%v, admission=%q, task=%+v", got.WorkspaceCleanedAt, got.AdmissionState, task)
+			}
+		})
+	}
+}

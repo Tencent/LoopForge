@@ -334,11 +334,18 @@ func (r *RunsRepo) ClaimCheckpointWorkspaceCleanup(runID, token string, revision
 }
 
 func sopWorkspaceIdleAt(run domain.Run, checkpoint WorkspaceCheckpoint, now time.Time) bool {
+	return sopWorkspaceIdleAfter(run, checkpoint, now, time.Hour)
+}
+
+func sopWorkspaceIdleAfter(run domain.Run, checkpoint WorkspaceCheckpoint, now time.Time, timeout time.Duration) bool {
+	if timeout <= 0 {
+		timeout = time.Hour
+	}
 	idleSince := run.UpdatedAt
 	if checkpoint.LastUsedAt.After(idleSince) {
 		idleSince = checkpoint.LastUsedAt
 	}
-	return !idleSince.IsZero() && !now.Before(idleSince.Add(time.Hour))
+	return !idleSince.IsZero() && !now.Before(idleSince.Add(timeout))
 }
 
 // Recheck the node tree under the top-level row lock. Child activation takes
