@@ -12,6 +12,7 @@ import (
 	"syscall"
 	"time"
 
+	"agentflow/internal/domain"
 	"agentflow/internal/procwatch"
 )
 
@@ -54,8 +55,8 @@ func CloneFromRepositoryCache(ctx context.Context, root, repositoryID, remote, b
 		return fmt.Errorf("仓库 %q 不能用作缓存目录名", repositoryID)
 	}
 	branch = strings.TrimSpace(branch)
-	if branch == "" {
-		return fmt.Errorf("repository cache checkout requires a ref")
+	if !domain.ValidGitBranchName(branch) {
+		return fmt.Errorf("repository cache checkout requires a literal branch name")
 	}
 	if err := ValidateRemoteURL(remote, true); err != nil {
 		return err
@@ -69,7 +70,15 @@ func CloneFromRepositoryCache(ctx context.Context, root, repositoryID, remote, b
 			return err
 		}
 		defer unlock()
-		if err := refreshLockedCache(ctx, dir, remote, watch); err != nil {
+		// Full multi-branch callers still need the default HEAD and tags.
+		// SOP checkouts, including full-history continuations, request only
+		// their base. Do not expose other branches retained from older runs.
+		var onlyBranch string
+		if options.SingleBranch || options.Shallow {
+			onlyBranch = branch
+			options.SingleBranch = true
+		}
+		if err := refreshLockedCache(ctx, dir, remote, onlyBranch, watch); err != nil {
 			return err
 		}
 		root, err := openEmptyCloneDirectory(workspace)
@@ -88,7 +97,11 @@ func CloneFromRepositoryCache(ctx context.Context, root, repositoryID, remote, b
 
 		// Use Git's transport so the worktree gets its own objects and only
 		// reaches the refs advertised in the authenticated fetch.
-		args := options.command(true, "--branch", branch, "--", dir, ".")
+		args := []string{"--branch", branch, "--", dir, "."}
+		if onlyBranch != "" {
+			args = append([]string{"--no-tags"}, args...)
+		}
+		args = options.command(true, args...)
 		watch.Redact = func(line string) string {
 			return redactContextGitSecrets(ctx, Redact(line, TokenFrom(ctx)))
 		}
@@ -105,15 +118,29 @@ func CloneFromRepositoryCache(ctx context.Context, root, repositoryID, remote, b
 	})
 }
 
-func refreshLockedCache(ctx context.Context, dir, remote string, watch procwatch.Options) error {
+func refreshLockedCache(ctx context.Context, dir, remote, onlyBranch string, watch procwatch.Options) error {
+	// A cold cache has no config to inspect. Spend the checkout budget
+	// on the authenticated clone instead of starting Git in a missing dir.
+	if _, err := os.Lstat(dir); os.IsNotExist(err) {
+		return replaceLockedCache(ctx, dir, remote, onlyBranch, watch)
+	}
 	configured, err := localGitOutput(ctx, "--git-dir", dir, "config", "--local", "--get", "remote.origin.url")
 	if err := ctx.Err(); err != nil {
 		return err
 	}
 	if err != nil || configured != remote {
-		return replaceLockedCache(ctx, dir, remote, watch)
+		return replaceLockedCache(ctx, dir, remote, onlyBranch, watch)
 	}
 	watch.Label = strings.Replace(watch.Label, "克隆", "更新", 1)
+	if onlyBranch != "" {
+		// An exact source ref fails if deleted or no longer authorized.
+		// Never serve a stale cached head after a failed refresh.
+		ref := "refs/heads/" + onlyBranch
+		if _, err := Watch(ctx, dir, watch, "-C", dir, "fetch", "--progress", "--no-tags", "--", remote, "+"+ref+":"+ref); err != nil {
+			return fmt.Errorf("git fetch branch: %w", err)
+		}
+		return nil
+	}
 	if _, err := Watch(ctx, dir, watch, "-C", dir, "fetch", "--progress", "--prune", "--force", "--", remote, "+refs/heads/*:refs/heads/*", "+refs/tags/*:refs/tags/*"); err != nil {
 		return fmt.Errorf("git fetch: %w", err)
 	}
@@ -137,14 +164,24 @@ func refreshLockedCache(ctx context.Context, dir, remote string, watch procwatch
 	return fmt.Errorf("remote does not advertise a symbolic HEAD")
 }
 
-func replaceLockedCache(ctx context.Context, dir, remote string, watch procwatch.Options) error {
+func replaceLockedCache(ctx context.Context, dir, remote, onlyBranch string, watch procwatch.Options) error {
 	staging, err := os.MkdirTemp(filepath.Dir(dir), filepath.Base(dir)+".tmp-")
 	if err != nil {
 		return err
 	}
 	defer os.RemoveAll(staging)
-	if _, err := Watch(ctx, filepath.Dir(dir), watch, "clone", "--bare", "--no-local", "--progress", "--", remote, staging); err != nil {
+	args := []string{"clone", "--bare", "--no-local", "--progress"}
+	if onlyBranch != "" {
+		args = append(args, "--single-branch", "--no-tags", "--branch", onlyBranch)
+	}
+	if _, err := Watch(ctx, filepath.Dir(dir), watch, append(args, "--", remote, staging)...); err != nil {
 		return fmt.Errorf("git clone --bare: %w", err)
+	}
+	// clone --branch can also resolve a tag with the requested name.
+	if onlyBranch != "" {
+		if err := localGit(ctx, "--git-dir", staging, "show-ref", "--verify", "--quiet", "refs/heads/"+onlyBranch); err != nil {
+			return err
+		}
 	}
 	// Use an explicit Git directory for hosts with safe.bareRepository=explicit.
 	if err := localGit(ctx, "--git-dir", staging, "config", "gc.auto", "0"); err != nil {

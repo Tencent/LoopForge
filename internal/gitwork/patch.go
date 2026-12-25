@@ -8,10 +8,14 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
 	"sync"
+	"time"
+
+	"agentflow/internal/domain"
 )
 
 // MaxPatchBytes bounds one repository-patch inventory; it matches the
@@ -120,10 +124,9 @@ func resolveCommitSHA(ctx context.Context, workspace, ref string, gitArgs ...str
 	return sha, nil
 }
 
-// PatchInventory lists workspace changes against the nearest current
-// baseline (usually origin/integrate or origin/<base>). A run shares one git
-// workspace across nodes, so the next node reads the files there; the
-// inventory is only a filename list for the prompt. Executor-local secrets
+// PatchInventory lists workspace changes against the recorded checkout.
+// A run shares one git workspace across nodes. The next node reads the files
+// there, so only the filename list goes into the prompt. Executor-local secrets
 // and LOOP deliverable markdown are excluded. Untracked source files are
 // intent-added so they appear in the list. No recorded baseline yields nil.
 func PatchInventory(workspace string) ([]byte, error) {
@@ -131,6 +134,12 @@ func PatchInventory(workspace string) ([]byte, error) {
 }
 
 func PatchInventoryContext(ctx context.Context, workspace string) ([]byte, error) {
+	return PatchInventoryForRepository(ctx, workspace, domain.RepositoryContext{})
+}
+
+// PatchInventoryForRepository can exclude updates merged from the run's
+// declared upstreams. A checkout without that context uses its frozen SHA.
+func PatchInventoryForRepository(ctx context.Context, workspace string, repo domain.RepositoryContext) ([]byte, error) {
 	// Parallel branches finishing together inventory the same checkout;
 	// StageUntracked's git add -N would race on .git/index.lock.
 	unlock := lockPatchWorkspace(workspace)
@@ -156,7 +165,7 @@ func PatchInventoryContext(ctx context.Context, workspace string) ([]byte, error
 	if !isObjectID(sha) {
 		return nil, fmt.Errorf("invalid repository baseline")
 	}
-	sha = inspection.nearestPatchBaseline(sha)
+	sha = inspection.patchBaseline(sha, repo)
 	if err := inspection.stageUntracked(); err != nil {
 		return nil, err
 	}
@@ -195,62 +204,53 @@ func (w *workspaceInspection) diffAgainstBaseline(sha string, extra ...string) (
 	return out, nil
 }
 
-// nearestPatchBaseline picks the closest origin ref that is an ancestor of
-// HEAD, so a later merge of integrate/main does not turn the handoff patch
-// into "everything since LOOP checkout". The recorded checkout SHA is the
-// fallback when no nearer upstream exists. The current branch tip is skipped
-// so a pushed work branch does not collapse the patch to empty.
-func (w *workspaceInspection) nearestPatchBaseline(recorded string) string {
-	headOut, err := w.git(nil, "rev-parse", "HEAD")
-	if err != nil {
+// Only the configured integration and base branches may advance the
+// baseline. Scanning origin scales with the entire server's branch count,
+// and an unrelated branch containing our first commit would hide that work.
+func (w workspaceInspection) patchBaseline(recorded string, repo domain.RepositoryContext) string {
+	// This refinement is optional. Bound the combined history lookup even
+	// when an upstream has diverged or the checkout is shallow.
+	ctx, cancel := context.WithTimeout(w.ctx, 2*time.Second)
+	defer cancel()
+	w.ctx = ctx
+	base := strings.TrimSpace(repo.BaseBranch)
+	if base == "" {
+		base = strings.TrimSpace(repo.DefaultBranch)
+	}
+	refs := []string{"HEAD^{commit}"}
+	for _, branch := range []string{strings.TrimSpace(repo.IntegrateBranch), base} {
+		if !domain.ValidGitBranchName(branch) || branch == strings.TrimSpace(repo.WorkBranch) {
+			continue
+		}
+		ref := "refs/remotes/origin/" + branch + "^{commit}"
+		if !slices.Contains(refs, ref) {
+			refs = append(refs, ref)
+		}
+	}
+	if len(refs) == 1 {
 		return recorded
 	}
-	head := strings.TrimSpace(string(headOut))
-	best := strings.TrimSpace(recorded)
-	bestCount, bestOK := w.revListCount(best, head)
-	if !bestOK {
-		bestCount = int(^uint(0) >> 1)
-	}
-	refs, err := w.git(nil, "for-each-ref", "--format=%(objectname) %(refname:short)", "refs/remotes/origin")
-	if err != nil {
-		return best
-	}
-	for _, line := range strings.Split(string(refs), "\n") {
-		sha, name, ok := strings.Cut(strings.TrimSpace(line), " ")
-		if !ok || !isObjectID(sha) || sha == head {
-			continue
-		}
-		if strings.EqualFold(name, "origin/HEAD") {
-			continue
-		}
-		if _, err := w.git(nil, "merge-base", "--is-ancestor", sha, head); err != nil {
-			continue
-		}
-		n, ok := w.revListCount(sha, head)
-		if !ok {
-			continue
-		}
-		if n < bestCount {
-			best, bestCount = sha, n
-		}
-	}
-	if best == "" {
+	// Batch literal refs over stdin. Missing refs produce a non-SHA line.
+	out, err := w.git(strings.NewReader(strings.Join(refs, "\n")+"\n"), "cat-file", "--batch-check=%(objectname)")
+	lines := strings.Split(strings.TrimSpace(string(out)), "\n")
+	if err != nil || len(lines) != len(refs) || !isObjectID(lines[0]) || lines[0] == recorded {
 		return recorded
+	}
+	head, best := lines[0], recorded
+	for i, tip := range lines[1:] {
+		if !isObjectID(tip) || tip == recorded || slices.Contains(lines[:i+1], tip) {
+			continue
+		}
+		// Only accept a strict advance that HEAD actually contains. A
+		// pushed work tip, an unmerged branch or a rewind must not win.
+		if common, err := w.git(nil, "merge-base", tip, best); err != nil || strings.TrimSpace(string(common)) != best {
+			continue
+		}
+		if common, err := w.git(nil, "merge-base", tip, head); err == nil && strings.TrimSpace(string(common)) == tip {
+			best = tip
+		}
 	}
 	return best
-}
-
-func (w *workspaceInspection) revListCount(from, to string) (int, bool) {
-	from, to = strings.TrimSpace(from), strings.TrimSpace(to)
-	if !isObjectID(from) || !isObjectID(to) {
-		return 0, false
-	}
-	out, err := w.git(nil, "rev-list", "--count", from+".."+to)
-	if err != nil {
-		return 0, false
-	}
-	n, err := strconv.Atoi(strings.TrimSpace(string(out)))
-	return n, err == nil
 }
 
 // PatchFileSummary is one file line of a repository-patch inventory.

@@ -1,11 +1,9 @@
 package gitwork
 
 import (
-	"bytes"
 	"context"
 	"fmt"
 	"os"
-	"strconv"
 	"strings"
 )
 
@@ -48,26 +46,23 @@ func DetectUndeliveredWorkContext(ctx context.Context, workspace string) (Undeli
 	}
 	defer inspection.root.Close()
 	var work UndeliveredWork
-	if _, err := inspection.git(nil, "rev-parse", "--verify", "HEAD^{commit}"); err == nil {
-		unpushed, err := inspection.git(nil, "rev-list", "--count", "HEAD", "--not", "--remotes")
-		if err != nil {
-			return UndeliveredWork{}, err
-		}
-		work.UnpushedCommits, _ = strconv.Atoi(string(bytes.TrimSpace(unpushed)))
-		if work.UnpushedCommits > 0 {
-			work.Base, work.BaseCommit = inspection.deliveredBase()
-		} else if head, err := inspection.git(nil, "rev-parse", "HEAD"); err == nil {
-			work.Base = strings.TrimSpace(string(head))
-			work.BaseCommit = work.Base
+	var remoteRef, remoteTip string
+	if head, err := inspection.git(nil, "rev-parse", "--verify", "HEAD^{commit}"); err == nil {
+		work.Base = strings.TrimSpace(string(head))
+		work.BaseCommit = work.Base
+		// A matching remote upstream proves delivery without walking any
+		// other refs. A local tracking branch is not evidence of a push.
+		remoteRef, remoteTip = inspection.knownRemoteTip()
+		if remoteTip != work.Base {
+			if err := inspection.findUndeliveredCommits(&work); err != nil {
+				return UndeliveredWork{}, err
+			}
 		}
 	} else {
 		work.Base = inspection.emptyTree()
 	}
 	if work.Base == "" {
 		return UndeliveredWork{}, fmt.Errorf("resolve delivered base of %s", workspace)
-	}
-	if work.BaseCommit != "" {
-		work.BaseRef = inspection.remoteRefContaining(work.BaseCommit)
 	}
 	if err := inspection.stageUntracked(); err != nil {
 		return UndeliveredWork{}, err
@@ -84,6 +79,13 @@ func DetectUndeliveredWorkContext(ctx context.Context, workspace string) (Undeli
 	if work.Empty() {
 		return UndeliveredWork{}, nil
 	}
+	if work.BaseCommit != "" {
+		if work.BaseCommit == remoteTip {
+			work.BaseRef = remoteRef
+		} else {
+			work.BaseRef = inspection.remoteRefContaining(work.BaseCommit)
+		}
+	}
 	args := append([]string{"diff", "--binary", work.Base, "--", "."}, ExcludePathspecs...)
 	if work.Diff, err = inspection.git(nil, args...); err != nil {
 		return UndeliveredWork{}, fmt.Errorf("git diff undelivered work: %w", err)
@@ -91,23 +93,45 @@ func DetectUndeliveredWorkContext(ctx context.Context, workspace string) (Undeli
 	return work, nil
 }
 
-// deliveredBase is a remote-known commit under HEAD that the patch is cut
-// against: a boundary of the unpushed commits, returned as both the diff base
-// and the commit to check out. HEAD sharing no history with any remote gives
-// the empty tree and no commit.
-func (w *workspaceInspection) deliveredBase() (base, commit string) {
-	out, err := w.git(nil, "rev-list", "--boundary", "HEAD", "--not", "--remotes")
-	if err != nil {
-		return "", ""
-	}
-	var boundary []string
-	for _, line := range strings.Split(string(out), "\n") {
-		if sha, ok := strings.CutPrefix(strings.TrimSpace(line), "-"); ok && sha != "" {
-			boundary = append(boundary, sha)
+// A new work branch often has no upstream. origin/HEAD can still prove
+// that an untouched base was delivered, or name the base of a local patch.
+func (w *workspaceInspection) knownRemoteTip() (string, string) {
+	for _, candidate := range []string{"@{upstream}", "refs/remotes/origin/HEAD"} {
+		out, err := w.git(nil, "rev-parse", "--symbolic-full-name", candidate)
+		ref := strings.TrimSpace(string(out))
+		if err != nil || !strings.HasPrefix(ref, "refs/remotes/") || strings.HasSuffix(ref, "/HEAD") {
+			continue
+		}
+		tip, err := w.git(nil, "rev-parse", "--verify", ref)
+		if sha := strings.TrimSpace(string(tip)); err == nil && isObjectID(sha) {
+			return strings.TrimPrefix(ref, "refs/remotes/"), sha
 		}
 	}
+	return "", ""
+}
+
+// A push to any remote branch counts as delivery. When the upstream alone
+// cannot prove it, count local commits and locate their remote boundaries
+// in a single walk at run completion.
+func (w *workspaceInspection) findUndeliveredCommits(work *UndeliveredWork) error {
+	out, err := w.git(nil, "rev-list", "--boundary", "HEAD", "--not", "--remotes")
+	if err != nil {
+		return err
+	}
+	var boundary []string
+	for line := range strings.Lines(string(out)) {
+		if sha, ok := strings.CutPrefix(strings.TrimSpace(line), "-"); ok {
+			boundary = append(boundary, sha)
+		} else if strings.TrimSpace(line) != "" {
+			work.UnpushedCommits++
+		}
+	}
+	if work.UnpushedCommits == 0 {
+		return nil
+	}
 	if len(boundary) == 0 {
-		return w.emptyTree(), ""
+		work.Base, work.BaseCommit = w.emptyTree(), ""
+		return nil
 	}
 	// After merging a newer remote tip, the old fork point is also a boundary.
 	// Basing the patch on it would carry changes the remote already has.
@@ -122,8 +146,9 @@ func (w *workspaceInspection) deliveredBase() (base, commit string) {
 	// point, and a patch against that fork point fails on every remote branch
 	// that moved on. Cut it against one boundary a checkout can reproduce
 	// instead, preferring the branch's own upstream.
-	b := w.preferredBoundary(boundary)
-	return b, b
+	work.Base = w.preferredBoundary(boundary)
+	work.BaseCommit = work.Base
+	return nil
 }
 
 func (w *workspaceInspection) preferredBoundary(boundary []string) string {
@@ -150,10 +175,10 @@ func (w *workspaceInspection) preferredBoundary(boundary []string) string {
 // remoteRefContaining names a remote-tracking branch that contains commit,
 // preferring the checkout's upstream.
 func (w *workspaceInspection) remoteRefContaining(commit string) string {
-	if out, err := w.git(nil, "rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}"); err == nil {
+	if out, err := w.git(nil, "rev-parse", "--symbolic-full-name", "@{upstream}"); err == nil && strings.HasPrefix(string(out), "refs/remotes/") {
 		upstream := strings.TrimSpace(string(out))
 		if _, err := w.git(nil, "merge-base", "--is-ancestor", commit, upstream); err == nil {
-			return upstream
+			return strings.TrimPrefix(upstream, "refs/remotes/")
 		}
 	}
 	out, err := w.git(nil, "for-each-ref", "--contains", commit, "--format=%(refname:short)", "refs/remotes")

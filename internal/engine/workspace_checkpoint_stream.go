@@ -18,6 +18,26 @@ import (
 	"time"
 )
 
+// Limit the remote cache only in completed, standalone LOOP workspaces.
+// A conversation, borrowed checkout or retry must retain its full state.
+// Send only the directory and branch names, never repository credentials.
+func checkpointRepositories(run domain.Run) []domain.RepositoryContext {
+	if run.Status != "succeeded" || run.IsWorkspace() || run.UsesConversationWorkspace() {
+		return nil
+	}
+	var repos []domain.RepositoryContext
+	for _, repo := range run.RepositoryContexts() {
+		repos = append(repos, domain.RepositoryContext{
+			WorkspaceDir:    repo.WorkspaceDir,
+			BaseBranch:      repositoryBaseBranch(repo),
+			DefaultBranch:   repo.DefaultBranch,
+			IntegrateBranch: repo.IntegrateBranch,
+			WorkBranch:      repo.WorkBranch,
+		})
+	}
+	return repos
+}
+
 func (e *Engine) saveConversationWorkspace(ctx context.Context, run domain.Run, token string, previous *repo.WorkspaceCheckpoint) error {
 	file, err := os.CreateTemp("", "agentflow-checkpoint-save-")
 	if err != nil {
@@ -48,7 +68,7 @@ func (e *Engine) saveConversationWorkspace(ctx context.Context, run domain.Run, 
 		if reason != "" {
 			return fmt.Errorf("%s", reason)
 		}
-		err = runtime.CreateWorkspaceCheckpointToContext(ctx, root, workspaceCheckpointContextWriter{ctx, destination})
+		err = runtime.CreateWorkspaceCheckpointToContext(ctx, root, workspaceCheckpointContextWriter{ctx, destination}, checkpointRepositories(run)...)
 		if os.IsNotExist(err) {
 			// A missing file inside an existing checkout does not make an
 			// empty archive safe to use in its place.
@@ -156,14 +176,14 @@ func (e *Engine) checkpointTransferRequest(ctx context.Context, run domain.Run, 
 	return result, nil
 }
 func (e *Engine) beginCheckpointExport(ctx context.Context, run domain.Run) (domain.RunnerWorkspaceResponse, error) {
-	response, err := e.requestWorkspaceCheckpoint(ctx, run, domain.RunnerWorkspaceRequest{RunID: run.ID, RunStatus: run.Status, WorkspaceLayout: run.ExecutionContext.RunnerWorkspaceLayout, Operation: domain.RunnerWorkspaceOperationCheckpointExport})
+	response, err := e.requestWorkspaceCheckpoint(ctx, run, domain.RunnerWorkspaceRequest{RunID: run.ID, RunStatus: run.Status, WorkspaceLayout: run.ExecutionContext.RunnerWorkspaceLayout, Operation: domain.RunnerWorkspaceOperationCheckpointExport, Repositories: checkpointRepositories(run)})
 	if err != nil {
 		return response, err
 	}
 	// Compatibility with runners predating chunked transfers. They can still
 	// save small workspaces; a large archive is never retried as a huge RPC.
 	if response.Status == 400 || strings.Contains(response.Error, "unsupported") {
-		response, err = e.requestWorkspaceCheckpoint(ctx, run, domain.RunnerWorkspaceRequest{RunID: run.ID, RunStatus: run.Status, WorkspaceLayout: run.ExecutionContext.RunnerWorkspaceLayout, Operation: domain.RunnerWorkspaceOperationCheckpoint})
+		response, err = e.requestWorkspaceCheckpoint(ctx, run, domain.RunnerWorkspaceRequest{RunID: run.ID, RunStatus: run.Status, WorkspaceLayout: run.ExecutionContext.RunnerWorkspaceLayout, Operation: domain.RunnerWorkspaceOperationCheckpoint, Repositories: checkpointRepositories(run)})
 		if err != nil {
 			return response, err
 		}

@@ -176,6 +176,18 @@ function fillReqWorkflow(preferred){
   if(selected)select.value=selected;
   window.enhanceSelect?.(select)?.refresh?.();
 }
+function fillReqRunners(draft){
+  const select=$('#reqExecutionRunner');
+  if(!select)return;
+  const projectId=currentProject()?.id||'';
+  select.dataset.projectId=projectId;
+  const selected=projectId&&draft?.projectId===projectId?draft.executionRunnerId||'':'';
+  void loadProjectRunnerOptions(select,projectId,selected,lfT('跟随 LOOP 绑定（默认）','Follow the LOOP binding (default)'));
+}
+function selectedReqRunnerId(){
+  const select=$('#reqExecutionRunner');
+  return reqUsesSOP()&&select?.dataset.projectId===currentProject()?.id?select?.value||'':'';
+}
 function renderReqWorkflowPreview(){
   const preview=$('#reqWorkflowPreview');
   if(!preview)return;
@@ -220,8 +232,9 @@ function renderReqDelivery(){
   });
   const hint=$('#reqDeliverySOPHint');
   if(hint)hint.textContent=hasSOP?'按选定的 LOOP 流程跑，可手动或定时触发':'当前项目还没有可运行的 LOOP';
-  const field=$('#reqWorkflowField');
-  if(field)field.hidden=delivery!=='sop';
+  for(const field of [$('#reqWorkflowField'),$('#reqExecutionRunnerField')]){
+    if(field)field.hidden=delivery!=='sop';
+  }
   renderReqWorkflowPreview();
   hydrateReqIcons($('#reqDelivery'));
 }
@@ -426,6 +439,7 @@ function persistRequirementComposer(){
     repoIds:selectedReqRepositoryIds(),
     baseBranch:selectedReqBaseBranch(),
     workflowId:selectedReqWorkflowId(),
+    executionRunnerId:selectedReqRunnerId(),
     playbookId:selectedReqPlaybookId(),
   };
   try{sessionStorage.setItem('agentflow.requirementComposer',JSON.stringify(draft))}catch{}
@@ -459,6 +473,7 @@ function applyRequirementComposerDraft(raw){
   const baseBranch=$('#reqBaseBranch');if(baseBranch)baseBranch.value=baseBranch.disabled?'':(raw.baseBranch||'');
   renderReqRepoChip();
   fillReqWorkflow(raw.workflowId||raw.playbookId);
+  fillReqRunners(raw);
   renderReqDelivery();
   const title=$('#reqTitle');if(title)title.value=typeof raw.title==='string'?raw.title:'';
   const input=$('#chatInput');if(input)input.value=raw.input||'';
@@ -487,6 +502,7 @@ function openRequirementWizard(){
     return;
   }
   resetRequirementComposer();
+  fillReqRunners();
   clearRequirementComposer();
   $('#requirementModal').classList.add('open');
   persistRequirementComposer();
@@ -574,6 +590,7 @@ async function createIssueFromChat(target,mode){
       kind:'requirement',
       sopMode:useSOP?'':'none',
       workflowId,
+      executionRunnerId:selectedReqRunnerId(),
       playbookId:selectedReqPlaybookId(),
       repositoryId:selectedReqRepositoryId(),
       repositoryIds:selectedReqRepositoryIds(),

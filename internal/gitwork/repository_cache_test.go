@@ -70,6 +70,9 @@ func TestCloneFromRepositoryCacheKeepsAnIndependentCheckout(t *testing.T) {
 		t.Fatal(err)
 	}
 	cache := filepath.Join(root, "service.git")
+	if got := cacheTestGit(t, cache, "--git-dir=.", "for-each-ref", "--format=%(refname)"); got != "refs/heads/main" {
+		t.Fatalf("unexpected cold cache refs: %q", got)
+	}
 	if got := cacheTestGit(t, cache, "--git-dir=.", "config", "gc.auto"); got != "0" {
 		t.Fatalf("cache gc.auto = %q", got)
 	}
@@ -96,6 +99,16 @@ func TestCloneFromRepositoryCacheKeepsAnIndependentCheckout(t *testing.T) {
 	}
 	if count := cacheTestGit(t, cache, "--git-dir=.", "rev-list", "--count", "refs/heads/feature"); count != "2" {
 		t.Fatalf("host cache lost history: got %s commits, want 2", count)
+	}
+	if got := cacheTestGit(t, cache, "--git-dir=.", "rev-parse", "refs/heads/main"); got != first {
+		t.Fatalf("fetching feature also refreshed main: %s", got)
+	}
+	if err := CloneFromRepositoryCache(ctx, root, "service", remote, "main", t.TempDir(), CloneOptions{SingleBranch: true}, procwatch.Options{}); err != nil {
+		t.Fatal(err)
+	}
+	cacheTestGit(t, origin, "branch", "-D", "feature")
+	if err := CloneFromRepositoryCache(ctx, root, "service", remote, "feature", t.TempDir(), CloneOptions{SingleBranch: true}, procwatch.Options{}); err == nil {
+		t.Fatal("served a deleted branch from cache")
 	}
 	if got := cacheTestGit(t, cache, "--git-dir=.", "rev-parse", "refs/heads/main"); got != next {
 		t.Fatalf("cache main = %s, want the fetched %s", got, next)

@@ -1502,6 +1502,7 @@ function bind(){
     if(e.key==='Enter'&&(e.metaKey||e.ctrlKey)){e.preventDefault();createIssueFromChat(undefined,'chat')}
   }));
   $('#reqWorkflow')&&($('#reqWorkflow').onchange=()=>{renderReqWorkflowPreview();renderReqFooter();persistRequirementComposer()});
+  $('#reqExecutionRunner')?.addEventListener('change',persistRequirementComposer);
   $('#reqWorkflowPreview')?.addEventListener('toggle',renderReqWorkflowPreview);
   $('#reqBaseBranch')?.addEventListener('input',onReqBaseBranchInput);
   $('#reqTitle').addEventListener('input',onReqTitleInput);

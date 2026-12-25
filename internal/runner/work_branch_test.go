@@ -145,6 +145,7 @@ func TestCheckoutRepositoryContinuesExistingRemoteBranch(t *testing.T) {
 	runGitT(t, seed, "add", "existing.txt")
 	runGitT(t, seed, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "existing development")
 	runGitT(t, seed, "push", "-q", "origin", "feature/existing")
+	runGitT(t, remote, "branch", "unrelated", "master")
 	workspace := t.TempDir()
 	repository := &domain.RunnerRepository{CloneURL: remote, Ref: "master", WorkBranch: "feature/existing", RequireExistingWorkBranch: true}
 	if err := checkoutRepository(context.Background(), workspace, repository); err != nil {
@@ -152,6 +153,10 @@ func TestCheckoutRepositoryContinuesExistingRemoteBranch(t *testing.T) {
 	}
 	if current := runGitT(t, workspace, "branch", "--show-current"); current != "feature/existing" {
 		t.Fatalf("checked out %q, want existing branch", current)
+	}
+	runGitT(t, workspace, "fetch", "origin")
+	if refs := runGitT(t, workspace, "for-each-ref", "--format=%(refname)", "refs/remotes/origin"); strings.Contains(refs, "unrelated") {
+		t.Fatalf("continuation fetched an unrelated branch: %s", refs)
 	}
 	if _, err := os.Stat(filepath.Join(workspace, "existing.txt")); err != nil {
 		t.Fatal("checkout used master instead of the existing branch")

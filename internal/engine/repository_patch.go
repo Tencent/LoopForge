@@ -12,9 +12,9 @@ import (
 
 // collectRepositoryPatch is the filename inventory of workspace changes
 // handed to downstream nodes; see gitwork.PatchInventory.
-func collectRepositoryPatch(workspace, checkout string) ([]byte, error) {
+func collectRepositoryPatch(workspace string, repo domain.RepositoryContext) ([]byte, error) {
 	ctx := gitwork.WithWorkspaceCheckoutRoot(context.Background(), workspace)
-	return gitwork.PatchInventoryContext(ctx, checkout)
+	return gitwork.PatchInventoryForRepository(ctx, repositoryWorkspacePath(workspace, repo), repo)
 }
 
 type patchFileSummary = gitwork.PatchFileSummary

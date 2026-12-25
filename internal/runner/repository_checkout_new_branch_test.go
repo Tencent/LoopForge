@@ -83,8 +83,9 @@ func TestCheckoutRepositoryFinishesInterruptedShallowClone(t *testing.T) {
 	if branch := runGitT(t, workspace, "branch", "--show-current"); branch != repository.WorkBranch {
 		t.Fatalf("checkout left on %s, want %s", branch, repository.WorkBranch)
 	}
-	if spec := runGitT(t, workspace, "config", "--get", "remote.origin.fetch"); spec != "+refs/heads/*:refs/remotes/origin/*" {
-		t.Fatalf("checkout kept the narrow fetch refspec: %s", spec)
+	runGitT(t, workspace, "fetch", "origin")
+	if specs := runGitT(t, workspace, "config", "--get-all", "remote.origin.fetch"); strings.Contains(specs, "refs/heads/*") {
+		t.Fatalf("interrupted checkout widened the fetch refspec: %s", specs)
 	}
 }
 
