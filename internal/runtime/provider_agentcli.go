@@ -175,6 +175,11 @@ func agentCLICommand(kind string, o AgentCLICommandOptions, input *AgentCLIConve
 		binary = AgentCLIBinary(kind)
 	}
 	model := strings.TrimSpace(o.Model)
+	if kind == AgentCLIAntigravity && (model == "default" || model == AgentCLIAntigravity+":default") {
+		// agy has no "default" model ID; omitting --model selects the
+		// account's or endpoint's own default instead.
+		model = ""
+	}
 	effort := strings.TrimSpace(o.Effort)
 	resume := strings.TrimSpace(o.Resume)
 	prompt := o.Prompt
