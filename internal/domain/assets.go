@@ -207,6 +207,18 @@ func (p SandboxProfile) ValidateResourceLimits() error {
 	return nil
 }
 
+// ValidateStoredDockerfile checks catalog profiles only. Runner specs carry
+// their Dockerfile separately and legitimately use DockerfileID.
+func (p SandboxProfile) ValidateStoredDockerfile() error {
+	if strings.TrimSpace(p.Driver) != SandboxDriverDocker || (p.Dockerfile != nil && strings.TrimSpace(p.Dockerfile.Content) != "") {
+		return nil
+	}
+	if strings.TrimSpace(p.DockerfileID) != "" {
+		return fmt.Errorf("Docker 沙箱 %s 仍使用旧版 dockerfileId，当前版本需要内嵌 Dockerfile。请管理员核对 seed 和迁移 SQL 是否与镜像版本一致，并检查 migrations/041_native_sandbox_inline_assets.sql 是否已执行", p.ID)
+	}
+	return fmt.Errorf("Docker 沙箱 %s 没有 Dockerfile，请联系项目 Owner 更新沙箱配置", p.ID)
+}
+
 // ValidateSandboxAssets checks the sandbox driver and the recipe it needs:
 // docker requires a Dockerfile, native carries only environment variables.
 func ValidateSandboxAssets(v SandboxProfile) error {

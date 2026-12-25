@@ -59,6 +59,14 @@ if [[ "$1" == info ]]; then
   [[ "${MOCK_USER:-0}" == 0 || "${MOCK_PRIVILEGED:-0}" == 1 || "${MOCK_DIRECT:-0}" == 1 ]]
   exit
 fi
+if [[ "$*" == 'compose --profile platform ps --quiet platform' ]]; then
+  echo running-platform
+  exit 0
+fi
+if [[ "$1" == inspect && "$3" == *io.loopforge.sandbox-catalog* && "$4" == running-platform ]]; then
+  printf '%s\\n' "${MOCK_SANDBOX_CATALOG-inline}"
+  exit 0
+fi
 if [[ "$*" == 'compose --profile platform ps --all --quiet platform' ]]; then
   [[ -z "${MOCK_WORKSPACE_HOST:-}" ]] || echo container-to-upgrade
   exit 0
@@ -181,6 +189,18 @@ exec "$@"
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn('https://team.example.test', result.stdout)
         self.assertNotIn('running at http://127.0.0.1', result.stdout)
+
+    def test_install_checks_running_platform_before_applying_catalog_sql(self):
+        result = self.install(MOCK_SANDBOX_CATALOG='legacy')
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('dockerfileId', result.stderr)
+        self.assertIn('image tag', result.stderr)
+        self.assertIn('migrations/seed', result.stderr)
+        self.assertFalse((self.root / 'mysql.log').exists())
+        result = self.install(MOCK_SANDBOX_CATALOG='inline')
+        self.assert_success(result)
+        self.assertNotIn('dockerfileId', result.stderr)
+        self.assertIn('INSERT IGNORE', (self.root / 'mysql.log').read_text())
 
     def test_root_install_and_repeat_preserve_secrets(self):
         self.assert_success(self.install(MOCK_SANDBOX_CATALOG='inline'))
@@ -759,6 +779,8 @@ esac
                 (self.root / 'mysql.log').unlink(missing_ok=True)
                 result = self.pull(MOCK_SANDBOX_CATALOG=target, MOCK_LEGACY_SANDBOX_TABLES=legacy_tables)
                 self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertEqual('dockerfileId' in result.stderr, target != 'inline')
+                self.assertEqual('image tag' in result.stderr, target != 'inline')
                 log = (self.root / 'docker.log').read_text()
                 self.assertNotIn('stop platform', log)
                 self.assertNotIn('mysqldump', log)
