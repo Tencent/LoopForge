@@ -744,8 +744,9 @@ func (h *assistantHandlers) chat(c *gin.Context) {
 					if err := switchMode(domain.AssistantModePlatform); err != nil {
 						return "", fmt.Errorf("回退平台模式失败：%w", err)
 					}
-					assistantDiagnosticsFrom(ctx).platform("cli.workspace_fallback", assistantWorkspaceFallbackStatus, u)
-					toolSession.Notify("thought", assistantStreamEvent{Kind: "status", Text: assistantWorkspaceFallbackStatus})
+					notice := assistantWorkspaceFallbackNotice(err, req.language)
+					assistantDiagnosticsFrom(ctx).platform("cli.workspace_fallback", notice, u)
+					toolSession.Notify("thought", assistantStreamEvent{Kind: "status", Text: notice})
 					req.workspaceMode = false
 					switch {
 					case !nativeContinuationReady:

@@ -10,12 +10,11 @@ import (
 )
 
 func TestDockerNetworkIsolatedRunArgs(t *testing.T) {
-	args := dockerNetworkIsolatedRunArgs(
+	s := &dockerSandbox{profile: domain.SandboxProfile{Driver: domain.SandboxDriverDocker, ReadOnlyRootFS: true}}
+	args := s.networkIsolatedRunArgs(
 		"agentflow-gate-t1",
 		"/tmp/ws",
 		"loopforge:local",
-		domain.SandboxProfile{Driver: domain.SandboxDriverDocker, ReadOnlyRootFS: true},
-		dockerSandboxLimits{},
 		false,
 		"1000:1000",
 		CommandSpec{
@@ -38,7 +37,7 @@ func TestDockerNetworkIsolatedRunArgs(t *testing.T) {
 		"--entrypoint sh loopforge:local",
 	} {
 		if !strings.Contains(joined, want) {
-			t.Fatalf("dockerNetworkIsolatedRunArgs missing %q in %q", want, joined)
+			t.Fatalf("networkIsolatedRunArgs missing %q in %q", want, joined)
 		}
 	}
 	if !slices.Contains(args, "AGENTFLOW_WORKSPACE=/workspace") {
@@ -64,7 +63,8 @@ func TestNonDockerSandboxesRejectNetworkIsolatedExec(t *testing.T) {
 func TestDockerNetworkIsolatedGateKeepsWorkspaceStoragePolicy(t *testing.T) {
 	limits := dockerSandboxLimits{storageBytes: 2048, pids: 12}
 	for _, skip := range []bool{false, true} {
-		args := dockerNetworkIsolatedRunArgs("gate", "/tmp/ws", "test", domain.SandboxProfile{}, limits, skip, "", CommandSpec{Argv: []string{"true"}})
+		s := &dockerSandbox{limits: limits}
+		args := s.networkIsolatedRunArgs("gate", "/tmp/ws", "test", skip, "", CommandSpec{Argv: []string{"true"}})
 		if slices.Contains(args, "size=2048") != !skip || !slices.Contains(args, dockerSandboxLimitsLabel+"="+limits.labelValue(skip)) || !slices.Contains(args, "--pids-limit") {
 			t.Fatalf("skipStorage=%t: %v", skip, args)
 		}
