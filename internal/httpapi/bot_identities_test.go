@@ -87,6 +87,12 @@ func TestBotBindingHTTPRequiresBrowserLoginOriginAndOriginalSender(t *testing.T)
 	if err != nil || binding.UserID != 43 {
 		t.Fatal(binding, err)
 	}
+	if handled, _, err := h.message(bot, domain.BotInteraction{SenderID: "original", Action: "answer", Content: "/unbind"}); handled || err != nil {
+		t.Fatalf("card input interpreted as a command: handled=%v err=%v", handled, err)
+	}
+	if _, err := s.BotUserBinding(bot.BotID, "original"); err != nil {
+		t.Fatal("card answer changed account binding", err)
+	}
 	out = call("DELETE", "/api/bot-bindings/"+binding.ID, "http://platform.example", "", true, "")
 	if out.Code != 204 {
 		t.Fatal(out.Code, out.Body.String())

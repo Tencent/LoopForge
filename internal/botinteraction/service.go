@@ -388,12 +388,12 @@ func (s *Service) runTurn(ctx context.Context, bot domain.NotificationBot, item 
 		reply = "这条消息等待处理的时间较长，已停止自动执行。请重新发送当前请求。"
 	} else if item.Action == actionSystemNotice {
 		reply = item.Content
-	} else if newConversationCommand(item.Content) {
+	} else if item.Action == "" && newConversationCommand(item.Content) {
 		if err = s.Store.NewBotConversation(*item, lease); errors.Is(err, repo.ErrBotLeaseLost) {
 			return err
 		}
 		reply = "已开启新会话。当前聊天将从新的上下文开始，历史记录保留。"
-	} else if item.Content == unsupportedMessageText {
+	} else if item.Action == "" && item.Content == unsupportedMessageText {
 		reply = item.Content
 	} else {
 		turnCtx, cancel := context.WithTimeout(ctx, 2*time.Minute)

@@ -25,6 +25,30 @@ func TestNotificationCardShowsStructuredReasonAndRequiredAction(t *testing.T) {
 	}
 }
 
+func TestVerificationFailureOverridesAgentPassOnAllCards(t *testing.T) {
+	const failure = `verification check command "set -eu\npython3 check.py": run: exit status 1 (app 存在未暂存的修改，请核对后重新评审)`
+	for _, status := range []string{"waiting_approval", "failed"} {
+		for _, gate := range []*domain.GateResult{nil, {Decision: "pass", Summary: "评审通过，零阻断", Reason: strings.Repeat("已通过", 40), ActionRequired: "继续推送"}} {
+			node := &domain.NodeRun{NodeID: "review", Status: status, Error: failure, GateResult: gate}
+			run := domain.Run{Nodes: map[string]*domain.NodeRun{"review": node}}
+			item := domain.NotificationDelivery{NodeID: "review", EventType: "waiting"}
+			if status == "failed" {
+				item.EventType = "failed"
+			}
+			reason, required := cardReason(run, item, failure)
+			if reason != "验证未通过，工作区存在未暂存的修改。" || required != "" {
+				t.Fatalf("misleading %s card: %q %q", status, reason, required)
+			}
+			if extra := notificationCardDetails(run, item, failure); extra != "" {
+				t.Fatalf("stale verdict or command in companion message: %q", extra)
+			}
+			if node.Error != failure {
+				t.Fatal("modified original diagnostic")
+			}
+		}
+	}
+}
+
 // Without a node reason the card falls back to the first content line that
 // is not a header field; the LOOP line, and the SOP line of messages queued
 // before the rename, are header fields.
@@ -162,5 +186,53 @@ func TestCardIdentifiesReworkDestination(t *testing.T) {
 	rows := card["horizontal_content_list"].([]map[string]string)
 	if rows[len(rows)-1]["keyname"] != "返工到" || rows[len(rows)-1]["value"] != "方案准备" {
 		t.Fatal(rows)
+	}
+}
+
+func TestDeliveryCardActionsByNodeKind(t *testing.T) {
+	store, err := repo.OpenTest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	for _, tc := range []struct {
+		id, kind, want string
+	}{
+		{"accept", "approval", "approve,reject"},
+		{"review", "agent", "approve,retry,reject"},
+		{"question", "agent", "answer"},
+		{"exhausted", "agent", "retry,decline"},
+		{"paused", "approval", "resume"},
+		{"failed", "agent", "retry"},
+	} {
+		t.Run(tc.id, func(t *testing.T) {
+			step := &domain.NodeRun{NodeID: tc.id, Attempt: 1, Status: "waiting_approval"}
+			wf := domain.WorkflowDefinition{ID: "flow", Nodes: []domain.WorkflowNode{
+				{ID: "dev", Type: "agent"}, {ID: tc.id, Type: tc.kind, RejectTo: "dev"},
+			}}
+			r := domain.Run{ID: tc.id, Status: "waiting", WorkflowSnapshot: wf, Nodes: map[string]*domain.NodeRun{tc.id: step}}
+			switch tc.id {
+			case "question":
+				step.Activity = "等待人工确认"
+				step.GateResult = &domain.GateResult{Decision: "human", ActionRequired: "需要哪种格式？"}
+			case "exhausted":
+				step.RecoveryState = domain.RunRecoveryRetryDecision
+			case "paused":
+				r.PauseRequested = true
+			case "failed":
+				r.Status, step.Status = "failed", "failed"
+			}
+			if err := store.PutRun(r); err != nil {
+				t.Fatal(err)
+			}
+			d := domain.NotificationDelivery{RunID: r.ID, NodeID: tc.id, EventType: r.Status, Attempt: 1}
+			var keys []string
+			for _, action := range ActionsForDelivery(store, d) {
+				keys = append(keys, action["key"].(string))
+			}
+			if got := strings.Join(keys, ","); got != tc.want {
+				t.Fatalf("actions = %q, want %q", got, tc.want)
+			}
+		})
 	}
 }

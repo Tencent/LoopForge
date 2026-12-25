@@ -2,6 +2,7 @@ package botinteraction
 
 import (
 	"agentflow/internal/domain"
+	"agentflow/internal/locale"
 	"agentflow/internal/repo"
 	"context"
 	"encoding/json"
@@ -53,10 +54,13 @@ func ActionsForDelivery(store *repo.Store, item domain.NotificationDelivery) []m
 			button("不重试", "decline")
 		} else {
 			button("通过", "approve")
-			if run.Status != "running" {
+			// Replaying a human gate only asks the same question again. Match
+			// the web actions, including when validating clicks on older cards.
+			n, ok := snapshotNode(run, item.NodeID)
+			if run.Status != "running" && n.Type != "approval" {
 				button("重试", "retry")
 			}
-			if n, ok := snapshotNode(run, item.NodeID); ok && n.RejectTo != "" {
+			if ok && n.RejectTo != "" {
 				button("退回", "reject")
 			}
 		}
@@ -246,6 +250,9 @@ func cardReason(run domain.Run, item domain.NotificationDelivery, content string
 		if summary, action := node.RecoverySummary(); summary != "" {
 			return summary, action
 		}
+		if failure := node.NotificationCheckFailure(locale.Language(run.ExecutionContext.Language)); failure != "" {
+			return failure, ""
+		}
 		if node.GateResult != nil {
 			reason = node.GateResult.Summary
 			if strings.TrimSpace(reason) == "" {
@@ -289,7 +296,9 @@ func notificationCardIssue(content string) string {
 // card fields are designed for short summaries and do not support expansion.
 func notificationCardDetails(run domain.Run, item domain.NotificationDelivery, content string, detailsURL ...string) string {
 	node := run.Nodes[item.NodeID]
-	if node == nil {
+	// The main card already explains the verification failure. Neither
+	// the raw command nor an earlier agent verdict is valid extra evidence.
+	if node == nil || node.NotificationCheckFailure(locale.Language(run.ExecutionContext.Language)) != "" {
 		return ""
 	}
 	reason, required := node.Error, ""
