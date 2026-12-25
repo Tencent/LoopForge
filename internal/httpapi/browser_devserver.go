@@ -3,6 +3,7 @@ package httpapi
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"html"
 	"io"
@@ -193,6 +194,11 @@ func (h *browserHandlers) devServerFetch(c *gin.Context, run domain.Run, req dom
 		req.Ensure = true
 		state, opErr = h.devServerCall(r.Context(), run, req)
 	}
+	if opErr == errRunnerPreviewBusy.Error() {
+		c.Header("Retry-After", "1")
+		devServerFail(c, http.StatusServiceUnavailable, opErr, false)
+		return nil, false
+	}
 	if opErr != "" {
 		if strings.Contains(opErr, "不支持的浏览器操作") {
 			opErr = "执行机版本过旧，暂不支持原生预览，请升级执行机"
@@ -208,6 +214,28 @@ func (h *browserHandlers) devServerFetch(c *gin.Context, run domain.Run, req dom
 }
 
 func (h *browserHandlers) devServerCall(ctx context.Context, run domain.Run, req domain.BrowserRequest) (domain.BrowserState, string) {
+	// Starting the sandbox browser uses the existing control path and its
+	// prepared workspace specification. Live resources use the preview link.
+	if !req.Ensure && h.runnerControls != nil {
+		if tunnel := h.runnerControls.previewTunnel(h.engine.RunExecutionRunner(run)); tunnel != nil {
+			request, err := h.engine.BrowserWorkspaceRequest(run, &req)
+			if err != nil {
+				return domain.BrowserState{Reason: err.Error()}, ""
+			}
+			previewCtx, cancel := context.WithTimeout(ctx, browserRequestTimeout(req))
+			defer cancel()
+			state, opErr, err := tunnel.request(previewCtx, request)
+			switch {
+			case err == nil:
+				return state, opErr
+			case errors.Is(err, errRunnerPreviewBusy):
+				return state, err.Error()
+			case !errors.Is(err, errRunnerWorkspaceUnavailable):
+				return state, "浏览器所在执行端不可达：" + err.Error()
+			}
+			// The connection closed while the request was still waiting.
+		}
+	}
 	payload, opErr := h.dispatch(ctx, run, req)
 	var state domain.BrowserState
 	_ = json.Unmarshal(payload, &state)
@@ -420,6 +448,9 @@ var devServerPortError = regexp.MustCompile(`^端口 ([0-9]+) (上没有正在�
 func devServerErrorMessage(lang locale.Language, message string, status int) string {
 	if lang != locale.English {
 		return message
+	}
+	if message == errRunnerPreviewBusy.Error() {
+		return "The preview is busy. Try again shortly."
 	}
 	if match := devServerPortError.FindStringSubmatch(message); match != nil {
 		if match[2] == "上没有正在监听的开发服务器" {

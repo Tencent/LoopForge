@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from "react";
 import HarnessIcon from "./HarnessIcon";
 import { api } from "./api";
+import { uiText } from "./display-copy.js";
 import { Dialog } from "./ui";
 export function issueHref(id, projectId) {
   return `/?projectId=${encodeURIComponent(projectId)}&issueId=${encodeURIComponent(id)}#/issues`;
@@ -132,10 +133,10 @@ export default function IssueContext({
             className={`context-pill issue-context${issueUnavailable ? " is-unavailable" : ""}`}
             title={
               chat.session?.shared
-                ? "需求由当前运行关联"
+                ? uiText("需求由当前运行关联", "Requirement linked by this run")
                 : issueUnavailable
-                  ? "原关联需求不可用，点击重新关联或解除关联"
-                  : "关联当前会话的主需求；其他 @引用只作用于当前消息"
+                  ? uiText("原关联需求不可用，点击重新关联或解除关联", "Linked requirement unavailable; click to relink or unlink")
+                  : uiText("关联当前会话的主需求；其他 @引用只作用于当前消息", "Link a primary requirement to this conversation; other @mentions apply only to one message")
             }
             disabled={unavailable}
             onClick={() => setInternalOpen(true)}
@@ -151,8 +152,8 @@ export default function IssueContext({
               href={issueHref(chat.issueId, chat.projectId)}
               target="_blank"
               rel="noreferrer"
-              title="打开关联需求"
-              aria-label="打开关联需求"
+              title={uiText("打开关联需求", "Open linked requirement")}
+              aria-label={uiText("打开关联需求", "Open linked requirement")}
             >
               <HarnessIcon name="preview-expand" size={13} />
             </a>
@@ -216,8 +217,8 @@ export default function IssueContext({
               <HarnessIcon name="search" size={16} interactive={false} aria-hidden="true" />
               <input
                 autoFocus
-                aria-label="搜索关联需求"
-                placeholder="搜索当前项目的需求…"
+                aria-label={uiText("搜索关联需求", "Search requirements")}
+                placeholder={uiText("搜索当前项目的需求…", "Search requirements in this project…")}
                 value={query}
                 disabled={unavailable || saving}
                 onChange={(e) => setQuery(e.target.value)}

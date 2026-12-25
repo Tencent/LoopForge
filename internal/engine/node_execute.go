@@ -238,6 +238,7 @@ func (e *Engine) execute(ctx context.Context, runID string) {
 				if rework {
 					continue
 				}
+				e.recordUndeliveredWork(runID)
 				e.finishAt(runID, generation, "succeeded", lang.Text("流水线执行完成", "LOOP completed."))
 				return
 			}
@@ -417,6 +418,12 @@ func (e *Engine) dockerImageNeedsBuild(ctx context.Context, snap *domain.RunnerS
 	if snap == nil || snap.Dockerfile == nil || strings.TrimSpace(snap.Dockerfile.Content) == "" {
 		return true
 	}
+	// The built-in recipe runs on the platform image and is never built. When
+	// that image is missing from the daemon the node fails immediately, so a
+	// "first run: building" notice would be a lie.
+	if runtime.DockerfileReusesRuntimeImage(snap.Dockerfile.Content) && runtime.IsolatedRuntimeImage() != "" {
+		return false
+	}
 	return !e.sandboxes.DockerImageCached(ctx, *snap.Dockerfile)
 }
 
@@ -436,6 +443,9 @@ func formatElapsedCN(d time.Duration) string {
 	return fmt.Sprintf("%d 分 %d 秒", min, rem)
 }
 
+// A missing preloaded image only matters when the sandbox has to create its
+// container; the runtime reports it there, so a sandbox that is already running
+// keeps serving the following nodes.
 func (e *Engine) bindDockerWorkspace(ctx context.Context, runID, nodeID string, snap *domain.RunnerSandboxSpec, sb *runEnvironment) error {
 	building := e.dockerImageNeedsBuild(ctx, snap)
 	if building {
@@ -790,12 +800,23 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 		failNode(err, false)
 		return
 	}
+	var issueAssets []repo.RunIssueAsset
+	if current.ExecutionContext.IssueID != "" {
+		issueAssets, err = e.repo.RunIssueAssets(runID)
+		if err != nil {
+			failNode(fmt.Errorf("load frozen issue attachments: %w", err), nodeRejects(node))
+			return
+		}
+	}
 	var reported *reportedOutputs
 	artifactContext := ""
 	if runnerFound && runner.SupportsReportedOutputs() {
 		var inputs []domain.RunnerInputFile
 		var staleInputs []string
 		artifactContext, inputs, staleInputs = runnerArtifactInputs(wf, node, current, runner.SupportsArtifactTransfer())
+		issueAssetCtx, issueAssetFiles := runnerIssueAssetInputs(issueAssets, runner.SupportsArtifactTransfer())
+		artifactContext = joinArtifactContexts(artifactContext, issueAssetCtx)
+		inputs = append(inputs, issueAssetFiles...)
 		reported = sb.beginReportedOutputs(node.ID, inputs)
 		reported.transfer = runner.SupportsArtifactTransfer()
 		reported.staleInputs = staleInputs
@@ -817,6 +838,12 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 			failNode(fmt.Errorf("artifact handoff: %w", err), nodeRejects(node))
 			return
 		}
+		issueAssetCtx, err := materializeIssueAssets(sb.Workspace(), issueAssets)
+		if err != nil {
+			failNode(fmt.Errorf("issue attachments handoff: %w", err), nodeRejects(node))
+			return
+		}
+		artifactContext = joinArtifactContexts(artifactContext, issueAssetCtx)
 		if err := writeHumanContextFile(sb.Workspace(), current.HumanContext); err != nil {
 			failNode(fmt.Errorf("write human context: %w", err), nodeRejects(node))
 			return
@@ -964,7 +991,7 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 				scriptAssets := e.resolveRunScriptMCPAssets(current)
 				if execMachine := e.defaultExecutionRunner(current); execMachine != "" {
 					workspace := runnerWorkspaceRel(current, node.ID)
-					return e.dispatchRunnerScript(ctx, execMachine, current, node.ID, workspace, "shell", bound, target.directory(), outputContracts, sb, sb.credentialSnapshot().GitHTTPCredentials["github.com"].Token, sb.credentialSnapshot().GitUserName, sb.credentialSnapshot().GitUserEmail, scriptAssets, targetSink)
+					return e.dispatchRunnerScript(ctx, execMachine, current, executionGeneration, node.ID, workspace, "shell", bound, target.directory(), outputContracts, sb, sb.credentialSnapshot().GitHTTPCredentials["github.com"].Token, sb.credentialSnapshot().GitUserName, sb.credentialSnapshot().GitUserEmail, scriptAssets, targetSink)
 				}
 				if err := runtime.ProvisionMCPAssets(ctx, sb, sb.Workspace(), scriptAssets, targetSink); err != nil {
 					return "", err
@@ -978,7 +1005,7 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 			if execMachine := e.defaultExecutionRunner(current); execMachine != "" {
 				workspace := runnerWorkspaceRel(current, node.ID)
 				gateExec = func(command string, target executionTarget, gateSink runtime.EventSink) (string, error) {
-					return e.dispatchRunnerCommand(ctx, execMachine, runID, node.ID, workspace, bindExecutionTarget(command, target), gateSink)
+					return e.dispatchRunnerCommand(ctx, execMachine, runID, executionGeneration, node.ID, workspace, bindExecutionTarget(command, target), gateSink)
 				}
 			}
 			if runErr == nil && node.RunOnWorkspaceRebuild {
@@ -1174,7 +1201,7 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 				// user's platform API key. Gates follow on the same machine and
 				// workspace. An empty selection keeps the cloud mode below.
 				workspace := runnerWorkspaceRel(current, node.ID)
-				result, dispatchErr := e.dispatchRunnerTask(ctx, execMachine, current, effectiveNode, sb, workspace, ex, agent, assets, prompt, invocationID, options, sink)
+				result, dispatchErr := e.dispatchRunnerTask(ctx, execMachine, current, executionGeneration, effectiveNode, sb, workspace, ex, agent, assets, prompt, invocationID, options, sink)
 				if ex.Kind == "codebuddy" && ctx.Err() == nil {
 					dispatchErr = runtime.ExplainCodeBuddyCredentialRejection(sb.credentialSnapshot().CodeBuddy, result, dispatchErr)
 				}
@@ -1183,7 +1210,7 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 						if current.ExecutionContext.IsEvolutionReplay() {
 							return "", fmt.Errorf("进化回放不支持在远程执行机器上运行命令验收门禁（仅支持云端非特权 Docker 沙箱 --network none 隔离执行）")
 						}
-						return e.dispatchRunnerCommand(ctx, execMachine, runID, node.ID, workspace, bindExecutionTarget(command, target), gateSink)
+						return e.dispatchRunnerCommand(ctx, execMachine, runID, executionGeneration, node.ID, workspace, bindExecutionTarget(command, target), gateSink)
 					}
 				}
 				return result, dispatchErr
@@ -1427,6 +1454,11 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 					break
 				}
 			}
+		}
+		if errors.Is(err, errRunnerExitUnconfirmed) {
+			// Do not self-correct, reject upstream or start another writer.
+			failNode(err, false)
+			return
 		}
 		if err == nil || iteration == maxIterations || ctx.Err() != nil || isArtifactHandoffFailure(err) {
 			break

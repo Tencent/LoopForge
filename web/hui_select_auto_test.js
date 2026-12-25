@@ -100,6 +100,20 @@ const { createDOM } = require('./hui_fake_dom');
   key(document.activeElement, 'Escape');
   many.remove();
 
+  // The fake DOM has no layout: a label overflows when its text is long.
+  const proto = Object.getPrototypeOf(document.createElement('span'));
+  Object.defineProperty(proto, 'scrollWidth', { configurable: true, get() { return this.textContent.length * 14; } });
+  Object.defineProperty(proto, 'clientWidth', { configurable: true, get() { return 200; } });
+  const long = dom.html(`<select id="long"><option value="a">阶段审查 · qa-same-node-a / 联合验收 LOOP / 审查</option><option value="b">短</option></select>`);
+  press(long);
+  const [cut, fits] = openPanel().querySelectorAll('.hui-select-option');
+  assert.strictEqual(cut.title, '阶段审查 · qa-same-node-a / 联合验收 LOOP / 审查', 'a truncated option carries its full text for the hover tooltip');
+  assert.strictEqual(fits.title, '', 'an option that fits gets no tooltip');
+  key(openPanel(), 'Escape');
+  long.remove();
+  delete proto.scrollWidth;
+  delete proto.clientWidth;
+
   for (const id of ['raw', 'tags', 'off']) {
     const select = view.querySelector('#' + id);
     assert.ok(!press(select).defaultPrevented, `#${id} keeps the browser behaviour`);

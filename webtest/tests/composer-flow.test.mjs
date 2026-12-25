@@ -32,7 +32,7 @@ test('new requirements preview Markdown and retain pasted images until saved', a
     new File(['screenshot'], 'checkout.png', { type: 'image/png' }),
   ]), true);
   assert.equal(app.document.querySelectorAll('#reqImages img').length, 2);
-  $('#reqImages button').click();
+  $('#reqImages [data-remove-att]').click();
   assert.deepEqual(released, ['blob:discard.png']);
   $('#reqPreviewToggle').click();
   assert.equal($('#chatInput').hidden, true);
@@ -55,7 +55,7 @@ test('new requirements preview Markdown and retain pasted images until saved', a
     const issue = JSON.parse(call.body.get('issue'));
     assert.equal(issue.title, 'Checkout');
     assert.equal(issue.description, markdown);
-    assert.deepEqual(call.body.getAll('images').map((file) => file.name), ['checkout.png']);
+    assert.deepEqual(call.body.getAll('attachments').map((file) => file.name), ['checkout.png']);
     const saved = { ...issue, id: 'issue-with-images' };
     app.router.get('/api/issues/issue-with-images', {
       issue: saved, comments: [], images: [{ id: 'image-1', name: 'checkout.png' }],
@@ -193,6 +193,7 @@ test('Ctrl+Enter hands the requirement to the chat and TAPD sync failures are re
 
   app.evaluate(`
     Object.assign(currentProject(),{tapdWorkspaceId:'ws',tapdIterationId:'it'});
+    state.data.mcpServers=[{id:'project-tapd',scope:'project',projectId:currentProject().id,marketId:'70',url:'https://tapd.example/mcp',headers:{Authorization:'Bearer test'}}];
     state.data.syncConfig={...(state.data.syncConfig||{}),tapdMcpUrl:'https://tapd.example/mcp'};
     openRequirementWizard();
   `);

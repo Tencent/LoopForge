@@ -263,8 +263,12 @@ func TestCompactTranscriptActivitiesAndCompletedGeneration(t *testing.T) {
 	c.Params = gin.Params{{Key: "id", Value: id}}
 	h.session(c)
 	stored, _ := h.repo.AssistantSession(owner.ID, id)
-	if rec.Code != 200 || !reflect.DeepEqual(stored.Messages[1].Activity, events) || stored.Messages[1].ActivityRef != "" {
+	if rec.Code != 200 || len(stored.Messages) != 2 || stored.Messages[1].ActivityRef != ref {
 		t.Fatalf("round-trip status=%d", rec.Code)
+	}
+	code, detail = read("?view=activity&index=1&ref="+ref, h.session)
+	if code != 200 || !bytes.Equal(detail, want) {
+		t.Fatal("metadata save changed the full archived trace")
 	}
 	compact.Messages[1].ActivityRef = "stale"
 	if restoreAssistantActivities(compact.Messages, stored.Messages) {
@@ -326,5 +330,59 @@ func TestRecentShortSessionRecoversGeneratedImage(t *testing.T) {
 	}
 	if saved, err := h.repo.SetAssistantSessionMedia(owner.ID, id, earlier.UpdatedAt, earlier.Messages); err != nil || saved {
 		t.Fatalf("stale scan replaced a newer transcript: saved=%v err=%v", saved, err)
+	}
+}
+
+func TestSessionPutRejectsStaleDraftReceipt(t *testing.T) {
+	h, owner := workbenchFixture(t)
+	const id = "receipt-race"
+	call := func(method string, body any, want int) domain.AssistantSession {
+		t.Helper()
+		data, err := json.Marshal(body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		c, w := workbenchContext(owner, method, "/api/assistant/sessions/"+id, bytes.NewBuffer(data))
+		c.Params = gin.Params{{Key: "id", Value: id}}
+		h.session(c)
+		if w.Code != want {
+			t.Fatalf("%s status %d, want %d: %s", method, w.Code, want, w.Body)
+		}
+		if want == 409 && !bytes.Contains(w.Body.Bytes(), []byte(`"code":"session_version_conflict"`)) {
+			t.Fatalf("not a retryable receipt conflict: %s", w.Body)
+		}
+		var session domain.AssistantSession
+		if want == 200 {
+			if err := json.Unmarshal(w.Body.Bytes(), &session); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return session
+	}
+	call("PUT", domain.AssistantSession{ID: id, Title: "Concurrent edits", Messages: []domain.AssistantMessage{
+		{Role: "user", Content: "Create an issue"},
+		{Role: "assistant", Content: `{"drafts":[{"tool":"issues_save"}]}`},
+	}}, 200)
+	a, b := call("GET", nil, 200), call("GET", nil, 200)
+	b.Messages = append(b.Messages, domain.AssistantMessage{Role: "user", Content: "Keep this update"})
+	call("PUT", b, 200)
+	a.Messages[1].Content = `{"drafts":[{"tool":"issues_save","saved":true}]}`
+	call("PUT", a, 409)
+	// Older clients may omit updatedAt, but a receipt must never truncate history.
+	call("PUT", map[string]any{"messages": a.Messages}, 409)
+	latest := call("GET", nil, 200)
+	if len(latest.Messages) != 3 || latest.Messages[2].Content != "Keep this update" {
+		t.Fatal("concurrent append lost")
+	}
+	latest.Messages[1].Content = a.Messages[1].Content
+	if got := call("PUT", latest, 200); len(got.Messages) != 3 || got.Messages[1].Content != a.Messages[1].Content {
+		t.Fatal("fresh receipt was not saved")
+	}
+	if err := h.repo.DeleteAssistantSession(owner.ID, id); err != nil {
+		t.Fatal(err)
+	}
+	call("PUT", latest, 409)
+	if _, ok := h.repo.AssistantSession(owner.ID, id); ok {
+		t.Fatal("stale receipt restored a deleted conversation")
 	}
 }

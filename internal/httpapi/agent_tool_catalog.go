@@ -273,6 +273,9 @@ func tapdInnerToolAllowed(mode AgentToolMode, name string) bool {
 func (h *agentToolGateway) buildCatalog(ctx context.Context, session *AgentToolSession) []agentToolDescriptor {
 	if session != nil && session.RuntimeMode == domain.AssistantModeWorkspace {
 		out := append(workspaceIntegrationCatalog(session), h.knowledgeReferenceCatalog(ctx, session)...)
+		if h.memoryToolOffered(session) {
+			out = append(out, memoryToolDescriptor())
+		}
 		for i, tool := range out {
 			if tool.Name == "workbench_workspace_open" {
 				out[i] = h.workspaceOpenDescriptorFor(session)
@@ -416,6 +419,9 @@ func (h *agentToolGateway) buildCatalog(ctx context.Context, session *AgentToolS
 		out = append(out, agentToolDescriptor{Name: "workbench_tool_schema", Description: "读取平台工具的准确参数契约。提交写入草稿前先读取对应工具 schema；不要猜字段、路径或参数包装。", InputSchema: json.RawMessage(`{"type":"object","properties":{"name":{"type":"string"}},"required":["name"],"additionalProperties":false}`), Kind: "workbench"})
 		if strings.TrimSpace(session.SpaceID) != "" {
 			out = append(out, publishArtifactDescriptor(session, false))
+		}
+		if h.memoryToolOffered(session) {
+			out = append(out, memoryToolDescriptor())
 		}
 	}
 	// Platform mode offers only the way into the workspace; everything done in

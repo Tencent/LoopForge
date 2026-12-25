@@ -380,12 +380,19 @@ func (h *marketHandlers) mcpCustomInstall(c *gin.Context) {
 	c.JSON(http.StatusCreated, domain.PublicMCPServer(saved[0]))
 }
 
-func visibleMCPServersForUser(items []domain.MCPServerDefinition, userID int64) []domain.MCPServerDefinition {
+// A nil allowedProjects set allows all project scopes. Personal definitions
+// remain visible only to their owner.
+func visibleMCPServersForUser(items []domain.MCPServerDefinition, userID int64, allowedProjects map[string]bool) []domain.MCPServerDefinition {
 	out := make([]domain.MCPServerDefinition, 0, len(items))
 	for _, item := range items {
-		if item.Scope != "personal" || (userID > 0 && item.OwnerUserID == userID) {
-			out = append(out, item)
+		if item.Scope == "personal" {
+			if userID <= 0 || item.OwnerUserID != userID {
+				continue
+			}
+		} else if project := strings.TrimSpace(item.ProjectID); project != "" && allowedProjects != nil && !allowedProjects[project] {
+			continue
 		}
+		out = append(out, item)
 	}
 	return out
 }

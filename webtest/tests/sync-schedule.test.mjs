@@ -421,29 +421,26 @@ test('realign and delete schedule actions send the confirmed mutation requests',
   assert.equal(app.evaluate(`state.data.scheduleJobs.length`), 0);
 });
 
-test('sync configuration and issue push persist project-scoped integration settings', async (t) => {
+test('sync configuration saves project-scoped settings without touching platform config', async (t) => {
   const app = await loadApp();
   t.after(app.close);
-  app.router.put('/api/sync/config', call => ({ ...call.body, autoSyncEnabled: call.body.autoSyncEnabled }));
   app.router.put('/api/projects', call => call.body);
   app.router.post('/api/sync/create', call => ({ ...app.evaluate(`state.data.issues[0]`), source: call.body.target, externalRef: { externalIid: 42, externalId: 'T-42' } }));
   app.evaluate(`
     state.data.syncConfig={gongfengProjectId:'1001'};
-    $('#syncGongfengURL').value='https://mcp.example/gongfeng';
-    $('#syncTAPDURL').value='https://mcp.example/tapd';
+    state.data.projects[0].tapdWorkspaceId='ws-9';
+    state.data.projects[0].tapdIterationId='iter-3';
+    state.data.projects[0].autoSyncEnabled=true;
     $('#syncTAPDWorkspace').value='ws-9';
     $('#syncTAPDIteration').value='iter-3';
-    $('#syncInterval').value='600';
     $('#syncAutoEnabled').checked=true;
   `);
   await app.evaluate(`saveSyncConfig()`);
-  const config = app.router.calls.find(c => c.method === 'PUT' && c.path === '/api/sync/config');
-  assert.equal(config.body.gongfengMcpUrl, 'https://mcp.example/gongfeng');
-  assert.equal(config.body.autoSyncIntervalSec, 600);
-  assert.equal(config.body.autoSyncEnabled, true);
+  assert.equal(app.router.calls.some(c => c.path === '/api/sync/config'), false, 'project save must not write platform sync config');
   const project = app.router.calls.find(c => c.method === 'PUT' && c.path === '/api/projects');
   assert.equal(project.body.tapdWorkspaceId, 'ws-9');
   assert.equal(project.body.tapdIterationId, 'iter-3');
+  assert.equal(project.body.autoSyncEnabled, true);
 
   app.evaluate(`renderSync();$('#syncPushIssue').value='issue-1'`);
   await app.evaluate(`pushIssue('gongfeng')`);
@@ -454,23 +451,36 @@ test('sync configuration and issue push persist project-scoped integration setti
 });
 
 
-test('external sync controls are platform-admin only because they sync every project', async (t) => {
+test('external sync controls follow project membership and ownership instead of platform admin', async (t) => {
   const app = await loadApp();
   t.after(app.close);
-  const controls = ['#importGitHubIssues', '#syncNowBtn', '#syncAutoEnabledInline', '#syncAutoEnabled', '#syncInterval', '#saveSyncConfig'];
+  const controls = ['#syncAutoEnabledInline', '#syncAutoEnabled', '#syncTAPDWorkspace', '#syncTAPDIteration', '#saveSyncConfig'];
   const disabled = () => controls.map(id => app.document.querySelector(id).disabled);
-  app.evaluate(`state.authRequired=true;state.data.syncing=false;renderSync()`);
-  assert.deepEqual(disabled(), controls.map(() => false), 'platform admins keep every sync control');
-  app.evaluate(`state.authRequired=false;state.currentUser.isPlatformAdmin=false;state.currentUser.isGuest=true;renderSync()`);
-  assert.deepEqual(disabled(), controls.map(() => false), 'without login the server accepts every caller, so the controls stay usable');
-  assert.equal(app.document.querySelector('#importGitHubIssues').title, '');
-  app.evaluate(`state.authRequired=true;state.currentUser.isGuest=false;renderSync()`);
-  assert.deepEqual(disabled(), controls.map(() => true), 'POST /api/sync/now and PUT /api/sync/config answer 403 for everyone else');
-  assert.match(app.document.querySelector('#importGitHubIssues').title, /只有平台管理员/);
-  assert.match(app.document.querySelector('#syncScopeHint').textContent, /项目 Owner/);
-  app.evaluate(`state.currentUser.isPlatformAdmin=true;state.data.syncing=true;renderSync()`);
-  assert.equal(app.document.querySelector('#importGitHubIssues').disabled, true, 'a running sync still blocks a second one');
-  assert.equal(app.document.querySelector('#syncNowBtn').disabled, true);
+  const syncDisabled = () => [app.document.querySelector('#importGitHubIssues').disabled, app.document.querySelector('#syncNowBtn').disabled];
+  app.evaluate(`
+    state.authRequired=true;
+    state.data.syncing=false;
+    state.projectFilter='project-1';
+    state.currentUser={id:1,loginName:'owner',isGuest:false,isPlatformAdmin:false};
+    Object.assign(state.data.projects[0],{ownerId:1,members:[{userId:2,role:'member'},{userId:3,role:'viewer'}]});
+    renderSync();
+  `);
+  assert.deepEqual(disabled(), controls.map(() => false), 'project owner manages project sync settings');
+  assert.deepEqual(syncDisabled(), [false, false], 'project owner can sync the project');
+  app.evaluate(`state.currentUser={id:2,loginName:'member',isGuest:false,isPlatformAdmin:false};renderSync()`);
+  assert.deepEqual(disabled(), controls.map(() => true), 'a project member cannot change project settings');
+  assert.deepEqual(syncDisabled(), [false, false], 'a non-viewer member can trigger a project sync');
+  assert.match(app.document.querySelector('#saveSyncConfig').title, /项目 Owner/);
+  app.evaluate(`state.currentUser={id:3,loginName:'viewer',isGuest:false,isPlatformAdmin:false};renderSync()`);
+  assert.deepEqual(syncDisabled(), [true, true], 'a viewer cannot trigger sync');
+  assert.match(app.document.querySelector('#syncNowBtn').title, /项目成员/);
+  app.evaluate(`state.authRequired=false;state.currentUser.isGuest=true;renderSync()`);
+  assert.deepEqual(disabled(), controls.map(() => false), 'without login the server accepts every caller');
+  assert.deepEqual(syncDisabled(), [false, false]);
+  app.evaluate(`state.authRequired=true;state.currentUser={id:99,loginName:'admin',isGuest:false,isPlatformAdmin:true};state.data.syncing=true;renderSync()`);
+  assert.deepEqual(disabled(), controls.map(() => false), 'platform admins keep every project sync control');
+  assert.deepEqual(syncDisabled(), [true, true], 'a running sync still blocks a second one');
+  assert.match(app.document.querySelector('#syncScopeHint').textContent, /当前项目/);
 });
 
 test('AI schedule navigation separates existing tasks and preserves editor kind and project scope', async (t) => {
@@ -906,4 +916,29 @@ test('schedule editor previews a new Cron using server times and puts the prompt
   assert.equal(app.router.calls.find(c => c.path.endsWith('/cron-preview'))?.url.searchParams.get('cron'), '0 9 * * 1-5');
   assert.match(form.querySelector('#scheduleCronMeaning').textContent, /周一至周五 09:00/);
   assert.match(form.querySelector('#scheduleTimingPreview').textContent, /Asia\/Shanghai.*09:00/);
+});
+
+test('the sync-complete notice reports whether the requirement list was refreshed', async (t) => {
+  const app = await loadApp();
+  t.after(app.close);
+  await settle();
+  app.router.post('/api/sync/now', {});
+  app.router.get('/api/sync/status', { syncing: false, logs: [] });
+  const notices = () => app.document.querySelector('#toastContainer').textContent;
+  const syncOnce = async () => {
+    app.document.querySelector('#toastContainer').innerHTML = '';
+    app.evaluate(`window.__setInterval=window.setInterval;window.setInterval=fn=>window.setTimeout(fn,0);syncNow()`);
+    await settle(12);
+    app.evaluate(`window.setInterval=window.__setInterval`);
+  };
+
+  app.router.get('/api/issues', { status: 503, body: { error: 'issues unavailable' } });
+  await syncOnce();
+  assert.match(notices(), /需求列表刷新失败：.*issues unavailable/);
+  assert.doesNotMatch(notices(), /已刷新外部工作项/);
+
+  app.router.get('/api/issues', []);
+  await syncOnce();
+  assert.match(notices(), /同步完成：已刷新外部工作项/);
+  assert.doesNotMatch(notices(), /刷新失败/);
 });

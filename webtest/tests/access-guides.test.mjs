@@ -16,6 +16,19 @@ test('global search finds a requirement by its displayed key after a cold start'
   assert.match(result.textContent, /CARE-17/);
 });
 
+test('global search lists LOOPs for their former name SOP and for 工作流程', async (t) => {
+  const app = await loadApp();
+  t.after(app.close);
+  app.evaluate(`state.data.projects=[{id:'support',name:'Support',key:'CARE'}];state.projectFilter='support';state.data.issues=[];state.issueSnapshotReady=true;state.data.workflows=[{id:'wf-review',projectId:'support',name:'需求评审',status:'published'},{id:'generic-backend-delivery',name:'通用后端交付',generic:true}];openCommandPalette()`);
+  for (const query of ['SOP', '工作流程']) {
+    app.document.querySelector('#commandSearch').value = query;
+    app.evaluate('renderCommandResults()');
+    const text = app.document.querySelector('#commandResults').textContent;
+    assert.match(text, /需求评审/, query);
+    assert.match(text, /通用后端交付/, query);
+  }
+});
+
 test('opening a search result keeps its project and requirement in the URL until the drawer closes', async (t) => {
   const app = await loadApp();
   t.after(app.close);
@@ -79,6 +92,10 @@ test('token management renders CLI-agnostic MCP prompt, standing setup card, and
   for (const [id, label] of Object.entries({cursor:'Cursor CLI', opencode:'OpenCode', agy:'Antigravity', kimi:'Kimi Code', pi:'Pi', dsh:'DeepSeek Harness', zcode:'ZCode'})) {
     assert.equal(app.evaluate(`credentialHint('${label} 拒绝了你的 API Key（401/403）').field`), 'agentCli.' + id);
   }
+  const cursorGuide = app.evaluate("credentialKind('agentCli.cursor').guide");
+  assert.equal(cursorGuide[0][1], 'https://grok.com/dashboard/api-keys');
+  assert.match(cursorGuide[1][0], /Sign in to the Cursor CLI and SDK/);
+  assert.match(cursorGuide[2][0], /grok_.*crsr_/);
   assert.equal(app.evaluate("credentialHint('平台共享 CodeBuddy 支持以下模型（flash）。使用其他模型时，请选择已配置个人凭据的执行器').field"), 'executors');
   assert.equal(app.evaluate("credentialHint('拒绝了你的 API Key')"), null);
 

@@ -226,9 +226,10 @@ func TestEvolutionReplayRunnerDispatchHasNoExternalBindings(t *testing.T) {
 	runner := cvERunner(t, e, "restricted-runner", domain.RunnerStatusOnline, "codex")
 	run := cvERunnerRun("restricted-dispatch", runner.ID)
 	run.ExecutionContext.ProjectID, run.ExecutionContext.Purpose = "welcome", domain.RunPurposeEvolutionReplay
+	run = leaseRunnerDispatch(t, e, run)
 	node := domain.WorkflowNode{ID: "work", Type: "agent"}
 	sb := &runEnvironment{credentials: runtime.RunCredentials{Codex: runtime.ProviderCredential{APIKey: "model-test"}}}
-	if _, err := e.dispatchRunnerTask(context.Background(), runner.ID, run, node, sb, "workspace", domain.ExecutorDefinition{Kind: "codex"}, domain.AgentDefinition{ID: "role"}, domain.AgentAssetBundle{}, "test", "inv", runtime.InvocationOptions{}, nil); err == nil || !strings.Contains(err.Error(), "本机登录") {
+	if _, err := e.dispatchRunnerTask(context.Background(), runner.ID, run, run.Generation, node, sb, "workspace", domain.ExecutorDefinition{Kind: "codex"}, domain.AgentDefinition{ID: "role"}, domain.AgentAssetBundle{}, "test", "inv", runtime.InvocationOptions{}, nil); err == nil || !strings.Contains(err.Error(), "本机登录") {
 		t.Fatalf("replay used machine login: %v", err)
 	}
 	runner.Runtimes[0].AuthMode = domain.RuntimeAuthPersonal
@@ -236,7 +237,7 @@ func TestEvolutionReplayRunnerDispatchHasNoExternalBindings(t *testing.T) {
 	if err := e.repo.PutRunner(runner); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := e.dispatchRunnerTask(context.Background(), runner.ID, run, node, sb, "workspace", domain.ExecutorDefinition{Kind: "codex"}, domain.AgentDefinition{ID: "role"}, domain.AgentAssetBundle{}, "test", "inv", runtime.InvocationOptions{}, nil); err == nil || !strings.Contains(err.Error(), domain.RunnerVersionEvolutionReplay) {
+	if _, err := e.dispatchRunnerTask(context.Background(), runner.ID, run, run.Generation, node, sb, "workspace", domain.ExecutorDefinition{Kind: "codex"}, domain.AgentDefinition{ID: "role"}, domain.AgentAssetBundle{}, "test", "inv", runtime.InvocationOptions{}, nil); err == nil || !strings.Contains(err.Error(), domain.RunnerVersionEvolutionReplay) {
 		t.Fatalf("old runner must be rejected for evolution replay: %v", err)
 	}
 	runner.RunnerVersion = domain.RunnerVersionEvolutionReplay
@@ -245,7 +246,7 @@ func TestEvolutionReplayRunnerDispatchHasNoExternalBindings(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	if _, err := e.dispatchRunnerTask(ctx, runner.ID, run, node, sb, "workspace", domain.ExecutorDefinition{Kind: "codex"}, domain.AgentDefinition{ID: "role"}, domain.AgentAssetBundle{}, "test", "inv", runtime.InvocationOptions{}, nil); !errors.Is(err, context.Canceled) {
+	if _, err := e.dispatchRunnerTask(ctx, runner.ID, run, run.Generation, node, sb, "workspace", domain.ExecutorDefinition{Kind: "codex"}, domain.AgentDefinition{ID: "role"}, domain.AgentAssetBundle{}, "test", "inv", runtime.InvocationOptions{}, nil); !errors.Is(err, context.Canceled) {
 		t.Fatalf("dispatch: %v", err)
 	}
 	tasks := e.repo.RunnerTasks()

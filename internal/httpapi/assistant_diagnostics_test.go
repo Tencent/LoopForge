@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -96,6 +97,89 @@ func TestAssistantDiagnosticsReceiveVersionFromConversationProcess(t *testing.T)
 	attempt := report.Attempts[0]
 	if attempt.CLIVersion != "2.185.0-beta.1+fixture" || attempt.VersionSource != "package_metadata" {
 		t.Fatalf("lost executor's CLI version: %+v", attempt)
+	}
+}
+
+func TestAssistantDiagnosticsTrackCodexSubagentCompletion(t *testing.T) {
+	g := domain.AssistantGeneration{ID: "codex-subagent-turn", Status: "running"}
+	d := newAssistantDiagnosticsCollector(g)
+	ctx := context.WithValue(context.Background(), assistantDiagnosticsKey{}, d)
+	const childOutput = "private-codex-subagent-report"
+	execute := func(_ context.Context, _ string, cmd runtime.CommandSpec, _ runtime.RunCredentials, sink runtime.EventSink) (string, error) {
+		stdin := bufio.NewReader(cmd.Stdin)
+		send := func(line string) { sink(domain.TelemetryEvent{Name: "process.stdout", Message: line}) }
+		readCodexTestRPC(t, stdin) // initialize
+		send(`{"id":1,"result":{}}`)
+		readCodexTestRPC(t, stdin) // initialized
+		readCodexTestRPC(t, stdin) // thread/start
+		send(`{"id":2,"result":{"thread":{"id":"main-thread"}}}`)
+		readCodexTestRPC(t, stdin) // turn/start
+		send(`{"id":3,"result":{"turn":{"id":"main-turn"}}}`)
+		send(`{"method":"item/started","params":{"threadId":"main-thread","turnId":"main-turn","item":{"type":"subAgentActivity","kind":"started","id":"spawn-1","agentThreadId":"child-thread","agentType":"default"}}}`)
+		if tools := d.snapshot(g).Tools; len(tools) != 1 || tools[0].Status != "running" {
+			t.Fatalf("child start = %+v", tools)
+		}
+		send(`{"method":"item/completed","params":{"threadId":"child-thread","item":{"type":"agentMessage","text":"` + childOutput + `"}}}`)
+		send(`{"method":"turn/completed","params":{"threadId":"child-thread","turn":{"id":"child-turn","status":"completed"}}}`)
+		send(`{"method":"item/completed","params":{"threadId":"main-thread","item":{"type":"agentMessage","text":"Reviewed"}}}`)
+		send(`{"method":"turn/completed","params":{"threadId":"main-thread","turn":{"id":"main-turn","status":"completed"}}}`)
+		return "", nil
+	}
+	_, _, err := runAssistantCLI(ctx, assistantCLIRequest{Model: "codex:gpt-5.5", Native: true, RemoteBinary: true, SessionRoot: t.TempDir(), Execute: execute}, domain.User{ID: 1, CodexAPIKey: "test"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	g.Status = "completed"
+	report := d.snapshot(g)
+	if len(report.Tools) != 1 || report.Tools[0].ID != "spawn-1" || report.Tools[0].Status != "completed" || report.Tools[0].FinishedAt == nil {
+		t.Fatalf("completed Codex child left unfinished diagnostics: %+v", report.Tools)
+	}
+	raw, _ := json.Marshal(report)
+	if bytes.Contains(raw, []byte(childOutput)) || bytes.Contains(raw, []byte("未收到结束记录")) {
+		t.Fatalf("diagnostics retained private output or reported a pending dispatch: %s", raw)
+	}
+}
+
+func TestAssistantDiagnosticsWaitForBackgroundTaskOutcome(t *testing.T) {
+	g := domain.AssistantGeneration{ID: "background-diagnostic-turn", Status: "running"}
+	d := newAssistantDiagnosticsCollector(g)
+	ctx := context.WithValue(context.Background(), assistantDiagnosticsKey{}, d)
+	const privateSummary = "private-task-summary"
+	execute := func(_ context.Context, _ string, _ runtime.CommandSpec, _ runtime.RunCredentials, sink runtime.EventSink) (string, error) {
+		send := func(line string) { sink(domain.TelemetryEvent{Name: "process.stdout", Message: line}) }
+		send(`{"type":"assistant","message":{"content":[{"type":"tool_use","id":"fast","name":"Agent"},{"type":"tool_use","id":"slow","name":"Agent"},{"type":"tool_use","id":"read","name":"Read"}]}}`)
+		early := `{"type":"system","subtype":"task_notification","task_id":"fast-task","status":"failed","summary":"` + privateSummary + `"}`
+		send(early)
+		send(`{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"slow","content":"Worker launched"}]},"tool_use_result":{"isAsync":true,"agentId":"slow-task"}}`)
+		send(`{"type":"system","subtype":"task_updated","task_id":"slow-task","patch":{"status":"running"}}`)
+		if tools := d.snapshot(g).Tools; len(tools) != 3 || tools[0].Status != "running" || tools[1].Status != "running" {
+			t.Errorf("a nonterminal event closed a dispatch: %+v", tools)
+		}
+		send(`{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"fast","content":"Worker launched"}]},"tool_use_result":{"isAsync":true,"agentId":"fast-task"}}`)
+		send(early)
+		send(`{"type":"system","subtype":"task_updated","task_id":"slow-task","patch":{"status":"stopped"}}`)
+		send(`{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"read","is_error":true,"content":"file does not exist"}]}}`)
+		send(`{"type":"result","result":"Reviewed"}`)
+		return "", nil
+	}
+	_, _, err := runAssistantCLI(ctx, assistantCLIRequest{RemoteBinary: true, SessionRoot: t.TempDir(), Execute: execute}, domain.User{ID: 1, CodeBuddyAPIKey: "test"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	g.Status = "completed"
+	report := d.snapshot(g)
+	if len(report.Tools) != 3 || report.Tools[0].Status != "failed" || report.Tools[1].Status != "cancelled" || report.Tools[2].Error != "file does not exist" {
+		t.Fatalf("wrong task outcomes or lost ordinary tool error: %+v", report.Tools)
+	}
+	finishes := 0
+	for _, event := range report.Timeline {
+		if event.ToolID == "fast" && event.Kind == "tool.failed" {
+			finishes++
+		}
+	}
+	raw, _ := json.Marshal(report)
+	if finishes != 1 || bytes.Contains(raw, []byte(privateSummary)) {
+		t.Fatalf("duplicate completion event or retained child output: %s", raw)
 	}
 }
 

@@ -7,6 +7,9 @@ import {
   traceBlocks,
   activityTarget,
   processBlocks,
+  savedActivity,
+  isDispatch,
+  subagentDispatchStatus,
 } from "./activity";
 import { elapsedSeconds, formatElapsed } from "./api";
 import { RichContent } from "./RichContent";
@@ -86,30 +89,29 @@ function Step({ step, live, interrupted, waitingItems = [] }) {
   const Icon = icons[face.kind];
   const pending = live && !step.finishedAt;
   const duration = elapsedSeconds(step.startedAt, step.finishedAt);
-  const stopped = interrupted && !step.finishedAt;
-  const waiting = pending && !stopped && !step.failed && waitingItems.length > 0;
+  const dispatch = isDispatch(step) ? subagentDispatchStatus(step, live && !interrupted) : null;
+  const stopped = dispatch ? dispatch.tone === "interrupted" : !step.finishedAt && interrupted;
+  const failed = dispatch ? dispatch.tone === "failed" : step.failed;
+  const waiting = pending && !stopped && !failed && waitingItems.length > 0;
   const approvalLabel = uiText("待审批", "Awaiting approval");
   const badge = waitingItems.length > 1
     ? uiText(`待审批 ${waitingItems.length} 项`, `${waitingItems.length} awaiting approval`)
     : approvalLabel;
   // Like Codex, a command that took a while says so in its row.
-  const label = step.failed
-    ? uiText("执行失败", "Action failed")
-    : stopped
-      ? uiText("已中断", "Interrupted")
-      : waiting
-        ? approvalLabel
-        : pending
-          ? face.busy
-          : face.kind === "command" && duration >= 1
-            ? uiText(`已在${formatElapsed(duration)}内运行`, `Ran in ${formatElapsed(duration)}`)
-            : face.done;
+  let label = face.done;
+  if (waiting) label = approvalLabel;
+  else if (dispatch && dispatch.tone !== "running") label = dispatch.label;
+  else if (failed) label = uiText("执行失败", "Action failed");
+  else if (stopped) label = uiText("已中断", "Interrupted");
+  else if (pending) label = face.busy;
+  else if (face.kind === "command" && duration >= 1)
+    label = uiText(`已在${formatElapsed(duration)}内运行`, `Ran in ${formatElapsed(duration)}`);
   return (
     <div
-      className={`execution-step ${pending ? "is-running" : ""} ${step.failed ? "is-failed" : ""}`}
+      className={`execution-step ${pending && !stopped ? "is-running" : ""} ${failed ? "is-failed" : ""}`}
       data-kind={face.kind}
       data-status={
-        step.failed
+        failed
           ? "failed"
           : stopped
             ? "interrupted"
@@ -124,7 +126,7 @@ function Step({ step, live, interrupted, waitingItems = [] }) {
         size={15}
         strokeWidth={1.7}
         aria-hidden="true"
-        motion={pending && !stopped && !step.failed && !waiting ? "busy" : "idle"}
+        motion={pending && !stopped && !failed && !waiting ? "busy" : "idle"}
       />
       <div className="execution-step-content">
         <details
@@ -153,7 +155,7 @@ function Step({ step, live, interrupted, waitingItems = [] }) {
                 {badge}
               </span>
             ) : null}
-            {step.failed ? <AlertCircle size={13} aria-label={uiText("失败", "Failed")} /> : null}
+            {failed ? <AlertCircle size={13} aria-label={uiText("失败", "Failed")} /> : null}
             <ChevronRight className="execution-item-chevron" size={13} />
           </summary>
           {expanded ? (
@@ -311,7 +313,7 @@ function ActivityGroup({ block, live, interrupted, expandAll, badges }) {
             motion={active && !waiting ? "busy" : "idle"}
           />
           <span className="execution-group-label">
-            {activityGroupSummary(steps, { active })}
+            {activityGroupSummary(steps, { active, live })}
           </span>
           {failed.length ? (
             <span className="execution-group-failed-count">
@@ -361,22 +363,57 @@ function Narration({
 }
 // The history response already contains the visible answer. Fetch the trace
 // when the reader opens it, or follows a dispatch into a subagent's process.
-export function DeferredActivity({ sessionId, index, activityRef, loadActivity }) {
-  const [error, setError] = useState("");
+export function DeferredActivity(props) {
+  const { sessionId, index, activityRef, dispatch } = props;
+  return <ActivityPages key={JSON.stringify([sessionId, index, activityRef, dispatch])} {...props} />;
+}
+
+function ActivityPages({ sessionId, index, activityRef, dispatch, loadActivity, children }) {
+  const [page, setPage] = useState({ events: [], next: null, loaded: false, loading: true, error: "" });
+  const [cursor, setCursor] = useState(0);
   const [attempt, setAttempt] = useState(0);
+  const nextPage = useRef(null);
   useEffect(() => {
     let current = true;
-    setError("");
-    loadActivity(sessionId, index, activityRef).catch((e) => {
-      if (current) setError(e.message || uiText("执行过程加载失败", "Could not load the activity trace."));
+    setPage(previous => ({ ...previous, loading: true, error: "" }));
+    loadActivity(sessionId, index, activityRef, cursor, dispatch).then(({ events, next }) => {
+      if (current) setPage(previous => ({
+        events: [...previous.events, ...events], next, loaded: true, loading: false, error: "",
+      }));
+    }).catch((e) => {
+      if (current) setPage(previous => ({ ...previous, loading: false, error: e.message || uiText("执行过程加载失败", "Could not load the activity trace.") }));
     });
     return () => { current = false; };
-  }, [sessionId, index, activityRef, loadActivity, attempt]);
-  return error ? (
-    <p role="alert" className="execution-empty">
-      {error} <button type="button" onClick={() => setAttempt(n => n + 1)}>{uiText("重试", "Retry")}</button>
-    </p>
-  ) : <p role="status" className="execution-empty">{uiText("正在读取执行过程…", "Loading activity…")}</p>;
+  }, [sessionId, index, activityRef, dispatch, loadActivity, cursor, attempt]);
+  useEffect(() => {
+    if (page.loading || page.error || page.next == null || !nextPage.current) return;
+    if (typeof IntersectionObserver !== "function") {
+      setCursor(page.next);
+      return;
+    }
+    const observer = new IntersectionObserver((entries) => {
+      if (entries.some((entry) => entry.isIntersecting)) {
+        observer.disconnect();
+        setCursor(page.next);
+      }
+    }, { rootMargin: "0px 0px 240px" });
+    observer.observe(nextPage.current);
+    return () => observer.disconnect();
+  }, [page.loading, page.error, page.next]);
+  return (
+    <>
+      {page.loaded ? children(page.events, page.next != null) : null}
+      {page.error ? (
+        <p role="alert" className="execution-empty">
+          {page.error} <button type="button" onClick={() => setAttempt(n => n + 1)}>{uiText("重试", "Retry")}</button>
+        </p>
+      ) : page.loading ? (
+        <p role="status" className="execution-empty">{uiText("正在读取执行过程…", "Loading activity…")}</p>
+      ) : page.next != null ? (
+        <div ref={nextPage} aria-hidden="true" />
+      ) : null}
+    </>
+  );
 }
 
 export function ReplyTimeline({
@@ -570,7 +607,20 @@ export default function ActivityTrace({
       </summary>
       {expanded ? (
         <div className="execution-body" aria-label={processLabel}>
-          {deferredActivity ? <DeferredActivity {...deferredActivity} /> : (
+          {deferredActivity ? (
+            <DeferredActivity {...deferredActivity}>
+              {(events, hasMore) => {
+                const outcomes = new Map(steps.filter(isDispatch).map(step => [step.id, step]));
+                const details = savedActivity({ activity: events }).map(step => {
+                  const saved = outcomes.get(step.id);
+                  if (!saved?.finishedAt || step.finishedAt || !isDispatch(step)) return step;
+                  return { ...step, finishedAt: saved.finishedAt, outcome: saved.outcome, failed: saved.failed };
+                });
+                return <Narration blocks={hasMore ? processBlocks(details) : traceBlocks(details)}
+                  live={false} interrupted={interrupted && !hasMore} expandAll citationProps={citationProps} />;
+              }}
+            </DeferredActivity>
+          ) : (
             <Narration
               blocks={blocks}
               live={false}

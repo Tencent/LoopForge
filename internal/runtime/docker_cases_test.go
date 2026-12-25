@@ -31,6 +31,34 @@ func TestDockerConversationProcessPreservesInteractiveInput(t *testing.T) {
 	}
 }
 
+func TestRunnerDockerExitRequiresSupervisorCleanup(t *testing.T) {
+	bin := t.TempDir()
+	script := `#!/bin/sh
+case "$*" in
+  *"prctl(36,"*) echo supervised ;;
+  *"native CLI supervisor did not stop"*) exit "$STOP_STATUS" ;;
+  *) exit 1 ;;
+esac`
+	if err := os.WriteFile(filepath.Join(bin, "docker"), []byte(script), 0755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	sb := &dockerSandbox{started: true, name: "box", workspace: t.TempDir(),
+		dockerfile: domain.DockerfileDefinition{Content: IsolatedDockerfile}}
+	for _, tc := range []struct {
+		stop, want string
+	}{
+		{"0", domain.RunnerDockerExitConfirmed},
+		{"1", domain.RunnerDockerExitUnconfirmed},
+	} {
+		t.Setenv("STOP_STATUS", tc.stop)
+		out, exit, err := ExecRunnerCommand(t.Context(), sb, CommandSpec{Argv: []string{"true"}}, nil)
+		if strings.TrimSpace(out) != "supervised" || exit != tc.want || (err == nil) != (tc.stop == "0") {
+			t.Fatalf("stop=%s: output=%q exit=%q err=%v", tc.stop, out, exit, err)
+		}
+	}
+}
+
 func TestDockerSandboxLifecycleWithFakeCLI(t *testing.T) {
 	workspace := t.TempDir()
 	cvRInstallFakeDocker(t, workspace)

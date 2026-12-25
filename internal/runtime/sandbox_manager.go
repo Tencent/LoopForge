@@ -327,7 +327,8 @@ func (m *Manager) removeMatching(match func(name string) bool) (int, error) {
 	var removed int
 	for _, entry := range entries {
 		name := entry.Name()
-		if name == sandboxLockDir || strings.HasPrefix(name, ".") {
+		detached := strings.HasPrefix(name, reclaimedWorkspacePrefix)
+		if name == sandboxLockDir || strings.HasPrefix(name, ".") && !detached {
 			continue
 		}
 		if !match(name) {
@@ -340,10 +341,14 @@ func (m *Manager) removeMatching(match func(name string) bool) (int, error) {
 		}
 		// A live Exec has this directory as cwd. Removing it makes Node throw
 		// "ENOENT: no such file or directory, uv_cwd" instead of a Git error.
-		if m.workspaceInUse(name) {
+		if !detached && m.workspaceInUse(name) {
 			continue
 		}
-		if err := RemoveWorkspaceTree(dir); err != nil {
+		remove := reclaimWorkspaceTree
+		if detached {
+			remove = RemoveWorkspaceTree
+		}
+		if err := remove(dir); err != nil {
 			if first == nil {
 				first = err
 			}
@@ -393,11 +398,31 @@ func sandboxIsolationEnv(sb Sandbox) map[string]string {
 	return nil
 }
 
+// gitCeilingSource exposes the git discovery ceiling a sandbox enforces, so
+// providers that scrub their tool shells' environment can forward it.
+type gitCeilingSource interface {
+	GitDiscoveryCeiling() string
+}
+
+func sandboxGitCeiling(sb Sandbox) string {
+	if src, ok := sb.(gitCeilingSource); ok {
+		return src.GitDiscoveryCeiling()
+	}
+	return ""
+}
+
 func (s *managedSandbox) IsolationEnv() map[string]string {
 	if src, ok := s.Sandbox.(isolationEnvSource); ok {
 		return src.IsolationEnv()
 	}
 	return nil
+}
+
+func (s *managedSandbox) GitDiscoveryCeiling() string {
+	if src, ok := s.Sandbox.(gitCeilingSource); ok {
+		return src.GitDiscoveryCeiling()
+	}
+	return ""
 }
 
 func (s *processSandbox) IsolationEnv() map[string]string { return s.profile.Environment }

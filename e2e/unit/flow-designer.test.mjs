@@ -51,8 +51,9 @@ function load({ workflows = [], projectId = 'p1', elements = {}, groups = [], ag
     catalogWorkflows: () => workflows.filter(w => !w.generic),
     workflowAgents: () => agents,
     normalizeRoleName: name => String(name || "").trim().toLowerCase(),
-    agentsNeedingOwnerLabel: () => new Set(),
+    agentOwnerLabels: () => new Map(),
     agentReferenceWorkflows: () => new Map(),
+    agentReferenceNodes: () => new Map(),
     workflowAgent: id => agents.find(a => a.id === id) || null,
     workflowStages: wf => [wf.nodes],
     // Mirrors sops.js, which the LOOP switcher calls since #1320.

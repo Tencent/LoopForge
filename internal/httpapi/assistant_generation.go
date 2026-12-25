@@ -19,6 +19,7 @@ import (
 )
 
 type assistantGenerationSinkKey struct{}
+type assistantCompleteActivityKey struct{}
 type assistantFreshCLIKey struct{}
 
 func (h *assistantHandlers) startGeneration(c *gin.Context) {
@@ -34,7 +35,8 @@ func (h *assistantHandlers) startGeneration(c *gin.Context) {
 	}
 	var body struct {
 		assistantRequest
-		ClientRequestID string `json:"clientRequestId"`
+		ClientRequestID          string     `json:"clientRequestId"`
+		ExpectedSessionUpdatedAt *time.Time `json:"expectedSessionUpdatedAt"`
 	}
 	if !decodeLimit(c, &body, assistantRequestBodyLimit) {
 		return
@@ -78,6 +80,10 @@ func (h *assistantHandlers) startGeneration(c *gin.Context) {
 		return
 	}
 	old, _ := h.repo.AssistantSession(ownerID, req.SessionID)
+	if expected := body.ExpectedSessionUpdatedAt; expected != nil && (old.ID == "" || !old.UpdatedAt.Equal(*expected)) {
+		c.JSON(409, gin.H{"error": "会话已更新，请重新打开后发送"})
+		return
+	}
 	if !restoreAssistantActivities(req.Messages, old.Messages) {
 		c.JSON(409, gin.H{"error": "会话执行记录已更新，请重新打开后发送"})
 		return
@@ -211,7 +217,7 @@ func (h *assistantHandlers) startGeneration(c *gin.Context) {
 		}
 		req.workspaceToken = token
 	}
-	beginErr := h.repo.BeginAssistantGeneration(g, pending)
+	beginErr := h.repo.BeginAssistantGenerationAtVersion(g, body.ExpectedSessionUpdatedAt, pending)
 	if err := beginErr; err != nil {
 		if req.workspaceToken != "" {
 			_ = h.repo.FinishWorkspaceUse(req.RunID, req.workspaceToken, time.Now().UTC(), nil, "")
@@ -353,7 +359,14 @@ func (h *assistantHandlers) executeGeneration(parent context.Context, req assist
 			diagUser = u
 		}
 	}
-	sink := rec.sink
+	activity := &assistantActivityLog{complete: true}
+	rec.completeActivity = activity
+	sink := func(kind string, value any) {
+		if event, ok := value.(assistantStreamEvent); kind == "thought" && ok {
+			value = publicAssistantEvent(event, diagUser)
+		}
+		rec.sink(kind, value)
+	}
 	stopped := make(chan struct{})
 	done := make(chan struct{})
 	renewed := make(chan struct{})
@@ -432,6 +445,7 @@ func (h *assistantHandlers) executeGeneration(parent context.Context, req assist
 		}()
 		body, _ := json.Marshal(req)
 		chatCtx := context.WithValue(ctx, assistantGenerationSinkKey{}, sink)
+		chatCtx = context.WithValue(chatCtx, assistantCompleteActivityKey{}, activity)
 		chatCtx = context.WithValue(chatCtx, assistantControlScopeKey{}, assistantControlScope{RunID: req.RunID, SessionID: g.SessionID, GenerationID: g.ID, MessageIndex: len(req.Messages) - 1})
 		chatCtx = engine.WithConversationWorkspaceToken(chatCtx, req.workspaceToken, req.RunID)
 		if actor != nil {
@@ -508,7 +522,15 @@ func (h *assistantHandlers) executeGeneration(parent context.Context, req assist
 		// A stop or a mid-turn redirect keeps the paragraphs and tool rows
 		// written so far. The completed path already stored its own reply.
 		if g.Status != "completed" || steer != nil {
-			if err := h.commitTurnTranscript(g, steer, g.Status != "completed" && steer == nil); err != nil {
+			transcript := g
+			if g.Stream != nil && g.Status != "completed" {
+				if events := activity.snapshot(); len(events) > 0 {
+					stream := *g.Stream
+					stream.Activity = events
+					transcript.Stream = &stream
+				}
+			}
+			if err := h.commitTurnTranscript(transcript, steer, g.Status != "completed" && steer == nil); err != nil {
 				fmt.Printf("assistant transcript keep failed: %T\n", err)
 				steer = nil
 			}
@@ -704,6 +726,9 @@ func (h *assistantHandlers) commitTurnTranscript(g domain.AssistantGeneration, s
 	if !changed {
 		return nil
 	}
+	// A stopped reply or a steer is a new transcript, not the snapshot
+	// we read above. Advance its version just like a completed reply.
+	session.UpdatedAt = time.Time{}
 	if session.Shared {
 		return h.repo.CommitAssistantTranscript(g.UserID, g.ID, session)
 	}

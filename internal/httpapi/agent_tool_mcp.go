@@ -243,7 +243,7 @@ func (h *agentToolGateway) callTool(ctx context.Context, session *AgentToolSessi
 				errMsg = diagnosticErrorText(data)
 			}
 		}
-		diag.toolEnd("gateway", diagToolID, attemptID, errMsg, failed, nil, session.User)
+		diag.toolEnd("gateway", diagToolID, attemptID, diagnosticToolStatus(failed), errMsg, nil, session.User)
 	}()
 	if session.requestedMode() != "" {
 		return mcpToolTextResult(handoffNotice(locale.FromContext(ctx)), true), nil
@@ -296,6 +296,9 @@ func (h *agentToolGateway) callTool(ctx context.Context, session *AgentToolSessi
 	}
 	if name == "workbench_publish_artifact" {
 		return h.publishArtifact(ctx, session, params.Arguments)
+	}
+	if name == assistantMemoryTool {
+		return h.saveMemory(session, params.Arguments)
 	}
 	catalog := h.buildCatalog(ctx, session)
 	tool, ok := lookupAgentTool(catalog, name)

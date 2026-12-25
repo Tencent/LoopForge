@@ -117,7 +117,7 @@ function runnerRunLimitHTML(runner,platform=false){
   const limit=Number(runner?.runLimit)||0;
   const scope=platform
     ?lfT('默认 10 条，平台所有项目共用此名额。按顶层 LOOP 计数。','Defaults to 10, shared by every project on the platform. Counts top-level LOOPs. ')
-    :lfT('新绑定机器默认 10 条。按顶层 LOOP 计数，共享项目共用机器名额。','Newly bound machines default to 10. Counts top-level LOOPs; shared projects share the machine\'s slots. ');
+    :lfT('新绑定机器默认 10 条。按顶层 LOOP 计数，共享项目共用机器名额。Runner 0.13.7 及以上版本的本机任务并发数也遵循此上限。','Defaults to 10 top-level LOOPs across all shared projects. Runner 0.13.7 and later use the same limit for concurrent local tasks. ');
   const tip=scope+lfT('超出名额后排队。失败、暂停、待确认的 LOOP 默认空闲 1 小时后自动归档并回收工作区，释放名额。继续或重试时自动恢复工作区。输入 0 或留空表示不限。','Runs over the limit queue. Failed, paused and awaiting-confirmation LOOPs default to a 1-hour idle limit before archiving and freeing their slots. Continuing or retrying restores the workspace. Enter 0 or leave blank for no limit.');
   const id=platform?'runLimit-platform-runner':`runLimit-${escapeHTML(runner.id)}`;
   const control=platform?'data-platform-run-limit':`data-runner-run-limit="${escapeHTML(runner.id)}"`;
@@ -324,6 +324,37 @@ function runnerProjectWritable(project){
   const userId=Number(state.currentUser?.id)||0;
   return !!(userId>0&&project&&!project.archivedAt&&(Number(project.ownerId)===userId||
     project.members?.some(m=>Number(m.userId)===userId&&String(m.role||'').trim().toLowerCase()!=='viewer')));
+}
+// Fills a role, LOOP step or requirement machine picker with the machines
+// shared with the project. A stored machine that is no longer usable stays
+// selected so saving the form does not silently drop it.
+async function loadProjectRunnerOptions(select,projectId,selected,inheritedLabel){
+  if(!select)return;
+  const request=Symbol();
+  select.runnerOptionsRequest=request;
+  const render=(runners,value,unavailable)=>{
+    const options=[new Option(inheritedLabel,'')];
+    for(const runner of runners){
+      if(!runner.canUseInProject)continue;
+      const suffix=runner.status==='online'?'':lfT(' · 离线',' · Offline');
+      options.push(new Option((runner.name||runner.id)+suffix,runner.id));
+    }
+    if(value&&!options.some(option=>option.value===value))options.push(new Option(unavailable,value));
+    select.replaceChildren(...options);
+    select.value=value;
+  };
+  render([],selected,lfT('正在加载已绑定的机器…','Loading the bound machine…'));
+  if(!projectId)return;
+  try{
+    const runners=await api(`/api/runners?projectId=${encodeURIComponent(projectId)}`,{silent:true})||[];
+    if(select.isConnected&&select.runnerOptionsRequest===request){
+      select.runnerOptions=runners;
+      render(runners,select.value,lfT('已绑定的机器不可用','Bound machine unavailable'));
+    }
+  }catch(_err){
+    if(select.isConnected&&select.runnerOptionsRequest===request)
+      render([],select.value,lfT('无法加载已绑定的机器','Could not load the bound machine'));
+  }
 }
 // The server always names the platform runner domain.PlatformRunnerName; show it in the page language.
 function platformRunnerLabel(){

@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"agentflow/internal/apperr"
 	"agentflow/internal/domain"
 	"agentflow/internal/locale"
 	"agentflow/internal/repo"
@@ -49,13 +50,16 @@ type issueDispatchPlan struct {
 	execution    domain.TelemetryContext
 }
 
-func loadIssueForDispatch(d *deps, issueID string, afterReopen bool) (domain.Issue, int64, error) {
+func loadIssueForDispatch(d *deps, issueID string, afterReopen bool, lang locale.Language) (domain.Issue, int64, error) {
 	issue, ok := d.repo.Issue(issueID)
 	if !ok {
 		return domain.Issue{}, 0, HTTPError{http.StatusNotFound, "issue not found"}
 	}
 	if reason := issue.ExecutionBlockedReason(); reason != "" &&
 		!(afterReopen && issue.DeliveryLocked() && !issue.ManuallyClosed() && !issue.TrackerClosed() && issue.CloseSource != "external") {
+		return domain.Issue{}, 0, HTTPError{http.StatusConflict, reason}
+	}
+	if reason := domain.IssuePrerequisitesBlockedReason(d.repo.UnmetIssuePrerequisites(issue), lang); reason != "" {
 		return domain.Issue{}, 0, HTTPError{http.StatusConflict, reason}
 	}
 	responsible, err := d.repo.ResponsibleUser(issue)
@@ -132,8 +136,16 @@ func planIssueDispatch(d *deps, req dispatchRequest, issue domain.Issue, respons
 		return issueDispatchPlan{}, HTTPError{http.StatusBadRequest, "该需求尚未运行这条 LOOP，不能使用重新运行"}
 	}
 	repositoryIDs := issue.EffectiveRepositoryIDs()
-	if len(repositoryIDs) == 0 && strings.TrimSpace(project.DefaultRepositoryID) != "" {
-		repositoryIDs = []string{project.DefaultRepositoryID}
+	if len(repositoryIDs) == 0 {
+		if id := strings.TrimSpace(project.DefaultRepositoryID); id != "" {
+			repositoryIDs = []string{id}
+		} else {
+			lang := locale.Language(req.Language)
+			return issueDispatchPlan{workflowID: workflowID}, apperr.New(apperr.Conflict, lang.Text(
+				"派发 LOOP 前，请先为需求绑定代码仓库，或为项目设置默认仓库。",
+				"Link a repository to the issue or set a project default before dispatching the LOOP.",
+			)).With("code", domain.IssueDispatchRepositoryRequiredCode)
+		}
 	}
 	var boundRepositories []domain.Repository
 	for _, id := range repositoryIDs {
@@ -169,6 +181,7 @@ func planIssueDispatch(d *deps, req dispatchRequest, issue domain.Issue, respons
 		Language:  req.Language,
 		ProjectID: issue.ProjectID, IssueID: issue.ID, TAPDID: issue.RequirementTAPDID(), ResponsibleUserID: runUserID, IssueNumber: issue.Number,
 		ScheduleJobID: strings.TrimSpace(req.ScheduleJobID), WorkspaceRunID: req.WorkspaceRunID,
+		IssueRunnerID: strings.TrimSpace(issue.ExecutionRunnerID),
 	}
 	return issueDispatchPlan{
 		project: project, workflowID: workflowID, repositories: repositories, execution: execution,
@@ -224,7 +237,7 @@ func issueRunInput(issue domain.Issue, agreed string, languages ...locale.Langua
 }
 
 func dispatchIssue(d *deps, req dispatchRequest) (domain.Task, error) {
-	issue, responsibleUserID, err := loadIssueForDispatch(d, req.IssueID, false)
+	issue, responsibleUserID, err := loadIssueForDispatch(d, req.IssueID, false, locale.Language(req.Language))
 	if err != nil {
 		return domain.Task{}, err
 	}

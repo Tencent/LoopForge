@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -43,7 +44,15 @@ func newGenericTemplateServer(t *testing.T) (http.Handler, *repo.Store) {
 	}
 	installTestTrackerMCPs(t, s, "alpha")
 	installTestTrackerMCPs(t, s, "beta")
-	h := New(s, engine.New(s, runtime.NewManager(filepath.Join(t.TempDir(), "workspaces"))), tracker.NewService(), "", "")
+	e := engine.New(s, runtime.NewManager(filepath.Join(t.TempDir(), "workspaces")))
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		if err := e.Drain(ctx); err != nil {
+			t.Errorf("drain engine: %v", err)
+		}
+	})
+	h := New(s, e, tracker.NewService(), "", "")
 	return h, s
 }
 
@@ -699,6 +708,20 @@ func TestPlatformAdminCanEditGenericTemplate(t *testing.T) {
 		"/api/workflows/"+repo.GenericBackendDeliveryWorkflowID+"/publish", map[string]any{}, http.StatusOK)
 	if published.Version < 2 {
 		t.Fatalf("admin publish version = %d", published.Version)
+	}
+
+	first := published.Nodes[0].ID
+	published.Status = "draft"
+	published.Edges = append(published.Edges, domain.WorkflowEdge{Source: first, Target: first})
+	draft := requestJSONAuthed[domain.WorkflowDefinition](t, h, admin, http.MethodPut, "/api/workflows", published, http.StatusOK)
+	body := requestJSONAuthed[map[string]string](t, h, admin, http.MethodPost,
+		"/api/workflows/"+draft.ID+"/publish", nil, http.StatusBadRequest)
+	if !strings.Contains(body["error"], "workflow must be a DAG") {
+		t.Fatalf("invalid generic publish returned %q", body["error"])
+	}
+	stored, _ := s.Workflow(draft.ID)
+	if stored.Status != "draft" || stored.Revision != draft.Revision || stored.PublishedRevision != draft.PublishedRevision {
+		t.Fatalf("rejected publication changed generic draft metadata: %+v", stored)
 	}
 }
 

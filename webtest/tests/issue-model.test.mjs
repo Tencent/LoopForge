@@ -44,6 +44,10 @@ test('issue model derives lanes, health, stages, outcomes, and action markup', a
       nodes:{p1:{status:'waiting_approval'}}};
     state.data.runs=[waiting];
     const waitingStage=issueCurrentStage(base);
+    state.data.runs=[{...waiting,status:'cancelled'}];
+    const cancelledStage=issueCurrentStage(base);
+    const cancelledActor=issueActor(base);
+    state.data.runs=[waiting];
     const mrIssue={...base,deliveryState:'merged',deliveryMrState:'merged',
       deliveryMrs:[{url:'https://git.example.com/team/repo/-/merge_requests/17',state:'merged',repository:'repo'}]};
     const closed={...base,status:'closed',closeSource:'manual'};
@@ -53,7 +57,7 @@ test('issue model derives lanes, health, stages, outcomes, and action markup', a
       bindingOrder:projectSOPBindings(state.data.projects[0]).map(x=>x.workflowId),
       names:playbookNames(state.data.projects[0]),
       quick:issueSOPQuickAdds(base,new Set(['wf-product'])).map(x=>x.workflowId),
-      activeStage,activeActor,activeOutcome,failedStage,failedOutcome,waitingStage,
+      activeStage,activeActor,activeOutcome,failedStage,failedOutcome,waitingStage,cancelledStage,cancelledActor,
       mrList:deliveryMRList(mrIssue),mrLabel:deliveryLockedLabel(mrIssue),
       mrButtons:deliveryMRButtons(mrIssue),block:deliveryBlockReason(mrIssue),
       closedOutcome:issueOutcome(closed),reopen:reopenDeliveredButton(closed),
@@ -75,6 +79,8 @@ test('issue model derives lanes, health, stages, outcomes, and action markup', a
   assert.match(result.failedStage.label, /失败/);
   assert.equal(result.failedOutcome.title, '运行失败');
   assert.equal(result.waitingStage.key, 'waiting');
+  assert.equal(result.cancelledStage.label, '已取消 · 定义');
+  assert.notEqual(result.cancelledActor.kind, 'waiting');
   assert.equal(result.mrList[0].iid, 17);
   assert.equal(result.mrLabel, 'MR 已合入');
   assert.match(result.mrButtons, /merge_requests\/17/);

@@ -1,7 +1,9 @@
 package httpapi
 
 import (
+	"agentflow/internal/apperr"
 	"agentflow/internal/domain"
+	"agentflow/internal/engine"
 	"agentflow/internal/locale"
 	"agentflow/internal/repo"
 	"crypto/sha256"
@@ -25,7 +27,15 @@ func (h issuesHandlers) issueDetail(c *gin.Context, issue domain.Issue) {
 		respond(c, err)
 		return
 	}
-	c.JSON(200, map[string]any{"issue": views[0], "comments": h.repo.Comments(issue.ID), "images": images})
+	attachments, err := h.repo.IssueAttachments(issue.ID)
+	if err != nil {
+		respond(c, err)
+		return
+	}
+	if attachments == nil {
+		attachments = []repo.IssueAttachment{}
+	}
+	c.JSON(200, map[string]any{"issue": views[0], "comments": h.repo.Comments(issue.ID), "images": images, "attachments": attachments})
 }
 
 func (h issuesHandlers) addIssueComment(c *gin.Context, issue domain.Issue) {
@@ -354,17 +364,22 @@ func (h issuesHandlers) dispatchIssueRoute(c *gin.Context, issue domain.Issue) {
 		WorkspaceRunID: dispatchConversationWorkspace(h.deps, c.Request, triggerUserID, issue.ProjectID),
 	}
 	if c.FullPath() == "/api/issues/:id/dispatch-preflight" {
-		issue, responsibleUserID, err := loadIssueForDispatch(h.deps, issue.ID, request.Reopen)
+		issue, responsibleUserID, err := loadIssueForDispatch(h.deps, issue.ID, request.Reopen, locale.Language(req.Language))
 		if err != nil {
 			respond(c, err)
 			return
 		}
 		plan, err := planIssueDispatch(h.deps, req, issue, responsibleUserID)
+		var check engine.SOPRunPreflight
 		if err != nil {
-			respond(c, err)
-			return
+			if e, ok := apperr.As(err); !ok || e.Fields["code"] != domain.IssueDispatchRepositoryRequiredCode {
+				respond(c, err)
+				return
+			}
+			check.WorkflowID = plan.workflowID
+		} else {
+			check, err = h.engine.PreflightSOPRun(c.Request.Context(), plan.workflowID, plan.repositories, plan.execution)
 		}
-		check, err := h.engine.PreflightSOPRun(c.Request.Context(), plan.workflowID, plan.repositories, plan.execution)
 		if err != nil {
 			check.Blocker = err.Error()
 		}

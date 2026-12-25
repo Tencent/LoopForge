@@ -1,5 +1,6 @@
 import React from "react";
 import HarnessIcon from "./HarnessIcon";
+import { uiText } from "./display-copy.js";
 
 export function SidebarSection({
   title,
@@ -14,7 +15,7 @@ export function SidebarSection({
   return (
     <section
       className={`sidebar-project-section ${className}`.trim()}
-      aria-label={`${title}的会话`}
+      aria-label={uiText(`${title}的会话`, `${title} conversations`)}
     >
       <button
         type="button"

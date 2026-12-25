@@ -4,6 +4,7 @@ import (
 	"agentflow/internal/domain"
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -11,6 +12,7 @@ import (
 	"time"
 
 	"agentflow/internal/repo"
+	"github.com/gin-gonic/gin"
 )
 
 func TestAssistantActivityKeepsCommandsAndUpdatesPartialTools(t *testing.T) {
@@ -23,6 +25,159 @@ func TestAssistantActivityKeepsCommandsAndUpdatesPartialTools(t *testing.T) {
 	wrapped, ok := assistantToolStreamEvent("command-2", "DeferExecuteTool", json.RawMessage(`{"toolName":"mcp__agentflow_session__workbench_workspace_command","params":{"body":{"command":"go test ./..."}}}`))
 	if !ok || wrapped.Detail != "go test ./..." {
 		t.Fatalf("wrapped command missing: %+v", wrapped)
+	}
+}
+
+func TestAssistantActivityArchivesLongNativeTurns(t *testing.T) {
+	for _, outcome := range []string{"completed", "failed"} {
+		t.Run(outcome, func(t *testing.T) {
+			h, user := workbenchFixture(t)
+			var script bytes.Buffer
+			script.WriteString("#!/bin/sh\ncat <<'JSON'\n")
+			encoder := json.NewEncoder(&script)
+			frame := func(kind, parent string, block map[string]any) {
+				t.Helper()
+				if err := encoder.Encode(map[string]any{
+					"type": kind, "parent_tool_use_id": parent,
+					"message": map[string]any{"content": []map[string]any{block}},
+				}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			start := func(id string) {
+				frame("assistant", "", map[string]any{"type": "tool_use", "id": id, "name": "Agent", "input": map[string]string{
+					"subagent_type": "Explore", "description": id,
+				}})
+			}
+			start("first")
+			const sections = 12
+			for i := range sections {
+				frame("assistant", "first", map[string]any{"type": "text", "text": fmt.Sprintf("section %d %s", i, strings.Repeat("过程片段", 5000))})
+			}
+			start("late")
+			report := strings.Repeat("验收结果", 18000) + "末尾"
+			frame("user", "", map[string]any{"type": "tool_result", "tool_use_id": "late",
+				"content": report + " " + user.CodeBuddyAPIKey + "\n[Agent ID: agent-late]"})
+			frame("assistant", "", map[string]any{"type": "tool_use", "id": "read", "name": "Read", "input": map[string]string{"path": "large.log"}})
+			if err := encoder.Encode(map[string]any{"type": "result", "result": "fixture reply", "is_error": outcome == "failed"}); err != nil {
+				t.Fatal(err)
+			}
+			script.WriteString("JSON\n")
+			bin := filepath.Join(t.TempDir(), "codebuddy")
+			if err := os.WriteFile(bin, script.Bytes(), 0700); err != nil {
+				t.Fatal(err)
+			}
+			t.Setenv("AGENTFLOW_CODEBUDDY_BIN", bin)
+			sid := "archive-" + outcome
+			body, _ := json.Marshal(assistantRequest{SessionID: sid, ProjectID: "workbench", Messages: []assistantMessage{{Role: "user", Content: "Run the fixture"}}})
+			c, rec := workbenchContext(user, "POST", "/api/assistant/generations", bytes.NewBuffer(body))
+			h.startGeneration(c)
+			if rec.Code != 202 {
+				t.Fatalf("start: %d %s", rec.Code, rec.Body.String())
+			}
+			deadline := time.Now().Add(12 * time.Second)
+			for {
+				g, _ := h.repo.PeekAssistantGeneration(user.ID, sid)
+				if g.Status == outcome {
+					break
+				}
+				if g.Status != "running" || time.Now().After(deadline) {
+					t.Fatalf("expected a %s turn, got %s (%s)", outcome, g.Status, g.Error)
+				}
+				time.Sleep(10 * time.Millisecond)
+			}
+			read := func(query string) (int, []byte) {
+				t.Helper()
+				c, rec := workbenchContext(user, "GET", "/api/assistant/sessions/"+sid+query, bytes.NewBuffer(nil))
+				c.Params = gin.Params{{Key: "id", Value: sid}}
+				h.session(c)
+				return rec.Code, rec.Body.Bytes()
+			}
+			code, raw := read("?view=recent")
+			var conversation domain.AssistantSession
+			if code != 200 || json.Unmarshal(raw, &conversation) != nil || len(conversation.Messages) != 2 || len(raw) > 20<<10 {
+				t.Fatalf("expected a compact transcript, got HTTP %d with %d bytes", code, len(raw))
+			}
+			message := conversation.Messages[1]
+			if message.ActivityRef == "" {
+				t.Fatal("missing trace reference")
+			}
+			if outcome == "failed" && !strings.Contains(assistantUnfinishedPromptContent(message), "Read") {
+				t.Fatal("archiving removed the unfinished turn's recent tools from the resume note")
+			}
+			path := "?view=activity&index=1&ref=" + message.ActivityRef
+			seen := 0
+			for cursor := 0; ; {
+				code, raw = read(fmt.Sprintf("%s&cursor=%d&dispatch=first", path, cursor))
+				var page domain.AssistantActivityPage
+				if code != 200 || json.Unmarshal(raw, &page) != nil || len(page.Events) == 0 {
+					t.Fatalf("invalid activity page at %d, HTTP %d", cursor, code)
+				}
+				for _, event := range page.Events {
+					if !event.BelongsToDispatch("first") {
+						t.Fatalf("other dispatch leaked into the page: %s", event.ID)
+					}
+					if event.Kind == "agentText" {
+						if event.Text != fmt.Sprintf("section %d %s", seen, strings.Repeat("过程片段", 5000)) {
+							t.Fatalf("process section %d changed, got %d bytes", seen, len(event.Text))
+						}
+						seen++
+					}
+				}
+				if page.Next == nil {
+					break
+				}
+				if *page.Next <= cursor {
+					t.Fatal("cursor did not advance")
+				}
+				cursor = *page.Next
+			}
+			if seen != sections {
+				t.Fatalf("found %d/%d process sections", seen, sections)
+			}
+			code, raw = read(path)
+			var full []domain.AssistantActivityEvent
+			if code != 200 || json.Unmarshal(raw, &full) != nil || len(raw) <= 512<<10 || bytes.Contains(raw, []byte(user.CodeBuddyAPIKey)) {
+				t.Fatalf("expected a complete redacted trace, got HTTP %d with %d bytes", code, len(raw))
+			}
+			for _, event := range full {
+				if event.Kind == "toolDone" && event.ID == "late" && event.Output == report+" [redacted]" {
+					return
+				}
+			}
+			t.Fatal("late report was lost or truncated")
+		})
+	}
+}
+
+func TestAssistantActivityPagesReadLegacyInlineTrace(t *testing.T) {
+	h, user := workbenchFixture(t)
+	const id = "legacy-activity-pages"
+	report := strings.Repeat("旧版", 2500)
+	message := domain.AssistantMessage{Role: "assistant", Content: "Legacy answer", Activity: []domain.AssistantActivityEvent{
+		{Kind: "tool", Tool: "Agent", ID: "legacy"},
+		{Kind: "toolDone", ID: "legacy", Outcome: "completed", Output: report},
+	}}
+	if err := h.repo.PutAssistantSession(user.ID, domain.AssistantSession{ID: id, Messages: []domain.AssistantMessage{message}}); err != nil {
+		t.Fatal(err)
+	}
+	previewAssistantActivity(&message)
+	if message.ActivityRef == "" {
+		t.Fatal("legacy preview did not get a revision")
+	}
+	path := "/api/assistant/sessions/" + id + "?view=activity&index=0&cursor=0&dispatch=legacy&ref=" + message.ActivityRef
+	c, rec := workbenchContext(user, "GET", path, bytes.NewBuffer(nil))
+	c.Params = gin.Params{{Key: "id", Value: id}}
+	h.session(c)
+	var page domain.AssistantActivityPage
+	if rec.Code != 200 || json.Unmarshal(rec.Body.Bytes(), &page) != nil || len(page.Events) != 2 || page.Events[1].Output != report || page.Next != nil {
+		t.Fatalf("legacy trace did not round-trip as one page, HTTP %d", rec.Code)
+	}
+	c, rec = workbenchContext(user, "GET", path+"-stale", bytes.NewBuffer(nil))
+	c.Params = gin.Params{{Key: "id", Value: id}}
+	h.session(c)
+	if rec.Code != 409 {
+		t.Fatalf("stale revision was accepted, HTTP %d", rec.Code)
 	}
 }
 
@@ -49,6 +204,61 @@ func TestAssistantActivityPreservesVisibleStreamWithoutModelPromptOrSecrets(t *t
 	prompt := assistantPromptMessages(original)
 	if len(prompt[0].Activity) != 0 || len(original[0].Activity) == 0 {
 		t.Fatal("metadata leaked into prompt or original was mutated")
+	}
+}
+
+func TestAssistantActivityKeepsMoreThan512Events(t *testing.T) {
+	recorder := newAssistantGenerationRecorder(domain.AssistantGeneration{ID: t.Name(), Status: "running"})
+	t.Cleanup(recorder.close)
+	parents := []string{"one", "two", "three"}
+	const interleavedEvents = 1200
+	for i := range interleavedEvents {
+		recorder.sink("thought", assistantStreamEvent{Kind: "thinking", Text: "working", Parent: parents[i%len(parents)]})
+	}
+	recorder.sink("thought", assistantStreamEvent{Kind: "tool", Tool: "Agent", ID: "late"})
+	recorder.sink("thought", assistantStreamEvent{Kind: "toolDone", ID: "late", Outcome: "completed"})
+	all := recorder.snapshot().Stream.Activity
+	if len(all) != interleavedEvents+2 || all[len(all)-1].Outcome != "completed" {
+		t.Fatalf("activity snapshot lost events from a long turn: kept %d", len(all))
+	}
+}
+
+func TestAssistantActivityKeepsToolLifecycleAfterDetailBudget(t *testing.T) {
+	var log assistantActivityLog
+	log.add(assistantStreamEvent{Kind: "tool", Tool: "Agent", ID: "early"})
+	chunk := strings.Repeat("x", 8<<10)
+	parents := []string{"early", "other"}
+	for i := range assistantActivityByteLimit/len(chunk) + 1 {
+		log.add(assistantStreamEvent{Kind: "thinking", Text: chunk, Parent: parents[i%len(parents)]})
+	}
+	// These details exceed the remaining budget. Their state is still needed.
+	largeDetail := strings.Repeat("中", 4000)
+	for _, event := range []assistantStreamEvent{
+		{Kind: "tool", Tool: "Task", ID: "late", Detail: largeDetail, Input: chunk},
+		{Kind: "tool", Tool: "Read", ID: "read", Parent: "late", Detail: largeDetail},
+		{Kind: "toolDone", ID: "read", Parent: "late", Failed: true, Output: largeDetail},
+		{Kind: "toolDone", ID: "early", AgentID: "agent-early", Outcome: "completed", Output: largeDetail},
+		{Kind: "toolDone", ID: "late", AgentID: "agent-late", Outcome: "cancelled", Failed: true, Output: largeDetail},
+	} {
+		log.add(event)
+	}
+	all := log.snapshot()
+	if !log.truncated || all[len(all)-1].Kind != "status" || log.bytes > assistantActivityByteLimit {
+		t.Fatalf("expected bounded detail, got %d bytes and %d events", log.bytes, len(all))
+	}
+	want := []assistantStreamEvent{
+		{Kind: "tool", Tool: "Task", ID: "late"},
+		{Kind: "tool", Tool: "Read", ID: "read", Parent: "late"},
+		{Kind: "toolDone", ID: "read", Parent: "late", Failed: true},
+		{Kind: "toolDone", ID: "early", AgentID: "agent-early", Outcome: "completed"},
+		{Kind: "toolDone", ID: "late", AgentID: "agent-late", Outcome: "cancelled", Failed: true},
+	}
+	got := all[len(all)-len(want)-1 : len(all)-1]
+	for i, event := range got {
+		if event != want[i] {
+			t.Fatalf("lifecycle event %d = %s %q (%q), want %s %q (%q)", i,
+				event.Kind, event.ID, event.Outcome, want[i].Kind, want[i].ID, want[i].Outcome)
+		}
 	}
 }
 

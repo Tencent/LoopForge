@@ -25,8 +25,11 @@ func TestAssistantStreamKeepsSubAgentProseOutOfReply(t *testing.T) {
 	if len(events) != 3 || events[0].Kind != "thinking" || events[1].Kind != "agentText" || events[2].Kind != "tool" || events[2].ID != "sub-read" || events[2].Parent != "agent-call" {
 		t.Fatalf("sub-agent events=%+v", events)
 	}
+	delta := assistantStreamEvents(`{"type":"stream_event","parent_tool_use_id":"agent-call","event":{"type":"content_block_delta","block_id":"child-reply","delta":{"type":"text_delta","text":"Child progress"}}}`)
+	if len(delta) != 1 || delta[0].Kind != "agentText" || delta[0].Parent != "agent-call" || delta[0].ID != "child-reply" || delta[0].Text != "Child progress" || delta[0].Full {
+		t.Fatalf("sub-agent text delta=%+v", delta)
+	}
 	for _, line := range []string{
-		`{"type":"stream_event","parent_tool_use_id":"agent-call","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":"NO_EXEC_TOOL"}}}`,
 		`{"type":"stream_event","parent_tool_use_id":"agent-call","event":{"type":"content_block_delta","delta":{"type":"input_json_delta","partial_json":"{\"message\":"}}}`,
 		`{"type":"stream_event","parent_tool_use_id":"agent-call","event":{"type":"content_block_start","content_block":{"type":"tool_use","id":"sub-reply","name":"mcp__agentflow_session__submit_assistant_reply","input":{}}}}`,
 	} {

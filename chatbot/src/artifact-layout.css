@@ -53,14 +53,6 @@
   pointer-events: none;
   animation: artifact-unread-reveal 160ms ease;
 }
-.chat-shell .panel-toggle .sr-only {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  overflow: hidden;
-  clip-path: inset(50%);
-  white-space: nowrap;
-}
 [data-theme="dark"] .chat-shell .conversation-header .panel-toggle:hover {
   background: rgb(237 237 240 / .05);
 }

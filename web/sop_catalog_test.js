@@ -29,6 +29,7 @@ const ctx = {
   lfT: zh => zh,
   userById: () => ({}),
   runMatchesFilter: (run, filter) => filter === 'active' ? run.status === 'running' : run.status === filter,
+  runLiveState: run => run.status === 'waiting' ? 'waiting' : run.failing ? 'failing' : run.status === 'running' ? 'active' : '',
   requestAnimationFrame: fn => frames.push(fn),
   setTimeout: () => 0,
   clock: 1000,
@@ -66,6 +67,13 @@ assert.ok(own.includes('aria-haspopup="menu" aria-expanded="false"'), own);
 assert.ok(!/data-(share|delete)-workflow/.test(own), 'share and delete live in the ⋯ menu');
 assert.ok(own.includes('<span class="is-bad"><b>1</b>失败</span>'), 'non-zero failures are red');
 assert.ok(own.includes('example-owner · v7 · 最近 T'), own);
+
+// ---------- A run with a failed step adds its own counter ----------
+const failing = ctx.sopRunKpis(wf('own'), { totalRuns: 4, succeededRuns: 3, failedRuns: 1 }, { active: 1, waiting: 1, failing: 2 });
+assert.ok(failing.includes('sop-run-kpis has-failing'), failing);
+assert.ok(failing.includes('data-sop-failing="own"') && failing.includes('<b>2</b>有节点失败'), failing);
+assert.ok(failing.endsWith('</button></div>'), 'the step-failed counter closes the strip');
+assert.ok(!ctx.sopRunKpis(wf('own'), { totalRuns: 4, succeededRuns: 3, failedRuns: 1 }, { active: 1, waiting: 1 }).includes('has-failing'));
 assert.strictEqual(count(own, 'data-hover-ink-control'), 2, 'primary and ⋯ carry hover ink');
 
 const foreign = ctx.sopCatalogCard(wf('foreign'), new Map(), []);
@@ -131,6 +139,17 @@ const withLive = ctx.sopCatalogCard(wf('own'), new Map(), [
 ]);
 assert.match(withLive, /<span><b>1<\/b>执行中<\/span>/);
 assert.match(withLive, /data-sop-waiting="own"[^>]*><b>1<\/b>待确认/);
+assert.ok(!withLive.includes('data-sop-failing'), 'no failed-step entry without such runs');
+const withFailing = ctx.sopCatalogCard(wf('own'), new Map(), [
+  {workflowId:'own',status:'running',failing:true},
+  {workflowId:'own',status:'running'}
+]);
+assert.match(withFailing, /<span><b>1<\/b>执行中<\/span>/);
+assert.match(withFailing, /data-sop-failing="own"[^>]*><b>1<\/b>有节点失败/);
+assert.match(withFailing, /sop-badge tone-error[^"]*"[^>]*>.*有节点失败/);
+assert.strictEqual(ctx.metricHealth({ totalRuns: 2 }, 1, 0, 1).key, 'failing');
+assert.strictEqual(ctx.metricHealth({ totalRuns: 2 }, 1, 1, 1).key, 'failing', 'a failure is not hidden by a sibling wait');
+assert.strictEqual(ctx.metricHealth({ totalRuns: 2 }, 0, 1, 0).key, 'waiting');
 assert.ok(adopted.includes('平台版 v2') && adopted.includes('项目副本草稿'));
 assert.strictEqual(tone({ totalRuns: 3, succeededRuns: 3 }), 'success');
 assert.strictEqual(tone({ totalRuns: 3, failedRuns: 1, succeededRuns: 2, lastRunStatus: 'failed' }), 'error');

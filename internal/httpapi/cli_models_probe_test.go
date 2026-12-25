@@ -3,6 +3,7 @@ package httpapi
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -101,7 +102,7 @@ func TestClaudeCodeCredentialModeDiscoversModels(t *testing.T) {
 	if stored.ClaudeCodeAPIKey != user.ClaudeCodeAPIKey {
 		t.Fatal("a credential probe changed the saved token")
 	}
-	models, _ := assistantDiscoveredModelsFor(t.Context(), stored, assistantEngineClaude)
+	models := assistantDiscoveredModelsFor(t.Context(), stored, assistantEngineClaude).models
 	if len(models) != 1 || models[0].ID != "bearer-model" || requests.Load() != 4 {
 		t.Fatal("composer discovery did not use the saved token exactly once")
 	}
@@ -178,6 +179,55 @@ func TestDiscoverGeminiModelsKeepsGenerativeIDs(t *testing.T) {
 	models, err := discoverGeminiModels(context.Background(), "fixture-key", service.URL+"/v1beta")
 	if err != nil || !reflect.DeepEqual(models, []assistantDiscoveredModel{{ID: "gemini-fixture", Name: "Gemini Fixture"}}) {
 		t.Fatalf("models=%+v error=%v", models, err)
+	}
+}
+
+func TestAntigravityGeminiCredentialAndProbeBaseURL(t *testing.T) {
+	h, owner := workbenchFixture(t)
+	handlers := &usersHandlers{deps: h.deps}
+	var requests atomic.Int32
+	service := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests.Add(1)
+		if r.Method != http.MethodGet || r.URL.Path != "/gemini/v1beta/models" || r.Header.Get("x-goog-api-key") != "fixture-key" {
+			http.Error(w, "unexpected Gemini model request", http.StatusBadRequest)
+			return
+		}
+		_, _ = io.WriteString(w, `{"models":[{"name":"models/gemini-fixture","supportedGenerationMethods":["generateContent"]}]}`)
+	}))
+	t.Cleanup(service.Close)
+	request := func(method, body string) *httptest.ResponseRecorder {
+		c, w := workbenchContext(owner, method, "/", bytes.NewBufferString(body))
+		c.Params = gin.Params{{Key: "id", Value: strconv.FormatInt(owner.ID, 10)}}
+		if method == http.MethodPut {
+			handlers.user(c)
+		} else {
+			handlers.probeCLIModels(c)
+		}
+		return w
+	}
+	const update = `{"agentCliCredentials":{"agy":{"apiKey":%q,"baseUrl":%q}}}`
+	const probe = `{"engine":"agy","baseUrl":%q}`
+	baseURL := service.URL + "/gemini"
+	versioned := baseURL + "/v1beta/"
+	saved := request(http.MethodPut, fmt.Sprintf(update, "fixture-key", versioned))
+	if saved.Code != http.StatusOK || !strings.Contains(saved.Body.String(), fmt.Sprintf(`"baseUrl":%q`, baseURL)) {
+		t.Fatalf("normalized credential: %d %s", saved.Code, saved.Body.String())
+	}
+	result := request(http.MethodPost, fmt.Sprintf(probe, versioned))
+	if result.Code != http.StatusOK || !strings.Contains(result.Body.String(), `"id":"gemini-fixture"`) || requests.Load() != 1 {
+		t.Fatalf("normalized model probe: %d %s; requests=%d", result.Code, result.Body.String(), requests.Load())
+	}
+	invalid := baseURL + "/v1beta/interactions"
+	message := domain.ErrInvalidAntigravityGeminiBaseURL.Error()
+	if failed := request(http.MethodPut, fmt.Sprintf(update, "replacement-key", invalid)); failed.Code != http.StatusBadRequest || !strings.Contains(failed.Body.String(), message) {
+		t.Fatalf("invalid credential: %d %s", failed.Code, failed.Body.String())
+	}
+	if failed := request(http.MethodPost, fmt.Sprintf(probe, invalid)); failed.Code != http.StatusOK || !strings.Contains(failed.Body.String(), message) || requests.Load() != 1 {
+		t.Fatalf("invalid model probe: %d %s; requests=%d", failed.Code, failed.Body.String(), requests.Load())
+	}
+	stored, _ := h.repo.User(owner.ID)
+	if cred := stored.AgentCLICredentials["agy"]; cred.BaseURL != baseURL || cred.APIKey != "fixture-key" {
+		t.Fatal("invalid update changed the saved credential")
 	}
 }
 

@@ -13,7 +13,8 @@ import { ArtifactPreview, RichContent } from "../src/RichContent.jsx";
 import { sessionName } from "../src/session-status.js";
 import HarnessSelect from "../src/HarnessSelect.jsx";
 import { AgentBrowserLinks } from "../src/agent-browser-links.js";
-import { approvalWaitReason } from "../src/runs.js";
+import { approvalWaitReason, loopRunStatusLabel } from "../src/runs.js";
+import { conversationSandboxOptions } from "../src/SandboxPicker.jsx";
 import { EXECUTORS } from "../src/engines.js";
 import { api, projectPickerOptions, restoreStream, UNJOINED_PROJECTS_SECTION } from "../src/api.js";
 import { activityFace } from "../src/activity.js";
@@ -431,4 +432,31 @@ test("the SOP designer composer hint translates its no-models and draft states",
     expect(window.lfTranslate(copy), copy).not.toMatch(HAN);
   }
   await settle();
+});
+
+test("loopRunStatusLabel recognizes English and Chinese manually passed script steps and SandboxPicker translates built-in Docker sandbox names", () => {
+  expect(
+    loopRunStatusLabel(
+      { status: "succeeded", activity: "Manually passed script to continue downstream" },
+      { step: true },
+    ),
+  ).toBe("Skipped manually");
+  expect(
+    loopRunStatusLabel(
+      { status: "succeeded", activity: "人工跳过脚本，继续下游" },
+      { step: true },
+    ),
+  ).toBe("Skipped manually");
+  expect(
+    loopRunStatusLabel(
+      { status: "succeeded", activity: "Step completed" },
+      { step: true },
+    ),
+  ).toBe("Execution finished");
+
+  const opts = conversationSandboxOptions(
+    [{ id: "generic-docker", name: "通用后端容器沙箱", driver: "docker", shared: true }],
+    { id: "p1" },
+  );
+  expect(opts.find((o) => o.value === "generic-docker")?.label).toBe("Docker sandbox");
 });

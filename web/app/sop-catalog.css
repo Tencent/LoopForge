@@ -30,6 +30,7 @@ html[data-theme="dark"] #sopsView {
 #sopsView .sop-card:is(.health-active, .health-closed, .health-blocked, .health-never) {
   position: relative;
   box-sizing: border-box;
+  container: sop-card / inline-size;
   min-width: 0;
   min-height: 286px;
   display: flex;
@@ -129,11 +130,18 @@ html[data-theme="dark"] #sopsView {
   background: var(--hui-soft);
 }
 #sopsView .sop-requirements + .sop-kpis { margin-top: 12px; }
-#sopsView .sop-kpis span { display: flex; flex-direction: column; align-items: center; gap: 2px; min-width: 0; color: var(--hui-tertiary); font-size: 11.5px; }
+#sopsView .sop-kpis span { display: flex; flex-direction: column; white-space: normal; align-items: center; gap: 2px; min-width: 0; color: var(--hui-tertiary); font-size: 11.5px; }
 #sopsView .sop-kpis b { color: var(--hui-text); font: 600 15px/1.3 var(--hui-mono); font-variant-numeric: tabular-nums; }
 #sopsView .sop-kpis .is-bad b { color: var(--hui-error); }
 #sopsView .sop-run-kpis { grid-template-columns: repeat(5, minmax(0, 1fr)); }
-#sopsView .sop-run-kpis > :is(span, button) { text-align: center; overflow-wrap: anywhere; }
+/* Six counters get their own column only on a wide card. On a narrow card the
+   last two (awaiting confirmation, step failed) would otherwise make every
+   label too narrow to wrap in two lines. */
+#sopsView .sop-run-kpis.has-failing { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+@container sop-card (min-width: 560px) {
+  #sopsView .sop-run-kpis.has-failing { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+}
+#sopsView .sop-run-kpis > :is(span, button) { text-align: center; white-space: normal; overflow-wrap: break-word; }
 #sopsView .sop-kpi-link {
   display: flex;
   flex-direction: column;

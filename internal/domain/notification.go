@@ -66,6 +66,26 @@ type NotificationBot struct {
 	TenantExpectedBy int64  `json:"tenantExpectedBy,omitempty"`
 }
 
+// BotMentions lists who a WeCom group webhook message reminds. UserIDs are
+// plaintext WeCom userids, Mobiles the members' phone numbers, All reminds
+// everyone in the group. A notification chooses them; the bot has none.
+type BotMentions struct {
+	UserIDs []string `json:"userIds,omitempty"`
+	Mobiles []string `json:"mobiles,omitempty"`
+	All     bool     `json:"all,omitempty"`
+}
+
+// Empty reports whether nobody is reminded.
+func (m BotMentions) Empty() bool {
+	return len(m.UserIDs) == 0 && len(m.Mobiles) == 0 && !m.All
+}
+
+// WeComWebhookTarget is the fixed receiver of a WeCom group webhook: the
+// group the webhook was added to. The webhook itself carries no chat ID.
+func WeComWebhookTarget() BotChat {
+	return BotChat{ID: "webhook", Name: "Webhook 所在群聊", Type: "group"}
+}
+
 // TenantCandidate is the enterprise scope observed on the first trusted
 // event of an authenticated connection, awaiting administrator confirmation.
 type TenantCandidate struct {
@@ -80,6 +100,9 @@ const (
 	BotChannelWeCom    = "wecom"
 	BotChannelFeishu   = "feishu"
 	BotChannelDingTalk = "dingtalk"
+	// BotChannelWeComWebhook is a WeCom group webhook (消息推送): send-only,
+	// bound to one group, and able to remind members.
+	BotChannelWeComWebhook = "wecom_webhook"
 
 	BotWriteReadOnly = "readonly"
 	BotWriteAuto     = "auto"
@@ -99,9 +122,16 @@ func (b NotificationBot) ChannelKind() string {
 		return BotChannelFeishu
 	case BotChannelDingTalk:
 		return BotChannelDingTalk
+	case BotChannelWeComWebhook:
+		return BotChannelWeComWebhook
 	default:
 		return BotChannelWeCom
 	}
+}
+
+// IsWebhook reports a send-only WeCom group webhook configuration.
+func (b NotificationBot) IsWebhook() bool {
+	return b.ChannelKind() == BotChannelWeComWebhook
 }
 
 // IdentityScope namespaces platform identities (bindings, message
@@ -164,6 +194,9 @@ type NotificationBinding struct {
 	ContentMode   string   `json:"contentMode,omitempty"` // template (default), ai
 	AIInstruction string   `json:"aiInstruction,omitempty"`
 	WaitingPolicy string   `json:"waitingPolicy,omitempty"`
+	// Mentions are the members a WeCom group webhook reminds in this
+	// notification; other channels cannot mention anyone.
+	Mentions *BotMentions `json:"mentions,omitempty"`
 }
 type NodeNotification = NotificationBinding
 
@@ -181,20 +214,23 @@ type NotificationDelivery struct {
 	ReportModel   string `json:"reportModel,omitempty" gorm:"size:191"`
 	ReportError   string `json:"reportError,omitempty" gorm:"size:255"`
 
-	WaitingPolicy string     `json:"waitingPolicy,omitempty" gorm:"size:32;default:actionable"`
-	SourceType    string     `json:"sourceType" gorm:"size:32;default:run;index:idx_notification_source,priority:1"`
-	SourceID      string     `json:"sourceId,omitempty" gorm:"size:191;index:idx_notification_source,priority:2"`
-	SourceName    string     `json:"sourceName,omitempty" gorm:"size:255"`
-	ContentSource string     `json:"contentSource,omitempty" gorm:"size:32"`
-	ID            string     `json:"id" gorm:"primaryKey;size:64"`
-	ProjectID     string     `json:"projectId" gorm:"size:191;index"`
-	BotID         string     `json:"botId" gorm:"size:191;index"`
-	RunID         string     `json:"runId,omitempty" gorm:"size:191"`
-	NodeID        string     `json:"nodeId,omitempty" gorm:"size:191"`
-	EventType     string     `json:"eventType" gorm:"size:64"`
-	TargetID      string     `json:"-" gorm:"type:text"`
-	TargetType    string     `json:"targetType,omitempty" gorm:"size:16"`
-	TargetName    string     `json:"targetName" gorm:"size:255"`
+	WaitingPolicy string `json:"waitingPolicy,omitempty" gorm:"size:32;default:actionable"`
+	SourceType    string `json:"sourceType" gorm:"size:32;default:run;index:idx_notification_source,priority:1"`
+	SourceID      string `json:"sourceId,omitempty" gorm:"size:191;index:idx_notification_source,priority:2"`
+	SourceName    string `json:"sourceName,omitempty" gorm:"size:255"`
+	ContentSource string `json:"contentSource,omitempty" gorm:"size:32"`
+	ID            string `json:"id" gorm:"primaryKey;size:64"`
+	ProjectID     string `json:"projectId" gorm:"size:191;index"`
+	BotID         string `json:"botId" gorm:"size:191;index"`
+	RunID         string `json:"runId,omitempty" gorm:"size:191"`
+	NodeID        string `json:"nodeId,omitempty" gorm:"size:191"`
+	EventType     string `json:"eventType" gorm:"size:64"`
+	TargetID      string `json:"-" gorm:"type:text"`
+	TargetType    string `json:"targetType,omitempty" gorm:"size:16"`
+	TargetName    string `json:"targetName" gorm:"size:255"`
+	// Mentions holds the JSON BotMentions a notification chose for a WeCom
+	// group webhook; empty reminds nobody.
+	Mentions      string     `json:"-" gorm:"type:text"`
 	Content       string     `json:"-" gorm:"type:text"`
 	Status        string     `json:"status" gorm:"size:40;index:idx_notification_due,priority:1"`
 	Attempts      int        `json:"attempts"`

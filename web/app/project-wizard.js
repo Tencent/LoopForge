@@ -102,7 +102,7 @@ async function projectWizardCreate(){
   if(!state.projectFilter){state.projectFilter=w.projectId;rememberActiveProject(w.projectId)}
   projectWizardMark('basic',true);
   renderAll();
-  toast(`项目已创建 · 标识 ${w.projectId} · Key ${stored.key||value.key}`,'ok');
+  toast(pwText(`项目已创建 · 标识 ${w.projectId} · Key ${stored.key||value.key}`,`Project created · ID ${w.projectId} · Key ${stored.key||value.key}`),'ok');
   projectWizardEnter('repos');
   return true;
 }
@@ -111,7 +111,7 @@ async function projectWizardAddRepo(){
   const url=String(w.repo.url||'').trim(),info=parseGongfengRepoURL(url);
   if(!info)return projectWizardFail(url?'请输入有效的 Git HTTP(S) 链接或 Git SSH 地址。':'请先粘贴 Git 仓库地址','repoUrl');
   const transportOnly=['ssh','http','https'].includes(info.provider);
-  if(projectWizardRepos().some(r=>transportOnly?r.cloneUrl===info.cloneUrl:r.gongfengProjectId===info.project))return projectWizardFail(`仓库 ${repoDisplayPath(info,info.project)} 已经绑定到这个项目`,'repoUrl');
+  if(projectWizardRepos().some(r=>transportOnly?r.cloneUrl===info.cloneUrl:r.gongfengProjectId===info.project))return projectWizardFail(pwText(`仓库 ${repoDisplayPath(info,info.project)} 已经绑定到这个项目`,`Repository ${repoDisplayPath(info,info.project)} is already linked to this project`),'repoUrl');
   const payload={projectId:project.id,provider:info.provider||'gongfeng',name:info.name,gongfengProjectId:transportOnly?'':info.project,webUrl:info.webUrl,cloneUrl:info.cloneUrl,defaultBranch:String(w.repo.branch||'').trim()||'main',integrateBranch:String(w.repo.integrate||'').trim(),localPath:'',repoUrl:url};
   const makeDefault=projectNeedsDefaultRepository(project);
   let defaultError='';
@@ -132,9 +132,9 @@ async function projectWizardRemoveRepo(repoId){
   const w=projectWizard,project=projectWizardProject(),repo=projectWizardRepos().find(r=>r.id===repoId);
   if(!w||w.saving||!project||!repo)return false;
   const name=repo.name||repo.gongfengProjectId||repo.id,isDefault=project.defaultRepositoryId===repo.id;
-  const confirmed=await afConfirm({title:'移除仓库',message:`确定移除仓库「${name}」吗？${isDefault?'\n\n这是当前的默认仓库，移除后会把剩余的第一个仓库设为默认。':''}`,danger:true,confirmText:'移除',cancelText:'取消'});
+  const confirmed=await afConfirm({title:pwText('移除仓库','Remove repository'),message:pwText(`确定移除仓库「${name}」吗？${isDefault?'\n\n这是当前的默认仓库，移除后会把剩余的第一个仓库设为默认。':''}`,`Remove repository “${name}”?${isDefault?'\n\nThis is the current default repository. Removing it sets the first remaining repository as default.':''}`),danger:true,confirmText:pwText('移除','Remove'),cancelText:pwText('取消','Cancel')});
   if(!confirmed||projectWizard!==w)return false;
-  let notice=`已移除仓库「${name}」`,tone='ok';
+  let notice=pwText(`已移除仓库「${name}」`,`Removed repository “${name}”`),tone='ok';
   const ok=await projectWizardRequest(async()=>{
     await api('/api/repositories?id='+encodeURIComponent(repo.id),{method:'DELETE'});
     state.data.repositories=(state.data.repositories||[]).filter(r=>r.id!==repo.id);
@@ -142,8 +142,8 @@ async function projectWizardRemoveRepo(repoId){
       project.defaultRepositoryId='';
       const next=projectWizardRepos()[0];
       if(next){
-        try{await saveProjectDefaultRepository(project,next.id);notice+=`，已将「${next.name||next.gongfengProjectId||next.id}」设为默认仓库`}
-        catch(err){notice+='，设置新的默认仓库失败：'+err.message;tone='err'}
+        try{await saveProjectDefaultRepository(project,next.id);notice+=pwText(`，已将「${next.name||next.gongfengProjectId||next.id}」设为默认仓库`,`, and set “${next.name||next.gongfengProjectId||next.id}” as the default repository`)}
+        catch(err){notice+=pwText('，设置新的默认仓库失败：',', failed to set the new default repository: ')+err.message;tone='err'}
       }
     }
     return true;
@@ -271,12 +271,12 @@ function projectWizardBasicHTML(w){
 function projectWizardRepoHint(url){
   const raw=String(url||'').trim(),info=raw?parseGongfengRepoURL(raw):null;
   if(!raw)return pwText('例如 https://github.com/owner/repo 或 git clone http://git.example.org/team/repo.git','For example, https://github.com/owner/repo or git clone http://git.example.org/team/repo.git');
-  if(info?.provider==='ssh')return `识别为 Git SSH · <b>${escapeHTML(info.name)}</b>。请平台管理员在「平台管理 → Git 主机信任」登记主机公钥，并在个人配置中添加 Git SSH 密钥。`;
-  return info?`识别为 <b>${escapeHTML(info.name)}</b> · ${escapeHTML(repoDisplayPath(info,info.project))}`:'请输入 Git HTTP(S) 链接或 Git SSH 地址';
+  if(info?.provider==='ssh')return pwText(`识别为 Git SSH · <b>${escapeHTML(info.name)}</b>。请平台管理员在「平台管理 → Git 主机信任」登记主机公钥，并在个人配置中添加 Git SSH 密钥。`,`Detected Git SSH · <b>${escapeHTML(info.name)}</b>. Register the host key under Platform Admin → Git Host Trust and add a Git SSH key in Personal Settings.`);
+  return info?pwText(`识别为 <b>${escapeHTML(info.name)}</b> · ${escapeHTML(repoDisplayPath(info,info.project))}`,`Detected <b>${escapeHTML(info.name)}</b> · ${escapeHTML(repoDisplayPath(info,info.project))}`):'请输入 Git HTTP(S) 链接或 Git SSH 地址';
 }
 function projectWizardReposHTML(w){
   const project=projectWizardProject()||{},repos=projectWizardRepos();
-  const list=repos.map(r=>{const path=r.cloneUrl||r.gongfengProjectId||'',name=r.name||path||r.id,shown=repoDisplayPath(parseGongfengRepoURL(globalThis.LoopForgeGitRepositoryReference(r)),path);return `<div class="pw-repo" data-pw-repo="${escapeHTML(r.id)}"><span class="pw-repo-ic">${pwIcon('repo',14,1.9)}</span><b title="${escapeHTML(name)}">${escapeHTML(name)}</b><code title="${escapeHTML(shown)}">${escapeHTML(shown)}</code><small>${escapeHTML(r.defaultBranch||'main')}</small>${r.integrateBranch?`<small title="集成分支">${escapeHTML(r.integrateBranch)}</small>`:''}${r.id===project.defaultRepositoryId?'<small class="is-def">默认</small>':''}<button type="button" class="pw-repo-rm" data-pw-repo-remove="${escapeHTML(r.id)}" title="移除" aria-label="移除仓库 ${escapeHTML(name)}">${pwIcon('x',14)}</button></div>`}).join('');
+  const list=repos.map(r=>{const path=r.cloneUrl||r.gongfengProjectId||'',name=r.name||path||r.id,shown=repoDisplayPath(parseGongfengRepoURL(globalThis.LoopForgeGitRepositoryReference(r)),path);return `<div class="pw-repo" data-pw-repo="${escapeHTML(r.id)}"><span class="pw-repo-ic">${pwIcon('repo',14,1.9)}</span><b title="${escapeHTML(name)}">${escapeHTML(name)}</b><code title="${escapeHTML(shown)}">${escapeHTML(shown)}</code><small>${escapeHTML(r.defaultBranch||'main')}</small>${r.integrateBranch?`<small title="集成分支">${escapeHTML(r.integrateBranch)}</small>`:''}${r.id===project.defaultRepositoryId?'<small class="is-def">默认</small>':''}<button type="button" class="pw-repo-rm" data-pw-repo-remove="${escapeHTML(r.id)}" title="移除" aria-label="${escapeHTML(pwText(`移除仓库 ${name}`,`Remove repository ${name}`))}">${pwIcon('x',14)}</button></div>`}).join('');
   const body=(list?`<div class="pw-repo-list">${list}</div>`:'')
     +'<div data-github-repositories></div>'
     +pwField('Git 仓库地址',`<input class="pw-input pw-mono" id="pwRepoUrl" name="repoUrl" value="${escapeHTML(w.repo.url)}" placeholder="https://github.com/owner/repo" spellcheck="false" autocomplete="off">`,{for:'pwRepoUrl',hint:projectWizardRepoHint(w.repo.url),hintAttrs:' data-pw-repo-hint'})

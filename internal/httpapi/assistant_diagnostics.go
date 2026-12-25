@@ -386,7 +386,7 @@ func (a *assistantDiagnosticAttempt) protocol(line string) {
 	if a == nil {
 		return
 	}
-	if len(line) > 256<<10 {
+	if len(line) > diagnosticProtocolLineLimit {
 		a.update(func(*domain.AssistantCLIAttempt) { a.d.report.Truncated = true })
 		return
 	}

@@ -73,10 +73,20 @@ func TestGitPreparationFallbackVerifiesTheFrozenCheckout(t *testing.T) {
 }
 
 func TestGitPreparationFallbackPromptCarriesTheFailureAndFrozenRequirements(t *testing.T) {
-	text := GitPreparationFallbackPrompt(locale.Chinese, []domain.RepositoryContext{{CloneURL: "https://unfamiliar.example.org/team/code", WorkspaceDir: "code", BaseBranch: "release", WorkBranch: "feature/frozen", RequireExistingWorkBranch: true}}, "authentication mechanism is unsupported")
+	repositories := []domain.RepositoryContext{{CloneURL: "https://unfamiliar.example.org/team/code", WorkspaceDir: "code", BaseBranch: "release", WorkBranch: "feature/frozen", RequireExistingWorkBranch: true}}
+	failure := "authentication mechanism is unsupported"
+	text := GitPreparationFallbackPrompt(locale.Chinese, repositories, failure)
 	for _, required := range []string{"authentication mechanism is unsupported", "https://unfamiliar.example.org/team/code", "release", "feature/frozen", "git credential fill", "禁止打印", "以 fail 结束", "必须继续已有远端分支: true"} {
 		if !strings.Contains(text, required) {
 			t.Fatalf("fallback omitted requirement %q", required)
+		}
+	}
+	for _, lang := range []locale.Language{locale.Chinese, locale.English} {
+		prompt := GitPreparationFallbackPrompt(lang, repositories, failure)
+		for _, command := range []string{"git clone --depth=1", "git fetch --unshallow origin", "git remote set-branches --add origin " + lang.Text("<新分支>", "<new-branch>")} {
+			if !strings.Contains(prompt, command) {
+				t.Errorf("%s fallback instructions omit %q", lang, command)
+			}
 		}
 	}
 }

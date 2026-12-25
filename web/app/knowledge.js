@@ -307,7 +307,7 @@
             placeholder: 'X-API-Key: your-key',
             required: false,
             secret: true,
-            help: '每行填写一个 Header: Value（例如 Authorization: <TOKEN> 或 X-Lark-MCP-TAT: xxx），保存后加密存储',
+            help: typeof lfT === 'function' ? lfT('每行填写一个 Header: Value（例如 Authorization: <TOKEN> 或 X-Lark-MCP-TAT: xxx），保存后加密存储', 'One Header: Value per line (e.g. Authorization: <TOKEN> or X-Lark-MCP-TAT: xxx). Encrypted on save.') : '每行填写一个 Header: Value（例如 Authorization: <TOKEN> 或 X-Lark-MCP-TAT: xxx），保存后加密存储',
           },
           {
             key: 'allowedTools',
@@ -725,6 +725,11 @@
     const guideHTML = vendorMeta?.guide
       ? `<div class="kb-vendor-guide"><strong>${lfT(`${kbEsc(vendorMeta.name)}接入指引（${kbEsc(vendorMeta.badge)}）`, `Setup guide: ${kbEsc(vendorMeta.name)} (${kbEsc(vendorMeta.badge)})`)}</strong><span>${kbEsc(vendorMeta.guide)}</span></div>`
       : '';
+    // A new draft's default name is product copy. Input values are not rewritten
+    // by the DOM pass, and an existing connector keeps the name that was saved.
+    const connectorName = (!activeEditingConn && typeof window.lfTranslateExact === 'function')
+      ? window.lfTranslateExact(formTargetConn?.name || '')
+      : (formTargetConn?.name || '');
 
     const bodyHTML = `
       ${guideHTML}
@@ -735,7 +740,7 @@
       </div>
       <div class="kb-field">
         <label for="kbConnName">连接器名称 <span class="kb-req">*</span></label>
-        <input id="kbConnName" class="kb-input" type="text" value="${kbEsc(formTargetConn?.name || '')}" placeholder="例如：Obsidian 个人笔记 / 飞书知识库" autocomplete="off">
+        <input id="kbConnName" class="kb-input" type="text" value="${kbEsc(connectorName)}" placeholder="例如：Obsidian 个人笔记 / 飞书知识库" autocomplete="off">
       </div>
       <div id="kbDynamicFields" class="kb-dynamic-fields">${renderDynamicFieldsHTML(initialMeta, formTargetConn)}</div>
       <div class="kb-drawer-row">

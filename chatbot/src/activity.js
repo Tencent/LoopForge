@@ -134,8 +134,9 @@ export function mergeActivity(previous = [], events = []) {
     if (event.kind === "toolDone") {
       const step = steps.find((step) => step.id === event.id);
       if (step) {
-        step.finishedAt = at || "done";
+        step.finishedAt ||= at || "done";
         step.failed = !!event.failed;
+        if (event.outcome) step.outcome = event.outcome;
         if (event.agentId) step.agentId = event.agentId;
         if (event.output) step.output = event.output;
       } else if (event.failed)
@@ -272,10 +273,22 @@ function visibleBlocks(steps, live) {
 // processBlocks lists a subagent's whole process, its report included: unlike
 // Main Bot's trace, no paragraph is lifted out as the answer.
 export function processBlocks(steps = [], { live = false } = {}) {
-  return visibleBlocks(steps, live);
+  const blocks = visibleBlocks(steps, live);
+  if (live && blocks.at(-1)?.type === "activity") blocks.at(-1).active = true;
+  return blocks;
 }
 export const isDispatch = (step) =>
   step?.kind === "tool" && /^(task|agent)$/i.test(step.tool || "");
+export function subagentDispatchStatus(step, live) {
+  if (step?.outcome === "cancelled") return { label: uiText("已取消", "Cancelled"), tone: "interrupted" };
+  if (step?.outcome === "stopped") return { label: uiText("已停止", "Stopped"), tone: "interrupted" };
+  if (step?.outcome === "interrupted") return { label: uiText("已中断", "Interrupted"), tone: "interrupted" };
+  if (step?.failed) return { label: uiText("失败", "Failed"), tone: "failed" };
+  if (step?.finishedAt) return { label: uiText("已完成", "Completed"), tone: "done" };
+  return live && step?.messageIndex == null
+    ? { label: uiText("运行中", "Running"), tone: "running" }
+    : { label: uiText("已中断", "Interrupted"), tone: "interrupted" };
+}
 // A resume that did not take: the CLI finished the dispatch under another
 // agent than the one Main Bot asked to continue.
 export const resumeMissed = (step) =>
@@ -307,8 +320,7 @@ export function collectSubagents(messages = [], liveSteps = [], liveModel = "", 
     const model = String(step.ranModel || step.model || replyModel || "").trim();
     if (model) agent.models[step.id] = model;
     agent.model = model || agent.model;
-    agent.dispatches.push(step);
-    if (activityRef && !agent.deferredActivity) agent.deferredActivity = { index: messageIndex, activityRef };
+    agent.dispatches.push(messageIndex == null ? step : { ...step, messageIndex, activityRef });
     // What it published, and the role deliverables the platform collected
     // when it finished (a required one it did not write is marked missing).
     // A later dispatch that delivers the same file replaces the earlier row.
@@ -387,27 +399,38 @@ const englishGroupActions = {
   Inspecting: "Inspecting files",
   Inspected: "Inspected files",
 };
-export function activityGroupSummary(steps = [], { active = false } = {}) {
+export function activityGroupSummary(steps = [], { active = false, live = active } = {}) {
   const english = isEnglishUI();
   const parts = [];
+  const dispatches = new Map();
   for (const step of steps) {
     if (step.kind === "thinking" || step.kind === "status") continue;
+    if (isDispatch(step)) {
+      const name = step.role || step.subagent;
+      const { label } = subagentDispatchStatus(step, live);
+      const summary = english
+        ? `${name ? `"${name}"` : "Subagent"} ${label.toLowerCase()}`
+        : name ? `「${name}」${label}` : `子 Agent ${label}`;
+      dispatches.set(summary, (dispatches.get(summary) || 0) + 1);
+      continue;
+    }
     const { busy, done } = activityFace(step, english);
     const label = english ? (active ? busy : done) : done.replace(/^已/, "");
     const part = (english ? englishGroupActions[label] : groupNouns[label]) || label;
     if (!parts.includes(part)) parts.push(part);
   }
-  if (!parts.length) {
+  const labels = [...dispatches].map(([label, count]) => count > 1 ? `${label} ×${count}` : label);
+  const separator = english ? ", " : "、";
+  const more = english ? " and more" : "等";
+  if (parts.length) {
+    const text = parts.slice(0, 3).join(separator) + (parts.length > 3 ? more : "");
+    labels.unshift(english ? text : `${active ? "正在" : "已"}${text}`);
+  }
+  if (!labels.length) {
     const { busy, done } = activityFace({ kind: "thinking" }, english);
     return active ? busy : done;
   }
-  if (english) {
-    const text = parts.slice(0, 3).join(", ");
-    return parts.length > 3 ? `${text} and more` : text;
-  }
-  const text =
-    parts.length > 3 ? `${parts.slice(0, 3).join("、")}等` : parts.join("、");
-  return active ? `正在${text}` : `已${text}`;
+  return labels.slice(0, 3).join(separator) + (labels.length > 3 ? more : "");
 }
 // The icon of the most frequent kind in a group.
 export function activityGroupKind(steps = []) {

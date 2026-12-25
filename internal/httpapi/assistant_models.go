@@ -51,6 +51,8 @@ type assistantModelCatalog struct {
 	Engines             []assistantEngineOption   `json:"engines,omitempty"`
 	Preferences         *domain.AssistantDefaults `json:"preferences,omitempty"`
 	CursorModelsPending bool                      `json:"cursorModelsPending,omitempty"`
+	// An explicit model can reach the CLI during a temporary enterprise catalog outage.
+	codeBuddyDiscoveryUnavailable bool
 }
 
 func prefetchAssistantModels() {}
@@ -118,6 +120,16 @@ func discoverCodeBuddyModels(ctx context.Context, environment, apiKey string) []
 	return parseCodeBuddyModels(string(out))
 }
 
+func codeBuddyDiscoveredModels(ids []string) []assistantDiscoveredModel {
+	var models []assistantDiscoveredModel
+	for _, id := range ids {
+		if !codeBuddyIsDefaultModel(id) && assistantValidEngineModel(id) {
+			models = append(models, assistantDiscoveredModel{ID: id})
+		}
+	}
+	return models
+}
+
 func parseCodeBuddyModels(help string) []string {
 	m := cliModelPattern.FindStringSubmatch(help)
 	if m == nil {
@@ -179,7 +191,7 @@ func forgetCLIModels() {
 }
 
 func refreshOfficialCodeBuddyModels(ctx context.Context, user domain.User) {
-	if user.CodeBuddyBaseURL == "" && strings.TrimSpace(user.CodeBuddyAPIKey) != "" {
+	if user.CodeBuddyBaseURL == "" && strings.TrimSpace(user.CodeBuddyAPIKey) != "" && !domain.CodeBuddyUsesEnterpriseEndpoint(user.CodeBuddyInternetEnvironment) {
 		refreshCLIModels(ctx, user.CodeBuddyInternetEnvironment, user.CodeBuddyAPIKey)
 	}
 }
@@ -341,7 +353,7 @@ func personalCodeBuddyCatalog(ctx context.Context, user domain.User) assistantMo
 	}
 	refreshOfficialCodeBuddyModels(ctx, user)
 	catalog := assistantChatCatalog(user.CodeBuddyInternetEnvironment, user.CodeBuddyAPIKey, nil)
-	if personal := codeBuddyPersonalModels(ctx, user); len(personal) > 0 {
+	if personal, _ := codeBuddyPersonalModels(ctx, user); len(personal) > 0 {
 		catalog.Default = personal[0].ID
 		if listed := selectableCodeBuddyModels(personal); len(listed) > 0 {
 			catalog.Models = listed
@@ -370,7 +382,8 @@ func codeBuddyIsDefaultModel(id string) bool {
 // defaults requests without a model to the first of them. The environment's
 // models stay accepted.
 func withCodeBuddyPersonalModels(ctx context.Context, catalog assistantModelCatalog, user domain.User) assistantModelCatalog {
-	personal := codeBuddyPersonalModels(ctx, user)
+	personal, unavailable := codeBuddyPersonalModels(ctx, user)
+	catalog.codeBuddyDiscoveryUnavailable = unavailable
 	if len(personal) == 0 {
 		return catalog
 	}
@@ -379,13 +392,13 @@ func withCodeBuddyPersonalModels(ctx context.Context, catalog assistantModelCata
 	return catalog
 }
 
-func codeBuddyPersonalModels(ctx context.Context, user domain.User) []assistantModel {
+func codeBuddyPersonalModels(ctx context.Context, user domain.User) ([]assistantModel, bool) {
 	if strings.TrimSpace(user.CodeBuddyAPIKey) == "" {
-		return nil
+		return nil, false
 	}
 	var models []assistantModel
-	personal, _ := assistantDiscoveredModelsFor(ctx, user, assistantEngineCodeBuddy)
-	for _, item := range personal {
+	discovery := assistantDiscoveredModelsFor(ctx, user, assistantEngineCodeBuddy)
+	for _, item := range discovery.models {
 		name := item.Name
 		if name == "" {
 			name = item.ID
@@ -394,7 +407,7 @@ func codeBuddyPersonalModels(ctx context.Context, user domain.User) []assistantM
 		model.Efforts = assistantModelEffortsIn(item.ID, user.CodeBuddyModels)
 		models = append(models, model)
 	}
-	return models
+	return models, discovery.enterpriseUnavailable
 }
 
 // assistantChatCatalog is the catalog used by chat conversations: the same
@@ -426,6 +439,9 @@ func assistantChatCatalog(environment, apiKey string, shared []string) assistant
 // loadAssistantModels never blocks on discovery; validation accepts models the
 // caller's environment has advertised.
 func loadAssistantModels(environment, apiKey string) assistantModelCatalog {
+	if domain.CodeBuddyUsesEnterpriseEndpoint(environment) {
+		return assistantModelCatalog{Default: assistantDefaultModel}
+	}
 	catalog := assistantFixedCatalog()
 	seen := map[string]bool{}
 	for _, model := range catalog.Models {

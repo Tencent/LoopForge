@@ -175,8 +175,28 @@ type WorkspaceCheckpointTransfer struct {
 	Data   []byte `json:"data,omitempty"`
 }
 
-// IsCancelableRunnerWorkspaceOperation marks synchronous requests that stop
-// when their caller leaves. Conversation processes have their own stop protocol.
+func (r RunnerWorkspaceRequest) IsBrowserPreview() bool {
+	return r.Operation == RunnerWorkspaceOperationBrowser && r.Browser != nil &&
+		(r.Browser.Operation == "http" || r.Browser.Operation == "file")
+}
+
+func (r RunnerWorkspaceRequest) IsFileOperation() bool {
+	switch r.Operation {
+	case RunnerWorkspaceOperationTree, RunnerWorkspaceOperationFile, RunnerWorkspaceOperationWrite, RunnerWorkspaceOperationSearch:
+		return true
+	default:
+		return false
+	}
+}
+
+// CancelWithCaller marks synchronous requests that stop when their caller
+// leaves. Conversation processes have their own stop protocol.
+func (r RunnerWorkspaceRequest) CancelWithCaller() bool {
+	return r.IsFileOperation() || r.IsBrowserPreview() || IsCancelableRunnerWorkspaceOperation(r.Operation)
+}
+
+// IsCancelableRunnerWorkspaceOperation identifies operations that always
+// follow the caller's lifetime, regardless of their request payload.
 func IsCancelableRunnerWorkspaceOperation(op string) bool {
 	return IsWorkspaceCheckpointTransferOperation(op) || op == RunnerWorkspaceOperationCheckpoint ||
 		op == RunnerWorkspaceOperationPrepare || op == RunnerWorkspaceOperationPreviewService ||

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"regexp"
@@ -23,7 +24,7 @@ import (
 
 type cliModelProbeResult struct {
 	Models []domain.CLIModel `json:"models"`
-	// Source identifies the configured gateway, official provider, Runner or built-in catalog.
+	// Source identifies the service or CLI that published the catalog.
 	Source string `json:"source,omitempty"`
 	// Connected means the provider answered a live model request.
 	Connected bool   `json:"connected,omitempty"`
@@ -86,7 +87,6 @@ func (h *usersHandlers) probeCLIModels(c *gin.Context) {
 	if req.BaseURL != nil {
 		baseURL = strings.TrimSpace(*req.BaseURL)
 	}
-	configuredBaseURL := baseURL
 	if req.Protocol != nil && runtime.IsAgentCLI(engine) {
 		protocol = runtime.AgentCLIProtocol(engine, *req.Protocol)
 	}
@@ -99,26 +99,36 @@ func (h *usersHandlers) probeCLIModels(c *gin.Context) {
 		}
 	}
 	if engine == assistantEngineCodeBuddy && req.Environment != nil {
-		var ok bool
-		environment, ok = domain.NormalizeCodeBuddyInternetEnvironment(*req.Environment)
+		selected, ok := domain.NormalizeCodeBuddyInternetEnvironment(*req.Environment)
 		if !ok {
 			c.JSON(http.StatusBadRequest, cliModelProbeResult{Error: "请选择有效的 CodeBuddy 网络环境"})
 			return
 		}
+		endpointTypeChanged := domain.CodeBuddyUsesEnterpriseEndpoint(environment) != domain.CodeBuddyUsesEnterpriseEndpoint(selected)
+		if req.BaseURL == nil && endpointTypeChanged {
+			baseURL = ""
+		}
+		environment = selected
 	}
-	if engine == assistantEngineCodeBuddy && baseURL == "" {
+	configuredBaseURL := baseURL
+	enterprise := engine == assistantEngineCodeBuddy && domain.CodeBuddyUsesEnterpriseEndpoint(environment)
+	if enterprise && baseURL == "" {
+		c.JSON(http.StatusOK, cliModelProbeResult{Error: domain.ErrCodeBuddyEnterpriseEndpointRequired.Error()})
+		return
+	}
+	if engine == assistantEngineCodeBuddy && (baseURL == "" || enterprise) {
+		credential := runtime.CodeBuddyCredential{APIKey: apiKey, BaseURL: baseURL, InternetEnvironment: environment}
 		if req.ConnectOnly {
-			c.JSON(http.StatusOK, probeOfficialCodeBuddyConnection(c.Request.Context(), id, environment, apiKey))
+			c.JSON(http.StatusOK, probeCodeBuddyConnection(c.Request.Context(), id, credential))
 			return
 		}
 		ctx, cancel := context.WithTimeout(c.Request.Context(), 15*time.Second)
 		defer cancel()
-		var models []domain.CLIModel
-		for _, id := range discoverCLIModels(ctx, environment, apiKey) {
-			if !codeBuddyIsDefaultModel(id) && assistantValidEngineModel(id) {
-				models = append(models, domain.CLIModel{ID: id})
-			}
+		if enterprise {
+			c.JSON(http.StatusOK, probeEnterpriseCodeBuddyModels(ctx, credential))
+			return
 		}
+		models := cliModelsOf(codeBuddyDiscoveredModels(discoverCLIModels(ctx, environment, apiKey)))
 		if len(models) == 0 {
 			if _, err := resolveAssistantEngineBin(engine); errors.Is(err, errAssistantCLIMissing) {
 				c.JSON(http.StatusOK, cliModelProbeResult{Error: err.Error()})
@@ -167,9 +177,6 @@ func (h *usersHandlers) probeCLIModels(c *gin.Context) {
 	}
 	var models []assistantDiscoveredModel
 	if engine == runtime.AgentCLIAntigravity && protocol == runtime.AgentCLIProtocolGemini {
-		if baseURL == "" {
-			baseURL = "https://generativelanguage.googleapis.com"
-		}
 		models, err = discoverGeminiModels(ctx, apiKey, baseURL)
 	} else if baseURL != "" {
 		models, err = assistantEngineDiscover(ctx, engine, anthropic, apiKey, baseURL)
@@ -192,17 +199,42 @@ func (h *usersHandlers) probeCLIModels(c *gin.Context) {
 	c.JSON(http.StatusOK, cliModelProbeResult{Models: cliModelsWithEfforts(engine, cliModelsOf(models), configuredBaseURL), Source: source, Connected: true})
 }
 
-func probeOfficialCodeBuddyConnection(ctx context.Context, userID int64, environment, apiKey string) cliModelProbeResult {
-	if apiKey == "" {
+func probeEnterpriseCodeBuddyModels(ctx context.Context, credential runtime.CodeBuddyCredential) cliModelProbeResult {
+	if credential.APIKey == "" {
+		return cliModelProbeResult{Error: "请先填写 CodeBuddy API Key"}
+	}
+	models, err := discoverEnterpriseCodeBuddyModels(ctx, credential.APIKey, credential.BaseURL)
+	if err != nil {
+		var unavailable codeBuddyEnterpriseCatalogUnavailable
+		if errors.As(err, &unavailable) {
+			return cliModelProbeResult{Code: "enterprise_catalog_unavailable", Error: err.Error()}
+		}
+		status := assistantHTTPStatus(err.Error())
+		if status == http.StatusUnauthorized || status == http.StatusForbidden {
+			return cliModelProbeResult{Code: "credential_rejected", Error: runtime.CodeBuddyCredentialRejectionMessage(credential, status)}
+		}
+		return cliModelProbeResult{Error: err.Error()}
+	}
+	if len(models) == 0 {
+		return cliModelProbeResult{Error: "CodeBuddy 企业服务没有返回可用模型，可以手动添加模型"}
+	}
+	return cliModelProbeResult{Models: cliModelsWithEfforts(assistantEngineCodeBuddy, cliModelsOf(models), ""), Source: "enterprise"}
+}
+
+func probeCodeBuddyConnection(ctx context.Context, userID int64, credential runtime.CodeBuddyCredential) cliModelProbeResult {
+	if credential.APIKey == "" {
 		return cliModelProbeResult{Error: "请先填写 CodeBuddy API Key"}
 	}
 	ctx, cancel := context.WithTimeout(ctx, runnerRuntimeTestTimeout)
 	defer cancel()
-	user := domain.User{ID: userID, CodeBuddyInternetEnvironment: environment, CodeBuddyAPIKey: apiKey}
+	user := domain.User{ID: userID, CodeBuddyInternetEnvironment: credential.InternetEnvironment, CodeBuddyAPIKey: credential.APIKey, CodeBuddyBaseURL: credential.BaseURL}
 	request := assistantConnectivityRequest(assistantEngineCodeBuddy, assistantEngineCodeBuddy+":"+assistantDefaultModel)
 	_, _, err := runAssistantCLI(ctx, request, user, nil)
 	switch {
 	case err == nil:
+		if domain.CodeBuddyUsesEnterpriseEndpoint(credential.InternetEnvironment) {
+			return cliModelProbeResult{Connected: true, Source: "enterprise"}
+		}
 		return cliModelProbeResult{Connected: true, Source: "official"}
 	case errors.Is(err, errAssistantCredentialRejected):
 		return cliModelProbeResult{Code: "credential_rejected", Error: err.Error()}
@@ -216,6 +248,13 @@ func probeOfficialCodeBuddyConnection(ctx context.Context, userID int64, environ
 }
 
 func discoverGeminiModels(ctx context.Context, key, baseURL string) ([]assistantDiscoveredModel, error) {
+	baseURL, err := domain.NormalizeAntigravityGeminiBaseURL(baseURL)
+	if err != nil {
+		return nil, err
+	}
+	if baseURL == "" {
+		baseURL = domain.GeminiAPIBaseURL
+	}
 	client := *http.DefaultClient
 	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	return discoverGeminiModelsWithClient(ctx, &client, key, baseURL)
@@ -227,44 +266,88 @@ func discoverGeminiModelsWithClient(ctx context.Context, client *http.Client, ke
 		c.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 		client = &c
 	}
-	baseURL = strings.TrimSuffix(strings.TrimRight(baseURL, "/"), "/v1beta")
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, baseURL+"/v1beta/models?pageSize=1000", nil)
-	if err != nil {
-		return nil, err
-	}
-	req.Header.Set("x-goog-api-key", key)
-	resp, err := client.Do(req)
-	if err != nil {
-		return nil, err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode >= 300 && resp.StatusCode < 400 {
-		return nil, fmt.Errorf("Gemini 模型接口返回重定向 HTTP %d，已拒绝跟随跳转", resp.StatusCode)
-	}
-	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("Gemini 模型接口返回 HTTP %d", resp.StatusCode)
-	}
-	var payload struct {
-		Models []struct {
-			Name        string   `json:"name"`
-			DisplayName string   `json:"displayName"`
-			Methods     []string `json:"supportedGenerationMethods"`
-		} `json:"models"`
-	}
-	if err = json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&payload); err != nil {
-		return nil, err
-	}
 	var models []assistantDiscoveredModel
-	for _, item := range payload.Models {
-		id := strings.TrimPrefix(item.Name, "models/")
-		if assistantValidEngineModel(id) && slices.Contains(item.Methods, "generateContent") {
+	seen := map[string]bool{}
+	seenPageTokens := map[string]bool{}
+	pageToken := ""
+	for page := 1; ; page++ {
+		pageURL, err := geminiModelsPageURL(baseURL, pageToken)
+		if err != nil {
+			return nil, err
+		}
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, pageURL, nil)
+		if err != nil {
+			return nil, err
+		}
+		req.Header.Set("x-goog-api-key", key)
+		resp, err := client.Do(req)
+		if err != nil {
+			return nil, err
+		}
+		if resp.StatusCode >= 300 && resp.StatusCode < 400 {
+			resp.Body.Close()
+			return nil, fmt.Errorf("Gemini 模型接口返回重定向 HTTP %d，已拒绝跟随跳转", resp.StatusCode)
+		}
+		body, readErr := io.ReadAll(io.LimitReader(resp.Body, assistantModelListMaxBytes+1))
+		resp.Body.Close()
+		if readErr != nil {
+			return nil, readErr
+		}
+		if len(body) > assistantModelListMaxBytes {
+			return nil, fmt.Errorf("Gemini 模型接口的单页响应超过 %d 字节", assistantModelListMaxBytes)
+		}
+		if resp.StatusCode != http.StatusOK {
+			return nil, fmt.Errorf("Gemini 模型接口返回 HTTP %d", resp.StatusCode)
+		}
+		var payload struct {
+			Models []struct {
+				Name        string   `json:"name"`
+				DisplayName string   `json:"displayName"`
+				Methods     []string `json:"supportedGenerationMethods"`
+			} `json:"models"`
+			NextPageToken string `json:"nextPageToken"`
+		}
+		if err = json.Unmarshal(body, &payload); err != nil {
+			return nil, err
+		}
+		for _, item := range payload.Models {
+			id := strings.TrimPrefix(item.Name, "models/")
+			if !assistantValidEngineModel(id) || !slices.Contains(item.Methods, "generateContent") || seen[id] {
+				continue
+			}
+			seen[id] = true
 			models = append(models, assistantDiscoveredModel{ID: id, Name: item.DisplayName})
-			if len(models) == assistantDiscoveryMaxModels {
-				break
+			if len(models) > assistantDiscoverySafetyMaxModels {
+				return nil, fmt.Errorf("Gemini 模型接口返回的模型超过防御上限 %d", assistantDiscoverySafetyMaxModels)
 			}
 		}
+		next := strings.TrimSpace(payload.NextPageToken)
+		if next == "" {
+			return models, nil
+		}
+		if seenPageTokens[next] {
+			return nil, fmt.Errorf("Gemini 模型接口返回了重复的分页游标 %q", next)
+		}
+		if page >= assistantDiscoveryMaxPages {
+			return nil, fmt.Errorf("Gemini 模型分页超过 %d 页", assistantDiscoveryMaxPages)
+		}
+		seenPageTokens[next] = true
+		pageToken = next
 	}
-	return models, nil
+}
+
+func geminiModelsPageURL(baseURL, pageToken string) (string, error) {
+	parsed, err := url.Parse(baseURL + "/v1beta/models")
+	if err != nil {
+		return "", err
+	}
+	query := parsed.Query()
+	query.Set("pageSize", strconv.Itoa(assistantModelPageLimit))
+	if pageToken != "" {
+		query.Set("pageToken", pageToken)
+	}
+	parsed.RawQuery = query.Encode()
+	return parsed.String(), nil
 }
 
 // probeCursorModels asks cursor-agent itself: Cursor has no Base URL, and

@@ -22,6 +22,8 @@ func GitPreparationFallbackPrompt(lang locale.Language, repositories []domain.Re
 		"Use the existing credential helper and check the host's official documentation if it uses a different Git authentication convention. Use git credential fill to access configured credentials in memory for the matching host. Never print or store tokens or use credentials for another host. If credentials or access are missing or recovery still fails, submit fail with the reason.\n"))
 	b.WriteString(lang.Text("以下仓库、目录、基线和工作分支是冻结要求，不得替换、跳过或改推 main/master。保留已有改动，不得重置工作区；继续已有分支时必须检出该远端分支，不能重新创建。已有平台环境准备步骤会在仓库恢复后继续执行。\n",
 		"Use each frozen repository, directory, base, and work branch below. Preserve changes and the current workspace. Check out the existing remote branch where required. The platform resumes its environment setup after validating the checkout.\n"))
+	b.WriteString(lang.Text("从冻结基线新建工作分支且只需要该基线的最新版本时，使用 git clone --depth=1。远端明确不支持浅克隆时，改用普通克隆。续接已有分支或任务需要旧提交、标签或分支比较时，获取所需历史和引用。已有浅克隆需要完整历史时，运行 git fetch --unshallow origin。从浅克隆推送新分支前，用 git remote set-branches --add origin <新分支> 只新增该分支的跟踪，以便 git push -u 建立远端跟踪引用。\n",
+		"Use git clone --depth=1 when starting a new work branch and only the tip of its frozen base is needed. Use a regular clone if the remote explicitly rejects shallow cloning as unsupported. Fetch the history and refs needed to continue an existing branch or work with older commits, tags, or branch comparisons. If a shallow checkout needs full history, run git fetch --unshallow origin. Before pushing a new branch from a shallow checkout, add only that branch with git remote set-branches --add origin <new-branch> so git push -u records the upstream.\n"))
 	for _, r := range repositories {
 		base := r.BaseBranch
 		if base == "" {

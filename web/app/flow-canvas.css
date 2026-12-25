@@ -382,6 +382,14 @@ html[data-theme="dark"] #flowView .fd-toast button{background:rgba(0,0,0,.06);co
 #flowView .fd-drawer .input,#flowView .fd-drawer .select,#flowView .fd-drawer textarea.input{width:100%;min-height:34px;padding:6px 10px;border:1px solid var(--fd-line-2);border-radius:8px;background:var(--fd-surface);color:var(--fd-ink);font:13px inherit;box-shadow:none}
 #flowView .fd-drawer .input:focus,#flowView .fd-drawer .select:focus{outline:0;border-color:rgb(var(--fd-accent) / .6);box-shadow:0 0 0 3px rgb(var(--fd-accent) / .13)}
 #flowView .fd-drawer .prop-hint{margin:0;font-size:11.5px;line-height:1.55;color:var(--fd-ink-3)}
+#flowView .fd-approvers{display:flex;flex-wrap:wrap;gap:6px}
+#flowView .fd-approver{display:inline-flex;align-items:center;gap:4px;max-width:100%;height:24px;padding:0 4px 0 9px;border:1px solid var(--fd-line);border-radius:6px;background:var(--fd-soft);color:var(--fd-ink-2);font-size:12px;line-height:22px}
+#flowView .fd-approver button{display:inline-grid;place-items:center;width:18px;height:18px;padding:0;border:0;border-radius:4px;background:transparent;color:var(--fd-ink-3);cursor:pointer}
+#flowView .fd-approver button:hover{background:var(--fd-line);color:var(--fd-ink)}
+#flowView .fd-approver button:disabled{display:none}
+#flowView .fd-approver-empty{font-size:12px;color:var(--fd-ink-3)}
+#flowView .fd-approver-sub{font-size:11.5px;color:var(--fd-ink-3)}
+#flowView .fd-approver-roles{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px 12px}
 #flowView .fd-row2{display:grid;grid-template-columns:1fr 1fr;gap:10px}
 #flowView .fd-check{display:flex;align-items:flex-start;gap:8px;font-size:12.5px;color:var(--fd-ink-2);cursor:pointer}
 #flowView .fd-check input{margin-top:2px}

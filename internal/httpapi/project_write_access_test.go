@@ -6,11 +6,13 @@ import (
 	"agentflow/internal/preview"
 	"agentflow/internal/repo"
 	"agentflow/internal/runtime"
+	"agentflow/internal/tracker"
 	"bytes"
 	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 )
@@ -23,7 +25,8 @@ func TestProjectContentWritesRequireMembership(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(s.Close)
-	h := New(s, engine.New(s, runtime.NewManager(t.TempDir())), nil, "", "")
+	syncSvc := tracker.NewService()
+	h := New(s, engine.New(s, runtime.NewManager(t.TempDir())), syncSvc, "", "")
 	session := func(login string) *http.Cookie {
 		r := httptest.NewRequest("POST", "http://localhost/api/auth/register", bytes.NewBufferString(`{"login":"`+login+`","password":"secret1"}`))
 		r.Header.Set("Content-Type", "application/json")
@@ -48,7 +51,7 @@ func TestProjectContentWritesRequireMembership(t *testing.T) {
 	call := func(cookie *http.Cookie, method, path, body string) int {
 		return request(cookie, method, path, body).Code
 	}
-	session("admin")
+	admin := session("admin")
 	owner, member, viewer, other := session("owner"), session("member"), session("viewer"), session("other")
 	ownerUser, _ := s.UserByLoginName("owner")
 	memberUser, _ := s.UserByLoginName("member")
@@ -61,6 +64,40 @@ func TestProjectContentWritesRequireMembership(t *testing.T) {
 	if err := s.PutProject(domain.Project{ID: "shared", Name: "Shared"}); err != nil {
 		t.Fatal(err)
 	}
+
+	t.Run("imports and skill updates check project write access", func(t *testing.T) {
+		for _, skill := range []domain.SkillDefinition{
+			{ID: "project-skill", Name: "Project skill", ProjectID: "p1"},
+			{ID: "global-skill", Name: "Global skill"},
+		} {
+			if err := s.PutSkill(skill); err != nil {
+				t.Fatal(err)
+			}
+		}
+		// Each request stops at local validation even for a writer, so the
+		// permission checks can be tested without an upstream service.
+		for _, route := range []struct {
+			path, body string
+			platform   bool
+		}{
+			{path: "/api/issues/import-tapd", body: `{"projectId":"p1","url":"https://www.tapd.cn/10000000/prong/stories/view/1010000000100000001"}`},
+			{path: "/api/skillhub/install", body: `{"projectId":"p1","slug":"sample","id":"invalid id"}`},
+			{path: "/api/skillhub/update", body: `{"skillId":"project-skill"}`},
+			{path: "/api/skillhub/update", body: `{"skillId":"global-skill"}`, platform: true},
+		} {
+			for name, cookie := range map[string]*http.Cookie{
+				"owner": owner, "member": member, "viewer": viewer, "other": other, "admin": admin,
+			} {
+				want := http.StatusForbidden
+				if name == "admin" || (!route.platform && (name == "owner" || name == "member")) {
+					want = http.StatusBadRequest
+				}
+				if w := request(cookie, http.MethodPost, route.path, route.body); w.Code != want {
+					t.Errorf("%s %s: want %d, got %d %s", name, route.path, want, w.Code, w.Body.String())
+				}
+			}
+		}
+	})
 
 	t.Run("create-only rejects a taken ID without editing the existing project", func(t *testing.T) {
 		body := `{"id":"p1","name":"A different project","createOnly":true}`
@@ -201,6 +238,45 @@ func TestProjectContentWritesRequireMembership(t *testing.T) {
 	if code := call(other, "DELETE", "/api/rules?id=rule1", ""); code != 403 {
 		t.Fatalf("non-member delete rule: %d", code)
 	}
+	t.Run("authenticated PUT /api/skills allows inline SKILL.md up to 10MB while preserving membership and non-skill limits", func(t *testing.T) {
+		largeContent := strings.Repeat("a", 3<<20)
+		largeSkill, _ := json.Marshal(map[string]any{
+			"id":        "large-inline-skill",
+			"projectId": "p1",
+			"name":      "Large Inline Skill",
+			"content":   largeContent,
+		})
+		if w := request(other, "PUT", "/api/skills", string(largeSkill)); w.Code != http.StatusForbidden {
+			t.Fatalf("non-member large skill: want 403, got %d %s", w.Code, w.Body.String())
+		}
+		if w := request(viewer, "PUT", "/api/skills", string(largeSkill)); w.Code != http.StatusForbidden {
+			t.Fatalf("viewer large skill: want 403, got %d %s", w.Code, w.Body.String())
+		}
+		if w := request(member, "PUT", "/api/skills", string(largeSkill)); w.Code != http.StatusOK {
+			t.Fatalf("member 3MB inline SKILL.md: want 200, got %d %s", w.Code, w.Body.String())
+		}
+		if w := request(member, "GET", "/api/skills/large-inline-skill/files/SKILL.md", ""); w.Code != http.StatusOK || w.Body.Len() != len(largeContent) {
+			t.Fatalf("stored SKILL.md: status=%d len=%d, want 200 len=%d", w.Code, w.Body.Len(), len(largeContent))
+		}
+		tooLargeSkill, _ := json.Marshal(map[string]any{
+			"id":        "too-large-inline-skill",
+			"projectId": "p1",
+			"name":      "Too Large Inline Skill",
+			"content":   strings.Repeat("b", int(domain.SkillFileMaxBytes)+1),
+		})
+		if w := request(member, "PUT", "/api/skills", string(tooLargeSkill)); w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "10MB") {
+			t.Fatalf("member >10MB inline SKILL.md: want 400 with 10MB error, got %d %s", w.Code, w.Body.String())
+		}
+		oversizedRule, _ := json.Marshal(map[string]any{
+			"id":        "oversized-rule",
+			"projectId": "p1",
+			"name":      "Oversized Rule",
+			"content":   strings.Repeat("r", defaultJSONBodyLimit+1),
+		})
+		if w := request(member, "PUT", "/api/rules", string(oversizedRule)); w.Code != http.StatusRequestEntityTooLarge {
+			t.Fatalf("member >2MB PUT /api/rules: want 413, got %d %s", w.Code, w.Body.String())
+		}
+	})
 	if err := s.PutSandbox(domain.SandboxProfile{ID: "sb-global", Name: "Base", Driver: domain.SandboxDriverDocker, Dockerfile: &domain.SandboxDockerfile{Content: "FROM alpine"}}); err != nil {
 		t.Fatal(err)
 	}
@@ -231,6 +307,41 @@ func TestProjectContentWritesRequireMembership(t *testing.T) {
 	if code := call(other, "PUT", "/api/sync/config", `{}`); code != 403 {
 		t.Fatalf("non-admin sync config: %d", code)
 	}
+	t.Run("project auto sync and manual sync follow project scope", func(t *testing.T) {
+		if code := call(owner, "PUT", "/api/projects", `{"id":"p1","name":"P1","autoSyncEnabled":true}`); code != 200 {
+			t.Fatalf("owner enable project auto-sync: %d", code)
+		}
+		if saved, _ := s.Project("p1"); !saved.AutoSyncEnabled {
+			t.Fatalf("project auto-sync not saved: %+v", saved)
+		}
+		// Project settings forms that omit the switch must not clear it.
+		if code := call(owner, "PUT", "/api/projects", `{"id":"p1","name":"P1"}`); code != 200 {
+			t.Fatalf("owner save project without auto-sync field: %d", code)
+		}
+		if saved, _ := s.Project("p1"); !saved.AutoSyncEnabled {
+			t.Fatalf("omitted auto-sync field cleared the setting: %+v", saved)
+		}
+		for name, cookie := range map[string]*http.Cookie{"other": other, "viewer": viewer} {
+			if code := call(cookie, "POST", "/api/sync/now?projectId=p1", `{}`); code != http.StatusForbidden {
+				t.Fatalf("%s scoped sync: want 403, got %d", name, code)
+			}
+		}
+		if code := call(member, "POST", "/api/sync/now?projectId=p1", `{}`); code != 200 {
+			t.Fatalf("member scoped sync: %d", code)
+		}
+		for deadline := time.Now().Add(2 * time.Second); syncSvc.IsSyncing() && time.Now().Before(deadline); {
+			time.Sleep(10 * time.Millisecond)
+		}
+		if code := call(member, "POST", "/api/sync/now", `{}`); code != http.StatusForbidden {
+			t.Fatalf("project member global sync: want 403, got %d", code)
+		}
+		if code := call(other, "GET", "/api/sync/logs?projectId=p1", ""); code != http.StatusForbidden {
+			t.Fatalf("non-member project sync logs: want 403, got %d", code)
+		}
+		if code := call(member, "GET", "/api/sync/logs?projectId=p1", ""); code != 200 {
+			t.Fatalf("member project sync logs: %d", code)
+		}
+	})
 	if code := call(other, "POST", "/api/mcp-servers/custom", `{"scope":"project","projectId":"p1","server":{"id":"m1","name":"M","transport":"http","url":"https://example.com/mcp"}}`); code != 403 {
 		t.Fatalf("non-member install project MCP: %d", code)
 	}
@@ -288,6 +399,28 @@ func TestProjectContentReadsRequireMembership(t *testing.T) {
 	if err := s.PutProject(domain.Project{ID: "shared", Key: "SH", Name: "Shared Project"}); err != nil {
 		t.Fatal(err)
 	}
+	t.Run("MCP catalogs follow project read access", func(t *testing.T) {
+		const privateMCP = "private-project-server"
+		const sharedMCP = "shared-project-server"
+		for _, item := range []struct{ id, project string }{{privateMCP, "p1"}, {sharedMCP, "shared"}} {
+			if err := s.PutMCPServer(domain.MCPServerDefinition{
+				ID: item.id, Name: item.id, ProjectID: item.project, Scope: "project",
+				Transport: "stdio", Command: "example-mcp",
+			}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		for name, cookie := range map[string]*http.Cookie{"owner": owner, "viewer": viewer, "other": other, "admin": admin} {
+			for _, path := range []string{"/api/mcp-servers", "/api/bootstrap"} {
+				w := request(cookie, http.MethodGet, path)
+				if w.Code != http.StatusOK ||
+					bytes.Contains(w.Body.Bytes(), []byte(privateMCP)) != (name != "other") ||
+					!bytes.Contains(w.Body.Bytes(), []byte(sharedMCP)) {
+					t.Errorf("%s %s: unexpected catalog visibility (status %d)", name, path, w.Code)
+				}
+			}
+		}
+	})
 	if err := s.PutRepository(domain.Repository{ID: "repo1", ProjectID: "p1", Name: "secret-repo", DefaultBranch: "main"}); err != nil {
 		t.Fatal(err)
 	}

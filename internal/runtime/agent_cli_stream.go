@@ -7,6 +7,8 @@ import (
 	"strings"
 )
 
+var nativeConversationUUID = regexp.MustCompile(`^[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$`)
+
 // ClaudeStream renders the Claude-style stream-json lines that both the LOOP
 // protocol adapter (handleClaudeStream) and AI 对话 parse: deltas become
 // stream_event content blocks, finished text / thinking / tool calls become
@@ -15,6 +17,7 @@ import (
 // known, so a node can resume the session.
 type ClaudeStream struct {
 	SessionID string
+	parent    string
 	// LastText is the latest finished assistant text, the turn's answer when
 	// the CLI reports none of its own.
 	LastText string
@@ -27,6 +30,9 @@ type ClaudeStream struct {
 func (s *ClaudeStream) line(v map[string]any) string {
 	if s.SessionID != "" {
 		v["session_id"] = s.SessionID
+	}
+	if s.parent != "" {
+		v["parent_tool_use_id"] = s.parent
 	}
 	data, _ := json.Marshal(v)
 	return string(data)
@@ -59,7 +65,11 @@ func (s *ClaudeStream) Delta(key, kind, text string) []string {
 	if kind == "thinking" {
 		delta = map[string]any{"type": "thinking_delta", "thinking": text}
 	}
-	return append(out, s.line(map[string]any{"type": "stream_event", "event": map[string]any{"type": "content_block_delta", "delta": delta}}))
+	event := map[string]any{"type": "content_block_delta", "delta": delta}
+	if s.parent != "" {
+		event["block_id"] = key
+	}
+	return append(out, s.line(map[string]any{"type": "stream_event", "event": event}))
 }
 
 func (s *ClaudeStream) CloseBlock() []string {
@@ -115,6 +125,27 @@ func (s *ClaudeStream) ToolResult(id string, failed bool, content string) []stri
 		return nil
 	}
 	return append(s.CloseBlock(), s.line(map[string]any{"type": "user", "message": map[string]any{"role": "user", "content": []map[string]any{{"type": "tool_result", "tool_use_id": id, "is_error": failed, "content": content}}}}))
+}
+
+// SubagentUpdate reports the lifetime of a child rather than the lifetime of
+// the tool call that launched it. The task and call IDs may arrive separately.
+func (s *ClaudeStream) SubagentUpdate(callID, taskID, status, summary string) []string {
+	if taskID == "" {
+		return nil
+	}
+	event := map[string]any{"type": "system", "tool_use_id": callID, "task_id": taskID}
+	switch status {
+	case "running":
+		event["subtype"] = "task_started"
+		event["is_backgrounded"] = true
+	case "completed", "failed", "stopped", "killed", "cancelled", "canceled", "interrupted":
+		event["subtype"] = "task_notification"
+		event["status"] = status
+		event["summary"] = summary
+	default:
+		return nil
+	}
+	return []string{s.line(event)}
 }
 
 // AddUsage accumulates token counts reported per step.
@@ -190,6 +221,12 @@ func NewAgentCLITranslator(kind string) func(string) []string {
 		if json.Unmarshal([]byte(line), &raw) != nil {
 			return nil
 		}
+		if raw["event"] == "loopforge_subagent_activity" {
+			if frame, ok := raw["frame"].(map[string]any); ok {
+				return []string{jsonText(frame)}
+			}
+			return nil
+		}
 		return translate(stream, raw)
 	}
 }
@@ -247,28 +284,68 @@ func errorText(value any) string {
 
 // openCodeStream: `opencode run --format json` reports finished parts.
 type openCodeStream struct {
-	started bool
-	failure string
+	started  bool
+	native   bool
+	failure  string
+	children map[string]*ClaudeStream
+	pending  map[string][]map[string]any
 }
 
 func (o *openCodeStream) translate(s *ClaudeStream, raw map[string]any) []string {
+	kind := stringValue(raw["type"])
+	observed, _ := raw["loopforge_native"].(bool)
+	if kind == "loopforge_opencode_observer" && observed {
+		o.native = true
+	}
+	if o.native && !observed {
+		return nil
+	}
 	var out []string
+	session := stringValue(raw["sessionID"])
 	if !o.started {
-		if session := stringValue(raw["sessionID"]); session != "" {
+		if session != "" {
 			o.started = true
 			out = s.Init(session, "")
 		}
 	}
+	if session != "" && s.SessionID != "" && session != s.SessionID {
+		if child := o.children[session]; child != nil {
+			return o.part(child, raw)
+		}
+		if observed {
+			if o.pending == nil {
+				o.pending = make(map[string][]map[string]any)
+			}
+			o.pending[session] = append(o.pending[session], raw)
+		}
+		return nil
+	}
+	return append(out, o.part(s, raw)...)
+}
+
+func (o *openCodeStream) part(s *ClaudeStream, raw map[string]any) (out []string) {
+	kind := stringValue(raw["type"])
 	part, _ := raw["part"].(map[string]any)
-	switch stringValue(raw["type"]) {
+	switch kind {
 	case "reasoning":
 		out = append(out, s.Thinking(stringValue(part["text"]))...)
 	case "text":
 		out = append(out, s.Text(stringValue(part["text"]))...)
+	case "text_delta":
+		out = append(out, s.Delta(stringValue(part["id"]), "text", stringValue(part["text"]))...)
+	case "reasoning_delta":
+		out = append(out, s.Delta(stringValue(part["id"]), "thinking", stringValue(part["text"]))...)
 	case "tool_use":
 		state, _ := part["state"].(map[string]any)
 		id := stringValue(part["callID"])
-		out = append(out, s.ToolUse(id, stringValue(part["tool"]), state["input"])...)
+		tool := stringValue(part["tool"])
+		out = append(out, s.ToolUse(id, tool, state["input"])...)
+		if tool == "task" {
+			metadata, _ := state["metadata"].(map[string]any)
+			if childID := stringValue(metadata["sessionId"]); childID != "" && id != "" {
+				return append(out, o.subagent(s, id, childID, state)...)
+			}
+		}
 		switch stringValue(state["status"]) {
 		case "completed":
 			out = append(out, s.ToolResult(id, false, jsonText(state["output"]))...)
@@ -276,18 +353,55 @@ func (o *openCodeStream) translate(s *ClaudeStream, raw map[string]any) []string
 			out = append(out, s.ToolResult(id, true, jsonText(state["error"]))...)
 		}
 	case "step_finish":
+		if s.parent != "" {
+			break
+		}
 		tokens, _ := part["tokens"].(map[string]any)
 		cache, _ := tokens["cache"].(map[string]any)
 		s.AddUsage(int64Value(tokens["input"]), int64Value(tokens["output"]), int64Value(cache["read"]), int64Value(cache["write"]), int64Value(tokens["reasoning"]))
-		if reason := stringValue(part["reason"]); reason != "tool-calls" && reason != "" {
+		if reason := stringValue(part["reason"]); !o.native && reason != "tool-calls" && reason != "" {
+			out = append(out, s.Result("", o.failure != "" && s.LastText == "")...)
+		}
+	case "result":
+		if o.native && s.parent == "" {
 			out = append(out, s.Result("", o.failure != "" && s.LastText == "")...)
 		}
 	case "error":
+		if s.parent != "" {
+			break
+		}
 		o.failure = errorText(raw["error"])
 		if o.failure == "" {
 			o.failure = "OpenCode 运行失败"
 		}
 		out = append(out, s.Result(o.failure, true)...)
+	}
+	return out
+}
+
+func (o *openCodeStream) subagent(s *ClaudeStream, callID, childID string, state map[string]any) (out []string) {
+	child := o.children[childID]
+	if child == nil || child.parent != callID {
+		child = &ClaudeStream{parent: callID}
+		if o.children == nil {
+			o.children = make(map[string]*ClaudeStream)
+		}
+		o.children[childID] = child
+		out = append(out, s.SubagentUpdate(callID, childID, "running", "")...)
+		for _, frame := range o.pending[childID] {
+			out = append(out, o.part(child, frame)...)
+		}
+		delete(o.pending, childID)
+	}
+	switch stringValue(state["status"]) {
+	case "completed":
+		report := child.LastText
+		if report == "" {
+			report = jsonText(state["output"])
+		}
+		out = append(out, s.SubagentUpdate(callID, childID, "completed", report)...)
+	case "error":
+		out = append(out, s.SubagentUpdate(callID, childID, "failed", jsonText(state["error"]))...)
 	}
 	return out
 }
@@ -380,6 +494,13 @@ func cursorToolCall(raw map[string]any) (name string, input any, result map[stri
 			return "mcp__" + server + "__" + stringValue(args["toolName"]), args["args"], result
 		case "shellToolCall":
 			return "Bash", map[string]any{"command": args["command"]}, result
+		case "taskToolCall":
+			if kind, ok := args["subagentType"].(map[string]any); ok && len(kind) == 1 {
+				for name := range kind {
+					args["subagent_type"] = name
+				}
+			}
+			return "Task", args, result
 		}
 		name = strings.TrimSuffix(key, "ToolCall")
 		if name != "" {
@@ -440,6 +561,14 @@ func (c *cursorStream) translateEvent(s *ClaudeStream, raw map[string]any) []str
 				out = append(out, s.ToolResult(id, true, jsonText(failure))...)
 			} else {
 				body, _ := success.(map[string]any)
+				if name == "Task" {
+					if child := stringValue(body["agentId"]); child != "" {
+						if body["isBackground"] == true {
+							return append(out, s.SubagentUpdate(id, child, "running", "")...)
+						}
+						return append(out, s.SubagentUpdate(id, child, "completed", cursorTaskReport(body))...)
+					}
+				}
 				content := body["content"]
 				if content == nil {
 					content = success
@@ -460,6 +589,18 @@ func (c *cursorStream) translateEvent(s *ClaudeStream, raw map[string]any) []str
 		return append(out, s.Result(text, failed)...)
 	}
 	return nil
+}
+
+func cursorTaskReport(result map[string]any) string {
+	steps := sliceValue(result["conversationSteps"])
+	for i := len(steps) - 1; i >= 0; i-- {
+		step, _ := steps[i].(map[string]any)
+		message, _ := step["assistantMessage"].(map[string]any)
+		if text := stringValue(message["text"]); strings.TrimSpace(text) != "" {
+			return text
+		}
+	}
+	return contentText(result["content"])
 }
 
 const cursorAutoRoutePrefix = "Auto routed to "
@@ -637,6 +778,8 @@ func (a *antigravityStream) translate(s *ClaudeStream, raw map[string]any) []str
 	case "step_update":
 		step, _ := raw["step_update"].(map[string]any)
 		return a.translateStep(s, step)
+	case "loopforge_subagent_outcome":
+		return s.SubagentUpdate(stringValue(raw["call_id"]), stringValue(raw["task_id"]), stringValue(raw["status"]), stringValue(raw["summary"]))
 	case "result":
 		result, _ := raw["result"].(map[string]any)
 		failed := stringValue(result["status"]) != "SUCCESS"
@@ -667,6 +810,8 @@ func (a *antigravityStream) translateStep(s *ClaudeStream, step map[string]any) 
 		return a.responseStep(s, step, index, done)
 	case "tool":
 		return antigravityToolStep(s, step, index, done)
+	case "subagent":
+		return antigravitySubagents(s, step, index)
 	case "error_message":
 		if text := errorText(step["error"]); text != "" {
 			a.failure = text
@@ -715,7 +860,10 @@ func antigravityToolStep(s *ClaudeStream, step map[string]any, index int64, done
 
 // kimiStream: `kimi -p --output-format stream-json` prints whole messages;
 // the session ID only arrives with the closing resume hint.
-type kimiStream struct{ started bool }
+type kimiStream struct {
+	started    bool
+	agentCalls map[string]bool
+}
 
 func (k *kimiStream) translate(s *ClaudeStream, raw map[string]any) []string {
 	var out []string
@@ -748,10 +896,27 @@ func (k *kimiStream) translate(s *ClaudeStream, raw map[string]any) []string {
 			if arguments := stringValue(function["arguments"]); arguments != "" {
 				_ = json.Unmarshal([]byte(arguments), &input)
 			}
-			out = append(out, s.ToolUse(stringValue(call["id"]), stringValue(function["name"]), input)...)
+			id, name := stringValue(call["id"]), stringValue(function["name"])
+			if name == "Agent" {
+				if k.agentCalls == nil {
+					k.agentCalls = make(map[string]bool)
+				}
+				k.agentCalls[id] = true
+			}
+			out = append(out, s.ToolUse(id, name, input)...)
 		}
 	case "tool":
-		out = append(out, s.ToolResult(stringValue(raw["tool_call_id"]), false, contentText(raw["content"]))...)
+		id := stringValue(raw["tool_call_id"])
+		content := contentText(raw["content"])
+		failed, _ := raw["is_error"].(bool)
+		if k.agentCalls[id] {
+			delete(k.agentCalls, id)
+			if task, status, summary := kimiAgentOutcome(content); task != "" {
+				return append(out, s.SubagentUpdate(id, task, status, summary)...)
+			}
+			failed = failed || strings.HasPrefix(content, "subagent error:")
+		}
+		out = append(out, s.ToolResult(id, failed, content)...)
 	case "meta":
 		if stringValue(raw["type"]) == "session.resume_hint" {
 			s.SessionID = stringValue(raw["session_id"])
@@ -760,6 +925,39 @@ func (k *kimiStream) translate(s *ClaudeStream, raw map[string]any) []string {
 		}
 	}
 	return out
+}
+
+// Kimi wraps Agent output in a native status header, followed by the report.
+func kimiAgentOutcome(content string) (id, status, summary string) {
+	if !strings.HasPrefix(content, "agent_id: ") && !strings.HasPrefix(content, "task_id: ") {
+		return "", "", ""
+	}
+	header, report, _ := strings.Cut(content, "\n\n")
+	fields := make(map[string]string)
+	for line := range strings.SplitSeq(header, "\n") {
+		key, value, ok := strings.Cut(line, ": ")
+		if ok {
+			fields[key] = strings.TrimSpace(value)
+		}
+	}
+	id = firstNonEmpty(fields["task_id"], fields["agent_id"])
+	status = fields["status"]
+	if status == "failed" {
+		switch fields["stop_reason"] {
+		case "cancelled", "stopped":
+			status = fields["stop_reason"]
+		}
+	}
+	switch status {
+	case "running", "completed", "failed", "cancelled", "stopped":
+		if status == "running" && fields["task_id"] == "" {
+			return "", "", ""
+		}
+	default:
+		return "", "", ""
+	}
+	summary, _, _ = strings.Cut(strings.TrimPrefix(report, "[summary]\n"), "\nresume_hint:")
+	return id, status, strings.TrimSpace(summary)
 }
 
 // piStream: `pi --mode json` streams deltas per content index and reports
@@ -831,7 +1029,12 @@ func (p *piStream) translate(s *ClaudeStream, raw map[string]any) []string {
 // dshStream: `dsh --json` caps every event string at 8 KiB and flags the event
 // `truncated`; only the terminal `final` carries the whole answer. A truncated
 // text is held back so `final` can replace it instead of being appended to it.
-type dshStream struct{ failure, truncatedText string }
+type dshStream struct {
+	failure, truncatedText string
+	subagentCalls          map[string]bool
+	children               map[string]*ClaudeStream
+	pending                map[string][]map[string]any
+}
 
 func (d *dshStream) translate(s *ClaudeStream, raw map[string]any) []string {
 	kind := stringValue(raw["type"])
@@ -857,9 +1060,50 @@ func (d *dshStream) translate(s *ClaudeStream, raw map[string]any) []string {
 		}
 		return append(out, s.Text(stringValue(raw["text"]))...)
 	case "tool_call":
-		return append(out, s.ToolUse(stringValue(raw["callId"]), stringValue(raw["tool"]), raw["input"])...)
+		id, name := stringValue(raw["callId"]), stringValue(raw["tool"])
+		input := raw["input"]
+		if name == "subagent" {
+			if d.subagentCalls == nil {
+				d.subagentCalls = make(map[string]bool)
+			}
+			d.subagentCalls[id] = true
+			name = "Agent"
+			if args, ok := input.(map[string]any); ok {
+				args["subagent_type"] = args["agentPreset"]
+			}
+		}
+		return append(out, s.ToolUse(id, name, input)...)
 	case "tool_result":
-		return append(out, s.ToolResult(stringValue(raw["callId"]), stringValue(raw["status"]) != "completed", jsonText(raw["result"]))...)
+		id := stringValue(raw["callId"])
+		failed := stringValue(raw["status"]) != "completed"
+		result := jsonText(raw["result"])
+		if d.subagentCalls[id] {
+			delete(d.subagentCalls, id)
+			if taskID, ok := strings.CutPrefix(result, "started subagent "); ok && !failed {
+				taskID = strings.TrimSpace(taskID)
+				if d.children == nil {
+					d.children = make(map[string]*ClaudeStream)
+				}
+				d.children[taskID] = &ClaudeStream{parent: id}
+				out = append(out, s.SubagentUpdate(id, taskID, "running", "")...)
+				for _, frame := range d.pending[taskID] {
+					out = append(out, d.subagentEvent(s, taskID, frame)...)
+				}
+				delete(d.pending, taskID)
+				return out
+			}
+		}
+		return append(out, s.ToolResult(id, failed, result)...)
+	case "loopforge_subagent_activity", "loopforge_subagent_end":
+		if taskID := stringValue(raw["taskId"]); taskID != "" {
+			if d.children[taskID] != nil {
+				return append(out, d.subagentEvent(s, taskID, raw)...)
+			}
+			if d.pending == nil {
+				d.pending = make(map[string][]map[string]any)
+			}
+			d.pending[taskID] = append(d.pending[taskID], raw)
+		}
 	case "status":
 		if stringValue(raw["phase"]) == "step_end" {
 			usage, _ := raw["usage"].(map[string]any)
@@ -889,4 +1133,39 @@ func (d *dshStream) translate(s *ClaudeStream, raw map[string]any) []string {
 		return append(out, s.Result(text, failed)...)
 	}
 	return out
+}
+
+func (d *dshStream) subagentEvent(main *ClaudeStream, taskID string, frame map[string]any) []string {
+	child := d.children[taskID]
+	if child == nil {
+		return nil
+	}
+	if frame["type"] == "loopforge_subagent_end" {
+		delete(d.children, taskID)
+		status := "failed"
+		switch frame["reason"] {
+		case "completed":
+			status = "completed"
+		case "aborted":
+			status = "cancelled"
+		}
+		return main.SubagentUpdate(child.parent, taskID, status, stringValue(frame["summary"]))
+	}
+	event, _ := frame["event"].(map[string]any)
+	text, block := stringValue(event["text"]), stringValue(event["block"])
+	switch event["type"] {
+	case "text_delta":
+		return child.Delta(block, "text", text)
+	case "thinking_delta":
+		return child.Delta(block, "thinking", text)
+	case "text":
+		return child.Text(text)
+	case "thinking":
+		return child.Thinking(text)
+	case "tool_call":
+		return child.ToolUse(stringValue(event["callId"]), stringValue(event["tool"]), event["input"])
+	case "tool_result":
+		return child.ToolResult(stringValue(event["callId"]), event["failed"] == true, "")
+	}
+	return nil
 }

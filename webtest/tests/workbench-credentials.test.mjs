@@ -45,6 +45,97 @@ test('personal settings lists a managed Git credential even without personal Git
   assert.equal(group.querySelector('.credential-group-note').hidden, false);
 });
 
+test('personal settings summarizes saved credentials instead of a completion ratio', async (t) => {
+  const app = await loadApp();
+  t.after(app.close);
+  const render = async (flags) => {
+    app.evaluate(`
+      state.currentUser={...state.data.users[0],id:1,isGuest:false,gitHubCredentialConfigured:false,gitHttpCredentialsConfigured:false,gitSshKeyConfigured:false,codeBuddyApiKeyConfigured:false,...${JSON.stringify(flags)}};
+      state.data.users[0]=state.currentUser;
+      renderPersonalSettings();
+    `);
+    await settle(4);
+    return app.document.querySelector('.credential-task-preparation');
+  };
+  let summary = await render({});
+  assert.equal(summary.querySelector('[data-credential-configured-count]').textContent, '尚未保存个人凭据');
+  assert.match(summary.textContent, /无需配齐全部凭据/);
+  assert.match(summary.textContent, /私有仓库或需要推送代码时/);
+  assert.doesNotMatch(summary.textContent, /\d+\s*\/\s*\d+/);
+
+  summary = await render({ gitHubCredentialConfigured: true, gitHttpCredentialsConfigured: true });
+  assert.equal(summary.querySelector('[data-credential-configured-count]').textContent, '已保存 1 类个人凭据');
+
+  summary = await render({ gitHubCredentialConfigured: true, gitHttpCredentialsConfigured: true, gitSshKeyConfigured: true, codeBuddyApiKeyConfigured: true });
+  assert.equal(summary.querySelector('[data-credential-configured-count]').textContent, '已保存 3 类个人凭据');
+});
+
+test('personal settings counts Git HTTPS tokens for other hosts separately from the GitHub token', async (t) => {
+  const app = await loadApp();
+  t.after(app.close);
+  const github = {id:'gh',name:'GitHub',host:'github.com',platform:'github'};
+  let credentials = [github, {id:'gl',name:'GitLab',host:'gitlab.example.test',platform:'gitlab'}];
+  app.router.get('/api/users/1/git-http-credentials', () => credentials);
+  const render = async () => {
+    app.evaluate(`
+      state.currentUser={...state.data.users[0],id:1,isGuest:false,gitHubCredentialConfigured:true,gitHttpCredentialsConfigured:true};
+      state.data.users[0]=state.currentUser;
+      renderPersonalSettings();
+    `);
+    await settle(4);
+    return app.document.querySelector('[data-credential-configured-count]').textContent;
+  };
+  assert.equal(await render(), '已保存 2 类个人凭据');
+
+  credentials = [github];
+  assert.equal(await render(), '已保存 1 类个人凭据');
+
+  credentials = [github, {id:'managed',name:'内部托管凭据',host:'git.example.test',platform:'gitlab',managed:true}];
+  assert.equal(await render(), '已保存 1 类个人凭据');
+});
+
+test('managed Git credentials alone do not count as personal credentials', async (t) => {
+  const app = await loadApp();
+  t.after(app.close);
+  const managed = {id:'managed',name:'内部托管凭据',host:'git.example.test',platform:'gitlab',managed:true};
+  const github = {id:'gh',name:'GitHub',host:'github.com',platform:'github'};
+  let credentials = [managed];
+  app.router.get('/api/users/1/git-http-credentials', () => credentials);
+  app.router.delete('/api/users/1/git-http-credentials/gh', () => (credentials = [managed]));
+  const count = () => app.document.querySelector('[data-credential-configured-count]').textContent;
+  const render = async (flags) => {
+    app.evaluate(`
+      state.currentUser={...state.data.users[0],id:1,isGuest:false,gitHttpCredentialsConfigured:true,...${JSON.stringify(flags)}};
+      state.data.users[0]=state.currentUser;
+      renderPersonalSettings();
+    `);
+    await settle(4);
+  };
+  await render({ gitHubCredentialConfigured: false });
+  assert.equal(count(), '尚未保存个人凭据');
+
+  credentials = [github, managed];
+  await render({ gitHubCredentialConfigured: true });
+  assert.equal(count(), '已保存 1 类个人凭据');
+  await app.evaluate(`deleteCredential('gitToken')`);
+  assert.ok(app.router.calls.some((call) => call.method === 'DELETE' && call.path === '/api/users/1/git-http-credentials/gh'));
+  assert.equal(count(), '尚未保存个人凭据');
+});
+
+test('English personal settings summary says not every credential is required', async (t) => {
+  const app = await loadApp({ lang: 'en' });
+  t.after(app.close);
+  app.evaluate(`
+    state.currentUser={...state.data.users[0],id:1,isGuest:false,gitHubCredentialConfigured:true,gitHttpCredentialsConfigured:true};
+    state.data.users[0]=state.currentUser;
+    renderPersonalSettings();
+  `);
+  await settle(4);
+  const summary = app.document.querySelector('.credential-task-preparation');
+  assert.equal(summary.querySelector('[data-credential-configured-count]').textContent, '1 personal credential type saved');
+  assert.match(summary.textContent, /do not have to set up every credential/);
+});
+
 test('credential wizard selects a provider, validates input, saves, and finishes', async (t) => {
   const app = await loadApp();
   t.after(app.close);
@@ -91,7 +182,48 @@ test('English executor setup localizes each provider form and key guide', async 
     assert.equal(dialog.querySelector('summary').textContent, 'How to get an API Key');
     const copy = [dialog.textContent, ...Array.from(dialog.querySelectorAll('[placeholder]'), el => el.placeholder)];
     assert.doesNotMatch(copy.join('\n'), /\p{Script=Han}/u, name);
+    if (key === 'codeBuddyApiKey') {
+      assert.match(dialog.querySelector('.credential-guide').textContent, /enter the service URL provided by your organization/);
+    }
   }
+});
+
+test('Antigravity shows the Base URL guidance for the selected protocol in setup and edit', async (t) => {
+  const app = await loadApp();
+  t.after(app.close);
+  app.evaluate("state.currentUser={id:1,isGuest:false};state.data.users[0]=state.currentUser;renderPersonalSettings();openCredentialWizard('agentCli.agy')");
+  const gemini = 'https://generativelanguage.googleapis.com';
+  const gateway = 'https://gateway.example.com/v1';
+  const enter = (field, value) => {
+    field.value = value;
+    field.dispatchEvent(new app.window.Event('input', { bubbles: true }));
+  };
+  const baseURL = (form, placeholder, note) => {
+    const input = form.querySelector('input[name="extra"]');
+    assert.equal(input.placeholder, placeholder);
+    assert.match(input.closest('label').querySelector('em').textContent, note);
+    return input;
+  };
+  const wizard = app.document.querySelector('#credentialWizard');
+  const wizardProtocol = wizard.querySelector('select[name="protocol"]');
+  assert.equal(wizardProtocol.value, 'gemini');
+  baseURL(wizard, gemini, /留空直连官方服务.*\/v1beta/);
+  enter(wizardProtocol, 'chat');
+  const wizardURL = baseURL(wizard, gateway, /OpenAI 兼容网关必填/);
+  enter(wizardURL, 'https://proxy.example.test/gemini');
+  enter(wizardProtocol, 'gemini');
+  assert.equal(baseURL(wizard, gemini, /留空直连官方服务/).value, 'https://proxy.example.test/gemini');
+
+  app.evaluate("closeCredentialWizard(true);state.currentUser.agentCliCredentials={agy:{apiKeyConfigured:true,protocol:'chat',baseUrl:'https://proxy.example.test/v1'}};renderPersonalSettings()");
+  const row = app.document.querySelector('[data-credential-row="agentCli.agy"]');
+  row.querySelector('.credential-row-main').click();
+  const editProtocol = row.querySelector('select[name="protocol"]');
+  baseURL(row, gateway, /OpenAI 兼容网关必填/);
+  enter(editProtocol, 'gemini');
+  assert.equal(baseURL(row, gemini, /留空直连官方服务/).value, 'https://proxy.example.test/v1');
+  row.querySelector('[data-credential-act="cancel"]').click();
+  assert.equal(editProtocol.value, 'chat');
+  baseURL(row, gateway, /OpenAI 兼容网关必填/);
 });
 
 test('Claude Code credentials show and save the chosen auth method on setup and edit', async (t) => {
@@ -192,14 +324,26 @@ test('CodeBuddy wizard supports a custom Base URL alongside its network environm
   const select = pane().querySelector('select[name="extra"]');
   assert.ok(select, 'network environment is a list, not free text');
   assert.equal(pane().querySelector('input[name="extra"]'), null);
-  assert.deepEqual([...select.options].slice(1).map((option) => option.value), ['', 'internal', 'ioa']);
+  assert.deepEqual([...select.options].slice(1).map((option) => option.value), ['', 'internal', 'ioa', 'cloudhosted', 'selfhosted']);
   assert.equal(select.selectedIndex, 0);
   const guideLink = () => pane().querySelector('[data-environment-link]');
   const hintLink = () => pane().querySelector('[data-credential-key-link]');
+  const endpoint = pane().querySelector('input[name="baseUrl"]');
   assert.equal(guideLink().getAttribute('href'), null);
   assert.equal(guideLink().hidden, true);
+  for (const environment of ['cloudhosted', 'selfhosted']) {
+    select.value = environment;
+    select.dispatchEvent(new app.window.Event('input', { bubbles: true }));
+    assert.equal(endpoint.required, true);
+    assert.equal(guideLink().hidden, true);
+    assert.equal(hintLink(), null);
+  }
+  endpoint.value = 'https://enterprise.example.test';
+  endpoint.dispatchEvent(new app.window.Event('input', { bubbles: true }));
   select.value = 'internal';
   select.dispatchEvent(new app.window.Event('input', { bubbles: true }));
+  assert.equal(endpoint.required, false);
+  assert.equal(endpoint.value, '');
   assert.equal(guideLink().getAttribute('href'), 'https://copilot.tencent.com/profile/');
   assert.match(guideLink().textContent, /国内站/);
   assert.equal(hintLink().getAttribute('href'), 'https://copilot.tencent.com/profile/');
@@ -212,7 +356,6 @@ test('CodeBuddy wizard supports a custom Base URL alongside its network environm
   assert.match(hint.textContent, /第三方/);
   const next = app.document.querySelector('#credentialWizard [data-wizard-next]');
   assert.equal(next.disabled, false, 'the warning never blocks saving');
-  const endpoint = pane().querySelector('input[name="baseUrl"]');
   assert.equal(endpoint.value, '');
   endpoint.value = 'ftp://gateway.example';
   endpoint.dispatchEvent(new app.window.Event('input', { bubbles: true }));
@@ -287,6 +430,189 @@ test('CodeBuddy inline editor changes only the network environment and keeps the
   await settle(6);
   const saved = app.router.calls.find((call) => call.path === '/api/users/1/credentials');
   assert.deepEqual(saved.body, { codeBuddyApiKey: '', codeBuddyInternetEnvironment: '' });
+});
+
+test('CodeBuddy catalog identifies the enterprise source and switching to an official site drops the enterprise URL', async (t) => {
+  const app = await loadApp();
+  t.after(app.close);
+  const baseUrl = 'https://enterprise.example.test';
+  const credentials = '/api/users/1/credentials';
+  const probe = '/api/users/1/cli-models/probe';
+  app.router.post(probe, ({ body }) => body.connectOnly ? { connected: true } : {
+    models: [{ id: 'tenant-model', name: 'Tenant model' }], source: 'enterprise',
+  });
+  app.router.put(credentials, { id: 1, codeBuddyApiKeyConfigured: true, codeBuddyInternetEnvironment: 'ioa' });
+  app.evaluate(`
+    state.currentUser={...state.data.users[0],id:1,isGuest:false,codeBuddyApiKeyConfigured:true,codeBuddyInternetEnvironment:'selfhosted',codeBuddyBaseUrl:${JSON.stringify(baseUrl)}};
+    state.data.users[0]=state.currentUser;
+    renderPersonalSettings();
+  `);
+  const row = app.document.querySelector('[data-credential-row="codeBuddyApiKey"]');
+  row.querySelector('.credential-row-main').click();
+  const select = row.querySelector('select[name="extra"]');
+  const endpoint = row.querySelector('[name="baseUrl"]');
+  assert.equal(endpoint.value, baseUrl);
+  assert.match(row.querySelector('[data-catalog-empty-detail]').textContent, /企业服务发布的模型/);
+  row.querySelector('[data-catalog-act="probe"]').click();
+  await settle(6);
+  assert.match(row.querySelector('[data-catalog-probe]').textContent, /来自企业服务/);
+  select.value = 'ioa';
+  select.dispatchEvent(new app.window.Event('input', { bubbles: true }));
+  assert.equal(endpoint.value, '');
+  row.querySelector('[data-catalog-act="connection"]').click();
+  await settle(6);
+  assert.deepEqual(app.router.calls.findLast((call) => call.path === probe)?.body, {
+    engine: 'codebuddy', apiKey: '', environment: 'ioa', baseUrl: '', connectOnly: true,
+  });
+  row.querySelector('[data-credential-act="save"]').click();
+  await settle(6);
+  assert.deepEqual(app.router.calls.find((call) => call.path === credentials)?.body, {
+    codeBuddyApiKey: '', codeBuddyInternetEnvironment: 'ioa', codeBuddyBaseUrl: '',
+  });
+});
+
+test('CodeBuddy enterprise catalog outage points to manual model entry', async (t) => {
+  const app = await loadApp({ lang: 'en' });
+  t.after(app.close);
+  app.router.post('/api/users/1/cli-models/probe', {
+    code: 'enterprise_catalog_unavailable',
+    error: 'The enterprise configuration endpoint returned HTTP 503',
+  });
+  app.evaluate(`
+    state.currentUser={...state.data.users[0],id:1,isGuest:false,codeBuddyApiKeyConfigured:true,codeBuddyInternetEnvironment:'selfhosted',codeBuddyBaseUrl:'https://enterprise.example.test'};
+    state.data.users[0]=state.currentUser;
+    renderPersonalSettings();
+  `);
+  const row = app.document.querySelector('[data-credential-row="codeBuddyApiKey"]');
+  row.querySelector('.credential-row-main').click();
+  assert.match(row.querySelector('[data-credential-env-hint]').textContent, /platform server runs the connection test/);
+  row.querySelector('[data-catalog-act="probe"]').click();
+  await settle(6);
+  assert.match(row.querySelector('[data-catalog-probe]').textContent, /Use Add model to enter a model ID/);
+  row.querySelector('[data-catalog-act="add"]').click();
+  assert.equal(app.document.activeElement.dataset.catalogField, 'id');
+});
+
+test('English CodeBuddy setup translates server-side credential errors', async (t) => {
+  const app = await loadApp({ lang: 'en' });
+  t.after(app.close);
+  const translate = await readFile(path.join(WEB_ROOT, 'i18n.js'), 'utf8');
+  let response;
+  app.router.post('/api/users/1/cli-models/probe', () => response);
+  app.evaluate(`
+    state.currentUser={...state.data.users[0],id:1,isGuest:false,codeBuddyApiKeyConfigured:true,codeBuddyInternetEnvironment:'selfhosted',codeBuddyBaseUrl:'https://enterprise.example.test'};
+    state.data.users[0]=state.currentUser;
+    renderPersonalSettings();
+  `);
+  const row = app.document.querySelector('[data-credential-row="codeBuddyApiKey"]');
+  row.querySelector('.credential-row-main').click();
+
+  const expectProbeError = async (action, code, error, expected) => {
+    response = { code, error };
+    row.querySelector(`[data-catalog-act="${action}"]`).click();
+    await settle(6);
+    app.evaluate(translate);
+    const panel = row.querySelector('[data-catalog-probe]');
+    const message = panel.querySelector('[role="status"], [role="alert"]').textContent;
+    assert.ok(message.includes(expected), message);
+    assert.doesNotMatch(panel.textContent, /\p{Script=Han}/u);
+  };
+  const cases = [
+    ['connection', 'credential_rejected', 'CodeBuddy 企业服务拒绝了 API Key（HTTP 401）。请核对企业版本、服务地址、密钥和模型权限，再测试连接。', 'rejected the API key (HTTP 401). Check the edition, service URL, API key, and model permissions'],
+    ['probe', 'credential_rejected', 'CodeBuddy 企业服务拒绝了 API Key（HTTP 403）。请核对企业版本、服务地址、密钥和模型权限，再测试连接。', 'rejected the API key (HTTP 403). Check the edition, service URL, API key, and model permissions'],
+    ['connection', '', 'CodeBuddy 连接测试超时，请检查网络后重试', 'connection test timed out'],
+    ['probe', 'enterprise_catalog_unavailable', '无法读取 CodeBuddy 企业模型目录', 'Unable to read the CodeBuddy enterprise model catalog'],
+    ['connection', '', '请先填写 CodeBuddy API Key', 'Enter a CodeBuddy API key first'],
+  ];
+  for (const testCase of cases) await expectProbeError(...testCase);
+
+  const setInput = (name, value) => {
+    const field = row.querySelector(`[name="${name}"]`);
+    field.value = value;
+    field.dispatchEvent(new app.window.Event('input', { bubbles: true }));
+  };
+  setInput('extra', 'ioa');
+  setInput('baseUrl', 'https://gateway.example.test/v1');
+  for (const status of [401, 403]) {
+    await expectProbeError('probe', 'credential_rejected',
+      `自定义网关拒绝了 CodeBuddy API Key（HTTP ${status}）。请核对网关的 Base URL、密钥和模型权限，再测试连接。`,
+      `The custom gateway rejected the CodeBuddy API key (HTTP ${status})`);
+  }
+  await expectProbeError('probe', '', '服务没有返回可用模型，可以手动添加模型',
+    'The service returned no models. You can add models manually.');
+
+  setInput('baseUrl', '');
+  await expectProbeError('probe', '', 'CodeBuddy CLI 没有返回模型，请检查 CLI 和个人凭据',
+    'The CodeBuddy CLI returned no models. Check the CLI and your personal credentials.');
+  await expectProbeError('probe', '', 'CodeBuddy（codebuddy）没有安装在当前服务器上。安装后即可在对话里使用。',
+    'CodeBuddy (codebuddy) is not installed on this server');
+  for (const [value, site, label] of [['', '国际站', 'International'], ['internal', '国内站', 'Mainland China'], ['ioa', 'iOA', 'iOA']]) {
+    setInput('extra', value);
+    for (const status of [401, 403]) {
+      const detail = status === 403 ? '拒绝访问，请同时确认 Key 的模型权限' : '鉴权失败';
+      const reason = status === 403 ? 'denied access' : 'could not authenticate the API key';
+      await expectProbeError('connection', 'credential_rejected',
+        `CodeBuddy API Key 在${site}${detail}（HTTP ${status}）。Key 只在签发站点有效。请在个人配置核对站点和密钥，再测试连接。`,
+        `The CodeBuddy ${label} site ${reason} (HTTP ${status})`);
+
+      // Shared-key failures occur in chat and runs, outside personal settings.
+      const source = `${site}拒绝平台共享 CodeBuddy API Key（HTTP ${status}）。请联系管理员检查签发站点与模型权限。`;
+      const shared = app.evaluate(`lfTranslate(${JSON.stringify(source)})`);
+      assert.ok(shared.includes(`The ${label} site rejected the shared CodeBuddy API key (HTTP ${status})`), shared);
+      assert.doesNotMatch(shared, /\p{Script=Han}/u);
+    }
+  }
+
+  assert.equal(app.evaluate('lfTranslate("请选择有效的 CodeBuddy 网络环境")'), 'Select a valid CodeBuddy network environment');
+  assert.equal(app.evaluate('lfTranslate("Base URL 必须为 HTTP(S) 服务地址，不能包含账号密码、查询参数或片段")'),
+    'The Base URL must be an HTTP(S) service URL without a username, password, query, or fragment');
+  assert.equal(app.evaluate('lfTranslate("请填写 CodeBuddy 企业服务地址")'), 'Enter the CodeBuddy enterprise service URL');
+  assert.equal(app.evaluate('lfTranslate("执行机器需升级至 0.13.6 才能使用 CodeBuddy 企业域")'),
+    'Update Runner to 0.13.6 or later to use CodeBuddy enterprise domains');
+});
+
+test('switching CodeBuddy from iOA to enterprise requires re-entering the service URL', async (t) => {
+  const app = await loadApp();
+  t.after(app.close);
+  const baseUrl = 'https://gateway.example.test/v1';
+  const credentials = '/api/users/1/credentials';
+  const probe = '/api/users/1/cli-models/probe';
+  app.router.post(probe, { connected: true });
+  app.router.put(credentials, { id: 1, codeBuddyApiKeyConfigured: true, codeBuddyInternetEnvironment: 'selfhosted', codeBuddyBaseUrl: baseUrl });
+  app.evaluate(`
+    state.currentUser={...state.data.users[0],id:1,isGuest:false,codeBuddyApiKeyConfigured:true,codeBuddyInternetEnvironment:'ioa',codeBuddyBaseUrl:${JSON.stringify(baseUrl)}};
+    state.data.users[0]=state.currentUser;
+    renderPersonalSettings();
+  `);
+  const row = app.document.querySelector('[data-credential-row="codeBuddyApiKey"]');
+  row.querySelector('.credential-row-main').click();
+  const select = row.querySelector('select[name="extra"]');
+  const endpoint = row.querySelector('[name="baseUrl"]');
+  const connection = row.querySelector('[data-catalog-act="connection"]');
+  const save = row.querySelector('[data-credential-act="save"]');
+  assert.equal(endpoint.value, baseUrl);
+  select.value = 'selfhosted';
+  select.dispatchEvent(new app.window.Event('input', { bubbles: true }));
+  assert.equal(endpoint.value, '');
+  assert.equal(endpoint.required, true);
+  assert.match(row.querySelector('[data-credential-hint="baseUrl"]').textContent, /请填写 CodeBuddy 企业服务地址/);
+  connection.click();
+  save.click();
+  await settle(6);
+  assert.equal(app.router.calls.some((call) => call.path === probe || call.path === credentials), false);
+
+  endpoint.value = baseUrl;
+  endpoint.dispatchEvent(new app.window.Event('input', { bubbles: true }));
+  connection.click();
+  await settle(6);
+  assert.deepEqual(app.router.calls.find((call) => call.path === probe)?.body, {
+    engine: 'codebuddy', apiKey: '', environment: 'selfhosted', baseUrl, connectOnly: true,
+  });
+  save.click();
+  await settle(6);
+  assert.deepEqual(app.router.calls.find((call) => call.path === credentials)?.body, {
+    codeBuddyApiKey: '', codeBuddyInternetEnvironment: 'selfhosted', codeBuddyBaseUrl: baseUrl,
+  });
 });
 
 test('CodeBuddy inline editor rewrites an old china value to internal without retyping the key', async (t) => {

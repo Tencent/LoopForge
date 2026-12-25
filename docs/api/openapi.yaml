@@ -1342,8 +1342,8 @@ paths:
                   $ref: "#/components/schemas/AssistantDefaults"
                 codeBuddyApiKey: {type: string, writeOnly: true}
                 codeBuddyApiKeyClear: {type: boolean}
-                codeBuddyBaseUrl: {type: string, description: "HTTP(S) CodeBuddy gateway base URL. Omitted preserves the value; empty uses the official endpoint for the selected edition."}
-                codeBuddyInternetEnvironment: {type: string, description: "Edition that issued the CodeBuddy key: empty for International, \"internal\" for China, \"ioa\" for iOA (\"public\" and \"China\" are also accepted). Any other value is rejected with 400."}
+                codeBuddyBaseUrl: {type: string, description: "HTTP(S) gateway base URL or enterprise service endpoint. Switching from an official site to an enterprise edition requires an explicit service URL. Switching from an enterprise edition to an official site clears the stored URL if this field is omitted. Within the same endpoint type, omission preserves the stored URL."}
+                codeBuddyInternetEnvironment: {type: string, description: "Edition that issued the CodeBuddy key. Use empty for International, internal for China, ioa for iOA, cloudhosted for Enterprise Dedicated, or selfhosted for Enterprise Self-hosted. The public and China aliases are also accepted."}
                 codexApiKey: {type: string, writeOnly: true, description: "Blank preserves the stored key."}
                 codexApiKeyClear: {type: boolean}
                 codexBaseUrl: {type: string, description: "HTTP(S) Responses API base URL. Omitted preserves the value; empty uses the official endpoint."}
@@ -2559,6 +2559,7 @@ paths:
     post:
       tags: [Issues, Tasks]
       operationId: dispatchIssue
+      description: Dispatch a LOOP for an issue. The issue's bound repositories take precedence over the project's default repository. If neither is set, returns 409 with code `issue_dispatch_repository_required` without creating a Task or Run.
       requestBody:
         content:
           application/json:
@@ -2589,7 +2590,7 @@ paths:
     post:
       tags: [Issues, Runs]
       operationId: preflightIssueDispatch
-      description: Check the selected LOOP, effective repositories, and execution requirements for an issue without creating a task or run.
+      description: Check the selected LOOP, effective repositories, and execution requirements for an issue without creating a task or run. If neither the issue nor the project supplies a repository, the preflight response reports this in its `blocker` field.
       requestBody:
         content:
           application/json:
@@ -4318,6 +4319,23 @@ paths:
     post:
       tags: [Sync]
       operationId: startSync
+      parameters:
+        - name: projectId
+          in: query
+          required: false
+          description: Pull only this project. Omit to pull every project (platform administrators only).
+          schema:
+            type: string
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                projectId:
+                  type: string
+                  description: Same as the projectId query parameter.
       responses:
         "200":
           description: Sync accepted
@@ -4331,12 +4349,27 @@ paths:
                     type: string
                   syncing:
                     type: boolean
+                  projectId:
+                    type: string
         "401":
           $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
   /api/sync/logs:
     get:
       tags: [Sync]
       operationId: listSyncLogs
+      parameters:
+        - name: projectId
+          in: query
+          required: false
+          description: Only return logs for this project. Requires project read access.
+          schema:
+            type: string
       responses:
         "200":
           description: Sync logs
@@ -4348,10 +4381,19 @@ paths:
                   $ref: "#/components/schemas/SyncLog"
         "401":
           $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
   /api/sync/status:
     get:
       tags: [Sync]
       operationId: getSyncStatus
+      parameters:
+        - name: projectId
+          in: query
+          required: false
+          description: Only return logs for this project. Requires project read access.
+          schema:
+            type: string
       responses:
         "200":
           description: Sync status, config, and recent logs
@@ -4371,6 +4413,8 @@ paths:
                       $ref: "#/components/schemas/SyncLog"
         "401":
           $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
   /api/sync/create:
     post:
       tags: [Sync, Issues]
@@ -5771,6 +5815,9 @@ components:
           type: string
         tapdIterationId:
           type: string
+        autoSyncEnabled:
+          type: boolean
+          description: Include this project's repositories and TAPD pool in the periodic external pull. The interval is platform-wide.
         createdAt:
           type: string
           format: date-time
@@ -6880,6 +6927,7 @@ components:
           $ref: "#/components/schemas/OpenObject"
     SyncConfig:
       type: object
+      description: Platform-level external sync settings. Each project's auto-sync switch lives on Project.autoSyncEnabled.
       properties:
         playbookSeedRev:
           type: integer
@@ -6893,8 +6941,6 @@ components:
           type: string
         tapdMcpUrl:
           type: string
-        autoSyncEnabled:
-          type: boolean
         autoSyncIntervalSec:
           type: integer
         lastSyncAt:

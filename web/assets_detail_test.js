@@ -26,6 +26,7 @@ const ctx = {
   catalogShared: (projectId, shared) => !projectId || (!!shared && projectId !== ctx.state.projectFilter),
   catalogVisible: (projectId, shared) => ctx.catalogOwned(projectId) || ctx.catalogShared(projectId, shared),
   catalogGeneric: () => false,
+  workflowDisplayName: workflow => workflow.name || workflow.id,
   runnableWorkflowOptions: () => [],
   renderMarkdown: md => `<p>${md}</p>`,
   lines: v => String(v || '').split('\n').map(x => x.trim()).filter(Boolean),

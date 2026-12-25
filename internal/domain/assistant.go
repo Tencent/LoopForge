@@ -39,6 +39,8 @@ type AssistantActivityEvent struct {
 	Subagent string `json:"subagent,omitempty"`
 	Role     string `json:"role,omitempty"`
 	AgentID  string `json:"agentId,omitempty"`
+	// Outcome is the native terminal status of a completed subagent dispatch.
+	Outcome string `json:"outcome,omitempty"`
 	// Model is the model an Agent dispatch asked its subagent to run on
 	// (empty when it inherits the reply's model). An "agentModel" event,
 	// whose Parent is the dispatch, carries the model the subagent reported
@@ -69,7 +71,7 @@ type AssistantMessage struct {
 	Content        string                   `json:"content"`
 	References     []AssistantReference     `json:"references,omitempty"`
 	Attachments    []AssistantAttachment    `json:"attachments,omitempty"`
-	// ActivityRef identifies the full trace in compact HTTP responses.
+	// ActivityRef identifies the trace behind the inline activity preview.
 	ActivityRef string `json:"activityRef,omitempty"`
 	// Unfinished names why a reply stopped early (stopped, failed, timed out
 	// or interrupted). The reply keeps its partial answer and activity.

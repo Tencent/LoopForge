@@ -18,10 +18,7 @@ import (
 // when the generation is read, and the next turn overwrites that record. These
 // helpers keep that turn too, and tell the next turn what the unfinished one did.
 
-const (
-	unfinishedPromptTools = 20
-	unfinishedPromptRunes = 2000
-)
+const unfinishedPromptRunes = 2000
 
 // turnTranscriptMessage builds the transcript entry for a turn that ended
 // without a stored reply. Failures also keep a diagnostic reference when the
@@ -176,9 +173,9 @@ func assistantUnfinishedPromptContent(m domain.AssistantMessage) string {
 		}
 	}
 	omitted := 0
-	if len(tools) > unfinishedPromptTools {
-		omitted = len(tools) - unfinishedPromptTools
-		tools = tools[len(tools)-unfinishedPromptTools:]
+	if len(tools) > domain.AssistantUnfinishedToolLimit {
+		omitted = len(tools) - domain.AssistantUnfinishedToolLimit
+		tools = tools[omitted:]
 	}
 	var b strings.Builder
 	fmt.Fprintf(&b, "（这一轮回复未完成：%s。", m.Unfinished)

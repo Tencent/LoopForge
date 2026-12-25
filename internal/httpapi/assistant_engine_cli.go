@@ -396,8 +396,11 @@ var codexAssistantDisabledFeatures = []string{
 
 // codexAssistantGuardArgs installs the platform's PreToolUse denial hook.
 // codexAppServer activates its trust in each thread's own config.
-func codexAssistantGuardArgs(guardPath string) []string {
+func codexAssistantGuardArgs(guardPath string, subagents bool) []string {
 	command := "python3 " + strconv.Quote(guardPath)
+	if subagents {
+		command += " allow-subagents " + strings.Join(subagentBlockedTools, " ")
+	}
 	hook := "hooks.PreToolUse=[{hooks=[{type=\"command\",command=" + strconv.Quote(command) + ",timeout=5}]}]"
 	return []string{"-c", "features.hooks=true", "-c", hook}
 }
