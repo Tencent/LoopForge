@@ -277,6 +277,9 @@ func TestWeKnoraToolsSearchPartialFailurePaginationAndReadDoc(t *testing.T) {
 	if _, err := conn.CallTool(ctx, WeKnoraToolReadDocument, nil, allScope); !isAppErrKind(err, apperr.Invalid) {
 		t.Fatalf("expected Invalid for empty doc ID, got %v", err)
 	}
+	if _, err := conn.CallTool(ctx, WeKnoraToolReadDocument, map[string]any{"knowledge_id": "ev_vtpmsb_1"}, allScope); !isAppErrKind(err, apperr.Invalid) {
+		t.Fatalf("expected Invalid for evidence citation id, got %v", err)
+	}
 	readRes, err := conn.CallTool(ctx, WeKnoraToolReadDocument, map[string]any{
 		"path":   "doc-1",
 		"offset": 1,
