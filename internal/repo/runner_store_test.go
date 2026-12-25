@@ -6,6 +6,9 @@ import (
 	"time"
 
 	"agentflow/internal/domain"
+
+	mysqldriver "github.com/go-sql-driver/mysql"
+	"gorm.io/gorm"
 )
 
 func newTestRunner(t *testing.T) *Store {
@@ -101,6 +104,37 @@ func TestRunnerTaskClaimIsExclusive(t *testing.T) {
 	}
 	if claimed {
 		t.Fatal("a queued task was leased twice")
+	}
+}
+
+func TestRunnerTaskClaimRetriesOnlyDeadlocks(t *testing.T) {
+	for _, code := range []uint16{1213, 1205} {
+		fault := &mysqldriver.MySQLError{Number: code, Message: "injected claim failure"}
+		t.Run(fault.Error(), func(t *testing.T) {
+			s := newTestRunner(t)
+			putQueuedTask(t, s, "retry", "codex", "", 0)
+			updates := 0
+			// Fail after the write so a retry must start a fresh transaction.
+			if err := s.DB.Callback().Update().After("gorm:update").Register("test:claim_failure", func(tx *gorm.DB) {
+				if tx.Statement.Table != "runner_tasks" {
+					return
+				}
+				updates++
+				if updates == 1 {
+					tx.AddError(fault)
+				}
+			}); err != nil {
+				t.Fatal(err)
+			}
+			task, ok, err := s.ClaimRunnerTask("runner", []string{"codex"}, time.Now().UTC(), time.Minute)
+			if code == 1213 {
+				if err != nil || !ok || updates != 2 || task.Attempt != 1 || task.LeaseOwner != "runner" {
+					t.Fatalf("claim after deadlock: ok=%v err=%v updates=%d attempt=%d owner=%q", ok, err, updates, task.Attempt, task.LeaseOwner)
+				}
+			} else if err != fault || ok || updates != 1 {
+				t.Fatalf("lock timeout: ok=%v err=%v updates=%d", ok, err, updates)
+			}
+		})
 	}
 }
 
