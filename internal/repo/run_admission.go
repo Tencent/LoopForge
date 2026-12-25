@@ -509,6 +509,7 @@ func appendAdmissionRunEvent(tx *gorm.DB, runID, eventType, message string, now 
 	if err := tx.Model(&runEventRow{}).Select("COALESCE(MAX(seq), -1) + 1").Where("run_id = ?", runID).Scan(&seq).Error; err != nil {
 		return err
 	}
+	message = strings.ToValidUTF8(message, "\uFFFD")
 	ev := domain.RunEvent{ID: fmt.Sprintf("adm-%d-%d", now.UnixNano(), seq), RunID: runID, Type: eventType, Message: message, Timestamp: now}
 	return tx.Create(&runEventRow{RunID: runID, Seq: seq, EventID: ev.ID, Type: ev.Type, Message: ev.Message, Payload: jsonBytes(ev), Ts: &now}).Error
 }

@@ -177,10 +177,7 @@ func (d *Daemon) executeSandboxProcess(ctx context.Context, task domain.RunnerTa
 }
 
 func tailString(value string, limit int) string {
-	if len(value) <= limit {
-		return value
-	}
-	return value[len(value)-limit:]
+	return domain.TailUTF8(value, limit)
 }
 
 func newEventBatcher(task domain.RunnerTask, client *Client) *eventBatcher {
@@ -291,7 +288,7 @@ func (b *eventBatcher) result() string {
 	defer b.mu.Unlock()
 	joined := strings.Join(b.tail, "\n")
 	if len(joined) > resultTailBytes {
-		joined = joined[len(joined)-resultTailBytes:]
+		joined = domain.TailUTF8(joined, resultTailBytes)
 	}
 	return joined
 }
@@ -311,7 +308,7 @@ func (b *eventBatcher) taskResult(rawFallback string) string {
 		if len(text) <= resultTailBytes {
 			return text
 		}
-		return text[:resultTailBytes] + fmt.Sprintf("\n… [output truncated, %d bytes]", len(text))
+		return domain.ClipUTF8(text, resultTailBytes) + fmt.Sprintf("\n… [output truncated, %d bytes]", len(text))
 	}
 	return tailString(rawFallback, resultTailBytes)
 }

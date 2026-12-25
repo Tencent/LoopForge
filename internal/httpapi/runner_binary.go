@@ -14,6 +14,8 @@ import (
 	"strings"
 	"sync"
 
+	"agentflow/internal/domain"
+
 	"github.com/gin-gonic/gin"
 )
 
@@ -202,7 +204,7 @@ func runnerSourceDigest(root string) (string, error) {
 func clipBuildOutput(out []byte) string {
 	s := strings.TrimSpace(string(out))
 	if len(s) > 400 {
-		s = s[len(s)-400:]
+		s = domain.TailUTF8(s, 400)
 	}
 	return s
 }

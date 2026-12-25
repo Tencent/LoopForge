@@ -1529,9 +1529,7 @@ func percentile(values []int64, pct int) int64 {
 func normalizeFailure(message string) string {
 	firstLine, _, _ := strings.Cut(message, "\n")
 	message = gitwork.Redact(strings.TrimSpace(firstLine))
-	if len(message) > 160 {
-		message = message[:160]
-	}
+	message = domain.ClipUTF8(message, 160)
 	if message == "" {
 		return "unknown failure"
 	}

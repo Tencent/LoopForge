@@ -836,11 +836,7 @@ func summarizeNode(node domain.NodeRun, nodeID, status string, attempt int) doma
 		Usage:      node.Usage, ToolCalls: node.ToolCalls,
 		StartedAt: node.StartedAt, FinishedAt: node.FinishedAt,
 	}
-	if len(node.Error) > 160 {
-		summary.Error = node.Error[:160]
-	} else {
-		summary.Error = node.Error
-	}
+	summary.Error = domain.ClipUTF8(node.Error, 160)
 	return summary
 }
 
@@ -1300,9 +1296,14 @@ func (r *RunsRepo) persistRun(tx *gorm.DB, run domain.Run, current runRow) error
 			if err := r.notifications.enqueueRunNotifications(tx, run, ev, i); err != nil {
 				return err
 			}
+			// run_events.message is a MySQL TEXT utf8mb4 column; strict mode
+			// rejects invalid UTF-8 with Error 1366 and fails the whole state
+			// change. Engine paths already clip on rune boundaries; this is
+			// the last-line guard for any new producer.
+			message := strings.ToValidUTF8(ev.Message, "\uFFFD")
 			if err := upsert(tx, "run_events", map[string]any{
 				"run_id": run.ID, "seq": i, "event_id": ev.ID, "node_id": ev.NodeID,
-				"type": ev.Type, "message": ev.Message, "payload": mustJSON(ev), "ts": timePtr(ev.Timestamp),
+				"type": ev.Type, "message": message, "payload": mustJSON(ev), "ts": timePtr(ev.Timestamp),
 			}); err != nil {
 				return err
 			}

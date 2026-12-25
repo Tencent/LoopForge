@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"agentflow/internal/domain"
 )
@@ -361,6 +362,10 @@ func TestSafeGitRefAndNodeFormattingHelpers(t *testing.T) {
 	}
 	if len(clipHumanGateDetail(strings.Repeat("x ", 400))) > 303 || clipHumanGateDetail(" a \n b ") != "a b" {
 		t.Fatal("gate clipping")
+	}
+	chineseDetail := clipHumanGateDetail(strings.Repeat("校验失败", 600))
+	if len(chineseDetail) > 303 || !utf8.ValidString(chineseDetail) || !strings.HasSuffix(chineseDetail, "…") {
+		t.Fatalf("chinese gate clipping: %d bytes, valid=%v", len(chineseDetail), utf8.ValidString(chineseDetail))
 	}
 	if joinGateCommands([]string{" ", "echo one"}, nil) != "echo one" || !strings.HasPrefix(joinGateCommands([]string{"echo one", "echo two"}, nil), "set -e") {
 		t.Fatal("gate command joining")

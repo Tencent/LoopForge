@@ -891,7 +891,7 @@ func saveWorkbenchImage(userID int64, name, mime string, data []byte, projectIDs
 	}
 	id := hex.EncodeToString(token)
 	if len(name) > 240 {
-		name = name[:240]
+		name = domain.ClipUTF8(name, 240)
 	}
 	record := workbenchAttachmentRecord{AssistantAttachment: domain.AssistantAttachment{ID: id, Name: name, MimeType: mime, Size: int64(len(data))}}
 	if len(projectIDs) > 0 {
@@ -1477,7 +1477,7 @@ func (h *assistantHandlers) uploadAttachment(c *gin.Context) {
 	}
 	id := hex.EncodeToString(token)
 	if len(name) > 240 {
-		name = name[:240]
+		name = domain.ClipUTF8(name, 240)
 	}
 	record := workbenchAttachmentRecord{AssistantAttachment: domain.AssistantAttachment{ID: id, Name: name, MimeType: http.DetectContentType(data), Size: int64(len(data))}, ProjectID: project}
 	dir := workbenchAttachmentDir(u.ID)
