@@ -82,6 +82,9 @@ type WorkflowNode struct {
 	CarryOver       []string           `json:"carryOver,omitempty"`
 	MaxAttempts     int                `json:"maxAttempts"`
 	MaxReworks      int                `json:"maxReworks"`
+	// ResumeOnReject (agent nodes only): on reject, resume the node's previous
+	// CLI session (falls back to a fresh session when it is gone).
+	ResumeOnReject bool `json:"resumeOnReject,omitempty"`
 	Notifications   []NodeNotification `json:"notifications,omitempty"`
 	// NotificationMentions are who this node's failure and waiting reminders
 	// @ through a WeCom group webhook; nil keeps the LOOP notification's members.
