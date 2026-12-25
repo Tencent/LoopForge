@@ -1,0 +1,36 @@
+name: dsh-plugin
+
+on:
+  pull_request:
+    paths:
+      - "integrations/dsh-plugin/**"
+      - ".github/workflows/dsh-plugin.yml"
+      - ".github/workflows/publish-dsh.yml"
+  push:
+    branches: [main, master]
+    paths:
+      - "integrations/dsh-plugin/**"
+      - ".github/workflows/dsh-plugin.yml"
+      - ".github/workflows/publish-dsh.yml"
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    working-directory: integrations/dsh-plugin
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/setup-node@v7.1.0
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: integrations/dsh-plugin/package-lock.json
+      - run: npm ci
+      - run: npm run check
+      - run: npm pack --dry-run

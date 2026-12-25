@@ -1,9 +1,24 @@
 {
-  "name": "@tencent/loopforge-dsh",
-  "version": "0.2.0",
+  "name": "loopforge-dsh",
+  "version": "0.0.1-rc.1",
   "description": "LoopForge for DeepSeek Harness: conversations in the LoopForge folder are answered by the LoopForge platform assistant, with its runs, artifacts and approvals beside them.",
   "type": "module",
   "license": "MIT",
+  "homepage": "https://github.com/Tencent/LoopForge/tree/main/integrations/dsh-plugin#readme",
+  "bugs": {
+    "url": "https://github.com/Tencent/LoopForge/issues"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Tencent/LoopForge.git",
+    "directory": "integrations/dsh-plugin"
+  },
+  "keywords": [
+    "dsh",
+    "dsh-plugin",
+    "deepseek-harness",
+    "loopforge"
+  ],
   "exports": {
     ".": "./dist/host.js",
     "./client": "./dist/client.js",
@@ -41,7 +56,13 @@
     "watch": "node scripts/build.mjs --watch",
     "typecheck": "tsc --noEmit",
     "test": "node scripts/build.mjs && node --test test/*.test.mjs",
-    "check": "npm run typecheck && npm test"
+    "check": "npm run typecheck && npm test",
+    "prepack": "npm run build",
+    "pack:check": "npm pack --dry-run"
+  },
+  "publishConfig": {
+    "access": "public",
+    "tag": "rc"
   },
   "engines": {
     "node": ">=22"

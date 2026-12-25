@@ -3,5 +3,5 @@
     # platform assistant; the plugin also serves the configuration page, the
     # composer controls and the right-sidebar panel their UI reads.
     - id: loopforge-dsh
-      name: '@tencent/loopforge-dsh'
+      name: 'loopforge-dsh'
       config: {}
