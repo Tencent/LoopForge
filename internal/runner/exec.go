@@ -376,6 +376,9 @@ func (d *Daemon) executeHostCommand(ctx context.Context, task domain.RunnerTask,
 			cmd.Env = upsertProcessEnv(cmd.Env, key, value)
 		}
 	}
+	for key, value := range flowruntime.TaskIdentityEnv(task) {
+		cmd.Env = upsertProcessEnv(cmd.Env, key, value)
+	}
 	setProcessGroup(cmd)
 	stdoutWriter := newLineStreamWriter("stdout", batcher)
 	stderrWriter := newLineStreamWriter("stderr", batcher)

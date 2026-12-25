@@ -14,6 +14,25 @@ import (
 
 type projectCredentialEnvKey struct{}
 
+type taskIdentityEnvKey struct{}
+
+// TaskIdentityEnv names the task a command runs for. Every key is set, empty
+// where it does not apply, so a profile or inherited value never stands in.
+func TaskIdentityEnv(task domain.RunnerTask) map[string]string {
+	agent := ""
+	if task.Invocation != nil {
+		agent = task.Invocation.Agent.ID
+	}
+	return map[string]string{"AGENTFLOW_RUN_ID": task.RunID, "AGENTFLOW_NODE_ID": task.NodeID,
+		"AGENTFLOW_TASK_ID": task.ID, "AGENTFLOW_AGENT_ID": agent}
+}
+
+// WithTaskIdentityEnv binds TaskIdentityEnv to every command of one task. A key
+// of its own: WithProjectCredentialEnv drops an empty map.
+func WithTaskIdentityEnv(ctx context.Context, task domain.RunnerTask) context.Context {
+	return context.WithValue(ctx, taskIdentityEnvKey{}, TaskIdentityEnv(task))
+}
+
 const dshProjectCredentialKeysEnv = "AGENTFLOW_PROJECT_CREDENTIAL_ENV_KEYS"
 
 // WithProjectCredentialEnv scopes sensitive variables to commands launched
@@ -27,6 +46,10 @@ func WithProjectCredentialEnv(ctx context.Context, env map[string]string) contex
 
 func sandboxCommandEnvironment(ctx context.Context, command CommandSpec, profile map[string]string) (CommandSpec, error) {
 	env, _ := ctx.Value(projectCredentialEnvKey{}).(map[string]string)
+	// Last in the command layer, which every sandbox merges over the profile.
+	if identity, ok := ctx.Value(taskIdentityEnvKey{}).(map[string]string); ok {
+		command.environment = mergeEnvironmentMaps(command.environment, identity)
+	}
 	if command.Provider == AgentCLIDeepSeek {
 		var keys []string
 		if !command.NetworkIsolated {

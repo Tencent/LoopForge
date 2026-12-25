@@ -687,6 +687,7 @@ func (d *Daemon) executeTask(ctx context.Context, task domain.RunnerTask) {
 	ctx, stopLease := d.keepTaskLease(ctx, task, leaseRenewInterval)
 	defer stopLease()
 	ctx = runtime.WithProjectCredentialEnv(ctx, task.ProjectCredentialEnv)
+	ctx = runtime.WithTaskIdentityEnv(ctx, task)
 	ctx = d.withDockerRunnerHelperWait(ctx)
 	ctx = gitwork.WithSSHKnownHosts(ctx, task.GitSSHKnownHosts)
 	// The read fence ends before the completion report: once the control plane
@@ -1731,7 +1732,7 @@ func (d *Daemon) defaultWorkspace(taskID string) string {
 }
 
 // runnerVersion is reported at registration; it matches the module build.
-var runnerVersion = domain.RunnerVersionDockerExit
+var runnerVersion = domain.RunnerVersionTaskIdentityEnv
 
 // Version returns the runner build version reported at registration.
 func Version() string { return runnerVersion }

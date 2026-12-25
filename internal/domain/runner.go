@@ -199,6 +199,10 @@ const RunnerVersionRunLimitConcurrency = "0.13.7"
 // stopped, independently of the host-side docker exec client's exit status.
 const RunnerVersionDockerExit = "0.13.8"
 
+// RunnerVersionTaskIdentityEnv sets AGENTFLOW_RUN_ID, AGENTFLOW_NODE_ID,
+// AGENTFLOW_TASK_ID and AGENTFLOW_AGENT_ID on every command a task runs.
+const RunnerVersionTaskIdentityEnv = "0.13.9"
+
 const (
 	RunnerDockerExitConfirmed   = "confirmed"
 	RunnerDockerExitUnconfirmed = "unconfirmed"
