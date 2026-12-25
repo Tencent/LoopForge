@@ -1,0 +1,53 @@
+name: publish-dsh
+
+# Independent of platform release.yml and Local release-local.yml.
+# Tags look like dsh-v0.0.1-rc.1 so a platform tag v0.3.0 never publishes this package.
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - "dsh-v*"
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: publish-dsh-${{ github.ref }}
+  cancel-in-progress: false
+
+defaults:
+  run:
+    working-directory: integrations/dsh-plugin
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/setup-node@v7.1.0
+        with:
+          node-version: "22"
+          registry-url: https://registry.npmjs.org
+      - name: Require npm 11.5.1+ for trusted publishing
+        run: npm install -g npm@11.17.0
+      - run: npm ci
+      - run: npm run check
+      - name: Match tag to package.json
+        if: github.event_name == 'push'
+        run: |
+          pkg="$(node -p "require('./package.json').version")"
+          tag="${GITHUB_REF_NAME#dsh-v}"
+          if [[ "$pkg" != "$tag" ]]; then
+            echo "tag $GITHUB_REF_NAME != package.json $pkg" >&2
+            exit 1
+          fi
+      - name: Publish with GitHub OIDC
+        run: |
+          version="$(node -p "require('./package.json').version")"
+          tag="latest"
+          if [[ "$version" == *-* ]]; then
+            tag="rc"
+          fi
+          npm publish --access public --tag "$tag"

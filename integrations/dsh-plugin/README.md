@@ -9,6 +9,12 @@ The plugin adds Host and browser parts only. It does not modify DSH or the LoopF
 Requires Node ≥ 22 and DSH 0.2.1-rc.2.
 
 ```bash
+dsh plugin --profile web add loopforge-dsh@rc
+```
+
+From a checkout:
+
+```bash
 cd integrations/dsh-plugin
 npm install
 npm run build
@@ -52,7 +58,7 @@ Traces are kept in Host memory only (the latest 200) and are cleared when DSH re
 ## Uninstall
 
 ```bash
-dsh plugin --profile web remove @tencent/loopforge-dsh
+dsh plugin --profile web remove loopforge-dsh
 ```
 
 To delete stored credentials as well, remove `LOOPFORGE_TOKEN` from `$DSH_HOME/.credentials.yaml` and the `loopforge-dsh` row from the profile's `cordis.patch.yml`. The empty folder `$DSH_HOME/loopforge/workspace` can also be deleted, as can `$DSH_HOME/loopforge/receipts.json`, which keeps the results of confirmed operations that have not been written back to LoopForge yet.
