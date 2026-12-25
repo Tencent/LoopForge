@@ -3896,15 +3896,24 @@ paths:
           description: Optional file path for the working-tree diff
         - name: base
           in: query
-          schema: {type: string, enum: [recorded]}
-          description: Compare committed changes with the recorded baseline of each repository. When omitted, compare the working tree with HEAD.
+          schema: {type: string, enum: [recorded, target, working]}
+          description: "target: compare the checkout with the verified delivery target via their merge base. recorded: compare with the frozen checkout. working: compare staged or unstaged changes separately. Omit to compare the working tree with HEAD."
+        - {name: scope, in: query, schema: {type: string, enum: [staged, unstaged]}, description: "Required for base=working: HEAD to index, or index to working tree including visible untracked files."}
+        - {name: state, in: query, schema: {type: string}, description: "For working diff continuation: the state returned on the preceding page."}
+        - {name: repositoryId, in: query, schema: {type: string}, description: "For target or working comparisons, narrow to one repository on this run."}
+        - {name: maxBytes, in: query, schema: {type: integer, minimum: 1, maximum: 1048576, default: 65536}, description: "Shared patch budget for target or working comparisons, independent of the inventory."}
+        - {name: offset, in: query, schema: {type: integer, minimum: 0, maximum: 2147483647}, description: "Target offsets are limited to 67108864. Use nextOffset with repositoryId and headSha; target comparisons also require targetSha, working comparisons require scope and state."}
+        - {name: headSha, in: query, schema: {type: string}, description: "Prior work SHA; only a consistency check, not a selectable ref."}
+        - {name: targetSha, in: query, schema: {type: string}, description: "Prior target SHA for the same page sequence."}
       responses:
         "200":
-          description: Git diff capped at 1 MiB, with repository sections for `base=recorded`
+          description: Git diff capped at 1 MiB. Recorded returns repository sections. Target and working return separate envelopes and include the file list even when the patch is truncated.
           content:
             application/json:
               schema:
                 oneOf:
+                  - $ref: "#/components/schemas/TargetReviewResult"
+                  - $ref: "#/components/schemas/WorkingReviewResult"
                   - type: object
                     required: [diff, truncated]
                     properties:
@@ -4012,7 +4021,19 @@ paths:
       tags: [Runs]
       operationId: approveRunNode
       requestBody:
-        $ref: "#/components/requestBodies/NodeAction"
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [nodeId]
+              properties:
+                nodeId: {type: string}
+                context: {type: string}
+                reviewedCode:
+                  type: object
+                  description: "For code delivery: map every writable repository ID to its reviewed staged state (work HEAD and index tree). Omit to use the gate snapshot. Review again on 409."
+                  additionalProperties: {type: string}
       responses:
         "200":
           $ref: "#/components/responses/Ok"
@@ -5557,6 +5578,84 @@ components:
             items:
               $ref: "#/components/schemas/ScheduleJob"
   schemas:
+    WorkingReviewResult:
+      type: object
+      required: [base, scope, runId, repositories, truncated]
+      properties:
+        base: {type: string, enum: [working]}
+        scope: {type: string, enum: [staged, unstaged]}
+        runId: {type: string}
+        truncated: {type: boolean}
+        repositories:
+          type: array
+          items:
+            type: object
+            properties:
+              repositoryId: {type: string}
+              repository: {type: string}
+              workBranch: {type: string}
+              scope: {type: string, enum: [staged, unstaged]}
+              headSha: {type: string}
+              state: {type: string, description: "Opaque state used with headSha for continuation and rechecking."}
+              problem: {type: string, description: "Unavailable is not the same as an empty change set."}
+              filtered: {type: integer}
+              untracked: {type: integer}
+              files:
+                type: array
+                nullable: true
+                items:
+                  type: object
+                  properties:
+                    path: {type: string}
+                    from: {type: string}
+                    status: {type: string}
+                    added: {type: integer}
+                    deleted: {type: integer}
+                    binary: {type: boolean}
+              diff: {type: string}
+              truncated: {type: boolean}
+              nextOffset: {type: integer}
+    TargetReviewResult:
+      type: object
+      required: [base, runId, repositories, truncated]
+      properties:
+        base: {type: string, enum: [target]}
+        runId: {type: string}
+        truncated: {type: boolean}
+        repositories:
+          type: array
+          items:
+            type: object
+            properties:
+              repositoryId: {type: string}
+              repository: {type: string}
+              targetBranch: {type: string}
+              workBranch: {type: string}
+              pull: {type: integer}
+              targetSha: {type: string}
+              headSha: {type: string}
+              remoteHead: {type: string}
+              mergeBase: {type: string}
+              checkedAt: {type: string, format: date-time}
+              problem: {type: string, description: "An unavailable comparison is not an empty change set."}
+              uncommitted: {type: integer, description: "Includes untracked files. Omitted if status is unavailable."}
+              untracked: {type: integer}
+              filtered: {type: integer, description: "Excluded paths, not included in files or diff."}
+              files:
+                type: array
+                nullable: true
+                items:
+                  type: object
+                  properties:
+                    path: {type: string}
+                    from: {type: string}
+                    status: {type: string}
+                    added: {type: integer}
+                    deleted: {type: integer}
+                    binary: {type: boolean}
+              diff: {type: string}
+              truncated: {type: boolean}
+              nextOffset: {type: integer}
     NotificationBotInput:
       type: object
       required: [name, botId]

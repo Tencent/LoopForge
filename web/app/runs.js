@@ -4028,29 +4028,208 @@ function openArtifactPreview({title,icon,details,url,action,download=false,loadi
   }else modal.querySelector('.artifact-close').focus();
   return artifactPreviewRequest.signal;
 }
-async function previewReviewDiff(runId,opener){
-  const host=$('#artifactPreview');
+// Retain version stamps, not source or credentials. Another operator or
+// a shared checkout may change a branch while the approval panel is open.
+const viewedReviewVersions=new Map();
+const viewedWorkingVersions=new Map();
+function reviewVersion(rows){
+  return JSON.stringify(rows.map(r=>[r.repositoryId,r.targetBranch,r.targetSha,r.mergeBase,r.workBranch,r.headSha,r.remoteHead,r.pull,r.problem]));
+}
+function workingReviewVersion(rows){
+  return JSON.stringify(rows.map(r=>[r.repositoryId,r.workBranch,r.scope,r.headSha,r.state,r.problem]));
+}
+function reviewEndpoint(runId){
+  return '/api/runs/'+encodeURIComponent(runId)+'/workspace/diff';
+}
+async function recheckViewedReview(runId){
+  const previous=viewedReviewVersions.get(runId);
+  if(previous){
+    const latest=await api(reviewEndpoint(runId)+'?base=target&maxBytes=1',{silent:true});
+    if(latest?.base!=='target'||latest.runId!==runId||!Array.isArray(latest.repositories)||reviewVersion(latest.repositories)!==previous){
+      throw new Error(lfT('对比版本已变化或无法核实，请重新查看代码变更后确认。','The comparison changed or cannot be verified. Review the changes again.'));
+    }
+  }
+  // Only the committed HEAD and the staged tree can be delivered. Unstaged
+  // edits (including test outputs) are informational, not an approval fence.
+  const staged=viewedWorkingVersions.get(runId);
+  if(staged===undefined)return;
+  if(!staged)throw new Error(lfT('暂存版本无法核实，请重新查看代码变更。','Cannot verify the index. Review changes again.'));
+  const latest=await api(reviewEndpoint(runId)+'?base=working&scope=staged&maxBytes=1',{silent:true});
+  if(latest?.base!=='working'||latest.scope!=='staged'||latest.runId!==runId||!Array.isArray(latest.repositories)||
+    workingReviewVersion(latest.repositories)!==staged.stamp){
+    throw new Error(lfT('工作区变更已变化或无法核实，请重新查看代码变更后确认。','The staged version changed or cannot be verified. Review the changes again.'));
+  }
+  return staged.proof;
+}
+function targetReviewHTML(section,index){
+  const s=section,short=sha=>escapeHTML(String(sha||'').slice(0,8));
+  const problem={
+    read_only:lfT('只读仓库，不参与交付。','Read-only repository, not part of delivery.'),
+    target_unavailable:lfT('无法核实交付目标，请检查工作分支、托管平台访问凭据和开放的 PR。','Cannot verify the target. Check the work branch, host credentials and open PRs.'),
+    history_unavailable:lfT('提交历史不足或无法确定唯一共同基点，请在托管平台核对。','Insufficient history or no unique merge base. Check the hosting service.'),
+    runner_unavailable:lfT('未收到可信的目标对比结果，请确认 Runner 在线并已升级。','No verified comparison. Check that the Runner is online and up to date.'),
+    branch_changed:lfT('工作区并非本次工作分支或提交已变化，请核对后刷新。','The checkout is on another branch or the work commit changed. Refresh after checking it.'),
+    inventory_unavailable:lfT('无法取得完整文件清单，请在托管平台核对。','Could not retrieve a complete inventory. Check the hosting service.'),
+    patch_unavailable:lfT('文件清单已核对，差异正文读取失败。','File inventory verified, but the patch is unavailable.'),
+  };
+  const warning=message=>`<p class="review-diff-truncated">${escapeHTML(message)}</p>`;
+  let out=`<h3>${escapeHTML(s.repository||s.repositoryId||lfT('仓库','Repository'))}</h3>`;
+  if(s.problem)out+=warning(Object.hasOwn(problem,s.problem)?problem[s.problem]:lfT('无法核实变更，不能视为没有改动。','Changes could not be verified. This does not mean there are no changes.'));
+  if(s.problem&&s.problem!=='patch_unavailable')return out;
+  if(!s.mergeBase||!s.headSha||!s.targetSha||!Array.isArray(s.files))return out+warning(lfT('缺少版本或文件清单，无法确认变更。','Missing revision or file inventory.'));
+  const labels=[
+    [s.pull?'PR #'+s.pull:lfT('目标','Target'),s.targetBranch,s.targetSha],
+    [lfT('工作分支','Work'),s.workBranch,s.headSha],
+    [lfT('共同基点','Merge base'),'',s.mergeBase]
+  ];
+  out+='<div class="review-diff-revisions">'+labels.map(([label,branch,sha])=>
+    `<span>${escapeHTML(label)} <code title="${escapeHTML(sha)}">${branch?escapeHTML(branch)+'@':''}${short(sha)}</code></span>`).join('')+
+    `<span>${lfT('核对时间','Checked')} ${escapeHTML(new Date(s.checkedAt).toLocaleString())}</span></div>`;
+  if(!s.remoteHead)out+=warning(lfT('未核实远端工作分支，以下仅为工作区已提交的变更。','Remote work branch not verified. Showing local commits only.'));
+  else if(s.remoteHead!==s.headSha)out+=warning(lfT(`远端工作提交为 ${s.remoteHead.slice(0,8)}，与工作区不同。下方是本地提交，不是远端 PR 的内容。`,`Remote head ${s.remoteHead.slice(0,8)} differs. Showing local commits, not the remote PR.`));
+  if(s.uncommitted==null)out+=warning(lfT('工作区未提交状态未知。','Working tree status unavailable.'));
+  else if(s.uncommitted)out+=warning(lfT(`另有 ${s.uncommitted} 个未提交文件（含 ${s.untracked||0} 个未跟踪文件），未计入已提交变更，请查看暂存和未暂存区域。`,`${s.uncommitted} uncommitted files (${s.untracked||0} untracked) are excluded from committed changes; see the staged and unstaged sections.`));
+  if(s.filtered)out+=warning(lfT(`已排除 ${s.filtered} 条受限或非交付路径，下方仅统计可见变更。`,`${s.filtered} restricted or excluded paths omitted. Only visible changes are counted.`));
+  if(!s.files.length)return out+(s.filtered?'':reviewDiffNoteHTML(lfT('相对目标分支没有已提交的变更。','No committed changes relative to this target.')));
+  if(s.truncated) out+=warning(lfT('文件清单已列全，部分差异正文尚未载入。','File list complete. Some patch content has not loaded yet.'));
+  out+=reviewDiffHTML(s.diff,{truncated:s.truncated,inventory:s.files});
+  if(!s.problem&&s.truncated&&s.repositoryId&&(!s.diff||s.nextOffset)){
+    out+=`<button type="button" class="button ghost small" data-review-more="${index}">${lfT('继续加载差异','Load more changes')}</button>`;
+  }
+  return out;
+}
+function workingReviewHTML(s,index,scope){
+  const warning=message=>`<p class="review-diff-truncated">${escapeHTML(message)}</p>`;
+  const names={
+    read_only:lfT('只读仓库，不参与交付。','Read-only repository, not part of delivery.'),
+    branch_changed:lfT('工作区不在本次工作分支，请核对后刷新。','The checkout is on another branch.'),
+    working_changed:lfT('读取期间工作区发生变化，请刷新后重试。','The working tree changed while reading. Refresh and retry.'),
+    index_unavailable:lfT('无法读取暂存区，不能视为没有变更。','The index is unavailable; changes may exist.'),
+    runner_unavailable:lfT('执行机器未返回工作区变更，请确认 Runner 在线并已升级。','No working changes returned. Check that the Runner is online and up to date.'),
+  };
+  let out=`<h3>${escapeHTML(s.repository||s.repositoryId||lfT('仓库','Repository'))}</h3>`;
+  if(s.problem==='patch_unavailable')out+=warning(lfT('仅能核实文件清单，差异正文不可用。','File list verified, but patch text is unavailable.'));
+  else if(s.problem)return out+warning(names[s.problem]||lfT('无法核实工作区变更，不能视为没有改动。','Working changes cannot be verified; changes may exist.'));
+  if(!s.headSha||!s.state||!Array.isArray(s.files))return out+warning(lfT('缺少工作区版本或文件清单，无法确认变更。','Missing the work revision or file inventory.'));
+  out+=`<p class="review-diff-note">${scope==='staged'?lfT('当前工作提交 → 暂存区','Work commit → index'):lfT('暂存区 → 工作区（含未跟踪文件）','Index → working tree (including untracked files)')} · <code>${escapeHTML(s.headSha.slice(0,8))}</code></p>`;
+  if(s.filtered)out+=warning(lfT(`已排除 ${s.filtered} 条受限或非交付路径。`,`${s.filtered} restricted or excluded paths omitted.`));
+  if(!s.files.length)return out+reviewDiffNoteHTML(scope==='staged'?lfT('没有已暂存的变更。','No staged changes.'):lfT('没有可见的未暂存变更。','No visible unstaged changes.'));
+  if(s.truncated)out+=warning(lfT('文件清单已列全，部分差异正文尚未载入。','File list complete. Some patch content has not loaded yet.'));
+  out+=reviewDiffHTML(s.diff,{truncated:s.truncated,inventory:s.files});
+  if(s.truncated&&s.repositoryId&&(!s.diff||s.nextOffset))out+=`<button type="button" class="button ghost small" data-working-more="${scope}:${index}">${lfT('继续加载差异','Load more changes')}</button>`;
+  return out;
+}
+async function previewReviewDiff(runId,opener,mode='target'){
+  const host=$('#artifactPreview'),target=mode==='target';
   const signal=openArtifactPreview({
-    title:lfT('已提交的代码变更','Committed code changes'),icon:'±',
-    details:[lfT('与本次运行记录的仓库基准对比','Compared with the recorded baseline for each repository')],
-    loading:lfT('正在读取代码变更…','Loading code changes…'),opener,
+    title:lfT('代码变更','Code changes'),icon:'±',
+    details:[target?lfT('区分已提交、暂存和未暂存','Committed, staged and unstaged changes'):
+      lfT('运行原始基线 · 可能包含同步的上游变更','Original baseline · may include upstream changes')],
+    loading:lfT('正在核对代码变更…','Checking code changes…'),opener,
   });
-  try{
-    const sections=await api(`/api/runs/${encodeURIComponent(runId)}/workspace/diff?base=recorded`,{silent:true,signal});
+  const tools=`<div class="review-diff-tools">
+    <button type="button" class="button ghost small" data-review-switch>${target?lfT('查看运行原始基线','View original baseline'):lfT('返回交付目标对比','Back to delivery comparison')}</button>
+    <button type="button" class="button ghost small" data-review-refresh>${lfT('刷新','Refresh')}</button></div>`;
+  const show=html=>{
     if(signal.aborted)return;
+    host.innerHTML=`<div class="artifact-body">${tools}${html}</div>`;
+    host.querySelector('[data-review-switch]').onclick=()=>previewReviewDiff(runId,opener,target?'recorded':'target');
+    host.querySelector('[data-review-refresh]').onclick=()=>previewReviewDiff(runId,opener,mode);
+    window.AgentFlowHarnessIcons?.hydrate(host);
+  };
+  try{
+    const endpoint=reviewEndpoint(runId),url=endpoint+(target?'?base=target&maxBytes=1048576':'?base=recorded');
+    const data=await api(url,{silent:true,signal});
+    if(signal.aborted)return;
+    if(target){
+      if(data?.base!=='target'||data.runId!==runId||!Array.isArray(data.repositories)||!data.repositories.length)throw new Error(lfT('未返回目标版本，请确认平台和 Runner 版本。','No target comparison returned. Check server and Runner versions.'));
+      const rows=data.repositories,stamp=reviewVersion(rows);
+      const changed=viewedReviewVersions.has(runId)&&viewedReviewVersions.get(runId)!==stamp;
+      // Keep unverified targets explicit. Never substitute a recorded baseline.
+      const notice=changed?`<p class="review-diff-truncated">${lfT('与上次查看的版本不同或核对状态已变化，请重新确认。','Compared revisions or verification status changed. Please review again.')}</p>`:'';
+      const scopes=['staged','unstaged'],working={};
+      const reads=await Promise.allSettled(scopes.map(scope=>api(endpoint+'?base=working&scope='+scope+'&maxBytes=1048576',{silent:true,signal})));
+      if(signal.aborted)return;
+      for(let i=0;i<scopes.length;i++){
+        const scope=scopes[i],item=reads[i],data=item.status==='fulfilled'?item.value:null;
+        if(data?.base==='working'&&data.scope===scope&&data.runId===runId&&Array.isArray(data.repositories)&&
+          data.repositories.length===rows.length&&data.repositories.every((s,j)=>s.repositoryId===rows[j].repositoryId&&s.scope===scope)){
+          working[scope]=data.repositories;
+        }else{
+          working[scope]=rows.map(s=>({repositoryId:s.repositoryId,repository:s.repository,scope,problem:'runner_unavailable'}));
+        }
+        // Never join a working snapshot to a different committed checkout.
+        working[scope].forEach((s,j)=>{
+          if(!s.problem&&rows[j].headSha&&s.headSha!==rows[j].headSha){
+            working[scope][j]={repositoryId:s.repositoryId,repository:s.repository,scope,problem:'working_changed'};
+          }
+        });
+      }
+      if(rows.some(s=>!s.problem&&s.headSha&&s.targetSha))viewedReviewVersions.set(runId,stamp);
+      else viewedReviewVersions.delete(runId);
+      const writable=working.staged.filter(s=>s.problem!=='read_only');
+      const verified=writable.every(s=>!s.problem&&s.repositoryId&&s.state&&s.headSha&&Array.isArray(s.files));
+      const proof=Object.fromEntries(writable.map(s=>[s.repositoryId,s.state]));
+      viewedWorkingVersions.set(runId,verified&&Object.keys(proof).length===writable.length
+        ?{stamp:workingReviewVersion(working.staged),proof}:null);
+      let filter='all',unstagedOpen=false;
+      const group=(label,contents)=>`<div class="review-diff-group"><h3>${escapeHTML(label)}</h3>${contents}</div>`;
+      const workingSections=scope=>working[scope].map((s,i)=>`<section class="artifact-review-diff" data-i18n-skip>${workingReviewHTML(s,i,scope)}</section>`).join('');
+      const render=()=>{
+        const filters=[['all',lfT('全部变更','All changes')],['committed',lfT('已提交','Committed')],['staged',lfT('已暂存','Staged')],['unstaged',lfT('未暂存','Unstaged')]];
+        const tabs=`<div class="review-diff-filters" aria-label="${escapeHTML(lfT('变更范围','Change scope'))}">${filters.map(([key,label])=>`<button type="button" class="button ghost small" data-review-filter="${key}" aria-pressed="${filter===key}">${escapeHTML(label)}</button>`).join('')}</div>`;
+        let content=notice+tabs;
+        if(filter==='all'||filter==='committed')content+=group(lfT('已提交 · 共同基点到工作提交','Committed · merge base to work commit'),rows.map((s,i)=>`<section class="artifact-review-diff" data-i18n-skip>${targetReviewHTML(s,i)}</section>`).join(''));
+        if(filter==='all'||filter==='staged')content+=group(lfT('已暂存 · 等待提交','Staged · pending commit'),workingSections('staged'));
+        if(filter==='all')content+=`<details class="review-diff-unstaged"${unstagedOpen?' open':''}><summary>${escapeHTML(lfT('未暂存变更（展开查看）','Unstaged changes (expand to view)'))}</summary>${workingSections('unstaged')}</details>`;
+        else if(filter==='unstaged')content+=group(lfT('未暂存 · 含新文件','Unstaged · includes new files'),workingSections('unstaged'));
+        show(content);
+        const pending=host.querySelector('.review-diff-unstaged');
+        if(pending)pending.ontoggle=()=>{unstagedOpen=pending.open};
+        host.querySelectorAll('[data-review-filter]').forEach(button=>button.onclick=()=>{filter=button.dataset.reviewFilter;render()});
+        host.querySelectorAll('[data-review-more]').forEach(button=>button.onclick=()=>loadMore(button,'committed'));
+        host.querySelectorAll('[data-working-more]').forEach(button=>button.onclick=()=>loadMore(button,'working'));
+      };
+      const loadMore=async(button,kind)=>{
+        const [scope,index]=kind==='working'?button.dataset.workingMore.split(':'):['committed',button.dataset.reviewMore];
+        const s=kind==='working'?working[scope][Number(index)]:rows[Number(index)];
+        button.disabled=true;
+        try{
+          const query=kind==='working'?
+            new URLSearchParams({base:'working',scope,repositoryId:s.repositoryId,maxBytes:'1048576',offset:String(s.nextOffset||0),headSha:s.headSha,state:s.state}):
+            new URLSearchParams({base:'target',repositoryId:s.repositoryId,maxBytes:'1048576',offset:String(s.nextOffset||0),headSha:s.headSha,targetSha:s.targetSha});
+          const page=await api(endpoint+'?'+query,{silent:true,signal});
+          if(signal.aborted)return;
+          const next=page?.repositories?.[0],same=next&&(kind==='working'?page.scope===scope&&workingReviewVersion([next])===workingReviewVersion([s]):reviewVersion([next])===reviewVersion([s]));
+          if(page?.base!==(kind==='working'?'working':'target')||page.runId!==runId||page.repositories?.length!==1||!next?.diff||next.problem||!same){
+            throw new Error(lfT('对比已变化或无法续读，请刷新。','Comparison changed or unavailable. Refresh to continue.'));
+          }
+          s.diff=(s.diff||'')+next.diff;
+          s.nextOffset=next.nextOffset;
+          s.truncated=!!next.nextOffset;
+          render();
+        }catch(error){
+          if(!signal.aborted){button.disabled=false;toast(error.message,'err')}
+        }
+      };
+      render();
+      return;
+    }
+    const sections=data;
     if(!Array.isArray(sections))throw new Error(lfT('执行机器未返回基准对比，请确认 Runner 版本。','No baseline comparison was returned. Check the Runner version.'));
     const problemText={
       checkout_unavailable:lfT('当前工作区没有可读取的仓库。','The checkout is unavailable in this workspace.'),
       baseline_unavailable:lfT('本次运行没有可读取的仓库基准。','No recorded Git baseline is available.'),
       diff_unavailable:lfT('无法读取 Git 差异。','Git could not read the diff.'),
     };
-    host.innerHTML=`<div class="artifact-body">${sections.map(section=>`<section class="artifact-review-diff">
-      <h3 data-i18n-data>${escapeHTML(section.repository||lfT('仓库','Repository'))}</h3>
-      ${section.diff?`<pre class="artifact-content" data-i18n-data>${escapeHTML(section.diff)}</pre>`:''}
-      ${section.problem||section.truncated||!section.diff?`<p data-i18n-data>${escapeHTML(section.truncated?lfT('变更超过预览大小上限。','Changes exceed the preview size limit.'):Object.hasOwn(problemText,section.problem)?problemText[section.problem]:lfT('没有已提交的代码变更。','There are no committed code changes.'))}</p>`:''}
-    </section>`).join('')||`<p class="artifact-loading" data-i18n-data>${lfT('这次运行未绑定仓库。','This run has no linked repository.')}</p>`}</div>`;
+    show(sections.map(section=>{
+      const body=section.diff?(reviewDiffHTML(section.diff,{truncated:Boolean(section.truncated)})||`<pre class="artifact-content" data-i18n-data>${escapeHTML(section.diff)}</pre>`):'';
+      const notice=section.truncated?lfT('原始差异已截断。','Original diff truncated.'):section.problem?
+        (Object.hasOwn(problemText,section.problem)?problemText[section.problem]:problemText.diff_unavailable):!section.diff?lfT('没有已提交的代码变更。','There are no committed code changes.'):'';
+      return `<section class="artifact-review-diff"><h3 data-i18n-data>${escapeHTML(section.repository||lfT('仓库','Repository'))}</h3>${notice?reviewDiffNoteHTML(notice):''}${body}</section>`;
+    }).join('')||`<p class="artifact-loading">${lfT('这次运行未绑定仓库。','This run has no linked repository.')}</p>`);
   }catch(error){
-    if(!signal.aborted)host.innerHTML=`<p class="artifact-loading" role="alert" data-i18n-data>${escapeHTML(error.message)}</p>`;
+    show(`<p class="artifact-loading" role="alert" data-i18n-data>${escapeHTML(error.message)}</p>`);
   }
 }
 /** 页面内预览会整份读入并渲染正文，超过 5 MiB 的产物只提供下载。 */
@@ -4278,6 +4457,7 @@ async function previewArtifact(run,artifactId,opener){
 async function runAction(id,action,body){
   if(action!=='cancel'&&queuedRunActionBlocked(id))return;
   try{
+    if(action==='approve')body={...body,reviewedCode:await recheckViewedReview(id)};
     if(action==='retry'||action==='resume')await requestRunActivation(id,action,body);
     else await api(`/api/runs/${encodeURIComponent(id)}/${action}`,{method:'POST',body:JSON.stringify(body)});
     const run=await syncRunControlState(id);

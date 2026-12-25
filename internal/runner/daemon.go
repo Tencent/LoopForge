@@ -991,6 +991,9 @@ func (d *Daemon) executeTerminal(ctx context.Context, task domain.RunnerTask) ex
 		}
 		defer cleanup()
 	}
+	if err := verifyDeliveryCheckout(ctx, workspace, task.Invocation); err != nil {
+		return execResult{status: domain.RunnerTaskFailed, errMsg: err.Error()}
+	}
 	var baseline runtime.ArtifactOutputBaseline
 	if task.Invocation != nil {
 		baseline, err = runtime.SnapshotArtifactOutputs(workspace, task.Invocation.FreshOutputFiles)
@@ -1136,6 +1139,9 @@ func (d *Daemon) executeInvocation(ctx context.Context, task domain.RunnerTask) 
 	})
 	if err != nil {
 		return execResult{status: domain.RunnerTaskFailed, errMsg: fmt.Sprintf("prepare invocation: %v", err)}, nil
+	}
+	if err := verifyDeliveryCheckout(ctx, workspace, inv); err != nil {
+		return execResult{status: domain.RunnerTaskFailed, errMsg: err.Error()}, nil
 	}
 	if prepared.Builtin {
 		if repositoryFallback {
@@ -1314,6 +1320,28 @@ func invocationRepositories(inv *domain.RunnerInvocation) []domain.RunnerReposit
 		return []domain.RunnerRepository{*inv.Repository}
 	}
 	return inv.Repositories
+}
+
+func verifyDeliveryCheckout(ctx context.Context, workspace string, inv *domain.RunnerInvocation) error {
+	if inv == nil || len(inv.DeliveryReview) == 0 {
+		return nil
+	}
+	seen := map[string]bool{}
+	for _, rc := range invocationRepositoryContexts(inv) {
+		expected, ok := inv.DeliveryReview[rc.RepositoryID]
+		if !ok {
+			continue
+		}
+		check := gitwork.WorkspaceWorkingReview(ctx, workspace, rc, domain.WorkingReviewRequest{Scope: "staged", VersionOnly: true})
+		if seen[rc.RepositoryID] || check.Problem != "" || expected == "" || expected != check.State && expected != check.CommittedState {
+			return fmt.Errorf("仓库 %s 的工作提交或暂存内容已变化或无法核实，请重新验收", rc.Name)
+		}
+		seen[rc.RepositoryID] = true
+	}
+	if len(seen) != len(inv.DeliveryReview) {
+		return fmt.Errorf("交付仓库与验收不一致，请重新验收")
+	}
+	return nil
 }
 
 func invocationRepositoryContexts(inv *domain.RunnerInvocation) []domain.RepositoryContext {

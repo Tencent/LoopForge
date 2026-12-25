@@ -134,6 +134,23 @@ func (e *Engine) HandleWorkspaceCheckpoint(w http.ResponseWriter, r *http.Reques
 		http.Error(w, "run not found", 404)
 		return
 	}
+	if request.Operation == domain.RunnerWorkspaceOperationWorkingReview {
+		// Worker/API relay: never accept a checkout path or a request for file contents.
+		if len(request.Repositories) != 1 || request.WorkingReview == nil || !request.WorkingReview.VersionOnly || request.WorkingReview.Scope != "staged" {
+			http.Error(w, "invalid delivery check", 400)
+			return
+		}
+		for _, rc := range run.RepositoryContexts() {
+			if rc.RepositoryID == request.Repositories[0].RepositoryID && !rc.ReadOnly && !rc.AlignOnly {
+				result := e.localDeliveryCheck(r.Context(), run, rc)
+				w.Header().Set("Content-Type", "application/json")
+				_ = json.NewEncoder(w).Encode(result)
+				return
+			}
+		}
+		http.Error(w, "unknown repository", 404)
+		return
+	}
 	if request.Operation == domain.RunnerWorkspaceOperationBrowser {
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(e.HandleBrowserRequest(r.Context(), run, request.Browser))

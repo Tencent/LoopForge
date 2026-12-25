@@ -211,6 +211,14 @@ func (h *runsHandlers) runWorkspace(c *gin.Context) {
 		h.respondWorkspaceUnavailable(c, run, owner, http.StatusGone, "工作区已回收。有保存的快照时可按需恢复，达到空闲时限后会再次回收", true)
 		return
 	}
+	if c.FullPath() == "/api/runs/:id/workspace/diff" && c.Query("base") == "target" {
+		h.targetDiffHTTP(c, run, owner, runnerID)
+		return
+	}
+	if c.FullPath() == "/api/runs/:id/workspace/diff" && c.Query("base") == "working" {
+		h.workingDiffHTTP(c, run, owner, runnerID)
+		return
+	}
 	if runnerID != "" {
 		h.proxyRunnerWorkspace(c, run, owner, runnerID)
 		return
