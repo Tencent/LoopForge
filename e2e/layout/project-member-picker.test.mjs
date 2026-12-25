@@ -63,4 +63,12 @@ test('a project tab opened before registration can search, select and save the n
   await page.evaluate(() => requests[3].reject(new Error('offline')));
   assert.equal(await page.locator('[data-user-option="3"]').count(), 1);
   assert.match(await page.locator('.user-combobox-empty').innerText(), /刷新失败/);
+
+  await toggle.click();
+  await page.evaluate(() => { window.lfLang = () => 'en'; });
+  await toggle.click();
+  await search.fill('unknown');
+  assert.equal(await page.locator('.user-combobox-empty').innerText(), 'Refreshing users…');
+  await page.evaluate(() => requests[4].reject(new Error('offline')));
+  assert.match(await page.locator('.user-combobox-empty').innerText(), /Reopen to retry/);
 });

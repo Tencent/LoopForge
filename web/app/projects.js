@@ -45,7 +45,10 @@ function bindUserSearches(root=document){
         option.hidden=!!query&&!option.dataset.search.includes(query);
         if(!option.hidden)visible++;
       }
-      empty.textContent=failed?'名单刷新失败，重新打开可重试':loading?'正在刷新用户列表…':'没有匹配的用户';
+      const en=typeof lfLang==='function'&&lfLang()==='en';
+      if(failed)empty.textContent=en?'Could not refresh users. Reopen to retry.':'名单刷新失败，重新打开可重试';
+      else if(loading)empty.textContent=en?'Refreshing users…':'正在刷新用户列表…';
+      else empty.textContent=en?'No matching users':'没有匹配的用户';
       empty.hidden=visible>0&&!failed;
     }
     async function refresh(){
