@@ -19,6 +19,8 @@ import { openCredentialSettings } from "./credentials";
 import { uiText } from "./display-copy.js";
 import "./quick-access-wizard.css";
 
+const CODEUP_HOST = "codeup.aliyun.com";
+const codeupRecord = (rows) => Array.isArray(rows) ? rows.find(row => row.host === CODEUP_HOST) : null;
 const DEFAULT_SOP_ID = "generic-backend-delivery";
 const DEFAULT_SOP_NAME_ZH = "通用后端交付 LOOP";
 const defaultSopName = () => uiText(DEFAULT_SOP_NAME_ZH, "Backend delivery LOOP");
@@ -40,7 +42,7 @@ const wizardSteps = () => [
   {
     id: "auth",
     title: uiText("凭据与授权", "Credentials and access"),
-    desc: uiText("仓库访问与执行器", "Repository access and executors"),
+    desc: uiText("GitHub / 云效访问与执行器", "GitHub, Codeup and executors"),
   },
   {
     id: "project",
@@ -610,9 +612,10 @@ function parseGitHubRepo(raw) {
   };
 }
 
-// An ordinary managed link keeps its provider identity. Clone commands can
-// explicitly choose plaintext transport.
+// 云效地址统一按 HTTPS 令牌授权，其他仓库保留显式指定的传输方式。
 export function parseGongfengRepo(raw, host = "") {
+  const codeup = globalThis.LoopForgeCodeupRepo(raw);
+  if (codeup) return codeup;
   if (globalThis.LoopForgeExplicitHTTPClone(raw)) {
     return globalThis.LoopForgeGitHTTPRepository(raw);
   }
@@ -623,6 +626,7 @@ export function parseGongfengRepo(raw, host = "") {
 }
 
 function parseSavedRepo(repo, host) {
+  if (repo?.provider === "ssh") return globalThis.LoopForgeGitSSH(repo.cloneUrl);
   return parseGongfengRepo(repo?.provider === "http" ? globalThis.LoopForgeGitRepositoryReference(repo) : repo?.cloneUrl, host);
 }
 
@@ -765,8 +769,14 @@ export default function QuickAccessWizard({
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const [gitToken, setGitToken] = useState("");
+  const [codeupToken, setCodeupToken] = useState("");
+  const [codeupUsername, setCodeupUsername] = useState("");
+  const [codeupCredential, setCodeupCredential] = useState(null);
+  const [verifyingCodeup, setVerifyingCodeup] = useState(false);
+  const [codeupVerify, setCodeupVerify] = useState(null);
   const [verifyingGit, setVerifyingGit] = useState(false);
   const [gitVerify, setGitVerify] = useState(null);
+  const verifyingCredential = verifyingGit || verifyingCodeup;
   const [projectMode, setProjectMode] = useState("existing");
   const [selectedProjectId, setSelectedProjectId] = useState(projectId);
   const [newProjectName, setNewProjectName] = useState("");
@@ -932,6 +942,10 @@ export default function QuickAccessWizard({
     setPhase("wizard");
     setError("");
     setGitToken("");
+    setCodeupToken("");
+    setCodeupUsername("");
+    setCodeupCredential(null);
+    setCodeupVerify(null);
     setGitVerify(null);
     setCredentialUser(null);
     setCredentialsPending(false);
@@ -941,7 +955,7 @@ export default function QuickAccessWizard({
     setPreviewTab("stages");
     setIdTouched(false);
     setKeyTouched(false);
-  }, [open]);
+  }, [open, userId]);
 
   useEffect(() => {
     if (!open) return undefined;
@@ -1021,6 +1035,7 @@ export default function QuickAccessWizard({
           if (current()) {
             const authorizedHosts = new Set(Array.isArray(authorized) ? authorized.map(item => item.host) : []);
             setGitHttpHosts(savedHosts.filter(host => !host.startsWith("http://") || authorizedHosts.has(host)));
+            setCodeupCredential(codeupRecord(http));
           }
         })
         .catch(() => {})
@@ -1086,11 +1101,11 @@ export default function QuickAccessWizard({
   useEffect(() => {
     if (!open) return undefined;
     const onKeyDown = (event) => {
-      if (event.key === "Escape" && !saving && !verifyingGit && !closeActiveSelect) onClose?.();
+      if (event.key === "Escape" && !saving && !verifyingCredential && !closeActiveSelect) onClose?.();
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [open, saving, verifyingGit, onClose]);
+  }, [open, saving, verifyingCredential, onClose]);
 
   useEffect(() => {
     if (projectMode !== "create" || !parsedRepo) return;
@@ -1144,7 +1159,8 @@ export default function QuickAccessWizard({
   const wizardStepCount = steps.length - 1;
   const gitHubReady = Boolean(storedUser?.gitHubCredentialConfigured);
   const gongfengReady = Boolean(storedUser?.gitTokenOAuth);
-  const hasGit = gitHubReady || gongfengReady || Boolean(storedUser?.gitSshKeyConfigured) || gitHttpHosts.length > 0;
+  const codeupReady = Boolean(codeupCredential?.id && codeupCredential.username);
+  const hasGit = gitHubReady || gongfengReady || codeupReady || Boolean(storedUser?.gitSshKeyConfigured) || gitHttpHosts.length > 0;
   const sshKeysLoaded = sshCredentials.userId === user?.id && sshCredentials.keys !== null;
   const hasSSHKey = (remote) => sshKeysLoaded && !sshCredentials.error && sshCredentials.keys.some(
     (key) => globalThis.LoopForgeGitSSHHost(key.host) === remote?.host,
@@ -1152,6 +1168,7 @@ export default function QuickAccessWizard({
   const gitAccess = (repo) => {
     if (repo?.provider === "ssh") return { label: "Git SSH", ready: hasSSHKey(repo) };
     if (["http", "https"].includes(repo?.provider)) return { label: `Git ${repo.provider.toUpperCase()}`, ready: gitHttpHosts.includes(repo.host) };
+    if (repo?.provider === "codeup") return { label: uiText("云效 Codeup", "Codeup"), ready: codeupReady };
     if (repo?.provider === "github") return { label: "GitHub", ready: gitHubReady };
     if (repo?.provider === "gongfeng") return { label: uiText("工蜂", "Gongfeng"), ready: gongfengReady };
     return { label: "Git", ready: hasGit };
@@ -1171,7 +1188,7 @@ export default function QuickAccessWizard({
   }
 
   async function verifyGit() {
-    if (!userId || verifyingGit) return false;
+    if (!userId || verifyingCredential) return false;
     const secret = gitToken.trim();
     const userPath = `/api/users/${encodeURIComponent(userId)}`;
     setVerifyingGit(true);
@@ -1206,16 +1223,70 @@ export default function QuickAccessWizard({
     }
   }
 
+  async function verifyCodeup() {
+    if (!userId || verifyingCredential) return false;
+    const token = codeupToken.trim();
+    const username = codeupUsername.trim() || codeupCredential?.username;
+    const endpoint = `/api/users/${encodeURIComponent(userId)}/git-http-credentials`;
+    setVerifyingCodeup(true);
+    setCodeupVerify(null);
+    setError("");
+    try {
+      if (!username) {
+        throw new Error(uiText("请填写云效 HTTPS 克隆账号（个人设置 → HTTPS 密码）。", "Enter the Codeup HTTPS clone account from Personal settings → HTTPS password."));
+      }
+      if (!token && (!codeupReady || username !== codeupCredential.username)) {
+        throw new Error(uiText("请填写该克隆账号对应的云效个人访问令牌。", "Enter the Codeup personal access token for this clone account."));
+      }
+
+      // 仅校验通过的新令牌可以覆盖已保存的凭据。校验接口不可用时保留原凭据。
+      const result = token
+        ? await write("/api/auth/codeup/verify", { token, username })
+        : await write(`${endpoint}/${encodeURIComponent(codeupCredential.id)}/verify`, {});
+      if (result?.valid !== true) {
+        setCodeupVerify({ valid: false, error: result?.error || uiText("云效令牌校验失败。", "Codeup token verification failed.") });
+        return false;
+      }
+      if (token) {
+        const existing = codeupRecord(await api(endpoint));
+        const saved = codeupRecord(await write(endpoint, {
+          ...(existing ? { id: existing.id } : {}),
+          host: CODEUP_HOST, platform: "codeup", name: existing?.name || "云效 Codeup", username, token,
+        }, "PUT"));
+        if (!saved?.id) throw new Error(uiText("未找到已保存的云效凭据。", "The saved Codeup credential was not found."));
+        setCodeupCredential(saved);
+        setCodeupToken("");
+        setCodeupUsername("");
+        onCredentialsSaved?.();
+        if (window.parent !== window) {
+          window.parent.postMessage({ type: "agentflow-credentials-changed" }, location.origin);
+        }
+      }
+      setCodeupVerify(result);
+      return true;
+    } catch (err) {
+      setCodeupVerify({ valid: false, error: err.message });
+      return false;
+    } finally {
+      setVerifyingCodeup(false);
+    }
+  }
+
   async function nextStep() {
-    if (saving || verifyingGit) return;
+    if (saving || verifyingCredential) return;
     setError("");
     if (activeStep.id === "auth") {
-      if (gitToken.trim()) {
-        if (!(await verifyGit())) {
-          setError(uiText("GitHub 令牌未保存，请检查校验结果。", "Your GitHub token was not saved. Check the verification result."));
-          return;
-        }
-      } else if (!hasGit && !cliReady) {
+      const typedGit = gitToken.trim();
+      const typedCodeup = codeupToken.trim() || codeupUsername.trim();
+      if (typedGit && !(await verifyGit())) {
+        setError(uiText("GitHub 令牌未保存，请检查校验结果。", "Your GitHub token was not saved. Check the verification result."));
+        return;
+      }
+      if (typedCodeup && !(await verifyCodeup())) {
+        setError(uiText("云效令牌未保存，请检查校验结果。", "Your Codeup token was not saved. Check the verification result."));
+        return;
+      }
+      if (!typedGit && !typedCodeup && !hasGit && !cliReady) {
         setError(credentialsRequired());
         return;
       }
@@ -1307,6 +1378,7 @@ export default function QuickAccessWizard({
 
       let boundRepo = defaultRepo;
       if (bindRepoNow && parsedRepo && targetProject?.id && !repoBindBlocked) {
+        const bindingUrl = parsedRepo.provider === "codeup" ? parsedRepo.cloneUrl : repoUrl.trim();
         const existingRepo = (repositories || []).find(
           (repo) =>
             repo.projectId === targetProject.id &&
@@ -1326,7 +1398,7 @@ export default function QuickAccessWizard({
               webUrl: parsedRepo.webUrl || existingRepo.webUrl,
               cloneUrl: parsedRepo.cloneUrl,
               defaultBranch: repoBranch.trim() || "main",
-              repoUrl: repoUrl.trim(),
+              repoUrl: bindingUrl,
             },
             "PUT",
           );
@@ -1339,7 +1411,7 @@ export default function QuickAccessWizard({
             webUrl: parsedRepo.webUrl,
             cloneUrl: parsedRepo.cloneUrl,
             defaultBranch: repoBranch.trim() || "main",
-            repoUrl: repoUrl.trim(),
+            repoUrl: bindingUrl,
           });
         }
       }
@@ -1462,7 +1534,7 @@ export default function QuickAccessWizard({
       inert={closing}
       aria-hidden={closing || undefined}
       onClick={(event) => {
-        if (event.target === event.currentTarget && !saving && !verifyingGit && !closing)
+        if (event.target === event.currentTarget && !saving && !verifyingCredential && !closing)
           onClose?.();
       }}
     >
@@ -1527,7 +1599,7 @@ export default function QuickAccessWizard({
             type="button"
             className="qa-close"
             aria-label={uiText("关闭快速接入", "Close quick setup")}
-            disabled={saving || verifyingGit}
+            disabled={saving || verifyingCredential}
             onClick={onClose}
           >
             <HarnessIcon name="close" size={16} />
@@ -1753,19 +1825,19 @@ export default function QuickAccessWizard({
                           <StatusPill ok={gitHubReady} />
                         </header>
                         <div className="qa-cred-body">
-                          <button type="button" className="qa-btn qa-btn-primary qa-btn-sm" disabled={verifyingGit} onClick={() => openCredentialSettings("gitToken")}>
+                          <button type="button" className="qa-btn qa-btn-primary qa-btn-sm" disabled={verifyingCredential} onClick={() => openCredentialSettings("gitToken")}>
                             {gitHubReady ? uiText("管理 GitHub 授权", "Manage GitHub access") : uiText("连接 GitHub", "Connect GitHub")}
                           </button>
                           <p className="qa-hint">{uiText("在个人配置中完成授权，返回后继续。", "Set up access in Personal settings, then return here to continue.")}</p>
                           <p className="qa-hint">
                             {uiText("GitLab 等 SSH 仓库：", "SSH repositories such as GitLab: ")}
-                            <button type="button" className="qa-link-btn" disabled={verifyingGit} onClick={() => openCredentialSettings("gitSshKey")}>
+                            <button type="button" className="qa-link-btn" disabled={verifyingCredential} onClick={() => openCredentialSettings("gitSshKey")}>
                               {storedUser?.gitSshKeyConfigured ? uiText("管理 Git SSH 密钥", "Manage Git SSH keys") : uiText("配置 Git SSH 密钥", "Configure a Git SSH key")}
                             </button>
                           </p>
                           <p className="qa-hint">
                             {uiText("GitLab、GitHub Enterprise 等 HTTPS 主机：", "HTTPS hosts such as GitLab and GitHub Enterprise: ")}
-                            <button type="button" className="qa-link-btn" disabled={verifyingGit} onClick={() => openCredentialSettings("gitHttpCredentials")}>
+                            <button type="button" className="qa-link-btn" disabled={verifyingCredential} onClick={() => openCredentialSettings("gitHttpCredentials")}>
                               {storedUser?.gitHttpCredentialsConfigured ? uiText("管理 Git 访问令牌", "Manage Git access tokens") : uiText("配置 Git 访问令牌", "Configure a Git access token")}
                             </button>
                           </p>
@@ -1780,9 +1852,9 @@ export default function QuickAccessWizard({
                                 placeholder={gitHubReady ? uiText("已配置，留空保持不变", "Configured. Leave blank to keep the current token.") : uiText("GitHub 个人访问令牌（PAT）", "GitHub personal access token (PAT)")}
                                 aria-label={uiText("GitHub 个人访问令牌", "GitHub personal access token")}
                                 autoComplete="new-password"
-                                disabled={verifyingGit}
+                                disabled={verifyingCredential}
                               />
-                              <button type="button" className="qa-btn qa-btn-outline qa-btn-sm qa-btn-field" data-hover-ink-control="" disabled={!userId || verifyingGit || (!gitToken.trim() && !gitHubReady)} aria-busy={verifyingGit || undefined} onClick={verifyGit}>
+                              <button type="button" className="qa-btn qa-btn-outline qa-btn-sm qa-btn-field" data-hover-ink-control="" disabled={!userId || verifyingCredential || (!gitToken.trim() && !gitHubReady)} aria-busy={verifyingGit || undefined} onClick={verifyGit}>
                                 <BusyLabel busy={verifyingGit} busyLabel={uiText("校验中…", "Verifying…")}>{uiText("校验", "Verify")}</BusyLabel>
                               </button>
                               <a className="qa-link" data-hover-ink-control="" href="https://github.com/settings/tokens" target="_blank" rel="noopener noreferrer">{uiText("申请令牌 ↗", "Create a token ↗")}</a>
@@ -1796,6 +1868,87 @@ export default function QuickAccessWizard({
                           </details>
                         </div>
                       </section>
+                      <section className="qa-cred-card" aria-labelledby="qa-codeup-title">
+                        <header className="qa-cred-head">
+                          <div>
+                            <strong id="qa-codeup-title">{uiText("云效 Codeup 仓库授权", "Codeup repository access")}</strong>
+                            <span>{uiText("用于克隆云效私有仓库、创建分支、推送代码与发起合并请求", "Clone private Codeup repositories, create branches, push code, and open merge requests.")}</span>
+                          </div>
+                          <StatusPill ok={codeupReady} />
+                        </header>
+                        <div className="qa-cred-body">
+                          <button type="button" className="qa-btn qa-btn-primary qa-btn-sm" disabled={verifyingCredential} onClick={() => openCredentialSettings("codeupToken")}>
+                            {codeupReady ? uiText("管理云效授权", "Manage Codeup access") : uiText("配置云效授权", "Connect Codeup")}
+                          </button>
+                          <p className="qa-hint">{uiText("在个人配置中填写个人访问令牌（PAT）与 HTTPS 克隆账号，返回后继续。", "Enter your personal access token (PAT) and HTTPS clone account in Personal settings, then return here to continue.")}</p>
+                          <details>
+                            <summary>{uiText("直接填写令牌（高级）", "Enter a Codeup token (advanced)")}</summary>
+                            <div className="qa-input-row">
+                              <input
+                                type="text"
+                                className="qa-input"
+                                value={codeupUsername}
+                                onChange={(e) => { setCodeupUsername(e.target.value); setCodeupVerify(null); }}
+                                placeholder={
+                                  codeupReady
+                                    ? uiText(`克隆账号 ${codeupCredential.username}（留空保持不变）`, `Leave blank to keep the clone account ${codeupCredential.username}.`)
+                                    : uiText("HTTPS 克隆账号（个人设置 → HTTPS 密码）", "HTTPS clone account (Personal settings → HTTPS password)")
+                                }
+                                aria-label={uiText("云效 HTTPS 克隆账号", "Codeup HTTPS clone account")}
+                                autoComplete="off"
+                                spellCheck={false}
+                                disabled={verifyingCredential}
+                              />
+                            </div>
+                            <div className="qa-input-row">
+                              <input
+                                type="password"
+                                className="qa-input"
+                                value={codeupToken}
+                                onChange={(e) => { setCodeupToken(e.target.value); setCodeupVerify(null); }}
+                                placeholder={
+                                  codeupReady
+                                    ? uiText("已配置，留空保持不变", "Configured. Leave blank to keep the current token.")
+                                    : uiText("云效个人访问令牌（PAT，授予代码读写权限）", "Codeup personal access token (PAT) with read and write access")
+                                }
+                                aria-label={uiText("云效个人访问令牌", "Codeup personal access token")}
+                                autoComplete="new-password"
+                                disabled={verifyingCredential}
+                              />
+                              <button
+                                type="button"
+                                className="qa-btn qa-btn-outline qa-btn-sm qa-btn-field"
+                                data-hover-ink-control=""
+                                aria-busy={verifyingCodeup || undefined}
+                                disabled={!userId || verifyingCredential || (!codeupToken.trim() && !codeupReady)}
+                                onClick={verifyCodeup}
+                              >
+                                <BusyLabel busy={verifyingCodeup} busyLabel={uiText("校验中…", "Verifying…")}>
+                                  {uiText("校验并连接", "Verify and connect")}
+                                </BusyLabel>
+                              </button>
+                              <a
+                                className="qa-link"
+                                data-hover-ink-control=""
+                                href="https://help.aliyun.com/zh/yunxiao/user-guide/personal-authentication-settings/"
+                                target="_blank"
+                                rel="noopener noreferrer"
+                              >
+                                {uiText("令牌说明 ↗", "Token instructions ↗")}
+                              </a>
+                            </div>
+                            {codeupVerify ? (
+                              <VerifyMessage
+                                result={codeupVerify}
+                                okText={uiText(
+                                  `令牌有效${codeupVerify.login ? `（${codeupVerify.login}）` : ""}`,
+                                  `Token verified${codeupVerify.login ? ` (${codeupVerify.login})` : ""}`,
+                                )}
+                              />
+                            ) : null}
+                          </details>
+                        </div>
+                      </section>
                       <section className="qa-cred-card" aria-labelledby="qa-executors-title">
                         <header className="qa-cred-head">
                           <div>
@@ -1805,7 +1958,7 @@ export default function QuickAccessWizard({
                           <StatusPill ok={cliReady} />
                         </header>
                         <div className="qa-cred-body">
-                          <button type="button" className="qa-btn qa-btn-secondary" disabled={verifyingGit} onClick={() => openCredentialSettings("executors", undefined, { returnToQuickAccess: true })}>{uiText("执行器配置", "Configure executors")}</button>
+                          <button type="button" className="qa-btn qa-btn-secondary" disabled={verifyingCredential} onClick={() => openCredentialSettings("executors", undefined, { returnToQuickAccess: true })}>{uiText("执行器配置", "Configure executors")}</button>
                           <p className="qa-hint">{uiText("在个人配置中保存后，点击「返回快速接入」继续。", "Save in Personal settings, then select Back to quick setup.")}</p>
                         </div>
                       </section>
@@ -1875,7 +2028,7 @@ export default function QuickAccessWizard({
                                     </span>
                                     <strong data-i18n-skip="">{repo.name}</strong>
                                     <code data-i18n-skip="">
-                                      {repo.provider === "github" && repo.webUrl
+                                      {["github", "codeup"].includes(repo.provider) && repo.webUrl
                                         ? repo.webUrl.replace(
                                             /^https?:\/\//,
                                             "",
@@ -1952,8 +2105,8 @@ export default function QuickAccessWizard({
                           <div>
                             <strong>
                               {projectMode === "existing" && projectRepos.length
-                                ? uiText("为该项目添加 GitHub 仓库", "Add a repository to this project")
-                                : uiText("绑定默认 GitHub 仓库", "Link a default repository")}
+                                ? uiText("为该项目添加代码仓库", "Add a repository to this project")
+                                : uiText("绑定默认代码仓库", "Link a default repository")}
                             </strong>
                             <span
                               key={String(bindRepoNow)}
@@ -2070,9 +2223,16 @@ export default function QuickAccessWizard({
                               ) : (
                                 <p key="help" className="qa-hint">
                                   {uiText("支持 Git HTTP(S) 链接或 Git SSH 地址，例如 ", "Enter a Git HTTP(S) or SSH clone URL, such as ")}
-                                  <code>git@gitlab.com:group/repo.git</code>{uiText("。", ".")}
+                                  <code>git@gitlab.com:group/repo.git</code>{uiText("。云效仓库示例 ", ". For Codeup, try ")}
+                                  <code>{uiText("https://codeup.aliyun.com/组织ID/分组/仓库.git", "https://codeup.aliyun.com/org/group/repo.git")}</code>
                                 </p>
                               )}
+                              {parsedRepo?.provider === "codeup" ? (
+                                <p className="qa-hint">
+                                  {uiText("云效 Codeup 将使用 HTTPS 克隆账号和个人访问令牌访问 ", "Codeup will use the HTTPS clone account and personal access token for ")}
+                                  <code data-i18n-skip="">{parsedRepo.cloneUrl}</code>
+                                </p>
+                              ) : null}
                               {selectedRepo?.provider === "ssh" && sshKeysLoaded && !repoAccess.ready ? (
                                 <p className="qa-hint is-error" role="alert">
                                   {sshCredentials.error
@@ -2264,7 +2424,7 @@ export default function QuickAccessWizard({
                   type="button"
                   className="qa-btn qa-btn-ghost"
                   data-hover-ink-control=""
-                  disabled={saving}
+                  disabled={saving || verifyingCredential}
                   onClick={onClose}
                 >
                   {uiText("稍后再说", "Later")}
@@ -2289,7 +2449,7 @@ export default function QuickAccessWizard({
                   type="button"
                   className="qa-btn qa-btn-primary"
                   aria-busy={saving || undefined}
-                  disabled={verifyingGit || ((loading || (activeStep.id === "auth" && credentialsPending)) && !saving)}
+                  disabled={verifyingCredential || ((loading || (activeStep.id === "auth" && credentialsPending)) && !saving)}
                   onClick={nextStep}
                 >
                   <BusyLabel busy={saving} busyLabel={uiText("正在保存…", "Saving…")}>

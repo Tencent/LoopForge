@@ -709,7 +709,8 @@ func (r *DeliveryRepo) MRDeliveryStatesMap(keys []domain.MRDeliveryKey) map[doma
 func (r *DeliveryRepo) MRDeliveryStatesNeedingRefresh(staleBefore time.Time) ([]domain.MRDeliveryState, error) {
 	var rows []mrDeliveryStateRow
 	if err := r.DB.
-		Where("(state NOT IN ('merged', 'closed') OR (state='merged' AND (target_branch='' OR merged_at IS NULL))) AND (checked_at IS NULL OR checked_at < ?)", staleBefore.UTC()).
+		// 云效详情不返回合并时间，目标分支已知的已合并记录无需继续轮询。
+		Where("(state NOT IN ('merged', 'closed') OR (state='merged' AND (target_branch='' OR (merged_at IS NULL AND mr_project NOT LIKE ?)))) AND (checked_at IS NULL OR checked_at < ?)", "codeup:%", staleBefore.UTC()).
 		Order("checked_at IS NULL DESC, checked_at ASC").
 		Find(&rows).Error; err != nil {
 		return nil, err

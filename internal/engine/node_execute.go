@@ -757,7 +757,6 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 		e.loadHandoffText(&current, wf, node.ID)
 	}
 	gitCredentials := sb.credentialSnapshot()
-	gitTok := gitCredentials.GitHTTPCredentials["github.com"].Token
 	ctx = withRunGitCredentials(ctx, sb.credentialSnapshot())
 	ctx = gitwork.WithSSHKeys(e.withSSHKnownHosts(ctx), gitCredentials.GitSSHKeys)
 	ctx = withGitIdentity(ctx, sb.credentialSnapshot().GitUserName, sb.credentialSnapshot().GitUserEmail)
@@ -779,7 +778,7 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 			return nil
 		}
 		if err := prepareRepositories(checkoutCtx, sb.Workspace(), current.RepositoryContexts(), current.UsesConversationWorkspace()); err != nil {
-			return explainGitAuthFailure(fmt.Errorf("repository checkout: %w", err), strings.TrimSpace(gitTok) != "" || len(gitCredentials.GitHTTPCredentials) > 0)
+			return explainGitAuthFailure(fmt.Errorf("repository checkout: %w", err), len(gitCredentials.GitHTTPCredentials) > 0)
 		}
 		for _, rc := range current.RepositoryContexts() {
 			e.observe(runID, node.ID, domain.TelemetryEvent{Category: "sandbox", Name: "repository.checked_out", Phase: "finish", Message: rc.Name + " @ " + rc.WorkBranch, Attributes: map[string]any{"repositoryId": rc.RepositoryID, "repositoryDir": rc.WorkspaceDir, "baseBranch": rc.BaseBranch, "workBranch": rc.WorkBranch}})
@@ -1386,7 +1385,7 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 				}
 				if strings.EqualFold(gate.Mode, domain.VerificationModeMR) {
 					live, _ := e.repo.RunProgress(runID)
-					mrErr := e.verifyRunMRs(live, gitTok, func(rc domain.RepositoryContext) (pushedWork, error) {
+					mrErr := e.verifyRunMRs(live, gitCredentials.GitHTTPCredentials, func(rc domain.RepositoryContext) (pushedWork, error) {
 						target := executionTarget{Scope: domain.ExecutionScopeRepositories, Repository: &rc}
 						out, execErr := gateExec(mrPendingCommand, target, executionTargetSink(func(event domain.TelemetryEvent) {
 							event.Category = "verification"

@@ -148,7 +148,12 @@ func (h *usersHandlers) probeCLIModels(c *gin.Context) {
 		h.probeCursorModels(c, apiKey)
 		return
 	}
-	if baseURL == "" && apiKey == "" {
+	if engine == runtime.AgentCLIQoderCN && baseURL != "" {
+		c.JSON(http.StatusOK, cliModelProbeResult{Error: "Qoder CN 仅支持官方端点（个人访问令牌），不支持自定义 Base URL"})
+		return
+	}
+	// Qoder CN 使用内置目录，即使提供了 PAT 也没有向官方服务发起探测。
+	if baseURL == "" && (apiKey == "" || engine == runtime.AgentCLIQoderCN) {
 		c.JSON(http.StatusOK, cliModelProbeResult{Models: cliModelsWithEfforts(engine, cliModelsOf(assistantEngineBuiltinModels(engine)), ""), Source: "builtin"})
 		return
 	}

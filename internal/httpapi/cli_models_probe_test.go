@@ -3,6 +3,7 @@ package httpapi
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
@@ -306,5 +307,43 @@ gemini-4-argon-high - Gemini 4 Argon High
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("families:\n got %v\nwant %v", got, want)
+	}
+}
+
+// Qoder CN 的内置目录不代表 PAT 已校验，且不允许用自定义地址探测。
+func TestProbeCLIModelsQoderCNOfficialOnly(t *testing.T) {
+	h, owner := workbenchFixture(t)
+	original := assistantEngineDiscover
+	t.Cleanup(func() { assistantEngineDiscover = original })
+	assistantEngineDiscover = func(context.Context, string, bool, string, string) ([]assistantDiscoveredModel, error) {
+		t.Fatal("qodercn must not probe a model endpoint")
+		return nil, nil
+	}
+	handlers := &usersHandlers{deps: h.deps}
+	probe := func(body string) cliModelProbeResult {
+		t.Helper()
+		c, w := workbenchContext(owner, http.MethodPost, "/", bytes.NewBufferString(body))
+		c.Params = gin.Params{{Key: "id", Value: strconv.FormatInt(owner.ID, 10)}}
+		handlers.probeCLIModels(c)
+		if w.Code != http.StatusOK {
+			t.Fatalf("code %d: %s", w.Code, w.Body.String())
+		}
+		var result cliModelProbeResult
+		if err := json.Unmarshal(w.Body.Bytes(), &result); err != nil {
+			t.Fatal(err)
+		}
+		return result
+	}
+	for _, body := range []string{`{"engine":"qodercn"}`, `{"engine":"qodercn","apiKey":"pat","baseUrl":""}`} {
+		out := probe(body)
+		if out.Source != "builtin" || out.Connected || out.Error != "" || len(out.Models) == 0 || out.Models[0].ID != "Auto" {
+			t.Fatalf("Qoder CN 内置目录异常: %+v", out)
+		}
+		if efforts := out.Models[0].DiscoveredReasoningEfforts; efforts == nil || !reflect.DeepEqual(*efforts, domain.ExecutorEffortLevels["qodercn"]) {
+			t.Fatalf("Auto 推理强度异常: %+v", efforts)
+		}
+	}
+	if out := probe(`{"engine":"qodercn","apiKey":"pat","baseUrl":"https://gw.example"}`); !strings.Contains(out.Error, "官方端点") || len(out.Models) != 0 {
+		t.Fatalf("应拒绝自定义 Base URL: %+v", out)
 	}
 }

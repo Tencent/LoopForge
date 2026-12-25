@@ -12,7 +12,7 @@ function repoDrawerError(show){
 }
 function syncRepoDrawerDetect(){
   const f=$('#repoDrawerForm');if(!f)return;
-  const info=parseGongfengRepoURL(f.elements.repoUrl.value),box=$('#repoDrawerDetect');
+  const info=parseGongfengRepoURL(f.elements.repoUrl.value,repoDrawerState.repoId),box=$('#repoDrawerDetect');
   $('#repoDrawerSSH').hidden=info?.provider!=='ssh';
   renderGitSSHMissingHint($('#repoDrawerSSHMissing'),info);
   if(!info){box.hidden=true;return}
@@ -118,7 +118,7 @@ function openRepoDrawer(repoId=''){
   const f=$('#repoDrawerForm');if(!f)return;
   const hasDefault=!projectNeedsDefaultRepository(project);
   const repoAddress=globalThis.LoopForgeGitRepositoryReference(repo);
-  const parsedName=parseGongfengRepoURL(repoAddress)?.name||'';
+  const parsedName=parseGongfengRepoURL(repoAddress,repo?.id)?.name||'';
   Object.assign(repoDrawerState,{projectId,repoId:repo?.id||'',nameTouched:!!repo&&!!repo.name&&repo.name!==parsedName,saving:false,returnFocus:document.activeElement});
   f.elements.id.value=repo?.id||'';
   f.elements.repoUrl.value=repoAddress;
@@ -150,6 +150,11 @@ function openRepoDrawer(repoId=''){
     f.elements.defaultBranch.value=repository.default_branch||'main';
     syncRepoDrawerDetect();
   });
+  if(typeof mountCodeupRepoPicker==='function')mountCodeupRepoPicker(drawer.querySelector('[data-codeup-repositories]'),repository=>{
+    f.elements.repoUrl.value=repository.html_url||repository.clone_url;
+    f.elements.defaultBranch.value=repository.default_branch||'main';
+    syncRepoDrawerDetect();
+  });
   setTimeout(()=>f.elements.repoUrl.focus(),120);
 }
 function closeRepoDrawer(opt){
@@ -161,7 +166,7 @@ function closeRepoDrawer(opt){
 }
 function repoDrawerPayload(f,info){
   const existing=(state.data.repositories||[]).find(r=>r.id===repoDrawerState.repoId)||{};
-  const payload={...existing,id:existing.id||undefined,projectId:repoDrawerState.projectId,provider:info.provider||'gongfeng',name:f.elements.name.value.trim()||info.name,gongfengProjectId:info.project,webUrl:info.webUrl,cloneUrl:info.cloneUrl,defaultBranch:f.elements.defaultBranch.value.trim()||'main',integrateBranch:f.elements.integrateBranch.value.trim(),localPath:f.elements.localPath.value.trim(),repoUrl:f.elements.repoUrl.value.trim()};
+  const payload={...existing,id:existing.id||undefined,projectId:repoDrawerState.projectId,provider:info.provider||'gongfeng',name:f.elements.name.value.trim()||info.name,gongfengProjectId:info.project,webUrl:info.webUrl,cloneUrl:info.cloneUrl,defaultBranch:f.elements.defaultBranch.value.trim()||'main',integrateBranch:f.elements.integrateBranch.value.trim(),localPath:f.elements.localPath.value.trim(),repoUrl:info.provider==='codeup'?info.cloneUrl:f.elements.repoUrl.value.trim()};
   const preferred=f.elements.preferredSandboxId?.value;
   if(preferred!=null&&preferred!==(existing.preferredSandboxId||''))payload.preferredSandboxId=preferred;
   else delete payload.preferredSandboxId;
@@ -182,7 +187,7 @@ async function saveProjectDefaultRepository(project,repoId){
 async function saveRepoDrawer(e){
   e.preventDefault();
   if(repoDrawerState.saving)return;
-  const f=e.currentTarget,info=parseGongfengRepoURL(f.elements.repoUrl.value);
+  const f=e.currentTarget,info=parseGongfengRepoURL(f.elements.repoUrl.value,repoDrawerState.repoId);
   if(!info){repoDrawerError(true);f.elements.repoUrl.focus();return}
   const projectId=repoDrawerState.projectId,project=(state.data.projects||[]).find(p=>p.id===projectId);
   if(!project)return toast('请先保存项目','warn');

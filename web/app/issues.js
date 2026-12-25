@@ -1044,10 +1044,16 @@ function issueFromForm(){
 // repoDisplayPath shows host/path for a parsed repository, e.g. github.com/owner/name.
 function repoDisplayPath(info,fallback=''){return info?.provider==='ssh'?(info.project||info.cloneUrl||fallback):info?.webUrl?String(info.webUrl).replace(/^https?:\/\//,''):String(fallback||'')}
 function repoProviderLabel(info){
-  const labels={ssh:'Git SSH',http:'Git HTTP',https:'Git HTTPS',github:'GitHub',gongfeng:'工蜂'};
+  const labels={ssh:'Git SSH',http:'Git HTTP',https:'Git HTTPS',github:'GitHub',codeup:'云效 Codeup',gongfeng:'工蜂'};
   return labels[info?.provider]||'Git';
 }
-function parseGongfengRepoURL(raw){
+function parseGongfengRepoURL(raw,repoId=''){
+  const codeupInfo=globalThis.LoopForgeCodeupRepo?.(raw);
+  if(codeupInfo){
+    // 只修改已有 SSH 仓库的分支等信息时，保留原有的密钥认证方式。
+    const unchangedSSH=repoId&&state.data?.repositories?.some(repo=>repo.id===repoId&&repo.provider==='ssh'&&repo.cloneUrl===raw.trim());
+    return unchangedSSH?globalThis.LoopForgeGitSSH(raw):codeupInfo;
+  }
   const sshInfo=globalThis.LoopForgeGitSSH?.(raw);if(sshInfo)return sshInfo;
   if(globalThis.LoopForgeExplicitHTTPClone(raw))return globalThis.LoopForgeGitHTTPRepository(raw);
   const managed=globalThis.LoopForgeGongfengRepository?.(raw,state.data?.gongfengHost);if(managed)return managed;
@@ -1058,8 +1064,7 @@ function parseGongfengRepoURL(raw){
   return globalThis.LoopForgeGitHTTPRepository(raw);
 }
 // fillRepositoryFromLink 把解析结果填进空缺字段；显式填过的字段不覆盖。
-function fillRepositoryFromLink(url,fill){
-  const info=parseGongfengRepoURL(url);
+function fillRepositoryFromLink(url,fill,info=parseGongfengRepoURL(url)){
   if(!info)return false;
   fill.gongfengProjectId=['ssh','http','https'].includes(info.provider)?'':info.project;
   if(!String(fill.name||'').trim())fill.name=info.name;
@@ -1069,27 +1074,63 @@ function fillRepositoryFromLink(url,fill){
 }
 function renderRepositoryCredentialHint(){
   const host=$('#repositoryCredentialHint');if(!host)return;
-  const remote=parseGongfengRepoURL($('#repositoryForm')?.elements.repoUrl?.value),ssh=remote?.provider==='ssh',user=userById(state.currentUser?.id)||{};
+  const fields=$('#repositoryForm')?.elements,remote=parseGongfengRepoURL(fields?.repoUrl?.value,fields?.id?.value);
+  const ssh=remote?.provider==='ssh',user=userById(state.currentUser?.id)||{};
   host.classList.toggle('git-ssh-missing',ssh);
   host.classList.toggle('repository-credential-hint',!ssh);
   if(ssh){host.setAttribute('role','alert');return renderGitSSHMissingHint(host,remote)}
   host.sshHintVersion=(host.sshHintVersion||0)+1;
   host.hidden=false;
   host.removeAttribute('role');
-  const configured=!!user.gitHttpCredentialsConfigured;
-  const title=configured?'已配置 Git 访问令牌':'仓库可以先保存，代码任务还需要 Token';
-  const message=configured?'请确认 Token 已获得目标仓库的访问和写入权限。LOOP 使用需求责任人的 Token，未指定时使用项目 Owner 的 Token。':'使用仓库进行需求分析、访问私有代码或提交 PR 前，请先配置 Git 访问令牌。LOOP 使用需求责任人的 Token，未指定时使用项目 Owner 的 Token。';
+  const codeup=remote?.provider==='codeup';
+  const configured=codeup?!!(user.codeupCredentialConfigured||(typeof codeupCredentialRecord==='function'&&codeupCredentialRecord(user))):!!user.gitHttpCredentialsConfigured;
+  const title=codeup
+    ?(configured?'已配置云效仓库授权':'仓库可以先保存，代码任务还需要云效授权')
+    :(configured?'已配置 Git 访问令牌':'仓库可以先保存，代码任务还需要 Token');
+  const message=codeup
+    ?(configured?'请确认令牌已获得目标仓库的读写权限。LOOP 使用需求责任人的令牌，未指定时使用项目 Owner 的令牌。':'使用云效仓库进行需求分析、访问私有代码或提交合并请求前，请先配置云效仓库授权（个人访问令牌 PAT + HTTPS 克隆账号）。LOOP 使用需求责任人的凭据，未指定时使用项目 Owner 的凭据。')
+    :(configured?'请确认 Token 已获得目标仓库的访问和写入权限。LOOP 使用需求责任人的 Token，未指定时使用项目 Owner 的 Token。':'使用仓库进行需求分析、访问私有代码或提交 PR 前，请先配置 Git 访问令牌。LOOP 使用需求责任人的 Token，未指定时使用项目 Owner 的 Token。');
   host.dataset.configured=String(configured);
-  host.innerHTML=`<div><b>${escapeHTML(title)}</b><p>${escapeHTML(message)}</p></div><button type="button" class="button ghost small" data-repository-configure-token>${configured?'个人设置':'配置 Git 访问令牌'}</button>`;
+  host.innerHTML=`<div><b>${escapeHTML(title)}</b><p>${escapeHTML(message)}</p></div><button type="button" class="button ghost small" data-repository-configure-token>${configured?'个人设置':codeup?'配置云效仓库授权':'配置 Git 访问令牌'}</button>`;
   host.querySelector('[data-repository-configure-token]').onclick=()=>{
-    $('#repositoryModal').classList.remove('open');gotoCredential('gitHttpCredentials');
+    $('#repositoryModal').classList.remove('open');gotoCredential(codeup?'codeupToken':'gitHttpCredentials');
   };
 }
 function renderRepositoryList(){renderRepositoryCredentialHint();const project=(state.data.projects||[]).find(p=>p.id===state.projectFilter),repos=(state.data.repositories||[]).filter(r=>r.projectId===state.projectFilter);$('#repositoryProjectHint').textContent=lfT(`当前项目：${project?.name||'—'}。粘贴 GitHub 链接或 Git SSH 地址；集成分支用于检查多个 LOOP 执行后是否存在合并冲突，可留空。`,`Project: ${project?.name||'—'}. Paste a GitHub URL or Git SSH address; integration branch checks merge conflicts across LOOP runs (optional).`);$('#repositoryList').innerHTML=repos.map(r=>`<button type="button" data-edit-repo="${escapeHTML(r.id)}"><b data-i18n-skip>${escapeHTML(r.name)}</b><span>${escapeHTML(r.gongfengProjectId||r.cloneUrl)} · 主分支 ${escapeHTML(r.defaultBranch||'master')} · 集成分支 ${escapeHTML(r.integrateBranch||'未配置')}</span><em>${project?.defaultRepositoryId===r.id?'默认仓库':'编辑'}</em></button>`).join('')||'<p>当前项目还没有绑定代码仓库。</p>';$('#repositoryList').querySelectorAll('[data-edit-repo]').forEach(b=>b.onclick=()=>fillRepositoryForm((state.data.repositories||[]).find(r=>r.id===b.dataset.editRepo)))}
 function fillRepositoryForm(repo={}){const f=$('#repositoryForm');['id','name','gongfengProjectId','webUrl','cloneUrl','localPath'].forEach(k=>{if(f.elements[k])f.elements[k].value=repo[k]||''});if(f.elements.repoUrl)f.elements.repoUrl.value=globalThis.LoopForgeGitRepositoryReference(repo);
-  const nameField=$('#repositoryNameField');if(nameField)nameField.hidden=!repo.id;f.elements.defaultBranch.value=repo.defaultBranch||'master';f.elements.integrateBranch.value=repo.integrateBranch||'';const project=(state.data.projects||[]).find(p=>p.id===state.projectFilter);f.elements.makeDefault.checked=!project?.defaultRepositoryId||project.defaultRepositoryId===repo.id;if(f.elements.repoUrl){f.elements.repoUrl.oninput=renderRepositoryCredentialHint;f.elements.repoUrl.onchange=()=>{renderRepositoryCredentialHint();const form=f.elements,fill={name:form.name.value,gongfengProjectId:form.gongfengProjectId.value,webUrl:form.webUrl.value,cloneUrl:form.cloneUrl.value};if(fillRepositoryFromLink(form.repoUrl.value,fill)){form.name.value=fill.name;form.gongfengProjectId.value=fill.gongfengProjectId;form.webUrl.value=fill.webUrl;form.cloneUrl.value=fill.cloneUrl}}};renderRepositoryCredentialHint()}
+  const nameField=$('#repositoryNameField');if(nameField)nameField.hidden=!repo.id;f.elements.defaultBranch.value=repo.defaultBranch||'master';f.elements.integrateBranch.value=repo.integrateBranch||'';const project=(state.data.projects||[]).find(p=>p.id===state.projectFilter);f.elements.makeDefault.checked=!project?.defaultRepositoryId||project.defaultRepositoryId===repo.id;if(f.elements.repoUrl){f.elements.repoUrl.oninput=renderRepositoryCredentialHint;f.elements.repoUrl.onchange=()=>{renderRepositoryCredentialHint();const form=f.elements,fill={name:form.name.value,gongfengProjectId:form.gongfengProjectId.value,webUrl:form.webUrl.value,cloneUrl:form.cloneUrl.value};if(fillRepositoryFromLink(form.repoUrl.value,fill,parseGongfengRepoURL(form.repoUrl.value,form.id.value))){form.name.value=fill.name;form.gongfengProjectId.value=fill.gongfengProjectId;form.webUrl.value=fill.webUrl;form.cloneUrl.value=fill.cloneUrl}}};renderRepositoryCredentialHint()}
 function openRepositoryModal(){if(!state.projectFilter)return toast('请先选择项目');gitSSHKeyCache=null;fillRepositoryForm();renderRepositoryList();$('#repositoryModal').classList.add('open')}
-async function saveRepository(e){e.preventDefault();const f=e.currentTarget,project=(state.data.projects||[]).find(p=>p.id===state.projectFilter);if(f.elements.repoUrl){const fill={name:f.elements.name.value,gongfengProjectId:f.elements.gongfengProjectId.value,webUrl:f.elements.webUrl.value,cloneUrl:f.elements.cloneUrl.value};if(fillRepositoryFromLink(f.elements.repoUrl.value,fill)){f.elements.name.value=fill.name;f.elements.gongfengProjectId.value=fill.gongfengProjectId;f.elements.webUrl.value=fill.webUrl;f.elements.cloneUrl.value=fill.cloneUrl}}const payload={id:f.elements.id.value,projectId:state.projectFilter,provider:(parseGongfengRepoURL(f.elements.repoUrl?.value)?.provider||'gongfeng'),name:f.elements.name.value.trim(),gongfengProjectId:f.elements.gongfengProjectId.value.trim(),webUrl:f.elements.webUrl.value.trim(),cloneUrl:f.elements.cloneUrl.value.trim(),defaultBranch:f.elements.defaultBranch.value.trim(),integrateBranch:f.elements.integrateBranch.value.trim(),localPath:f.elements.localPath.value.trim(),repoUrl:f.elements.repoUrl?f.elements.repoUrl.value.trim():''};try{const repo=await api('/api/repositories',{method:payload.id?'PUT':'POST',body:JSON.stringify(payload)}),idx=(state.data.repositories||[]).findIndex(r=>r.id===repo.id);if(idx>=0)state.data.repositories[idx]=repo;else(state.data.repositories||(state.data.repositories=[])).push(repo);if(f.elements.makeDefault.checked&&project){const saved=await api('/api/projects',{method:'PUT',body:JSON.stringify({...project,defaultRepositoryId:repo.id})});if(saved&&saved.id){const pi=(state.data.projects||[]).findIndex(p=>p.id===saved.id);if(pi>=0)state.data.projects[pi]=saved;project.defaultRepositoryId=repo.id}else project.defaultRepositoryId=repo.id}fillRepositoryForm(repo);renderRepositoryList();renderIssues();toast(repo.provider==='ssh'?'仓库已保存；检出和推送使用 Git SSH 密钥。':(userById(state.currentUser?.id)||{}).gitHubCredentialConfigured?'Git 仓库绑定已保存':'仓库已保存；配置 Git 访问令牌 后才能进行代码交付。')}catch(err){toast(err.message)}}
+async function saveRepository(e){
+  e.preventDefault();
+  const fields=e.currentTarget.elements,project=(state.data.projects||[]).find(p=>p.id===state.projectFilter);
+  const id=fields.id.value,repoUrl=fields.repoUrl?.value.trim()||'';
+  const info=parseGongfengRepoURL(repoUrl,id);
+  const payload={
+    id,projectId:state.projectFilter,provider:info?.provider||'gongfeng',
+    name:fields.name.value.trim(),gongfengProjectId:fields.gongfengProjectId.value.trim(),
+    webUrl:fields.webUrl.value.trim(),cloneUrl:fields.cloneUrl.value.trim(),
+    defaultBranch:fields.defaultBranch.value.trim(),integrateBranch:fields.integrateBranch.value.trim(),
+    localPath:fields.localPath.value.trim(),repoUrl:info?.provider==='codeup'?info.cloneUrl:repoUrl,
+  };
+  fillRepositoryFromLink(repoUrl,payload,info);
+  try{
+    const repo=await api('/api/repositories',{method:id?'PUT':'POST',body:JSON.stringify(payload)});
+    const list=state.data.repositories||(state.data.repositories=[]),idx=list.findIndex(r=>r.id===repo.id);
+    if(idx>=0)list[idx]=repo;else list.push(repo);
+    if(fields.makeDefault.checked&&project){
+      const saved=await api('/api/projects',{method:'PUT',body:JSON.stringify({...project,defaultRepositoryId:repo.id})});
+      if(saved?.id){
+        const pi=state.data.projects.findIndex(p=>p.id===saved.id);
+        if(pi>=0)state.data.projects[pi]=saved;
+      }
+      project.defaultRepositoryId=repo.id;
+    }
+    fillRepositoryForm(repo);renderRepositoryList();renderIssues();
+    const user=userById(state.currentUser?.id)||{};
+    const configured=repo.provider==='codeup'?user.codeupCredentialConfigured||codeupCredentialRecord(user):user.gitHubCredentialConfigured;
+    toast(repo.provider==='ssh'?'仓库已保存；检出和推送使用 Git SSH 密钥。':configured?'Git 仓库绑定已保存':'仓库已保存；配置 Git 访问令牌 后才能进行代码交付。');
+  }catch(err){toast(err.message)}
+}
 function fillImportTAPDWorkflow(){
   const select=$('#importTAPDWorkflow');
   if(!select)return;

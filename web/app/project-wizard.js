@@ -4,7 +4,7 @@
 const pwText = (zh, en) => globalThis.lfT?.(zh, en) ?? zh;
 const PROJECT_WIZARD_STEPS=[
   {id:'basic',title:'基本信息',desc:pwText('名称与默认 LOOP','Project name and default LOOP')},
-  {id:'repos',title:'代码仓库',desc:pwText('绑定 Git 仓库','Link a Git repository')},
+  {id:'repos',title:'代码仓库',desc:pwText('绑定 GitHub / 云效仓库','Link a GitHub or Codeup repository')},
   {id:'members',title:'项目成员',desc:pwText('Owner 与协作成员','Owner and collaborators')},
   {id:'tapd',title:'TAPD 集成',desc:pwText('可选，导入 TAPD 需求','Optional TAPD requirement import')},
   {id:'done',title:'完成',desc:pwText('开始使用新项目','Start using the project')},
@@ -109,10 +109,10 @@ async function projectWizardCreate(){
 async function projectWizardAddRepo(){
   const w=projectWizard,project=projectWizardProject();if(!w||w.saving||!project)return false;
   const url=String(w.repo.url||'').trim(),info=parseGongfengRepoURL(url);
-  if(!info)return projectWizardFail(url?'请输入有效的 Git HTTP(S) 链接或 Git SSH 地址。':'请先粘贴 Git 仓库地址','repoUrl');
+  if(!info)return projectWizardFail(url?'请输入有效的 Git HTTP(S) 链接或 Git SSH 地址。云效 Codeup 仓库请粘贴 HTTPS 链接。':'请先粘贴 GitHub、云效 Codeup 链接或 Git SSH 地址','repoUrl');
   const transportOnly=['ssh','http','https'].includes(info.provider);
   if(projectWizardRepos().some(r=>transportOnly?r.cloneUrl===info.cloneUrl:r.gongfengProjectId===info.project))return projectWizardFail(pwText(`仓库 ${repoDisplayPath(info,info.project)} 已经绑定到这个项目`,`Repository ${repoDisplayPath(info,info.project)} is already linked to this project`),'repoUrl');
-  const payload={projectId:project.id,provider:info.provider||'gongfeng',name:info.name,gongfengProjectId:transportOnly?'':info.project,webUrl:info.webUrl,cloneUrl:info.cloneUrl,defaultBranch:String(w.repo.branch||'').trim()||'main',integrateBranch:String(w.repo.integrate||'').trim(),localPath:'',repoUrl:url};
+  const payload={projectId:project.id,provider:info.provider||'gongfeng',name:info.name,gongfengProjectId:transportOnly?'':info.project,webUrl:info.webUrl,cloneUrl:info.cloneUrl,defaultBranch:String(w.repo.branch||'').trim()||'main',integrateBranch:String(w.repo.integrate||'').trim(),localPath:'',repoUrl:info.provider==='codeup'?info.cloneUrl:url};
   const makeDefault=projectNeedsDefaultRepository(project);
   let defaultError='';
   const repo=await projectWizardRequest(async()=>{
@@ -270,16 +270,18 @@ function projectWizardBasicHTML(w){
 }
 function projectWizardRepoHint(url){
   const raw=String(url||'').trim(),info=raw?parseGongfengRepoURL(raw):null;
-  if(!raw)return pwText('例如 https://github.com/owner/repo 或 git clone http://git.example.org/team/repo.git','For example, https://github.com/owner/repo or git clone http://git.example.org/team/repo.git');
+  if(!raw)return pwText('例如 https://github.com/owner/repo、https://codeup.aliyun.com/组织ID/分组/仓库.git 或 git clone http://git.example.org/team/repo.git','For example, https://github.com/owner/repo, https://codeup.aliyun.com/orgId/group/repo.git or git clone http://git.example.org/team/repo.git');
+  if(info?.provider==='codeup')return pwText(`识别为云效 Codeup · <b>${escapeHTML(info.name)}</b>。克隆与推送使用个人配置中的云效仓库授权（PAT + HTTPS 克隆账号）。`,`Detected Yunxiao Codeup · <b>${escapeHTML(info.name)}</b>. Clone and push use the Codeup PAT and HTTPS clone account in Personal Settings.`);
   if(info?.provider==='ssh')return pwText(`识别为 Git SSH · <b>${escapeHTML(info.name)}</b>。请平台管理员在「平台管理 → Git 主机信任」登记主机公钥，并在个人配置中添加 Git SSH 密钥。`,`Detected Git SSH · <b>${escapeHTML(info.name)}</b>. Register the host key under Platform Admin → Git Host Trust and add a Git SSH key in Personal Settings.`);
-  return info?pwText(`识别为 <b>${escapeHTML(info.name)}</b> · ${escapeHTML(repoDisplayPath(info,info.project))}`,`Detected <b>${escapeHTML(info.name)}</b> · ${escapeHTML(repoDisplayPath(info,info.project))}`):'请输入 Git HTTP(S) 链接或 Git SSH 地址';
+  return info?pwText(`识别为 <b>${escapeHTML(info.name)}</b> · ${escapeHTML(repoDisplayPath(info,info.project))}`,`Detected <b>${escapeHTML(info.name)}</b> · ${escapeHTML(repoDisplayPath(info,info.project))}`):'请输入 Git HTTP(S)、云效 Codeup 链接或 Git SSH 地址';
 }
 function projectWizardReposHTML(w){
   const project=projectWizardProject()||{},repos=projectWizardRepos();
-  const list=repos.map(r=>{const path=r.cloneUrl||r.gongfengProjectId||'',name=r.name||path||r.id,shown=repoDisplayPath(parseGongfengRepoURL(globalThis.LoopForgeGitRepositoryReference(r)),path);return `<div class="pw-repo" data-pw-repo="${escapeHTML(r.id)}"><span class="pw-repo-ic">${pwIcon('repo',14,1.9)}</span><b title="${escapeHTML(name)}">${escapeHTML(name)}</b><code title="${escapeHTML(shown)}">${escapeHTML(shown)}</code><small>${escapeHTML(r.defaultBranch||'main')}</small>${r.integrateBranch?`<small title="集成分支">${escapeHTML(r.integrateBranch)}</small>`:''}${r.id===project.defaultRepositoryId?'<small class="is-def">默认</small>':''}<button type="button" class="pw-repo-rm" data-pw-repo-remove="${escapeHTML(r.id)}" title="移除" aria-label="${escapeHTML(pwText(`移除仓库 ${name}`,`Remove repository ${name}`))}">${pwIcon('x',14)}</button></div>`}).join('');
+  const list=repos.map(r=>{const path=r.cloneUrl||r.gongfengProjectId||'',name=r.name||path||r.id,shown=repoDisplayPath(parseGongfengRepoURL(globalThis.LoopForgeGitRepositoryReference(r),r.id),path);return `<div class="pw-repo" data-pw-repo="${escapeHTML(r.id)}"><span class="pw-repo-ic">${pwIcon('repo',14,1.9)}</span><b title="${escapeHTML(name)}">${escapeHTML(name)}</b><code title="${escapeHTML(shown)}">${escapeHTML(shown)}</code><small>${escapeHTML(r.defaultBranch||'main')}</small>${r.integrateBranch?`<small title="集成分支">${escapeHTML(r.integrateBranch)}</small>`:''}${r.id===project.defaultRepositoryId?'<small class="is-def">默认</small>':''}<button type="button" class="pw-repo-rm" data-pw-repo-remove="${escapeHTML(r.id)}" title="移除" aria-label="${escapeHTML(pwText(`移除仓库 ${name}`,`Remove repository ${name}`))}">${pwIcon('x',14)}</button></div>`}).join('');
   const body=(list?`<div class="pw-repo-list">${list}</div>`:'')
     +'<div data-github-repositories></div>'
-    +pwField('Git 仓库地址',`<input class="pw-input pw-mono" id="pwRepoUrl" name="repoUrl" value="${escapeHTML(w.repo.url)}" placeholder="https://github.com/owner/repo" spellcheck="false" autocomplete="off">`,{for:'pwRepoUrl',hint:projectWizardRepoHint(w.repo.url),hintAttrs:' data-pw-repo-hint'})
+    +'<div data-codeup-repositories></div>'
+    +pwField('GitHub / 云效链接或 Git 仓库地址',`<input class="pw-input pw-mono" id="pwRepoUrl" name="repoUrl" value="${escapeHTML(w.repo.url)}" placeholder="https://github.com/owner/repo" spellcheck="false" autocomplete="off">`,{for:'pwRepoUrl',hint:projectWizardRepoHint(w.repo.url),hintAttrs:' data-pw-repo-hint'})
     +`<div class="pw-row2">${pwField('主分支',`<input class="pw-input pw-mono" id="pwRepoBranch" name="repoBranch" value="${escapeHTML(w.repo.branch)}" placeholder="main" spellcheck="false">`,{for:'pwRepoBranch'})}${pwField('集成分支',`<input class="pw-input pw-mono" id="pwRepoIntegrate" name="repoIntegrate" value="${escapeHTML(w.repo.integrate)}" placeholder="可选" spellcheck="false">`,{for:'pwRepoIntegrate'})}</div>`
     +`<div><button type="button" class="pw-btn pw-btn-outline pw-btn-sm" data-pw-action="add-repo"${w.saving?' disabled':''}>＋ 添加仓库</button></div>`;
   const projectName=escapeHTML(project.name||'');
@@ -366,6 +368,11 @@ function renderProjectWizard(){
   bindUserSearches(host);
   if(w.step==='repos'&&typeof mountGitHubRepoPicker==='function')mountGitHubRepoPicker(host.querySelector('[data-github-repositories]'),repository=>{
     w.repo.url=repository.html_url;w.repo.branch=repository.default_branch||'main';
+    const url=host.querySelector('[name="repoUrl"]'),branch=host.querySelector('[name="repoBranch"]');
+    url.value=w.repo.url;branch.value=w.repo.branch;syncProjectWizardField(url);
+  });
+  if(w.step==='repos'&&typeof mountCodeupRepoPicker==='function')mountCodeupRepoPicker(host.querySelector('[data-codeup-repositories]'),repository=>{
+    w.repo.url=repository.html_url||repository.clone_url;w.repo.branch=repository.default_branch||'main';
     const url=host.querySelector('[name="repoUrl"]'),branch=host.querySelector('[name="repoBranch"]');
     url.value=w.repo.url;branch.value=w.repo.branch;syncProjectWizardField(url);
   });

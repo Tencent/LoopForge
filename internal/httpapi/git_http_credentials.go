@@ -50,7 +50,7 @@ func (h *usersHandlers) gitHTTPCredentials(c *gin.Context) {
 		if !decodeLimit(c, &input, 16<<10) {
 			return
 		}
-		cred, err := h.gitHTTPCredentialFromInput(c.Request.Context(), id, input)
+		cred, err := gitHTTPCredentialFromInput(input)
 		if err != nil {
 			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 			return
@@ -102,9 +102,8 @@ func respondGitHTTPCredentialError(c *gin.Context, err error) {
 	}
 }
 
-// gitHTTPCredentialFromInput validates the form. The platform defaults to
-// GitHub for github.com and "other" elsewhere.
-func (h *usersHandlers) gitHTTPCredentialFromInput(ctx context.Context, userID int64, input gitHTTPCredentialInput) (domain.GitHTTPCredentialSecret, error) {
+// 校验候选令牌和保存凭据共用主机、账号及令牌格式检查。
+func gitHTTPCredentialFromInput(input gitHTTPCredentialInput) (domain.GitHTTPCredentialSecret, error) {
 	endpoint, err := domain.ParseGitHTTPEndpoint(input.Host)
 	if err != nil {
 		return domain.GitHTTPCredentialSecret{}, err
@@ -118,11 +117,17 @@ func (h *usersHandlers) gitHTTPCredentialFromInput(ctx context.Context, userID i
 	if host == "github.com" {
 		platform = domain.GitPlatformGitHub
 	}
+	if host == domain.CodeupRepoHost {
+		platform = domain.GitPlatformCodeup
+	}
 	if endpoint.Scheme != "http" && strings.TrimSpace(input.Platform) != "" {
 		var ok bool
 		if platform, ok = domain.NormalizeGitPlatform(input.Platform); !ok {
-			return domain.GitHTTPCredentialSecret{}, errors.New("平台只能是 github、gitlab 或 other")
+			return domain.GitHTTPCredentialSecret{}, errors.New("平台只能是 github、gitlab、codeup 或 other")
 		}
+	}
+	if platform == domain.GitPlatformCodeup && host != domain.CodeupRepoHost {
+		return domain.GitHTTPCredentialSecret{}, errors.New("云效 Codeup 的主机必须是 codeup.aliyun.com")
 	}
 	username := strings.TrimSpace(input.Username)
 	if len(username) > 128 || strings.ContainsRune(username, ':') || strings.IndexFunc(username, unicode.IsControl) >= 0 {
@@ -211,6 +216,9 @@ func verifyGitHTTPToken(ctx context.Context, cred domain.GitHTTPCredentialSecret
 			}
 		}
 		return res
+	}
+	if cred.Platform == domain.GitPlatformCodeup {
+		return verifyCodeupToken(ctx, cred, client)
 	}
 	base := cred.APIBase()
 	if base == "" {
