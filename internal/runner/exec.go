@@ -41,6 +41,7 @@ type eventBatcher struct {
 	size         int
 	buf          []domain.RunnerTaskEvent
 	tail         []string
+	stderrTail   []string
 	observer     *flowruntime.ProtocolObserver
 	lastActivity time.Time
 }
@@ -132,7 +133,7 @@ func (d *Daemon) executeSandboxProcess(ctx context.Context, task domain.RunnerTa
 			result.exitCode = exitCode(err)
 			if err != nil {
 				result.status = domain.RunnerTaskFailed
-				result.errMsg = err.Error()
+				result.errMsg = batcher.failureError(err)
 				result.recoveryState = runnerErrorRecoveryState(err)
 			} else {
 				result.status = domain.RunnerTaskSuccess
@@ -216,6 +217,12 @@ func (b *eventBatcher) add(typ, data string) {
 	if typ == "stdout" {
 		b.tail = append(b.tail, data)
 	}
+	if typ == "stderr" {
+		b.stderrTail = append(b.stderrTail, data)
+		if len(b.stderrTail) > 40 {
+			b.stderrTail = b.stderrTail[len(b.stderrTail)-40:]
+		}
+	}
 }
 
 func (b *eventBatcher) addLine(typ, line string) {
@@ -294,6 +301,20 @@ func (b *eventBatcher) result() string {
 		joined = joined[len(joined)-resultTailBytes:]
 	}
 	return joined
+}
+
+func (b *eventBatcher) failureError(err error) string {
+	if err == nil {
+		return ""
+	}
+	message := err.Error()
+	b.mu.Lock()
+	stderr := strings.TrimSpace(strings.Join(b.stderrTail, "\n"))
+	b.mu.Unlock()
+	if stderr == "" || strings.Contains(message, stderr) {
+		return message
+	}
+	return message + "\n最近的 stderr：" + tailString(stderr, 4000)
 }
 
 func (b *eventBatcher) visibleOutput() string {
@@ -472,7 +493,7 @@ func (d *Daemon) executeHostCommand(ctx context.Context, task domain.RunnerTask,
 			result.exitCode = code
 			if err != nil {
 				result.status = domain.RunnerTaskFailed
-				result.errMsg = err.Error()
+				result.errMsg = batcher.failureError(err)
 				result.recoveryState = runnerErrorRecoveryState(err)
 			} else {
 				result.status = domain.RunnerTaskSuccess
