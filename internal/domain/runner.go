@@ -203,6 +203,10 @@ const RunnerVersionDockerExit = "0.13.8"
 // AGENTFLOW_TASK_ID and AGENTFLOW_AGENT_ID on every command a task runs.
 const RunnerVersionTaskIdentityEnv = "0.13.9"
 
+// RunnerVersionTaskHooks runs the TaskStart and TaskEnd hooks the runner's
+// operator declares in task-hooks.json beside the runner's state file.
+const RunnerVersionTaskHooks = "0.13.10"
+
 const (
 	RunnerDockerExitConfirmed   = "confirmed"
 	RunnerDockerExitUnconfirmed = "unconfirmed"

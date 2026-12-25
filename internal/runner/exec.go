@@ -7,9 +7,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"os/exec"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"syscall"
@@ -43,12 +45,15 @@ type eventBatcher struct {
 	tail         []string
 	observer     *flowruntime.ProtocolObserver
 	lastActivity time.Time
+	// secrets are the TaskStart hooks' env values; redact masks them in every event.
+	secrets map[string]string
+	redact  func(string) string
 }
 
 // executeSandboxProcess runs a prepared command through a sandbox created on
 // the execution machine while retaining the runner task lease and streaming
 // process events back to the control plane.
-func (d *Daemon) executeSandboxProcess(ctx context.Context, task domain.RunnerTask, sandbox flowruntime.Sandbox, command flowruntime.CommandSpec) execResult {
+func (d *Daemon) executeSandboxProcess(ctx context.Context, task domain.RunnerTask, sandbox flowruntime.Sandbox, command flowruntime.CommandSpec) (result execResult) {
 	batcher := newEventBatcher(task, d.client)
 	command, closeInput, err := batcher.observer.OpenSOPInput(command)
 	if err != nil {
@@ -58,7 +63,23 @@ func (d *Daemon) executeSandboxProcess(ctx context.Context, task domain.RunnerTa
 	if err := d.client.StartTask(ctx, task.ID); err != nil {
 		return execResult{status: domain.RunnerTaskFailed, errMsg: fmt.Sprintf("start: %v", err)}
 	}
-	execCtx, cancel := context.WithCancel(ctx)
+	hooks, hookEnv, stop := d.startTaskHooks(ctx, task, batcher)
+	// Registered first, so it runs last: the command is gone by then.
+	defer func() { d.endTaskHooks(ctx, task, batcher, hooks, result, stop == nil) }()
+	if stop != nil {
+		return *stop
+	}
+	// The hooks' values join the project credentials: masked in output, passed to docker by name only.
+	commandCtx := ctx
+	if free := freeTaskHookEnv(task, command, hookEnv); len(free) > 0 {
+		credentials := maps.Clone(task.ProjectCredentialEnv)
+		if credentials == nil {
+			credentials = map[string]string{}
+		}
+		maps.Copy(credentials, free)
+		commandCtx = flowruntime.WithProjectCredentialEnv(ctx, credentials)
+	}
+	execCtx, cancel := context.WithCancel(commandCtx)
 	defer cancel()
 	drainDeadline := batcher.observer.SOPDrainDeadline(execCtx)
 	type outcome struct {
@@ -114,7 +135,7 @@ func (d *Daemon) executeSandboxProcess(ctx context.Context, task domain.RunnerTa
 			}
 			batcher.finalizeProtocol(err == nil)
 			batcher.flush(context.Background())
-			result := execResult{result: batcher.taskResult(completed.output), dockerExit: completed.dockerExit}
+			result := execResult{result: batcher.masked(batcher.taskResult(completed.output)), dockerExit: completed.dockerExit}
 			if result.dockerExit == domain.RunnerDockerExitUnconfirmed {
 				result.status, result.errMsg = domain.RunnerTaskFailed, err.Error()
 				return result
@@ -206,9 +227,35 @@ func (b *eventBatcher) idleFor() time.Duration {
 	return time.Since(b.lastActivity)
 }
 
+// maskValues adds values that every event the batcher sends from now on masks.
+func (b *eventBatcher) maskValues(env map[string]string) {
+	if len(env) == 0 {
+		return
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.secrets == nil {
+		b.secrets = map[string]string{}
+	}
+	maps.Copy(b.secrets, env)
+	b.redact = flowruntime.ProjectCredentialRedactor(b.secrets)
+}
+
+func (b *eventBatcher) masked(text string) string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.redact == nil {
+		return text
+	}
+	return b.redact(text)
+}
+
 func (b *eventBatcher) add(typ, data string) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	if b.redact != nil {
+		data = b.redact(data)
+	}
 	b.lastActivity = time.Now()
 	b.seq++
 	b.buf = append(b.buf, domain.RunnerTaskEvent{Seq: b.seq, Type: typ, Data: data, Ts: time.Now().UTC()})
@@ -343,7 +390,7 @@ func (d *Daemon) executeProcess(ctx context.Context, task domain.RunnerTask, arg
 	return d.executeHostCommand(ctx, task, flowruntime.CommandSpec{Argv: argv}, extraEnv...)
 }
 
-func (d *Daemon) executeHostCommand(ctx context.Context, task domain.RunnerTask, command flowruntime.CommandSpec, extraEnv ...map[string]string) execResult {
+func (d *Daemon) executeHostCommand(ctx context.Context, task domain.RunnerTask, command flowruntime.CommandSpec, extraEnv ...map[string]string) (result execResult) {
 	batcher := newEventBatcher(task, d.client)
 	command, closeInput, err := batcher.observer.OpenSOPInput(command)
 	if err != nil {
@@ -360,6 +407,12 @@ func (d *Daemon) executeHostCommand(ctx context.Context, task domain.RunnerTask,
 	dir := d.taskWorkspace(task)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return execResult{status: domain.RunnerTaskFailed, errMsg: fmt.Sprintf("workspace %s: %v", dir, err)}
+	}
+	hooks, hookEnv, stop := d.startTaskHooks(ctx, task, batcher)
+	// Registered first, so it runs last: the process is reaped by then.
+	defer func() { d.endTaskHooks(ctx, task, batcher, hooks, result, stop == nil) }()
+	if stop != nil {
+		return *stop
 	}
 
 	command = flowruntime.PrepareHostOpenCodeCommand(ctx, dir, command)
@@ -378,6 +431,12 @@ func (d *Daemon) executeHostCommand(ctx context.Context, task domain.RunnerTask,
 	}
 	for key, value := range flowruntime.TaskIdentityEnv(task) {
 		cmd.Env = upsertProcessEnv(cmd.Env, key, value)
+	}
+	// A TaskStart hook's variable fills a name nothing else has set.
+	for key, value := range hookEnv {
+		if !slices.ContainsFunc(cmd.Env, func(kv string) bool { name, _, _ := strings.Cut(kv, "="); return strings.EqualFold(name, key) }) {
+			cmd.Env = append(cmd.Env, key+"="+value)
+		}
 	}
 	setProcessGroup(cmd)
 	stdoutWriter := newLineStreamWriter("stdout", batcher)

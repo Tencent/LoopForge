@@ -86,6 +86,21 @@ func sandboxCommandEnvironment(ctx context.Context, command CommandSpec, profile
 	return WithCodexShellCredentials(command), nil
 }
 
+// RedactProjectCredentials masks the task's project credential values in text
+// bound for task events from outside the command's own output.
+func RedactProjectCredentials(env map[string]string, text string) string {
+	if redact := projectCredentialRedactor(env); redact != nil {
+		return redact(text)
+	}
+	return text
+}
+
+// ProjectCredentialRedactor is the masker RedactProjectCredentials applies,
+// built once for a caller that masks many lines; nil when env is empty.
+func ProjectCredentialRedactor(env map[string]string) func(string) string {
+	return projectCredentialRedactor(env)
+}
+
 // projectCredentialRedactor filters command output before it is streamed or
 // saved. Escaped values matter for CLI events that carry JSON strings.
 func projectCredentialRedactor(env map[string]string) func(string) string {
