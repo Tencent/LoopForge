@@ -291,7 +291,7 @@ func (h *assistantHandlers) handleBotCardAction(ctx context.Context, bot domain.
 	if (item.Action == "approve" || item.Action == "reject" || item.Action == "retry" || item.Action == "decline") && !h.nodeApproverAllowed(run, delivery.NodeID, user.ID, user.LoginName) {
 		return h.nodeApproverDenied(run, delivery.NodeID) + "。", nil
 	}
-	expected := engine.NodeExpectation{NodeID: delivery.NodeID, Status: node.Status, Attempt: delivery.Attempt, ReworkCount: delivery.ReworkCount}
+	expected := engine.NodeExpectation{NodeID: delivery.NodeID, Status: node.Status, Attempt: delivery.Attempt, ReworkCount: delivery.ReworkCount, FromCard: true}
 	note := botChannelName(bot) + "操作，平台账号：" + user.LoginName + "，发送者：" + h.botSenderNote(bot, item)
 	switch item.Action {
 	case "approve":

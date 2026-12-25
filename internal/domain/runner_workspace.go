@@ -27,6 +27,7 @@ const (
 	RunnerWorkspaceOperationFile              = "file"
 	RunnerWorkspaceOperationDiff              = "diff"
 	RunnerWorkspaceOperationReviewDiff        = "review_diff"
+	RunnerWorkspaceOperationTargetReview      = "target_review_diff"
 	RunnerWorkspaceOperationSearch            = "search"
 	RunnerWorkspaceOperationLog               = "log"
 	RunnerWorkspaceOperationCommit            = "commit"
@@ -80,6 +81,9 @@ type RunnerWorkspaceRequest struct {
 	// opens terminals beside running tasks instead of waiting for their fence.
 	ConcurrentEdit     bool                         `json:"concurrentEdit,omitempty"`
 	CheckpointTransfer *WorkspaceCheckpointTransfer `json:"checkpointTransfer,omitempty"`
+	// A digest-only export uses the existing exclusive checkpoint gate.
+	// Older agents ignore this preference and return a normal export.
+	CheckpointFingerprintOnly bool `json:"checkpointFingerprintOnly,omitempty"`
 	// Only the control plane may allow a clean checkout to be refreshed, before
 	// any non-preparation node has run. Later nodes keep their frozen baseline.
 	RefreshCleanRepositories bool `json:"refreshCleanRepositories,omitempty"`
@@ -115,12 +119,22 @@ type RunnerWorkspaceRequest struct {
 	Query           string              `json:"query,omitempty"`
 	Ref             string              `json:"ref,omitempty"`
 	Repositories    []RepositoryContext `json:"repositories,omitempty"`
+	ReviewTarget    *ReviewTarget       `json:"reviewTarget,omitempty"`
+}
+
+// ReviewTarget is resolved by the control plane, never from a caller-supplied
+// ref or checkout config. The Runner receives no transport credentials.
+type ReviewTarget struct {
+	SHA      string              `json:"sha"`
+	Parents  map[string][]string `json:"parents,omitempty"`
+	Offset   int                 `json:"offset,omitempty"`
+	MaxBytes int                 `json:"maxBytes"`
 }
 
 // ReadsGit distinguishes revision reads from ordinary file browsing.
 func (r RunnerWorkspaceRequest) ReadsGit() bool {
 	switch r.Operation {
-	case RunnerWorkspaceOperationInfo, RunnerWorkspaceOperationReviewDiff, RunnerWorkspaceOperationDiff, RunnerWorkspaceOperationLog, RunnerWorkspaceOperationCommit:
+	case RunnerWorkspaceOperationInfo, RunnerWorkspaceOperationReviewDiff, RunnerWorkspaceOperationTargetReview, RunnerWorkspaceOperationDiff, RunnerWorkspaceOperationLog, RunnerWorkspaceOperationCommit:
 		return true
 	case RunnerWorkspaceOperationFile:
 		return r.Ref != ""
@@ -182,7 +196,7 @@ func (r RunnerWorkspaceRequest) IsBrowserPreview() bool {
 
 func (r RunnerWorkspaceRequest) IsFileOperation() bool {
 	switch r.Operation {
-	case RunnerWorkspaceOperationTree, RunnerWorkspaceOperationFile, RunnerWorkspaceOperationWrite, RunnerWorkspaceOperationSearch:
+	case RunnerWorkspaceOperationTree, RunnerWorkspaceOperationFile, RunnerWorkspaceOperationWrite, RunnerWorkspaceOperationSearch, RunnerWorkspaceOperationTargetReview:
 		return true
 	default:
 		return false

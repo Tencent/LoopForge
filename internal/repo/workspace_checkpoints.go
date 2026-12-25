@@ -122,7 +122,13 @@ func (r *RunsRepo) HandoffWorkspaceUseToSave(runID, token string, now time.Time)
 func (r *RunsRepo) BeginWorkspaceCheckpointSave(runID string, now time.Time) (string, error) {
 	return r.beginWorkspaceLease(runID, now, false, false, false)
 }
-func (r *RunsRepo) beginWorkspaceLease(runID string, now time.Time, touch, restoring, sopPreparation bool, preempted ...*string) (string, error) {
+
+// Foreground handoffs use the maintenance fence but are not background
+// saves. A previous snapshot failure must not prevent renewing protection.
+func (r *RunsRepo) BeginWorkspaceHandoff(runID string, now time.Time) (string, error) {
+	return r.beginWorkspaceLease(runID, now, false, false, true)
+}
+func (r *RunsRepo) beginWorkspaceLease(runID string, now time.Time, touch, restoring, sopOperation bool, preempted ...*string) (string, error) {
 	raw := make([]byte, 24)
 	if _, err := rand.Read(raw); err != nil {
 		return "", err
@@ -133,7 +139,10 @@ func (r *RunsRepo) beginWorkspaceLease(runID string, now time.Time, touch, resto
 		if err != nil {
 			return err
 		}
-		if run.Kind == domain.RunKindWorkspace && !sopPreparation {
+		if touch && !restoring && len(run.WorkspaceTakeover) > 0 {
+			return ErrWorkspaceTaken
+		}
+		if run.Kind == domain.RunKindWorkspace && !sopOperation {
 			busy, err := workspaceSOPRunExists(r.workspaceSOPRuns(tx, runID, []string{"running"}))
 			if err != nil {
 				return err
@@ -152,7 +161,7 @@ func (r *RunsRepo) beginWorkspaceLease(runID string, now time.Time, touch, resto
 			token = ""
 			return nil
 		}
-		if !touch && checkpoint.SaveRetryAt != nil && now.Before(*checkpoint.SaveRetryAt) {
+		if !touch && !sopOperation && checkpoint.SaveRetryAt != nil && now.Before(*checkpoint.SaveRetryAt) {
 			return ErrWorkspaceCheckpointBackoff
 		}
 		until := now.Add(workspaceUseTerm)
@@ -293,6 +302,9 @@ func (r *RunsRepo) ClaimCheckpointWorkspaceCleanup(runID, token string, revision
 			return err
 		}
 		if row.Revision != revision || row.Status == "running" || row.Status == "queued" || row.WorkspaceCleaned != nil || row.CleanupNotBefore != nil && now.Before(*row.CleanupNotBefore) {
+			return nil
+		}
+		if runFromRow(row).WorkspaceTakeover.Protected(now) {
 			return nil
 		}
 		if row.Kind == domain.RunKindWorkspace {

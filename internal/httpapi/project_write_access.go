@@ -158,6 +158,7 @@ var guardedRunWrites = map[string]bool{
 	"/api/runs/:id/eval":               true,
 	"/api/runs/:id/eval/apply":         true,
 	"/api/runs/:id/workspace/takeover": true,
+	"/api/runs/:id/workspace/handoff":  true,
 	"/api/runs/:id/workspace/release":  true,
 	"/api/runs/:id/workspace/restore":  true,
 	"/api/runs/:id/workspace/file":     true,
@@ -166,6 +167,7 @@ var guardedRunWrites = map[string]bool{
 	"/api/runs/:id/preview":            true,
 
 	"/api/runs/:id/preview/sites/:site/backend": true,
+	"/api/runs/:id/approval-discussion":         true,
 }
 
 // runWriteGuard limits personal workspace routes to their owner and applies

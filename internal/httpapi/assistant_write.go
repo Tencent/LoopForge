@@ -66,7 +66,7 @@ func assistantExecModeFrom(ctx context.Context) assistantExecMode {
 
 func assistantDeferredSOPTool(name string) bool {
 	switch strings.TrimSpace(name) {
-	case "issues_dispatch", "runs_start", "runs_retry", "schedule_jobs_run", "schedule_jobs_save", "schedule_jobs_delete", "workflows_publish":
+	case "issues_dispatch", "runs_start", "runs_retry", "runs_workspace_handoff", "schedule_jobs_run", "schedule_jobs_save", "schedule_jobs_delete", "workflows_publish":
 		return true
 	default:
 		return false

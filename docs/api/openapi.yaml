@@ -564,7 +564,7 @@ paths:
       description: Requires project membership. Separates execution progress, verification results and explicit delivery acceptance. Returns mode (sop or workspace), status, waitingReason, allowedActions and acceptance evidence. Workspaces and historical role-group records allow no LOOP actions.
       responses:
         "200":
-          description: Current control state
+          description: "Current control state, revision, optional workspaceTakeover (ownerId, ownerName, until, nodeId) and caller-specific workspaceHandoff (actions, machineName, nodeId, attempt, reworkCount, targets). A pending handback blocks ordinary decisions even after protection expires."
         "403":
           $ref: "#/components/responses/Forbidden"
         "404":
@@ -3792,6 +3792,45 @@ paths:
           $ref: "#/components/responses/Unauthorized"
         "404":
           $ref: "#/components/responses/NotFound"
+  /api/runs/{id}/workspace/handoff:
+    parameters:
+      - {name: id, in: path, required: true, schema: {type: string}}
+    post:
+      tags: [Runs]
+      operationId: handoffRunWorkspace
+      summary: Protect a native checkout or hand it back to the same LOOP
+      description: |
+        Read getRunControl first. Use only a returned workspaceHandoff action after
+        explicit human confirmation. Requires project write, native path and node rights.
+        pause_claim interrupts a single development or test agent first; a timeout
+        may leave the run paused but unclaimed. claim restores an archived checkout
+        if necessary. renew resets the eight-hour window. return requires a matching
+        snapshot fingerprint. review runs only review, develop runs development then
+        review. resume continues an interrupted step in a fresh session if files changed.
+        cancel ends a takeover without access to the execution machine, requires separate
+        confirmation (confirmCancel=true) by the holder or platform admin, and retains
+        existing files and snapshots without creating a backup. None of these actions approves a gate.
+        On timeouts or conflicts refresh control state before any new confirmation.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [action, revision, confirm]
+              properties:
+                action: {type: string, enum: [pause_claim, claim, renew, return, review, develop, resume, cancel]}
+                confirmCancel: {type: boolean, description: "Only for cancel. Must be true after a separate confirmation."}
+                revision: {type: integer, minimum: 1}
+                confirm: {type: boolean, const: true}
+                context: {type: string, description: "Required for develop; optional for review and resume. Maximum 7600 UTF-8 bytes."}
+            example: {action: claim, revision: 42, confirm: true}
+      responses:
+        "200": {description: Action accepted. Read getRunControl again for the new revision and choices.}
+        "400": {description: Missing confirmation or invalid body}
+        "403": {description: Not authorized or no safe handoff path}
+        "404": {description: Run not found}
+        "409": {description: Busy or changed run, unavailable workspace, or changed files on return}
   /api/runs/{runId}/workspace/restore:
     parameters:
       - $ref: "#/components/parameters/RunId"
@@ -3896,15 +3935,21 @@ paths:
           description: Optional file path for the working-tree diff
         - name: base
           in: query
-          schema: {type: string, enum: [recorded]}
-          description: Compare committed changes with the recorded baseline of each repository. When omitted, compare the working tree with HEAD.
+          schema: {type: string, enum: [recorded, target]}
+          description: "target: compare the checkout with the verified delivery target via their merge base. recorded: compare with the frozen checkout. Omit to compare the working tree with HEAD."
+        - {name: repositoryId, in: query, schema: {type: string}, description: "Only for base=target. Narrow to one repository on this run."}
+        - {name: maxBytes, in: query, schema: {type: integer, minimum: 1, maximum: 1048576, default: 65536}, description: "Shared patch budget for base=target, independent of the inventory."}
+        - {name: offset, in: query, schema: {type: integer, minimum: 0, maximum: 67108864}, description: "Pass nextOffset with repositoryId, headSha and targetSha to continue a target diff."}
+        - {name: headSha, in: query, schema: {type: string}, description: "Prior work SHA; only a consistency check, not a selectable ref."}
+        - {name: targetSha, in: query, schema: {type: string}, description: "Prior target SHA for the same page sequence."}
       responses:
         "200":
-          description: Git diff capped at 1 MiB, with repository sections for `base=recorded`
+          description: Git diff capped at 1 MiB. Recorded returns repository sections. Target returns an envelope and includes the file list even when the patch is truncated.
           content:
             application/json:
               schema:
                 oneOf:
+                  - $ref: "#/components/schemas/TargetReviewResult"
                   - type: object
                     required: [diff, truncated]
                     properties:
@@ -4011,8 +4056,19 @@ paths:
     post:
       tags: [Runs]
       operationId: approveRunNode
+      description: Send the displayed node's expected status, attempt and reworkCount. An unversioned decision is accepted only on the first attempt without rework. Refresh and reconfirm on HTTP 409.
       requestBody:
-        $ref: "#/components/requestBodies/NodeAction"
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [nodeId]
+              properties:
+                nodeId: {type: string}
+                context: {type: string}
+                expected:
+                  $ref: "#/components/schemas/ApprovalAttempt"
       responses:
         "200":
           $ref: "#/components/responses/Ok"
@@ -4047,6 +4103,7 @@ paths:
     post:
       tags: [Runs]
       operationId: rejectRunNode
+      description: Send the displayed node's expected status, attempt and reworkCount. An unversioned decision is accepted only on the first attempt without rework. Refresh and reconfirm on HTTP 409.
       requestBody:
         required: true
         content:
@@ -4055,6 +4112,9 @@ paths:
               type: object
               required: [nodeId, reason]
               properties:
+                expected:
+                  $ref: "#/components/schemas/ApprovalAttempt"
+                context: {type: string}
                 nodeId:
                   type: string
                 targetId:
@@ -4070,6 +4130,53 @@ paths:
           $ref: "#/components/responses/Unauthorized"
         "409":
           $ref: "#/components/responses/Conflict"
+  /api/runs/{runId}/approval-discussion:
+    parameters:
+      - $ref: "#/components/parameters/RunId"
+    post:
+      tags: [Runs]
+      operationId: discussApproval
+      summary: Ask about one pending human approval without deciding or replaying it
+      description: Requires a signed-in project writer permitted to decide this approval. Omit question to list available targets and repository choices without reading Git or invoking a model. Each question uses the caller's review-only assistant, current agent summaries and bounded Markdown reports. No shell, workbench actions or stored transcript. The UI initially selects all run repositories. The API attaches no diffs unless requested.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [nodeId, expected]
+              properties:
+                nodeId: {type: string}
+                expected:
+                  $ref: "#/components/schemas/ApprovalAttempt"
+                question: {type: string, maxLength: 2000}
+                diffRepositoryKeys:
+                  type: array
+                  uniqueItems: true
+                  items: {type: string}
+                  description: Opaque keys from diffRepositories for this run. Selects Git diffs only, not reports or discussion history. An empty array selects none. Unknown or duplicate keys are rejected.
+                includeDiff: {type: boolean, default: false, description: Legacy all-repository switch. Used only when diffRepositoryKeys is omitted.}
+                history:
+                  type: array
+                  maxItems: 4
+                  items:
+                    type: object
+                    properties:
+                      question: {type: string}
+                      answer: {type: string}
+      responses:
+        "200":
+          description: targets contains the eligible editId and/or reviewId. When available, discussionModel reports the caller's executor display name, model and effort (empty values use CLI defaults). Without a question, diffRepositories lists key and name for each checkout in run order and diffRepositoryLimit reports the read limit. Questions return answer. When diffs are requested, diffIncluded and diffCoverage report the selected repositories' shared 12000-character budget, truncated and omitted file names, filtered counts and incomplete Git reads. Committed changes use the verified PR or run target; targetBranch, targetSha, headSha, remoteMismatch, and committedUnavailable describe evidence and omissions. For selected writable checkouts, untrackedIncluded counts new source files attached within the shared budget, untracked counts those left out, and untrackedUnavailable indicates an incomplete status read. diffSkippedRepositories counts selected repositories beyond the first 12 in run order. Patch text is not returned.
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          description: Project or approval permission denied
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "502":
+          description: The assistant did not return a response
   /api/runs/{runId}/retry:
     parameters:
       - $ref: "#/components/parameters/RunId"
@@ -4095,6 +4202,18 @@ paths:
                   type: string
                 reason:
                   type: string
+                context:
+                  type: string
+                  description: User-confirmed instructions. Required for approval edits, optional for re-review.
+                fromApprovalId:
+                  type: string
+                  description: Optional source approval for targeted replays. Requires expected for this approval and an eligible upstream nodeId returned by discussApproval. The reviewId target waits for a human decision instead of starting automatic rework. The editId target keeps normal rework behavior.
+                expected:
+                  type: object
+                  properties:
+                    status: {type: string}
+                    attempt: {type: integer}
+                    reworkCount: {type: integer}
       responses:
         "200":
           $ref: "#/components/responses/Ok"
@@ -5557,6 +5676,54 @@ components:
             items:
               $ref: "#/components/schemas/ScheduleJob"
   schemas:
+    ApprovalAttempt:
+      type: object
+      required: [status, attempt, reworkCount]
+      properties:
+        status: {type: string, enum: [waiting_approval]}
+        attempt: {type: integer}
+        reworkCount: {type: integer}
+    TargetReviewResult:
+      type: object
+      required: [base, runId, repositories, truncated]
+      properties:
+        base: {type: string, enum: [target]}
+        runId: {type: string}
+        truncated: {type: boolean}
+        repositories:
+          type: array
+          items:
+            type: object
+            properties:
+              repositoryId: {type: string}
+              repository: {type: string}
+              targetBranch: {type: string}
+              workBranch: {type: string}
+              pull: {type: integer}
+              targetSha: {type: string}
+              headSha: {type: string}
+              remoteHead: {type: string}
+              mergeBase: {type: string}
+              checkedAt: {type: string, format: date-time}
+              problem: {type: string, description: "An unavailable comparison is not an empty change set."}
+              uncommitted: {type: integer, description: "Includes untracked files. Omitted if status is unavailable."}
+              untracked: {type: integer}
+              filtered: {type: integer, description: "Excluded paths, not included in files or diff."}
+              files:
+                type: array
+                nullable: true
+                items:
+                  type: object
+                  properties:
+                    path: {type: string}
+                    from: {type: string}
+                    status: {type: string}
+                    added: {type: integer}
+                    deleted: {type: integer}
+                    binary: {type: boolean}
+              diff: {type: string}
+              truncated: {type: boolean}
+              nextOffset: {type: integer}
     NotificationBotInput:
       type: object
       required: [name, botId]

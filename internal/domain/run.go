@@ -20,6 +20,7 @@ type Run struct {
 	WorkspaceEditorID  int64              `json:"workspaceEditorId,omitempty"`
 	WorkspaceEditUntil time.Time          `json:"workspaceEditUntil,omitempty"`
 	WorkspaceRoot      string             `json:"workspaceRoot,omitempty"`
+	WorkspaceTakeover  *WorkspaceTakeover `json:"workspaceTakeover"`
 	WorkspaceCleanedAt time.Time          `json:"workspaceCleanedAt,omitempty"`
 	// WorkspaceCleanupNotBefore delays terminal workspace deletion while a
 	// preview finalizer still needs the run directory. Zero means no hold.
@@ -83,7 +84,7 @@ func (r Run) LiveWorkspace() bool {
 // an AI IDE they edit at any time, also while LOOP agents run: nothing pauses,
 // expectedSha256 catches conflicting writes and agents re-read what changed.
 func (r Run) HumanEditable() bool {
-	if !r.WorkspaceCleanedAt.IsZero() {
+	if !r.WorkspaceCleanedAt.IsZero() || r.WorkspaceTakeover != nil {
 		return false
 	}
 	switch r.Status {
@@ -160,6 +161,11 @@ const RunOutputPreviewChars = 2500
 const RunFailureTailChars = 600
 
 type NodeRun struct {
+	// Acquiring a workspace retires the notification for this exact attempt
+	// even on a no-change handback. Do not fabricate an attempt or a rework.
+	RetiredCardAttempt *int `json:"retiredCardAttempt,omitempty"`
+	HandbackCancelled  bool `json:"handbackCancelled,omitempty"`
+
 	KnowledgeReads  []KnowledgeRead `json:"knowledgeReads,omitempty"`
 	NodeID          string          `json:"nodeId"`
 	Status          string          `json:"status"`
@@ -188,6 +194,10 @@ type NodeRun struct {
 	ChildRunID      string          `json:"childRunId,omitempty"`
 	StartedAt       time.Time       `json:"startedAt,omitzero"`
 	FinishedAt      time.Time       `json:"finishedAt,omitzero"`
+
+	// ApprovalReviewOnly keeps a review requested from a human gate from
+	// automatically restarting development, including after worker takeover.
+	ApprovalReviewOnly bool `json:"approvalReviewOnly,omitempty"`
 
 	// LegacyRoutingReplay marks an explicit replay of an already attempted
 	// artifact router whose original role configuration was not recorded.

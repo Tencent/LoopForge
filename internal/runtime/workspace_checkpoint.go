@@ -109,6 +109,38 @@ func CreateWorkspaceCheckpointTo(root string, destination io.Writer) error {
 }
 
 func CreateWorkspaceCheckpointToContext(ctx context.Context, root string, destination io.Writer) error {
+	zipped, err := gzip.NewWriterLevel(&checkpointBoundedWriter{writer: destination, left: WorkspaceCheckpointArchiveMaxBytes}, gzip.BestSpeed)
+	if err != nil {
+		return err
+	}
+	writer := tar.NewWriter(&checkpointBoundedWriter{writer: zipped, left: workspaceCheckpointExpandedMax})
+	err = visitWorkspaceFiles(ctx, root, false, func(header *tar.Header, file *os.File) error {
+		if err := writer.WriteHeader(header); err != nil {
+			return err
+		}
+		if file != nil {
+			_, err := io.CopyN(writer, file, header.Size)
+			return err
+		}
+		return nil
+	})
+	closeTar := writer.Close()
+	closeZip := zipped.Close()
+	if err != nil {
+		return err
+	}
+	if closeTar != nil {
+		return closeTar
+	}
+	if closeZip != nil {
+		return closeZip
+	}
+	return nil
+}
+
+// Snapshot capture tolerates transient files. A handoff comparison must not
+// authorize returning unchanged work if a file disappeared during inspection.
+func visitWorkspaceFiles(ctx context.Context, root string, strict bool, visit func(*tar.Header, *os.File) error) error {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -124,20 +156,15 @@ func CreateWorkspaceCheckpointToContext(ctx context.Context, root string, destin
 		return err
 	}
 	defer base.Close()
-	zipped, err := gzip.NewWriterLevel(&checkpointBoundedWriter{writer: destination, left: WorkspaceCheckpointArchiveMaxBytes}, gzip.BestSpeed)
-	if err != nil {
-		return err
-	}
-	writer := tar.NewWriter(&checkpointBoundedWriter{writer: zipped, left: workspaceCheckpointExpandedMax})
 	var expanded int64
 	entries := 0
 	tracker := &checkpointGitTracker{ctx: ctx, root: root, base: base}
-	err = fs.WalkDir(base.FS(), ".", func(path string, entry fs.DirEntry, walkErr error) (err error) {
+	return fs.WalkDir(base.FS(), ".", func(path string, entry fs.DirEntry, walkErr error) (err error) {
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			return ctxErr
 		}
 		if walkErr != nil {
-			if path != "." && errors.Is(walkErr, fs.ErrNotExist) {
+			if !strict && path != "." && errors.Is(walkErr, fs.ErrNotExist) {
 				return nil
 			}
 			return walkErr
@@ -154,7 +181,7 @@ func CreateWorkspaceCheckpointToContext(ctx context.Context, root string, destin
 			}
 		}
 		info, err := entry.Info()
-		if errors.Is(err, fs.ErrNotExist) {
+		if !strict && errors.Is(err, fs.ErrNotExist) {
 			return nil
 		}
 		if err != nil {
@@ -168,7 +195,7 @@ func CreateWorkspaceCheckpointToContext(ctx context.Context, root string, destin
 			// Open before committing a tar header. A watcher can unlink the
 			// path between enumeration and copy; an open file remains readable.
 			file, err = base.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK, 0)
-			if errors.Is(err, fs.ErrNotExist) {
+			if !strict && errors.Is(err, fs.ErrNotExist) {
 				return nil
 			}
 			if err != nil {
@@ -189,7 +216,7 @@ func CreateWorkspaceCheckpointToContext(ctx context.Context, root string, destin
 			info = opened
 		}
 		header, err := checkpointEntryHeader(base, path, info)
-		if errors.Is(err, fs.ErrNotExist) {
+		if !strict && errors.Is(err, fs.ErrNotExist) {
 			return nil
 		}
 		if err != nil {
@@ -203,27 +230,8 @@ func CreateWorkspaceCheckpointToContext(ctx context.Context, root string, destin
 		if expanded > workspaceCheckpointExpandedMax {
 			return fmt.Errorf("workspace checkpoint exceeds expanded size limit")
 		}
-		if err = writer.WriteHeader(header); err != nil {
-			return err
-		}
-		if file != nil {
-			_, err = io.CopyN(writer, file, header.Size)
-			return err
-		}
-		return nil
+		return visit(header, file)
 	})
-	closeTar := writer.Close()
-	closeZip := zipped.Close()
-	if err != nil {
-		return err
-	}
-	if closeTar != nil {
-		return closeTar
-	}
-	if closeZip != nil {
-		return closeZip
-	}
-	return nil
 }
 
 // checkpointEntryHeader builds the tar header for one workspace entry: symlink
@@ -541,6 +549,12 @@ type checkpointDirectory struct {
 }
 
 func unpackWorkspaceCheckpoint(base *os.Root, source io.Reader) ([]checkpointDirectory, error) {
+	return visitCheckpointArchive(source, func(path string, header *tar.Header, r io.Reader) error {
+		return restoreCheckpointEntry(base, path, header, r)
+	})
+}
+
+func visitCheckpointArchive(source io.Reader, visit func(string, *tar.Header, io.Reader) error) ([]checkpointDirectory, error) {
 	compressed := &io.LimitedReader{R: source, N: WorkspaceCheckpointArchiveMaxBytes + 1}
 	zipped, err := gzip.NewReader(compressed)
 	if err != nil {
@@ -575,7 +589,7 @@ func unpackWorkspaceCheckpoint(base *os.Root, source io.Reader) ([]checkpointDir
 		if header.Size < 0 || expanded > workspaceCheckpointExpandedMax {
 			return nil, fmt.Errorf("checkpoint expanded size exceeds limit")
 		}
-		if err = restoreCheckpointEntry(base, path, header, reader); err != nil {
+		if err = visit(path, header, reader); err != nil {
 			return nil, err
 		}
 		if header.Typeflag == tar.TypeDir {
