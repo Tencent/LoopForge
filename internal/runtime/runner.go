@@ -432,6 +432,22 @@ func dropArgWithValue(values []string, flags ...string) []string {
 	return out
 }
 
+// argValue returns the value of the first occurrence of one of flags, accepting
+// both the "--flag value" and "--flag=value" forms.
+func argValue(values []string, flags ...string) string {
+	for i, value := range values {
+		if slices.Contains(flags, value) && i+1 < len(values) {
+			return values[i+1]
+		}
+		for _, flag := range flags {
+			if after, ok := strings.CutPrefix(value, flag+"="); ok {
+				return after
+			}
+		}
+	}
+	return ""
+}
+
 func sandboxDriver(sb Sandbox) string {
 	if value, ok := sb.(interface{ Driver() string }); ok {
 		if driver := strings.TrimSpace(value.Driver()); driver != "" {

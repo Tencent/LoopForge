@@ -168,6 +168,16 @@ type CommandSpec struct {
 	runnerLogin           *runnerLoginLease
 	runnerLoginPrompt     string
 	runnerLoginInitialize bool
+	// translators are protocol translators started during credential binding;
+	// the sandbox closes them after the command completes.
+	translators []*TranslatorServer
+}
+
+// CloseTranslators stops every protocol translator started for this command.
+func (c CommandSpec) CloseTranslators() {
+	for _, server := range c.translators {
+		_ = server.Close()
+	}
 }
 
 // WithPrivateHomeDir keeps CodeBuddy/Claude isolated from the operator HOME

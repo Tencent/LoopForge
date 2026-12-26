@@ -118,6 +118,7 @@ func ExecuteLocalCommand(ctx context.Context, workspace string, command CommandS
 	if err != nil {
 		return "", err
 	}
+	defer bound.CloseTranslators()
 	stopSSH, err := bindCommandGitSSH(ctx, sandbox, workspace, &bound, credentials)
 	if err != nil {
 		return "", err

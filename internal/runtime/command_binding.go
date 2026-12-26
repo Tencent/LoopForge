@@ -156,8 +156,8 @@ func bindCommand(ctx context.Context, sandbox Sandbox, workspace string, command
 			}
 			bound.Argv = argv
 		case BindClaudeCode:
-			if !BindClaudeCodeCredential(bound.environment, credentials.ClaudeCode.APIKey, credentials.ClaudeCode.BaseURL) {
-				return CommandSpec{}, fmt.Errorf("需求责任人未配置 Claude Code API Key，请在个人配置中配置")
+			if err := bindClaudeCodeProvider(&bound, credentials.ClaudeCode, sandboxDriver(sandbox)); err != nil {
+				return CommandSpec{}, err
 			}
 		case BindAgentCLI:
 			var home AgentCLIHome
@@ -232,6 +232,55 @@ func bindTelemetryFields(env map[string]string, telemetry *InvocationOptions, pr
 		attributes += fmt.Sprintf(",agentflow.executor_kind=%s,service.name=agentflow-%s", provider, provider)
 	}
 	env["OTEL_RESOURCE_ATTRIBUTES"] = attributes
+}
+
+// bindClaudeCodeProvider binds the Claude Code credential, routing through the
+// protocol translator when the credential's Base URL speaks Chat Completions
+// instead of Claude Code's native Messages protocol.
+func bindClaudeCodeProvider(bound *CommandSpec, cred ProviderCredential, driver string) error {
+	argv, env, server, err := BindClaudeCodeProviderArgv(bound.Argv, bound.environment, cred, driver)
+	if err != nil {
+		return err
+	}
+	bound.Argv = argv
+	for key, value := range env {
+		bound.environment[key] = value
+	}
+	if server != nil {
+		bound.translators = append(bound.translators, server)
+		bound.credentialEnvKeys = append(bound.credentialEnvKeys, "ANTHROPIC_AUTH_TOKEN")
+	}
+	return nil
+}
+
+// BindClaudeCodeProviderArgv binds a Claude Code invocation's argv and env to
+// cred. When cred.Protocol is OpenAI Chat Completions, it starts a protocol
+// translator and points the CLI at it, removing --model from argv (the
+// translator rewrites the model name). The returned TranslatorServer must be
+// closed after the CLI exits; it is nil for a direct Messages binding.
+func BindClaudeCodeProviderArgv(argv []string, env map[string]string, cred ProviderCredential, driver string) ([]string, map[string]string, *TranslatorServer, error) {
+	protocol := normalizeProviderProtocol(cred.Protocol)
+	if protocol == "" {
+		protocol = AgentCLIProtocolMessages
+	}
+	if !NeedsTranslation("claude-code", protocol) {
+		if !BindClaudeCodeCredential(env, cred.APIKey, cred.BaseURL) {
+			return argv, env, nil, fmt.Errorf("需求责任人未配置 Claude Code API Key，请在个人配置中配置")
+		}
+		return argv, env, nil, nil
+	}
+	model := argValue(argv, "--model")
+	argv = dropArgWithValue(argv, "--model")
+	token := NewAuthToken()
+	server, err := StartTranslator(TranslateTarget{BaseURL: cred.BaseURL, Protocol: protocol, APIKey: cred.APIKey, Model: model}, token)
+	if err != nil {
+		return argv, env, nil, fmt.Errorf("start protocol translator: %w", err)
+	}
+	env["ANTHROPIC_API_KEY"] = ""
+	env["ANTHROPIC_AUTH_TOKEN"] = token
+	env["CLAUDE_CODE_OAUTH_TOKEN"] = ""
+	env["ANTHROPIC_BASE_URL"] = server.SandboxURL(driver)
+	return argv, env, server, nil
 }
 
 // CodexUserProviderArgv inserts a dedicated "agentflow_user" model provider

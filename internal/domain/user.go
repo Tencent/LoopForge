@@ -25,12 +25,20 @@ type User struct {
 	// AgentCLICredentials holds the credentials of the agent CLIs
 	// (AgentCLIExecutorKinds) by kind.
 	AgentCLICredentials map[string]AgentCLICredential `json:"agentCliCredentials,omitempty"`
-	ID                  int64                         `json:"id"`
-	StaffID             int                           `json:"staffId"`
-	LoginName           string                        `json:"loginName"`
-	ChineseName         string                        `json:"chineseName"`
-	DeptID              int                           `json:"deptId"`
-	DeptName            string                        `json:"deptName"`
+	// ModelProviders are user-owned model backends shared by any executor. An
+	// executor references a provider and a model; the runtime adapts the wire
+	// protocol between the harness and the provider.
+	ModelProviders []ModelProvider `json:"modelProviders,omitempty"`
+	// ClaudeCodeProviderID binds the Claude Code executor to a ModelProvider
+	// instead of the legacy ClaudeCodeAPIKey/BaseURL fields. When set, the
+	// provider's Base URL, protocol and key are used (and adapted if needed).
+	ClaudeCodeProviderID string `json:"claudeCodeProviderId,omitempty"`
+	ID                   int64  `json:"id"`
+	StaffID              int    `json:"staffId"`
+	LoginName            string `json:"loginName"`
+	ChineseName          string `json:"chineseName"`
+	DeptID               int    `json:"deptId"`
+	DeptName             string `json:"deptName"`
 	// PlatformRole is a platform-wide role, independent of project membership.
 	// "admin" may edit generic LOOP templates; empty is a regular user.
 	PlatformRole                 string     `json:"platformRole,omitempty"`
@@ -316,6 +324,161 @@ func NormalizeAntigravityGeminiBaseURL(raw string) (string, error) {
 	return u.String(), nil
 }
 
+var ErrInvalidClaudeCodeBaseURL = errors.New("Claude Code Base URL 必须为 HTTP(S) 服务地址，不能包含账号密码、查询参数或片段")
+
+// deepseekAPIHost serves both DeepSeek's OpenAI-compatible API and its
+// Anthropic Messages endpoint.
+const deepseekAPIHost = "api.deepseek.com"
+
+// deepseekAnthropicPath is the base path of DeepSeek's Anthropic Messages
+// endpoint; Claude Code appends /v1/messages to it.
+const deepseekAnthropicPath = "/anthropic"
+
+// NormalizeClaudeCodeBaseURL validates and normalizes the Claude Code Base URL.
+// Claude Code only speaks the Anthropic Messages protocol, so it cannot talk to
+// OpenAI-compatible endpoints. DeepSeek publishes both an OpenAI-compatible API
+// (https://api.deepseek.com/v1) and an Anthropic Messages endpoint
+// (https://api.deepseek.com/anthropic). Pointing the Claude Code executor at
+// DeepSeek's OpenAI path fails at runtime with an opaque unrecognized_model
+// error, so that path is rewritten to the Anthropic endpoint here. Other hosts
+// are kept as-is: they are assumed to be Anthropic-compatible passthroughs
+// (LiteLLM, claude-code-router, self-hosted gateways, …).
+func NormalizeClaudeCodeBaseURL(raw string) (string, error) {
+	normalized, err := NormalizeModelProviderBaseURL(raw, AgentCLIProtocolMessages)
+	if err != nil {
+		return "", ErrInvalidClaudeCodeBaseURL
+	}
+	return normalized, nil
+}
+
+var (
+	ErrInvalidModelProviderBaseURL  = errors.New("模型后端 Base URL 必须为 HTTP(S) 服务地址，不能包含账号密码、查询参数或片段")
+	ErrInvalidModelProviderProtocol = errors.New("请选择模型后端的接口协议（Chat Completions 或 Messages）")
+	ErrModelProviderNameRequired    = errors.New("请填写模型后端名称")
+)
+
+// ModelProvider is a user-owned model backend shared by any executor. It
+// decouples the wire protocol and credential from the harness that consumes
+// them: an executor references a provider and a model, and the runtime adapts
+// the protocol — directly, by reconfiguring a flexible harness, or through the
+// Messages↔Chat Completions translator for a fixed-protocol harness.
+type ModelProvider struct {
+	ID               string     `json:"id"`
+	Name             string     `json:"name"`
+	BaseURL          string     `json:"baseUrl,omitempty"`
+	Protocol         string     `json:"protocol,omitempty"` // chat | messages (responses reserved)
+	APIKey           string     `json:"apiKey,omitempty"`
+	APIKeyConfigured bool       `json:"apiKeyConfigured,omitempty"`
+	Models           []CLIModel `json:"models,omitempty"`
+}
+
+// ValidModelProviderProtocol reports whether protocol is a wire protocol a
+// provider can declare. The Responses protocol is reserved but not yet
+// translated, so it is not accepted here.
+func ValidModelProviderProtocol(protocol string) bool {
+	switch strings.TrimSpace(protocol) {
+	case "", AgentCLIProtocolChat, AgentCLIProtocolMessages:
+		return true
+	}
+	return false
+}
+
+// InferModelProviderProtocol guesses the wire protocol a Base URL speaks, for
+// the common vendors and self-describing paths. It returns "" when the URL is
+// empty or ambiguous.
+func InferModelProviderProtocol(baseURL string) string {
+	baseURL = strings.TrimSpace(baseURL)
+	if baseURL == "" {
+		return ""
+	}
+	u, err := url.Parse(baseURL)
+	if err != nil {
+		return ""
+	}
+	host := strings.TrimSuffix(strings.ToLower(u.Hostname()), ".")
+	path := strings.ToLower(strings.TrimRight(u.EscapedPath(), "/"))
+	if host == deepseekAPIHost {
+		if path == deepseekAnthropicPath || strings.HasPrefix(path, deepseekAnthropicPath+"/") {
+			return AgentCLIProtocolMessages
+		}
+		return AgentCLIProtocolChat
+	}
+	if strings.Contains(path, "/anthropic") || strings.HasSuffix(path, "/messages") {
+		return AgentCLIProtocolMessages
+	}
+	if strings.HasSuffix(path, "/v1") || strings.HasSuffix(path, "/chat/completions") {
+		return AgentCLIProtocolChat
+	}
+	return ""
+}
+
+// NormalizeModelProviderBaseURL validates a provider Base URL and rewrites
+// DeepSeek's endpoints when the selected protocol points at the other one:
+// OpenAI paths (/, /v1, /v1/…) move to /anthropic for Messages, and the
+// /anthropic path is stripped for Chat Completions. Other hosts are kept as-is.
+func NormalizeModelProviderBaseURL(baseURL, protocol string) (string, error) {
+	baseURL = strings.TrimSpace(baseURL)
+	if baseURL == "" {
+		return "", nil
+	}
+	u, valid := parseCLIBaseURL(baseURL)
+	if !valid {
+		return "", ErrInvalidModelProviderBaseURL
+	}
+	if !strings.EqualFold(strings.TrimSuffix(u.Hostname(), "."), deepseekAPIHost) {
+		return baseURL, nil
+	}
+	path := strings.TrimRight(u.EscapedPath(), "/")
+	switch strings.TrimSpace(protocol) {
+	case AgentCLIProtocolMessages:
+		if path == "" || path == "/v1" || strings.HasPrefix(path, "/v1/") {
+			u.Path, u.RawPath = deepseekAnthropicPath, ""
+		}
+	case AgentCLIProtocolChat:
+		if path == deepseekAnthropicPath || strings.HasPrefix(path, deepseekAnthropicPath+"/") {
+			u.Path, u.RawPath = "", ""
+		}
+	}
+	return u.String(), nil
+}
+
+// NormalizeModelProvider validates a provider (ID, name, protocol, Base URL and
+// key), inferring the protocol from the Base URL when it is omitted. The model
+// catalog is normalized by the repository layer, which owns CLI-model rules.
+func NormalizeModelProvider(provider ModelProvider) (ModelProvider, error) {
+	provider.ID = strings.TrimSpace(provider.ID)
+	provider.Name = strings.TrimSpace(provider.Name)
+	if provider.Name == "" {
+		return ModelProvider{}, ErrModelProviderNameRequired
+	}
+	if !ValidModelProviderProtocol(provider.Protocol) {
+		return ModelProvider{}, ErrInvalidModelProviderProtocol
+	}
+	protocol := strings.TrimSpace(provider.Protocol)
+	if protocol == "" {
+		protocol = InferModelProviderProtocol(provider.BaseURL)
+	}
+	baseURL, err := NormalizeModelProviderBaseURL(provider.BaseURL, protocol)
+	if err != nil {
+		return ModelProvider{}, err
+	}
+	provider.BaseURL = baseURL
+	provider.Protocol = protocol
+	provider.APIKey = strings.TrimSpace(provider.APIKey)
+	return provider, nil
+}
+
+// ProviderByID returns the user's provider with the given ID.
+func (u User) ProviderByID(id string) (ModelProvider, bool) {
+	id = strings.TrimSpace(id)
+	for _, provider := range u.ModelProviders {
+		if provider.ID == id {
+			return provider, true
+		}
+	}
+	return ModelProvider{}, false
+}
+
 // IsPlatformAdmin reports whether the user holds the platform-admin role.
 func IsPlatformAdmin(u User) bool {
 	return strings.EqualFold(strings.TrimSpace(u.PlatformRole), PlatformRoleAdmin)
@@ -345,6 +508,15 @@ func PublicUser(u User) User {
 			public[kind] = cred
 		}
 		u.AgentCLICredentials = public
+	}
+	if len(u.ModelProviders) > 0 {
+		public := make([]ModelProvider, len(u.ModelProviders))
+		for i, provider := range u.ModelProviders {
+			provider.APIKeyConfigured = strings.TrimSpace(provider.APIKey) != ""
+			provider.APIKey = ""
+			public[i] = provider
+		}
+		u.ModelProviders = public
 	}
 	return u
 }
