@@ -424,6 +424,10 @@ function highlightJSON(src){
   return html;
 }
 
+function markdownHeadingAnchor(text){
+  return String(text||'').trim().toLowerCase().replace(/[^\p{L}\p{N}_\s-]/gu,'').replace(/\s+/g,'-');
+}
+
 function renderMarkdown(md, options={}){
   if(!md)return '';
   const text=String(md).replace(/\r\n/g, '\n').replace(/\r/g, '\n');
@@ -431,6 +435,7 @@ function renderMarkdown(md, options={}){
   const copyButton=options.copyCode===false?'':'<button type="button" class="md-code-copy">复制</button>';
   const lines=text.split('\n');
   const out=[];
+  const headingCounts=new Map();
   let inCode=false, codeLang='', codeLines=[];
   let inList=false, listType='', listItems=[];
   let inTable=false, tableRows=[];
@@ -537,7 +542,12 @@ function renderMarkdown(md, options={}){
     if(hMatch){
       flushList();
       const level=hMatch[1].length;
-      out.push(`<h${level}>${inline(hMatch[2])}</h${level}>`);
+      const heading=hMatch[2];
+      const slug=markdownHeadingAnchor(heading)||'section';
+      const seen=headingCounts.get(slug)||0;
+      headingCounts.set(slug,seen+1);
+      const anchor=seen?`${slug}-${seen}`:slug;
+      out.push(`<h${level} id="${escapeHTML(anchor)}">${inline(heading)}</h${level}>`);
       continue;
     }
 
@@ -616,7 +626,13 @@ function parseInlineMarkdown(text, allowImages=false){
   s=s.replace(/(^|[^A-Za-z0-9_])_([^_\n]+?)_(?![\w])/g, '$1<em>$2</em>');
   s=s.replace(/~~([^~]+)~~/g, '<del>$1</del>');
   s=s.replace(/\[([^\]]+)\]\(([^)]+)\)/g, (match, label, url)=>{
-    const cleanUrl=safeURL(url.trim());
+    const cleanUrl=safeURL(url.trim(), true);
+    if(cleanUrl.startsWith('#')&&cleanUrl.length>1){
+      const rawAnchor=cleanUrl.slice(1);
+      let anchor=rawAnchor;
+      try{anchor=decodeURIComponent(rawAnchor)}catch{}
+      return `<a href="#${escapeHTML(rawAnchor)}" data-markdown-anchor="${escapeHTML(anchor)}">${label}</a>`;
+    }
     return `<a href="${escapeHTML(cleanUrl)}" target="_blank" rel="noopener noreferrer">${label}</a>`;
   });
   return s.replace(/\u0000(\d+)\u0000/g,(match,i)=>`<code>${codeSpans[Number(i)]}</code>`);
@@ -742,7 +758,61 @@ function clarifyQuestionOptions(q){
   }
   return list.map(clarifyOptionLabel).filter(Boolean);
 }
-function safeURL(value){try{const url=new URL(String(value||''),location.origin);return ['http:','https:'].includes(url.protocol)?url.href:'#'}catch{return '#'}}
+function safeURL(value, allowFragment=false){
+  const raw=String(value||'').trim();
+  if(allowFragment&&raw.startsWith('#')&&raw.length>1)return raw;
+  try{const url=new URL(raw,location.origin);return ['http:','https:'].includes(url.protocol)?url.href:'#'}catch{return '#'}
+}
+function markdownAnchorTarget(link, anchor){
+  const root=link&&typeof link.closest==='function'?link.closest('.markdown-body'):null;
+  if(root&&typeof root.querySelectorAll==='function'){
+    for(const node of root.querySelectorAll('[id]'))if(node&&node.id===anchor)return node;
+  }
+  return typeof document!=='undefined'&&document.getElementById?document.getElementById(anchor):null;
+}
+let markdownAnchorReturn=null;
+function clearMarkdownAnchorReturn(){
+  if(!markdownAnchorReturn)return;
+  const {button}=markdownAnchorReturn;
+  markdownAnchorReturn=null;
+  if(button&&typeof button.remove==='function')button.remove();
+  else if(button&&button.parentNode&&typeof button.parentNode.removeChild==='function')button.parentNode.removeChild(button);
+}
+function showMarkdownAnchorReturn(link, target){
+  clearMarkdownAnchorReturn();
+  if(typeof document==='undefined'||typeof document.createElement!=='function')return;
+  const button=document.createElement('button');
+  button.type='button';
+  button.className='md-anchor-return';
+  button.setAttribute('data-markdown-return','');
+  const label=typeof lfT==='function'?lfT('返回链接位置','Back to link'):'返回链接位置';
+  button.textContent='↩ '+label;
+  button.setAttribute('aria-label',label);
+  button.addEventListener('click',event=>{
+    if(event&&typeof event.preventDefault==='function')event.preventDefault();
+    if(event&&typeof event.stopPropagation==='function')event.stopPropagation();
+    if(typeof link.scrollIntoView==='function')link.scrollIntoView({block:'center'});
+    if(typeof link.focus==='function'){try{link.focus({preventScroll:true})}catch{link.focus()}}
+    clearMarkdownAnchorReturn();
+  });
+  markdownAnchorReturn={button,link};
+  const parent=target&&target.parentNode;
+  if(parent&&typeof parent.insertBefore==='function')parent.insertBefore(button,target.nextSibling||null);
+  else if(target&&typeof target.insertAdjacentElement==='function')target.insertAdjacentElement('afterend',button);
+  else if(parent&&typeof parent.appendChild==='function')parent.appendChild(button);
+}
+function handleMarkdownAnchorClick(event){
+  const target=event&&event.target;
+  const link=target&&typeof target.closest==='function'?target.closest('a[data-markdown-anchor]'):null;
+  if(!link)return false;
+  if(typeof event.preventDefault==='function')event.preventDefault();
+  const anchor=link.getAttribute?link.getAttribute('data-markdown-anchor'):'';
+  const node=markdownAnchorTarget(link,anchor);
+  if(!node)return false;
+  if(typeof node.scrollIntoView==='function')node.scrollIntoView({block:'start'});
+  showMarkdownAnchorReturn(link,node);
+  return true;
+}
 function safeColor(value){return /^#[0-9a-f]{3,8}$/i.test(String(value||''))?value:'#74829a'}
 // Mirrors domain.ValidateResourceID: a project or role id is a path segment of
 // its API, so it must fit the 64-character column and avoid URL delimiters.
@@ -1263,6 +1333,7 @@ function bind(){
       setSettingsSidebarExpanded(!settingsSidebarExpanded());
     }
   },true);
+  document.addEventListener('click',handleMarkdownAnchorClick);
   matchMedia('(max-width:1000px)').addEventListener('change',()=>setSettingsSidebarExpanded(settingsSidebarExpanded()));
   bindFlowDesigner();
   $('#workflowSelect').onchange=e=>switchFlowWorkflow(e.target.value);
