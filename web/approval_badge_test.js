@@ -13,10 +13,12 @@ function badgeContext(api) {
   const badge = {hidden: true, textContent: ''};
   const context = {badge, state: {currentUser: null, data: {runs: []}}, $: sel => sel === '#approvalNavBadge' ? badge : null, scopedRuns: r => r, api};
   vm.createContext(context);
-  for (const name of ['approvalItems', 'updateApprovalBadge', 'preloadApprovalBadge']) vm.runInContext(source(name), context);
+  for (const name of ['waitingNodeId', 'runWriteProjectId', 'runDecisionBlock', 'nodeDecisionBlock',
+    'approvalItems', 'updateApprovalBadge', 'preloadApprovalBadge']) vm.runInContext(source(name), context);
   return context;
 }
-const waitingRun = {id: 'r1', status: 'waiting', workflowId: 'wf', nodes: {n: {status: 'waiting_approval'}}};
+const waitingRun = {id: 'r1', status: 'waiting', workflowId: 'wf', executionContext: {issueId: 'i', projectId: 'p'},
+  nodes: {n: {status: 'waiting_approval'}}};
 async function main() {
   const calls = [];
   const pending = badgeContext(async (path, opts) => { calls.push([path, opts]); return [waitingRun, {id: 'r2', status: 'running'}]; });
@@ -25,6 +27,16 @@ async function main() {
   assert.equal(pending.state.data.runs.length, 2);
   assert.equal(pending.badge.hidden, false);
   assert.equal(pending.badge.textContent, 1);
+
+  const newer = badgeContext(async path => {
+    if (path === '/api/runs') return [{...waitingRun, executionContext: {issueId: 'i'}}];
+    newer.state.data.runs = [];
+    newer.state.data.issues = [{id: 'new'}];
+    return [{id: 'i', projectId: 'p'}];
+  });
+  await newer.preloadApprovalBadge();
+  assert.equal(newer.state.data.runs.length, 0, 'a late badge preload cannot restore a completed run');
+  assert.equal(newer.state.data.issues[0].id, 'new');
 
   const none = badgeContext(async () => [{id: 'r3', status: 'succeeded'}, {id: 'r4', status: 'waiting', workflowId: 'scheduled-baseline-align'}, {id: 'chat', kind: 'workspace', status: 'waiting'}, {id: 'legacy', status: 'waiting', workflowSnapshot: {collaborationMode: 'group'}, nodes: {n: {status: 'waiting_approval'}}}]);
   none.badge.hidden = false; none.badge.textContent = 3;
