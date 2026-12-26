@@ -434,8 +434,36 @@ function failedNodeId(run){
 function isScriptWorkflowNode(node){return node?.type==='script'||node?.type==='command'}
 function cachedRun(runId){
   const id=String(runId||'');
-  const candidates=[state.activeRun,state.issueDetailData?.run,(state.data.runs||[]).find(r=>r.id===id)].filter(r=>r?.id===id);
-  return candidates.find(r=>r?.workflowSnapshot?.nodes?.length)||candidates[0]||null;
+  const candidates=[
+    state.activeRun,
+    state.issueDetailData?.run,
+    ...(state.approvalItems||[]),
+    (state.data.runs||[]).find(r=>r.id===id),
+  ].filter(r=>r?.id===id);
+  const full=candidates.filter(r=>r?.workflowSnapshot?.nodes?.length);
+  if(full.length){
+    const withGate=full.find(r=>Object.values(r.nodes||{}).some(n=>n?.status==='waiting_approval'&&n?.gateResult));
+    if(withGate)return withGate;
+    return full[0];
+  }
+  return candidates[0]||null;
+}
+function mergeCachedApprovalRun(cached,summary){
+  if(!cached||!summary||cached.id!==summary.id)return null;
+  if(!cached.workflowSnapshot?.nodes?.length)return null;
+  if((cached.updatedAt||'')!==(summary.updatedAt||''))return null;
+  if((cached.artifacts?.length||0)!==(summary.artifactCount||0))return null;
+  if(cached.status!==summary.status||Boolean(cached.pauseRequested)!==Boolean(summary.pauseRequested))return null;
+  const cachedNodes=cached.nodes||{};
+  const summaryNodes=summary.nodes||{};
+  for(const [nodeId,sumNode] of Object.entries(summaryNodes)){
+    if(!sumNode)continue;
+    const cachedNode=cachedNodes[nodeId];
+    if(!cachedNode)return null;
+    if(cachedNode.status!==sumNode.status||(cachedNode.attempt||0)!==(sumNode.attempt||0)||(cachedNode.reworkCount||0)!==(sumNode.reworkCount||0))return null;
+    if(sumNode.status==='waiting_approval'&&!cachedNode.gateResult&&/^agent requested human confirmation:/i.test(String(sumNode.error||'')))return null;
+  }
+  return {...cached,...summary,workflowSnapshot:cached.workflowSnapshot,artifacts:cached.artifacts,nodes:cached.nodes};
 }
 function failedNodeDef(run){
   const id=failedNodeId(run);
@@ -952,11 +980,8 @@ function bindApprovalMoreMenus(host){
 async function renderApprovals(background=false){
   if(!background){try{const ticket=issueSnapshotTicket(),[runs,tasks,issues]=await Promise.all([api('/api/runs'),api('/api/tasks'),api('/api/issues')]);applyIssueSnapshot(ticket,{runs,tasks,issues})}catch(e){toast(e.message,'err')}}
   const items=(await Promise.all(approvalItems().map(async summary=>{
-    const cached=cachedRun(summary.id);
-    if(cached?.workflowSnapshot?.id && (cached.artifacts?.length||0)===(summary.artifactCount||0) &&
-      (!summary.artifactCount || cached.updatedAt===summary.updatedAt)){
-      return {...cached,...summary,workflowSnapshot:cached.workflowSnapshot,artifacts:cached.artifacts};
-    }
+    const cached=mergeCachedApprovalRun(cachedRun(summary.id),summary);
+    if(cached)return cached;
     try{
       const full=await api(`/api/runs/${encodeURIComponent(summary.id)}`,{silent:true});
       if(full?.id){
