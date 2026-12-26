@@ -1123,6 +1123,7 @@ async function runScheduleJob(id,{openAfterRun=false,stayInModal=false}={}){
   }
 }
 async function deleteScheduleJob(id){
+  const version=scheduleModalVersion;
   const job=(state.data.scheduleJobs||[]).find(j=>j.id===id);
   const assistant=job?.skipDispatch;
   const title=assistant?lfT('删除 AI 定时任务','Delete scheduled AI task'):lfT('删除触发配置','Delete trigger configuration');
@@ -1131,7 +1132,7 @@ async function deleteScheduleJob(id){
   try{
     await api(`/api/schedule-jobs/${encodeURIComponent(id)}`,{method:'DELETE'});
     state.data.scheduleJobs=(state.data.scheduleJobs||[]).filter(j=>j.id!==id);
-    resetScheduleJobForm();renderScheduleJobs();toast(assistant?lfT('AI 定时任务已删除','Scheduled AI task deleted'):lfT('触发配置已删除','Trigger configuration deleted'));
+    if(version===scheduleModalVersion)resetScheduleJobForm();renderScheduleJobs();toast(assistant?lfT('AI 定时任务已删除','Scheduled AI task deleted'):lfT('触发配置已删除','Trigger configuration deleted'));
   }catch(err){toast(err.message)}
 }
 function syncStatusPath(projectId){return projectId?`/api/sync/status?projectId=${encodeURIComponent(projectId)}`:'/api/sync/status'}
