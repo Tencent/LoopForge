@@ -213,6 +213,12 @@ curl -u "$AGENTFLOW_USER:$AGENTFLOW_PASS" -OJ \
   "$AGENTFLOW_URL/api/runs/run-1/artifacts/artifact-1"
 ```
 
+### 查询普通通知投递
+
+用 `notification_deliveries_list` 传入 `{"query":{"projectId":"example","runId":"run-example","status":"failed"}}`。可按 `botId` 和创建时间下限 `since`（RFC3339）筛选。默认返回 50 条，最多 100 条。若 `hasMore` 为真，将 `offset` 增加本页条数继续查询。没有匹配时可去掉状态限制，查看排队、目标不可用或结果未知的记录。
+
+`sentAt` 为发送或确认时间。结果未知时先核对接收会话，避免重复发送。工具不会重试，返回的错误仅含安全分类。私聊隐藏收件人姓名。
+
 ## 人工动作
 
 以下接口成功均返回 `200 {"ok":true}`；run/node/状态错误通常 `400`。与 Issue 关联且执行被关闭/交付锁定的 run，在 approve、pass、reject、retry 时返回 `409`。
