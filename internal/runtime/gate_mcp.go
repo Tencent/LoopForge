@@ -187,6 +187,7 @@ func mockGateResult(agent domain.AgentDefinition, resultPath string) domain.Gate
 	decision := mockGateDecision(agent, resultPath)
 	result := domain.GateResult{
 		Decision:       decision,
+		Target:         mockDirective(agent.Prompt, "target"),
 		Reason:         mockDirective(agent.Prompt, "reason"),
 		ActionRequired: mockDirective(agent.Prompt, "action"),
 		Summary:        mockDirective(agent.Prompt, "summary"),

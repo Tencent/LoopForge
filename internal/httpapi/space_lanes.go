@@ -18,24 +18,25 @@ import (
 // workbench: its graph, live node state, inputs and workspace.
 
 type spaceLaneNode struct {
-	ID          string    `json:"id"`
-	Name        string    `json:"name"`
-	Type        string    `json:"type"`
-	AgentID     string    `json:"agentId,omitempty"`
-	AgentName   string    `json:"agentName,omitempty"`
-	Status      string    `json:"status"`
-	Attempt     int       `json:"attempt,omitempty"`
-	ReworkCount int       `json:"reworkCount,omitempty"`
-	Activity    string    `json:"activity,omitempty"`
-	Output      string    `json:"output,omitempty"`
-	Error       string    `json:"error,omitempty"`
-	SkipReason  string    `json:"skipReason,omitempty"`
-	RejectTo    string    `json:"rejectTo,omitempty"`
-	Tokens      int64     `json:"tokens,omitempty"`
-	CostUSD     float64   `json:"costUsd,omitempty"`
-	ToolCalls   int       `json:"toolCalls,omitempty"`
-	StartedAt   time.Time `json:"startedAt,omitempty"`
-	FinishedAt  time.Time `json:"finishedAt,omitempty"`
+	ID            string    `json:"id"`
+	Name          string    `json:"name"`
+	Type          string    `json:"type"`
+	AgentID       string    `json:"agentId,omitempty"`
+	AgentName     string    `json:"agentName,omitempty"`
+	Status        string    `json:"status"`
+	Attempt       int       `json:"attempt,omitempty"`
+	ReworkCount   int       `json:"reworkCount,omitempty"`
+	Activity      string    `json:"activity,omitempty"`
+	Output        string    `json:"output,omitempty"`
+	Error         string    `json:"error,omitempty"`
+	SkipReason    string    `json:"skipReason,omitempty"`
+	RejectTo      string    `json:"rejectTo,omitempty"`
+	ReworkTargets []string  `json:"reworkTargets,omitempty"`
+	Tokens        int64     `json:"tokens,omitempty"`
+	CostUSD       float64   `json:"costUsd,omitempty"`
+	ToolCalls     int       `json:"toolCalls,omitempty"`
+	StartedAt     time.Time `json:"startedAt,omitempty"`
+	FinishedAt    time.Time `json:"finishedAt,omitempty"`
 }
 
 type spaceLaneEdge struct {
@@ -153,7 +154,7 @@ func fillLane(lane *spaceLane, run domain.Run, agentName func(string) string) {
 	tools := 0
 	for _, node := range wf.Nodes {
 		n := spaceLaneNode{ID: node.ID, Name: fallbackName(node.Name, node.ID), Type: node.Type, AgentID: node.AgentID, AgentName: agentName(node.AgentID),
-			Status: "pending", RejectTo: node.RejectTo}
+			Status: "pending", RejectTo: node.RejectTo, ReworkTargets: node.ReworkTargets}
 		if nr := run.Nodes[node.ID]; nr != nil {
 			n.Status, n.Attempt, n.ReworkCount, n.Activity = nr.Status, nr.Attempt, nr.ReworkCount, nr.Activity
 			n.Output, n.Error = roomTrim(nr.Output, 1200), roomTrim(nr.Error, 600)
