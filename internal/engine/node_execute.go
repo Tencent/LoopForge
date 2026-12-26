@@ -660,14 +660,17 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 		return
 	}
 	var projectCredentialNote string
-	if len(current.WorkflowSnapshot.ProjectCredentialIDs) > 0 {
+	if current.WorkflowSnapshot.HasRunCredentials() {
 		names, err := e.repo.ProjectCredentialVariableNames(ctx, current.ExecutionContext.ProjectID, current.WorkflowSnapshot.ProjectCredentialIDs)
 		if err != nil {
 			failNode(err, false)
 			return
 		}
-		projectCredentialNote = fmt.Sprintf(lang.Text("\n\n项目凭据的环境变量为 %s。访问对应服务时从进程环境读取，避免输出变量值。",
-			"\n\nProject credentials are available in these environment variables: %s. Read them from the process environment when connecting to their services. Never print their values."), strings.Join(names, lang.Text("、", ", ")))
+		for _, binding := range current.WorkflowSnapshot.PersonalCredentialEnv {
+			names = append(names, binding.Variable)
+		}
+		projectCredentialNote = fmt.Sprintf(lang.Text("\n\n凭据的环境变量为 %s。访问对应服务时从进程环境读取，避免输出变量值。",
+			"\n\nCredentials are available in these environment variables: %s. Read them from the process environment when connecting to their services. Never print their values."), strings.Join(names, lang.Text("、", ", ")))
 	}
 	if executionRunner == "" {
 		env, err := e.ResolveRunProjectCredentialEnv(ctx, current)

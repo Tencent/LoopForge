@@ -589,6 +589,8 @@ type RunnerTask struct {
 	// GitSSHKnownHosts is attached on authenticated claim and is never queued.
 	GitSSHKnownHosts     *GitSSHKnownHosts `json:"gitSshKnownHosts,omitempty"`
 	ProjectCredentialIDs []string          `json:"projectCredentialIds,omitempty"`
+	// Only a revision fingerprint is queued. Values are resolved at claim time.
+	PersonalCredentialScope string `json:"personalCredentialScope,omitempty"`
 	// ProjectCredentialEnv is filled after an authenticated claim. It is not
 	// part of the persisted runner task payload.
 	ProjectCredentialEnv map[string]string `json:"projectCredentialEnv,omitempty"`

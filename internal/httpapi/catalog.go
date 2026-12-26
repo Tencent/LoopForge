@@ -1689,6 +1689,7 @@ func (h *catalogHandlers) workflow(c *gin.Context) {
 		v.ProjectID = req.ProjectID
 		v.Shared = false
 		v.ProjectCredentialIDs = nil
+		v.PersonalCredentialEnv = nil
 		v.Status, v.Version, v.Revision = "draft", 1, 0
 		v.CreatedAt, v.UpdatedAt = time.Time{}, time.Time{}
 		if err := h.repo.PutWorkflow(v); err != nil {
@@ -1703,7 +1704,7 @@ func (h *catalogHandlers) workflow(c *gin.Context) {
 }
 
 func (h *catalogHandlers) validateWorkflowProjectCredentials(c *gin.Context, wf domain.WorkflowDefinition) bool {
-	if len(wf.ProjectCredentialIDs) == 0 {
+	if !wf.HasRunCredentials() {
 		return true
 	}
 	if _, generic := h.repo.GenericTemplateByWorkflow(wf.ID); generic || wf.Generic {
@@ -1711,12 +1712,20 @@ func (h *catalogHandlers) validateWorkflowProjectCredentials(c *gin.Context, wf 
 		return false
 	}
 	user, ok := h.requestUser(c.Request, true)
+	if !ok {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "请登录后绑定凭据"})
+		return false
+	}
 	use, _ := h.projectCredentialAccess(c.Request, wf.ProjectID, user.ID)
-	if !ok || !use {
+	if !use {
 		c.JSON(http.StatusForbidden, gin.H{"error": "无权在该 LOOP 中绑定项目凭据"})
 		return false
 	}
-	if _, err := h.repo.ProjectCredentialVariableNames(c.Request.Context(), wf.ProjectID, wf.ProjectCredentialIDs); err != nil {
+	names, err := h.repo.ProjectCredentialVariableNames(c.Request.Context(), wf.ProjectID, wf.ProjectCredentialIDs)
+	if err == nil {
+		err = wf.ValidatePersonalCredentials(names)
+	}
+	if err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return false
 	}

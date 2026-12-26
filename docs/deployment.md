@@ -150,6 +150,16 @@ The installer and `./start.sh pull` configure `AGENTFLOW_PROJECT_CREDENTIAL_KEY`
 
 Use a project-specific name for any credential that would otherwise share a variable name with a platform executor, Git authentication, or proxy setting. Runners receive only the variables selected for the current execution. Remote execution of these bindings requires Runner 0.12.1 or later.
 
+### Personal credentials for a shared LOOP
+
+Use personal credentials when members of one project run the same LOOP with their own service accounts. The platform uses the project credential encryption key above and the additive `personal_credentials` table in `migrations/057_personal_credentials.sql`. Keep the key available on every platform instance. Remote execution requires Runner 0.12.1 or later.
+
+1. In the project LOOP settings, map a group and field to an environment variable. For example, map `registry.token` to `REGISTRY_TOKEN` and save the LOOP. The corresponding workflow property is `"personalCredentialEnv": [{"group":"registry","field":"token","variable":"REGISTRY_TOKEN"}]`. Use a different variable name for each personal and project binding.
+2. Each responsible user opens **Settings → Credentials → Add personal credential**, adds the `registry` group, enters their own `token` value, checks the project, LOOP ID, revision and requested fields, and explicitly selects that revision. Values are write-only. Leave a saved field blank to keep it when editing. The **Personal credentials** list below **Project credentials** belongs to the signed-in user and stays available across projects.
+3. Read `REGISTRY_TOKEN` from the process environment in the LOOP. Only the requested fields are resolved. Missing grants, revoked project access and variable collisions block execution. A new revision requires a new grant. Copies start without bindings.
+
+Only authorize trusted LOOPs, their repositories, agents, sandboxes and runners. Commands in the authorized revision can read the values, including when someone else triggers a run for the responsible user. Output masking cannot protect against deliberate disclosure. A revision grant does not freeze external dependencies. Older run snapshots can still use their grant until it is revoked. Save the group to remove unchecked and obsolete grants, or delete the group to revoke them all. Queued remote tasks resolve the latest values on claim. Revocation cannot recall values already delivered to a process or runner.
+
 ### Docker sandboxes
 
 The platform exposes a built-in default sandbox (`generic-docker`, built from its own Dockerfile) even when the catalog SQL has not been installed. It is an in-memory fallback and does not insert database rows. An existing saved `generic-docker` profile takes priority, including its configured driver and environment. The default cannot be deleted; edit its configuration or create another profile to change how tasks run. LOOPs that do not choose a sandbox run in it. The full installer still imports starter LOOPs and the welcome project; the seeded `generic-docker` Dockerfile matches the platform image, so Compose sandboxes reuse `AGENTFLOW_ISOLATED_IMAGE` instead of building. Without the catalog SQL, the first run builds the built-in Dockerfile once.

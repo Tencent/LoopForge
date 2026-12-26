@@ -711,7 +711,7 @@ func (d *Daemon) executeTask(ctx context.Context, task domain.RunnerTask) {
 		workspaceErr = d.bindWorkspace(relativeWorkspaceOwner(task.Workspace), true)
 	}
 	switch {
-	case len(task.ProjectCredentialIDs) > 0 && len(task.ProjectCredentialEnv) == 0:
+	case (len(task.ProjectCredentialIDs) > 0 || task.PersonalCredentialScope != "") && len(task.ProjectCredentialEnv) == 0:
 		result = execResult{status: domain.RunnerTaskFailed, errMsg: "未收到任务绑定的项目凭据"}
 	case managed != nil && managed.err != nil:
 		result = execResult{status: domain.RunnerTaskFailed, errMsg: fmt.Sprintf("pin managed CLI inventory: %v", managed.err)}

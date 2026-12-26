@@ -321,6 +321,7 @@ func (e *Engine) dispatchRunnerTask(ctx context.Context, runnerID string, run do
 		return "", err
 	}
 	task.ProjectCredentialIDs = run.WorkflowSnapshot.ProjectCredentialIDs
+	task.PersonalCredentialScope = run.WorkflowSnapshot.PersonalCredentialScope()
 	task.Sandbox = sandboxSpec
 	if err := validateRunnerArtifactPayload(run, task); err != nil {
 		return "", err
@@ -522,6 +523,7 @@ func (e *Engine) dispatchRunnerScript(ctx context.Context, runnerID string, run 
 		return "", err
 	}
 	task.ProjectCredentialIDs = run.WorkflowSnapshot.ProjectCredentialIDs
+	task.PersonalCredentialScope = run.WorkflowSnapshot.PersonalCredentialScope()
 	if err := validateRunnerArtifactPayload(run, task); err != nil {
 		return "", err
 	}
@@ -748,6 +750,7 @@ func (e *Engine) dispatchRunnerCommand(ctx context.Context, runnerID, runID stri
 		}
 		task.Invocation = e.gateCommandInvocation(run, nodeID)
 		task.ProjectCredentialIDs = run.WorkflowSnapshot.ProjectCredentialIDs
+		task.PersonalCredentialScope = run.WorkflowSnapshot.PersonalCredentialScope()
 	}
 	if err := e.repo.QueueRunnerTaskAtLease(task, e.instanceID, generation); err != nil {
 		return "", err
