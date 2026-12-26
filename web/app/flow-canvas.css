@@ -137,11 +137,34 @@ html[data-theme="dark"] #flowView{
 #flowView .fd-search input{flex:1;min-width:0;height:100%;border:0;outline:0;background:none;color:var(--fd-ink);font:13px inherit;padding:0}
 #flowView .fd-search input::-webkit-search-cancel-button{display:none}
 
-/* settings panel keeps its legacy look; just space it */
+/* Keep the header and actions visible. A grid fieldset can paint its contents
+   past its own box, so its parent owns the scroll area even in read-only mode. */
 #flowView .flow-settings-close-btn{display:inline-grid;place-items:center}
 #flowView .flow-settings-callout .callout-icon{display:grid;place-items:center;color:rgb(var(--fd-warn))}
 #flowView .fd-live-dot{display:inline-block;width:6px;height:6px;margin-right:4px;border-radius:50%;background:rgb(var(--fd-ok));vertical-align:middle}
-#flowView .flow-settings-panel{margin:10px 16px 0;flex:none;max-height:52vh;overflow:auto}
+#flowView .flow-settings-panel{--settings-top:98px;top:var(--settings-top);margin:0 16px;max-height:calc(100% - var(--settings-top) - 16px);container:flow-settings / inline-size}
+#flowView .flow-settings-head,#flowView .flow-settings-footer{flex:none}
+#flowView .flow-settings-scroll{min-height:0;overflow:auto;overscroll-behavior:contain}
+#flowView .flow-settings-scroll:focus-visible{outline:2px solid rgb(var(--fd-accent));outline-offset:-2px}
+@container flow-settings (max-width:760px){
+  #flowView .flow-settings-body{grid-template-columns:minmax(0,1fr);gap:16px}
+  #flowView .flow-settings-side{padding:14px 0 0;border-left:0;border-top:1px solid var(--v3-line)}
+}
+@container flow-settings (max-width:560px){
+  #flowView .flow-settings-head,#flowView .flow-settings-footer{padding:10px 12px}
+  #flowView .flow-settings-head{display:grid;grid-template-columns:1fr auto;gap:4px}
+  #flowView .flow-settings-head-actions{display:contents}
+  #flowView .flow-settings-close-btn{grid-column:2;grid-row:1}
+  #flowView .flow-settings-status-hint{grid-column:1/-1}
+  #flowView .flow-settings-subtitle,#flowView:not(.fd-readonly) .flow-settings-status-hint,#flowView .flow-settings-footer-tips{display:none}
+  #flowView .flow-settings-footer{justify-content:flex-end}
+  #flowView .flow-settings-sec-head b{flex:none}
+  #flowView .flow-settings-body{padding:16px 12px}
+  #flowView .flow-settings-body .flow-form-row.two-col{grid-template-columns:minmax(0,1fr)}
+}
+@media (max-width:560px),(max-height:480px){
+  #flowView .flow-settings-panel{--settings-top:76px;margin:0}
+}
 
 /* ---------- body ---------- */
 #flowView .fd-body{position:relative;flex:1;display:flex;min-height:0;min-width:0}

@@ -40,7 +40,7 @@
   <link rel="stylesheet" href="/app/mcp.css">
   <link rel="stylesheet" href="/app/knowledge-refs.css">
   <link rel="stylesheet" href="/app/knowledge.css">
-  <link rel="stylesheet" href="/app/flow-canvas.css?v=20261207approver-roles">
+  <link rel="stylesheet" href="/app/flow-canvas.css?v=flow-settings-scroll">
   <link rel="stylesheet" href="/app/assistant-settings.css">
   <link rel="stylesheet" href="/preferences.css">
   <link rel="stylesheet" href="/app/issues-list.css">
@@ -488,7 +488,7 @@
             </span>
             <div>
               <div class="flow-settings-title-row">
-                <b>流程全局设置</b>
+                <b id="flowSettingsTitle">流程全局设置</b>
                 <span id="flowSettingsPill" class="flow-settings-pill">基础配置</span>
               </div>
               <p class="flow-settings-subtitle">配置当前 LOOP 的元数据、执行环境沙箱、前端预览归档及研发交付度量归类</p>
@@ -500,7 +500,8 @@
           </div>
         </div>
 
-        <fieldset id="flowSettingsFields" class="flow-settings-body" aria-label="流程全局设置">
+        <div class="flow-settings-scroll" tabindex="0" role="region" aria-labelledby="flowSettingsTitle">
+          <fieldset id="flowSettingsFields" class="flow-settings-body" aria-label="流程全局设置">
           <!-- 左侧：基础信息 -->
           <div class="flow-settings-section flow-settings-main">
             <div class="flow-settings-sec-head">
@@ -594,7 +595,8 @@
             </div>
           </div>
           <section class="flow-settings-section flow-settings-notifications"><div class="flow-settings-sec-head"><span class="sec-dot"></span><b>LOOP 通知</b><small>选一个 Bot，自动接收提醒与完成汇报</small></div><div id="workflowNotificationEditor"></div></section>
-        </fieldset>
+          </fieldset>
+        </div>
 
         <div class="flow-settings-footer">
           <div class="flow-settings-footer-tips">
