@@ -363,6 +363,9 @@ type Runner struct {
 	OwnerUserID int64 `json:"ownerUserId,omitempty"`
 	// SharedProjectIDs holds the projects granted use of this machine by its owner.
 	SharedProjectIDs []string `json:"sharedProjectIds,omitempty"`
+	// Restricted grants never enter SharedProjectIDs, including on downgrade.
+	// Only the owner's runner management view exposes these user IDs.
+	ProjectMemberGrants map[string][]int64 `json:"-"`
 	// LoginModels contains the machine owner's saved account-login catalogs by CLI.
 	LoginModels      map[string][]CLIModel `json:"loginModels,omitempty"`
 	SessionTokenHash string                `json:"-"`
@@ -391,6 +394,17 @@ func PublicRunners(items []Runner) []Runner {
 
 func (r Runner) SharedWithProject(projectID string) bool {
 	return r.OwnerUserID > 0 && projectID != "" && slices.Contains(r.SharedProjectIDs, projectID)
+}
+
+// GrantsRunnerUse checks the grant. Callers also verify both project roles.
+func (r Runner) GrantsRunnerUse(projectID string, userID int64) bool {
+	if r.OwnerUserID <= 0 || userID <= 0 || projectID == "" {
+		return false
+	}
+	if ids, restricted := r.ProjectMemberGrants[projectID]; restricted {
+		return userID == r.OwnerUserID || slices.Contains(ids, userID)
+	}
+	return r.SharedWithProject(projectID)
 }
 
 // SupportsExistingWorkBranch guards strict checkout and synchronization;

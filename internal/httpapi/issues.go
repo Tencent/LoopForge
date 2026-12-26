@@ -313,6 +313,10 @@ func (h issuesHandlers) issues(c *gin.Context) {
 			return
 		}
 		applyIssueRelationEdit(&v, req, existing, found)
+		v.AutoDispatchUserID = 0
+		if v.AutoDispatch {
+			v.AutoDispatchUserID = h.requestRunnerActor(c)
+		}
 		if err := domain.ValidateIssueRelations(v, h.repo.ProjectIssues(v.ProjectID), locale.Request(c.Request)); err != nil {
 			c.JSON(400, map[string]string{"error": err.Error()})
 			return

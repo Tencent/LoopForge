@@ -59,6 +59,10 @@ type ScheduleJobBlocker struct {
 }
 
 type ScheduleJob struct {
+	// RunnerAuthorizedBy records the user saving the trigger. Manual clicks
+	// carry their own actor for that execution only.
+	RunnerAuthorizedBy int64 `json:"runnerAuthorizedBy,omitempty"`
+	RunnerTriggeredBy  int64 `json:"-"`
 	// Language records the locale in which the schedule was saved.
 	Language             string                `json:"language,omitempty"`
 	SharedTaskID         string                `json:"sharedTaskId,omitempty"`

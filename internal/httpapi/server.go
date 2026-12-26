@@ -703,6 +703,8 @@ func newWithNotifications(s *repo.Store, e *engine.Engine, syncSvc *tracker.Serv
 	g.POST("/api/runners/bind-codes", api.runners.issueRunnerBindCode)
 	g.GET("/api/runners/default", api.runners.runnerDefault)
 	g.PUT("/api/runners/default", api.runners.runnerDefaultSet)
+	g.POST("/api/runners/settings/sharing", api.runners.runnerSharingSave)
+	g.POST("/api/runners/settings/default", api.runners.runnerDefaultSave)
 	g.DELETE("/api/runners/:id", api.runners.runnerRemove)
 	g.PUT("/api/runners/:id/name", api.runners.runnerNameSet)
 	g.PUT("/api/runners/platform/run-limit", api.runners.platformRunnerRunLimitSet)

@@ -13,6 +13,7 @@ import (
 	"agentflow/internal/domain"
 	"agentflow/internal/gitwork"
 	"agentflow/internal/preview"
+	"agentflow/internal/repo"
 	"agentflow/internal/runtime"
 )
 
@@ -161,7 +162,32 @@ func (e *Engine) requireRunnerSandboxVersion(runnerID string, profile domain.San
 	return runner.ValidatePrivilegedSandboxVersion(profile)
 }
 
+func (e *Engine) checkRunnerShare(ec domain.TelemetryContext) error {
+	return e.checkRunRunner(domain.Run{ExecutionContext: ec})
+}
+
+func (e *Engine) checkRunRunner(run domain.Run) error {
+	id := e.defaultExecutionRunner(run)
+	if run.ExecutionContext.ExecutionRunnerID != "" {
+		id = run.ExecutionContext.ExecutionRunnerID
+	}
+	if id == "" {
+		return nil
+	}
+	runner, ok := e.repo.Runner(id)
+	if !ok {
+		return repo.ErrRunnerNotFound
+	}
+	if runner.OwnerUserID > 0 && !e.repo.CanExecuteRunnerRun(runner, run) {
+		return repo.ErrRunnerProjectDenied
+	}
+	return nil
+}
+
 func (e *Engine) runnerSandboxSpec(run domain.Run) (*domain.RunnerSandboxSpec, error) {
+	if err := e.checkRunRunner(run); err != nil {
+		return nil, err
+	}
 	runnerID := e.defaultExecutionRunner(run)
 	if runnerID != "" && run.UsesConversationWorkspace() && len(run.RepositoryContexts()) > 0 {
 		runner, ok := e.repo.Runner(runnerID)
@@ -602,6 +628,9 @@ func (e *Engine) defaultExecutionRunner(run domain.Run) string {
 // frozen execution target cannot be reached. The actual dispatch repeats the
 // same validation to cover a disconnect between this check and execution.
 func (e *Engine) validateExecutionReconnect(run domain.Run, nodeID string) error {
+	if err := e.checkRunRunner(run); err != nil {
+		return err
+	}
 	runnerID := e.defaultExecutionRunner(run)
 	if runnerID == "" || isPoolRun(run) {
 		// A pool run is rebound to another pool runner when its node starts.

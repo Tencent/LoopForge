@@ -2,6 +2,13 @@
 
 认证和通用状态码见 [README](README.md)。本页所有 `GET` 列表均返回完整 JSON 数组，不分页；所有 `PUT` 都是按 `id` 保存/覆盖。
 
+## 执行机器设置
+
+下列 MCP 工具默认只预览。向用户展示 `before`、`after`、`clearedDefaults` 和 `warnings`，得到确认后，在 10 分钟内用相同参数加上 `apply: true` 和 `previewId` 提交。配置未变化时不签发确认凭据。收到 409 后重新预览。
+
+- `runner_sharing_save`（POST /api/runners/settings/sharing）仅机主可用。示例请求体 `{"runnerId":"mac","projectId":"example","scope":"members","memberIds":[2,3]}`。仅更改该项目，`owner` 取消共享，`project` 开放给全部可写成员，后两种不传成员名单。撤权可能清除成员的项目默认机器。
+- `runner_default_save`（POST /api/runners/settings/default）只修改当前账号。示例请求体 `{"scope":"project","projectId":"example","mode":"runner","runnerId":"mac"}`。项目还支持 `auto`、`platform`、`clear`（回到个人默认）。个人使用 `scope: personal`，不传项目，只支持 `runner` 和 `clear`。仅在指定机器时传 `runnerId`。
+
 ## 初始化快照
 
 ### `GET /api/bootstrap`

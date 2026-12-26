@@ -141,6 +141,12 @@ func (h *assistantHandlers) callAssistantPlatform(ctx context.Context, user doma
 	ctx = context.WithValue(ctx, requestUserContextKey{}, domainUserToAuth(user))
 	ctx = context.WithValue(ctx, assistantEditSourceContextKey{}, domain.EvoVersionChatbot)
 	input := assistantToolInput(call)
+	if (op.Name == "runner_default_save" || op.Name == "runner_sharing_save") && projectID != "" {
+		body, _ := input.Body.(map[string]any)
+		if body["projectId"] != projectID || body["scope"] == "personal" {
+			return "", fmt.Errorf("只能修改当前项目的执行机器设置")
+		}
+	}
 	if op.Name == "runs_start" && projectID != "" {
 		if body, ok := input.Body.(map[string]any); ok {
 			id, _ := body["projectId"].(string)
