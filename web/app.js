@@ -444,7 +444,16 @@ function renderMarkdown(md, options={}){
 
   function flushTable(){
     if(!inTable||!tableRows.length)return;
-    const parseRow=(r)=>r.trim().replace(/^\|/, '').replace(/\|$/, '').split('|').map(c=>c.trim());
+    const parseRow=r=>{
+      const cells=[''],row=r.trim().replace(/^\|/, '').replace(/\|$/, '');
+      for(let i=0;i<row.length;i++){
+        if(row[i]==='\\'&&i+1<row.length){
+          const next=row[++i];cells[cells.length-1]+=(next==='|'?'':'\\')+next;
+        }else if(row[i]==='|')cells.push('');
+        else cells[cells.length-1]+=row[i];
+      }
+      return cells.map(c=>c.trim());
+    };
     const headers=parseRow(tableRows[0]);
     const bodyRows=tableRows.slice(2);
     const thead=`<thead><tr>${headers.map(h=>`<th>${inline(h)}</th>`).join('')}</tr></thead>`;
