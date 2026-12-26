@@ -798,6 +798,7 @@ function approvalNodeDef(r){
   return (r?.workflowSnapshot?.nodes||[]).find(n=>n.id===nodeId)||null;
 }
 function approvalSelectable(r){
+  if(r?.approvalDetailMissing)return false;
   if(!r||r.status!=='waiting'||!runAcceptsApproval(r))return false;
   const nodeId=waitingNodeId(r),nr=r.nodes?.[nodeId];
   if(nodeDecisionBlock(r,nodeId))return false;
@@ -913,7 +914,9 @@ function approvalCardHTML(r){
   const sep='<span class="ap-sep" aria-hidden="true">·</span>';
   const sideButton=issue?`<button class="button ghost small" data-open-issue="${escapeHTML(issue.id)}">打开需求</button>`:`<button class="button ghost small" data-open-logs="${escapeHTML(r.id)}">${alignRun?'查看对齐详情':'排查日志'}</button>`;
   const more=canDecideRun(r)?`<div class="ap-more"><button type="button" class="ap-more-toggle" data-ap-more title="更多操作" aria-label="更多操作" aria-haspopup="menu" aria-expanded="false">${huiIcon('more-horizontal')}</button><div class="ap-more-menu" role="menu" hidden><button type="button" class="ap-menu-item danger" role="menuitem" data-cancel-run="${escapeHTML(r.id)}">${huiIcon('close')}<span>取消流程</span></button></div></div>`:'';
-  const decision=r.pauseRequested?(canDecideRun(r)?pausedRunPanelHTML(r):humanDecisionPanelHTML(r.id,nodeId,r.nodes?.[nodeId],node,r.workflowSnapshot?.nodes||[],r)):humanDecisionPanelHTML(r.id,nodeId,r.nodes?.[nodeId],node,r.workflowSnapshot?.nodes||[],r);
+  const decision=r.approvalDetailMissing
+    ?`<p role="alert">${lfT('未能加载完整确认信息，请刷新后再处理。','Could not load the full decision details. Refresh before continuing.')}</p>`
+    :r.pauseRequested&&canDecideRun(r)?pausedRunPanelHTML(r):humanDecisionPanelHTML(r.id,nodeId,r.nodes?.[nodeId],node,r.workflowSnapshot?.nodes||[],r);
   const overdue=approvalOverdue(r,nodeId);
   const noteKey=`${approvalKey(r.id,nodeId)}:${r.nodes?.[nodeId]?.attempt??0}:${r.pauseRequested?'paused':'waiting'}`;
   const stepName=workflowStepDisplayName(r.workflowSnapshot,node);
@@ -949,24 +952,48 @@ function bindApprovalMoreMenus(host){
   });
   document.addEventListener('scroll',e=>{if(!(e.target instanceof Element&&e.target.closest('.ap-more-menu')))closeApprovalMoreMenus()},true);
 }
+// The list omits gateResult, shortens errors and drops workflow steps, even
+// for questions without artifacts. Only reuse evidence for this exact wait.
+function cachedApprovalDetail(summary,cached){
+  if(!cached||cached.approvalDetailMissing)return null;
+  const id=waitingNodeId(summary),current=summary.nodes?.[id];
+  const detail=cached.nodes?.[id],step=approvalNodeDef(cached);
+  if(!current||!detail||step?.id!==id||cached.status!==summary.status||
+    detail.status!==current.status||detail.attempt!==current.attempt||detail.reworkCount!==current.reworkCount||
+    cached.revision!==summary.revision||cached.updatedAt!==summary.updatedAt||
+    (cached!==summary&&!summary.revision&&!summary.updatedAt)||
+    (cached.artifacts?.length||0)!==(summary.artifactCount??summary.artifacts?.length??0)||
+    (step.type==='agent'&&!detail.gateResult&&!summary.pauseRequested))return null;
+  if(cached===summary)return summary;
+  // Keep permissions, control flags and approval assignment from the list.
+  const node={...current,gateResult:detail.gateResult,error:detail.error||current.error,feedback:detail.feedback,activity:detail.activity};
+  return {...summary,workflowSnapshot:cached.workflowSnapshot,artifacts:cached.artifacts,nodes:{...summary.nodes,[id]:node}};
+}
+let approvalRenderSequence=0;
 async function renderApprovals(background=false){
+  const sequence=++approvalRenderSequence;
   if(!background){try{const ticket=issueSnapshotTicket(),[runs,tasks,issues]=await Promise.all([api('/api/runs'),api('/api/tasks'),api('/api/issues')]);applyIssueSnapshot(ticket,{runs,tasks,issues})}catch(e){toast(e.message,'err')}}
+  if(sequence!==approvalRenderSequence)return;
+  // A list reload replaces state.data.runs with summaries. The previous
+  // cards can still hold matching details even if no run drawer is open.
+  const previous=new Map((state.approvalItems||[]).map(r=>[r.id,r]));
   const items=(await Promise.all(approvalItems().map(async summary=>{
-    const cached=cachedRun(summary.id);
-    if(cached?.workflowSnapshot?.id && (cached.artifacts?.length||0)===(summary.artifactCount||0) &&
-      (!summary.artifactCount || cached.updatedAt===summary.updatedAt)){
-      return {...cached,...summary,workflowSnapshot:cached.workflowSnapshot,artifacts:cached.artifacts};
-    }
+    const cached=cachedApprovalDetail(summary,summary)||
+      cachedApprovalDetail(summary,previous.get(summary.id))||
+      cachedApprovalDetail(summary,cachedRun(summary.id));
+    if(cached)return cached;
     try{
       const full=await api(`/api/runs/${encodeURIComponent(summary.id)}`,{silent:true});
-      if(full?.id){
-        const index=(state.data.runs||[]).findIndex(r=>r.id===full.id);
+      if(sequence===approvalRenderSequence&&full?.id===summary.id&&
+        (full.status!=='waiting'||approvalNodeDef(full))&&!(full.revision<summary.revision)){
+        const index=(state.data.runs||[]).indexOf(summary);
         if(index>=0)state.data.runs[index]=full;
         return full;
       }
     }catch(e){}
-    return summary;
+    return {...summary,approvalDetailMissing:true};
   }))).filter(r=>r.status==='waiting');
+  if(sequence!==approvalRenderSequence)return;
   $('#approvalLiveState').classList.toggle('active',items.length>0);
   const updated=$('#approvalLiveState [data-updated]');if(updated)updated.textContent=`更新于 ${new Date().toLocaleTimeString('zh-CN',{hour:'2-digit',minute:'2-digit'})}`;
   updateApprovalBadge();
