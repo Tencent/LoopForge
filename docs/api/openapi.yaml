@@ -1809,7 +1809,7 @@ paths:
               type: object
               required: [platform, addresses]
               properties:
-                platform: {type: string, enum: [github, gitlab, other]}
+                platform: {type: string, enum: [github, gitlab, gitea, other]}
                 addresses: {type: array, minItems: 1, items: {type: string}}
       responses:
         "200":
@@ -2350,6 +2350,7 @@ paths:
     get:
       tags: [Issues]
       operationId: getIssue
+      description: Read issue.deliveryMrs for the latest recorded delivery state of each repository. Use issues_list to resolve a displayed issue number to its internal ID.
       responses:
         "200":
           description: Issue and comments
@@ -5888,7 +5889,7 @@ components:
           type: string
           example: "[fd00::2]:8443"
           description: Git hostname or IPv6 address. An IPv6 address with a port uses brackets.
-        platform: {type: string, enum: [github, gitlab, other]}
+        platform: {type: string, enum: [github, gitlab, gitea, other]}
     PlatformGitHTTPHost:
       type: object
       required: [host]
@@ -5953,6 +5954,12 @@ components:
     RepositoryInput:
       type: object
       required: [projectId]
+      example:
+        projectId: platform
+        repoUrl: https://gitea.example.com/team/api.git
+        provider: https
+        defaultBranch: master
+        integrateBranch: test
       anyOf:
         - required: [repoUrl]
         - required: [url]
@@ -5963,15 +5970,15 @@ components:
         id: {type: string}
         projectId: {type: string}
         name: {type: string}
-        repoUrl: {type: string, description: GitHub web/SSH/clone URL; derives name and repository identity}
+        repoUrl: {type: string, description: "GitHub web/SSH/clone URL or a credential-free HTTPS clone URL for Gitea. The repository name can be inferred."}
         url: {type: string, description: Alias of repoUrl}
         webUrl: {type: string}
         cloneUrl: {type: string}
         gongfengProjectId: {type: string, description: Legacy wire field for repository identity; GitHub uses github:owner/repo. Prefer repoUrl.}
-        defaultBranch: {type: string}
-        integrateBranch: {type: string}
+        defaultBranch: {type: string, description: "Check the remote default branch before saving. Generic HTTPS repositories default to main if omitted, even if the remote uses master.", example: master}
+        integrateBranch: {type: string, description: "Optional integration branch for scheduled LOOPs. Empty skips baseline alignment and integration.", example: test}
         preferredSandboxId: {type: string, description: Preferred sandbox for LOOPs with automatic sandbox selection. An empty string clears it.}
-        provider: {type: string, description: GitHub is inferred from repoUrl; legacy provider values remain compatible, example: github}
+        provider: {type: string, description: "GitHub is inferred from repoUrl. For Gitea use https and configure the host's Gitea token separately for PR tracking.", example: https}
         pipelineProjectId: {type: integer}
         pipelineDefId: {type: integer}
     Repository:
@@ -5984,7 +5991,7 @@ components:
           type: string
         provider:
           type: string
-          description: "Inferred from the repository URL: github, gongfeng, https, or ssh. Unknown HTTPS hosts use Git transport without a hosting API adapter."
+          description: "The Git provider or transport, e.g. github, gongfeng, https or ssh. Gitea uses https. PR tracking requires a Gitea credential for that host."
           example: github
         name:
           type: string
@@ -6145,12 +6152,13 @@ components:
           type: string
         deliveryMrUrl:
           type: string
+          description: First recorded PR/MR URL for compatibility. Older issues may have only this link.
         deliveryMrState:
           type: string
-          description: 所有交付 MR 的聚合状态（merged / integrated / opened / closed / unknown）
+          description: Aggregate status of the recorded deliveries. Check each deliveryMrs entry to distinguish repositories.
         deliveryMrs:
           type: array
-          description: 每个交付仓库一个 MR；deliveryMrUrl 为第一项
+          description: Recorded PR/MR per delivered repository. An absent entry does not establish whether that repository has merged.
           items:
             type: object
             properties:
@@ -6162,10 +6170,12 @@ components:
                 type: string
               iid:
                 type: integer
+                description: PR/MR number within the repository
               url:
                 type: string
               state:
                 type: string
+                description: "merged (reached the default branch), integrated (integration branch only), opened, closed or unknown"
               targetBranch:
                 type: string
         deliveryUpdatedAt:
