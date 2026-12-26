@@ -347,7 +347,7 @@ func (taskRow) TableName() string { return "tasks" }
 
 type runRow struct {
 	Kind               string     `gorm:"column:kind;size:32"`
-	ID                 string     `gorm:"column:id;primaryKey;size:64"`
+	ID                 string     `gorm:"column:id;primaryKey;size:64;index:idx_runs_created_id,priority:2"`
 	WorkflowID         string     `gorm:"column:workflow_id;index:idx_runs_workflow_updated;size:64"`
 	Status             string     `gorm:"column:status;index:idx_runs_status;index:idx_runs_quota_bucket,priority:2;size:32"`
 	QuotaBucket        *string    `gorm:"column:quota_bucket;size:128;index:idx_runs_quota_bucket,priority:1"`
@@ -379,7 +379,7 @@ type runRow struct {
 	WorkspaceEditUntil *time.Time `gorm:"column:workspace_edit_until"`
 	WorkspaceCleaned   *time.Time `gorm:"column:workspace_cleaned_at"`
 	CleanupNotBefore   *time.Time `gorm:"column:workspace_cleanup_not_before"`
-	Created            *time.Time `gorm:"column:created_at"`
+	Created            *time.Time `gorm:"column:created_at;index:idx_runs_created_id,priority:1"`
 	Updated            *time.Time `gorm:"column:updated_at"`
 }
 

@@ -187,13 +187,40 @@ func (r *RunsRepo) runSummariesFor(filter domain.AnalyticsFilter, issueID string
 			'collaborationMode', JSON_UNQUOTE(JSON_EXTRACT(snapshot, '$.collaborationMode')), 'status', JSON_UNQUOTE(JSON_EXTRACT(snapshot, '$.status')),
 			'version', JSON_EXTRACT(snapshot, '$.version'), 'publishedRevision', JSON_EXTRACT(snapshot, '$.publishedRevision')) AS snapshot`
 	}
-	if err := q.Select("id", "kind", "workflow_id", "status", "admission_state", "queue_entered_at", "quota_exempt", "cancel_requested", "pause_requested", "human_context", "revision", "SUBSTR(input, 1, 500) AS input", "repository", "repositories", snapshotExpr, "execution_context", "usage_json", "tool_calls", "telemetry_sequence", "log_sequence", "owner_instance_id", "lease_until", "execution_generation", "workspace_host", "workspace_root", "workspace_cleaned_at", "created_at", "updated_at").
-		Order("created_at DESC, id DESC").
-		Find(&rows).Error; err != nil {
+	// Sort only the narrow id/timestamp projection. Fetching JSON/TEXT columns
+	// in the sorted query makes MySQL filesort materialize wide rows.
+	var ordered []struct {
+		ID      string     `gorm:"column:id"`
+		Created *time.Time `gorm:"column:created_at"`
+	}
+	if err := q.Model(&runRow{}).Select("id", "created_at").Order("created_at DESC, id DESC").Find(&ordered).Error; err != nil {
 		return nil, nil, err
 	}
-	candidates := make([]domain.Run, 0, len(rows))
+	orderedIDs := make([]string, 0, len(ordered))
+	for _, item := range ordered {
+		orderedIDs = append(orderedIDs, item.ID)
+	}
+	for start := 0; start < len(orderedIDs); start += 500 {
+		end := start + 500
+		if end > len(orderedIDs) {
+			end = len(orderedIDs)
+		}
+		var batch []runRow
+		if err := r.DB.Where("id IN ?", orderedIDs[start:end]).Select("id", "kind", "workflow_id", "status", "admission_state", "queue_entered_at", "quota_exempt", "cancel_requested", "pause_requested", "human_context", "revision", "SUBSTR(input, 1, 500) AS input", "repository", "repositories", snapshotExpr, "execution_context", "usage_json", "tool_calls", "telemetry_sequence", "log_sequence", "owner_instance_id", "lease_until", "execution_generation", "workspace_host", "workspace_root", "workspace_cleaned_at", "created_at", "updated_at").Find(&batch).Error; err != nil {
+			return nil, nil, err
+		}
+		rows = append(rows, batch...)
+	}
+	rowByID := make(map[string]runRow, len(rows))
 	for _, row := range rows {
+		rowByID[row.ID] = row
+	}
+	candidates := make([]domain.Run, 0, len(rows))
+	for _, id := range orderedIDs {
+		row, ok := rowByID[id]
+		if !ok {
+			continue
+		}
 		run := runFromRow(row)
 		if run.ExecutionContext.IsEvolutionReplay() && !filter.IncludeEvolutionReplays {
 			continue
