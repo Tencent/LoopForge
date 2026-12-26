@@ -1,12 +1,14 @@
 package runtime
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"agentflow/internal/domain"
 )
@@ -127,4 +129,169 @@ func TestOpenCodeV2ConversationKeepsApprovalEvenWithoutVariant(t *testing.T) {
 			}
 		})
 	}
+}
+
+func newTestOpenCodeObserver(t *testing.T) (*ProtocolObserver, *[]domain.TelemetryEvent, func(string)) {
+	t.Helper()
+	var events []domain.TelemetryEvent
+	obs := NewProtocolObserver(domain.ExecutorDefinition{Kind: AgentCLIOpenCode, Protocol: "stream-json"}, func(ev domain.TelemetryEvent) {
+		events = append(events, ev)
+	})
+	send := func(line string) {
+		obs.Handle(domain.TelemetryEvent{Name: "process.stdout", Message: line})
+	}
+	return obs, &events, send
+}
+
+func countTelemetryEvents(events []domain.TelemetryEvent, name string) int {
+	n := 0
+	for _, ev := range events {
+		if ev.Name == name {
+			n++
+		}
+	}
+	return n
+}
+
+func TestOpenCodeStepFinishUnknownContinuesUntilStop(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	obs, events, send := newTestOpenCodeObserver(t)
+	drain := obs.SOPDrainDeadline(ctx)
+
+	const start = `{"type":"step_start","sessionID":"demo","part":{"type":"step-start"}}`
+	send(start)
+	ts := time.Now()
+	send(`{"type":"step_finish","sessionID":"demo","part":{"type":"step-finish","reason":"unknown","tokens":{"input":0,"output":0}}}`)
+	if got := countTelemetryEvents(*events, "agent.completed"); got != 0 {
+		t.Errorf("unknown emitted agent.completed (%d)", got)
+	}
+	time.Sleep(35 * time.Millisecond)
+	send(start)
+	select {
+	case <-drain:
+		t.Fatalf("drain after %v without terminal result", time.Since(ts).Round(time.Millisecond))
+	case <-time.After(ConversationTerminalResultDrain + 500*time.Millisecond):
+	}
+	send(`{"type":"step_finish","sessionID":"demo","part":{"type":"step-finish","reason":"stop"}}`)
+	if got := countTelemetryEvents(*events, "agent.completed"); got != 1 {
+		t.Fatalf("want one completion after stop, got %d", got)
+	}
+	if err := obs.SOPResultError(); err != nil {
+		t.Fatalf("unexpected SOPResultError after stop: %v", err)
+	}
+}
+
+func TestOpenCodeStepFinishUnknownToolUseThenStop(t *testing.T) {
+	obs, events, send := newTestOpenCodeObserver(t)
+
+	send(`{"type":"step_start","sessionID":"demo","part":{"type":"step-start"}}`)
+	send(`{"type":"step_finish","sessionID":"demo","part":{"type":"step-finish","reason":"unknown","tokens":{"input":3,"output":1}}}`)
+	if got := countTelemetryEvents(*events, "agent.completed"); got != 0 {
+		t.Fatalf("unknown emitted agent.completed (%d)", got)
+	}
+
+	send(`{"type":"step_start","sessionID":"demo","part":{"type":"step-start"}}`)
+	send(`{"type":"tool_use","sessionID":"demo","part":{"callID":"call-1","tool":"read","state":{"status":"completed","input":{"path":"a.go"},"output":"ok"}}}`)
+	send(`{"type":"text","sessionID":"demo","part":{"text":"all good"}}`)
+	if got := countTelemetryEvents(*events, "agent.completed"); got != 0 {
+		t.Fatalf("tool_use/text emitted agent.completed before stop (%d)", got)
+	}
+
+	send(`{"type":"step_finish","sessionID":"demo","part":{"type":"step-finish","reason":"stop","tokens":{"input":7,"output":4}}}`)
+	if got := countTelemetryEvents(*events, "agent.completed"); got != 1 {
+		t.Fatalf("want one completion after stop, got %d", got)
+	}
+	if err := obs.SOPResultError(); err != nil {
+		t.Fatalf("unexpected SOPResultError: %v", err)
+	}
+	if got := obs.VisibleOutput(); got != "all good" {
+		t.Fatalf("visible output = %q, want %q", got, "all good")
+	}
+
+	var toolFinish bool
+	var finalUsage *domain.TokenUsage
+	for _, ev := range *events {
+		if ev.Name == "tool.call" && ev.Phase == "finish" && ev.ToolCallID == "call-1" {
+			toolFinish = true
+		}
+		if ev.Name == "usage.final" {
+			finalUsage = ev.Usage
+		}
+	}
+	if !toolFinish {
+		t.Fatalf("expected tool.call finish event for call-1, got %+v", *events)
+	}
+	if finalUsage == nil || finalUsage.InputTokens != 10 || finalUsage.OutputTokens != 5 {
+		t.Fatalf("usage.final = %+v, want input=10 output=5 (accumulated across unknown and stop)", finalUsage)
+	}
+}
+
+func TestOpenCodeStepFinishUnknownThenError(t *testing.T) {
+	obs, events, send := newTestOpenCodeObserver(t)
+
+	send(`{"type":"step_start","sessionID":"demo","part":{"type":"step-start"}}`)
+	send(`{"type":"step_finish","sessionID":"demo","part":{"type":"step-finish","reason":"unknown","tokens":{"input":2,"output":0}}}`)
+	if got := countTelemetryEvents(*events, "agent.completed"); got != 0 {
+		t.Fatalf("unknown emitted agent.completed (%d)", got)
+	}
+
+	send(`{"type":"error","sessionID":"demo","error":{"message":"upstream interrupted"}}`)
+	if got := countTelemetryEvents(*events, "agent.completed"); got != 1 {
+		t.Fatalf("want one completion after error, got %d", got)
+	}
+	err := obs.SOPResultError()
+	if err == nil || !strings.Contains(err.Error(), "upstream interrupted") {
+		t.Fatalf("SOPResultError = %v, want upstream interrupted", err)
+	}
+}
+
+func TestOpenCodeStepFinishStopAndObserverPaths(t *testing.T) {
+	t.Run("plain stop completes once", func(t *testing.T) {
+		obs, events, send := newTestOpenCodeObserver(t)
+		send(`{"type":"step_start","sessionID":"demo","part":{"type":"step-start"}}`)
+		send(`{"type":"text","sessionID":"demo","part":{"text":"done"}}`)
+		send(`{"type":"step_finish","sessionID":"demo","part":{"type":"step-finish","reason":"stop","tokens":{"input":4,"output":2}}}`)
+		send(`{"type":"step_finish","sessionID":"demo","part":{"type":"step-finish","reason":"stop"}}`)
+		if got := countTelemetryEvents(*events, "agent.completed"); got != 1 {
+			t.Fatalf("want one completion after stop, got %d", got)
+		}
+		if err := obs.SOPResultError(); err != nil {
+			t.Fatalf("unexpected SOPResultError: %v", err)
+		}
+		if got := obs.VisibleOutput(); got != "done" {
+			t.Fatalf("visible output = %q, want %q", got, "done")
+		}
+	})
+
+	t.Run("native observer waits for result event", func(t *testing.T) {
+		obs, events, send := newTestOpenCodeObserver(t)
+		send(`{"type":"loopforge_opencode_observer","sessionID":"demo","loopforge_native":true}`)
+		send(`{"type":"step_finish","sessionID":"demo","loopforge_native":true,"part":{"type":"step-finish","reason":"stop","tokens":{"input":4,"output":2}}}`)
+		if got := countTelemetryEvents(*events, "agent.completed"); got != 0 {
+			t.Fatalf("native observer emitted agent.completed on step_finish (%d)", got)
+		}
+		send(`{"type":"result","sessionID":"demo","loopforge_native":true}`)
+		if got := countTelemetryEvents(*events, "agent.completed"); got != 1 {
+			t.Fatalf("want one completion after native result, got %d", got)
+		}
+		if err := obs.SOPResultError(); err != nil {
+			t.Fatalf("unexpected SOPResultError: %v", err)
+		}
+	})
+
+	t.Run("finalize after unknown without terminal result", func(t *testing.T) {
+		obs, events, send := newTestOpenCodeObserver(t)
+		send(`{"type":"step_start","sessionID":"demo","part":{"type":"step-start"}}`)
+		send(`{"type":"step_finish","sessionID":"demo","part":{"type":"step-finish","reason":"unknown"}}`)
+		obs.Finalize(true)
+		if got := countTelemetryEvents(*events, "agent.completed"); got != 1 {
+			t.Fatalf("want one completion on Finalize, got %d", got)
+		}
+		last := (*events)[len(*events)-1]
+		if last.Level != "warn" || !strings.Contains(last.Message, "without terminal result") {
+			t.Fatalf("unexpected Finalize event: %+v", last)
+		}
+	})
 }
