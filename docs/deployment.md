@@ -144,6 +144,12 @@ Browser self-registration is available on password-only installations. SSO count
 
 The single-host Compose platform keeps a stable hostname so existing conversation and run workspaces remain reachable after container replacement. The installer and `./start.sh pull` retain the current container's hostname in `.env` when upgrading an older installation. For an upgrade managed directly with Docker Compose, record the current platform container's `docker inspect --format '{{.Config.Hostname}}'` value in `LOOPFORGE_WORKSPACE_HOSTNAME` before removing the container. Keep this value with the workspace volume.
 
+### AI Workbench attachments
+
+Each Workbench attachment can be up to 512 MiB. Uploads use temporary disk space, so allow for the upload and its stored copy. Set any reverse proxy upload limits to accommodate the file and multipart overhead. Large images remain accessible by file path. The native inline image path keeps its existing 10 MiB per-image limit.
+
+Remote execution machines need attachment chunk support for files over 10 MiB. Upgrade the Runner along with the platform to transfer large attachments. Older Runners can still receive smaller attachments.
+
 ### Project credentials
 
 The installer and `./start.sh pull` configure `AGENTFLOW_PROJECT_CREDENTIAL_KEY` in `.env` when the setting is missing or blank. They preserve an existing nonempty setting. For a custom deployment, set it in the platform environment to a Base64-encoded 32-byte random key, which you can generate with `openssl rand -base64 32`. Share the same key across instances and keep it with database backups. After replacing the key, enter every value again on each existing credential to keep its bindings. Leaving values blank requires the previous ciphertext to be readable with the configured key.

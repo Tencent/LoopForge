@@ -29,7 +29,7 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-const workbenchAttachmentLimit = 10 << 20
+const workbenchAttachmentLimit = domain.WorkbenchAttachmentMaxBytes
 const workbenchAttachmentCount = 8
 
 var errWorkbenchReferenceUnavailable = errors.New("引用对象不存在或不属于当前项目")
@@ -1439,8 +1439,8 @@ func (h *assistantHandlers) uploadAttachment(c *gin.Context) {
 		return
 	}
 	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, workbenchAttachmentLimit+(1<<20))
-	if err := c.Request.ParseMultipartForm(workbenchAttachmentLimit); err != nil {
-		c.JSON(413, gin.H{"error": "附件不能超过 10 MB"})
+	if err := c.Request.ParseMultipartForm(1 << 20); err != nil {
+		c.JSON(413, gin.H{"error": "附件不能超过 512 MiB"})
 		return
 	}
 	defer c.Request.MultipartForm.RemoveAll()
@@ -1461,39 +1461,72 @@ func (h *assistantHandlers) uploadAttachment(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "文件尚未下载完成，请等待下载结束后再上传。"})
 		return
 	}
-	data, err := io.ReadAll(io.LimitReader(f, workbenchAttachmentLimit+1))
-	if err != nil || len(data) > workbenchAttachmentLimit {
-		c.JSON(413, gin.H{"error": "附件不能超过 10 MB"})
+	if header.Size > workbenchAttachmentLimit {
+		c.JSON(413, gin.H{"error": "附件不能超过 512 MiB"})
 		return
 	}
-	if len(data) == 0 {
+	if header.Size == 0 {
 		c.JSON(400, gin.H{"error": "不能上传空文件"})
 		return
 	}
-	token := make([]byte, 16)
-	if _, err = rand.Read(token); err != nil {
-		c.JSON(500, gin.H{"error": "创建附件失败"})
+	var sample [512]byte
+	n, err := io.ReadFull(f, sample[:])
+	if err != nil && err != io.ErrUnexpectedEOF {
+		c.JSON(400, gin.H{"error": "读取附件失败"})
 		return
 	}
-	id := hex.EncodeToString(token)
 	if len(name) > 240 {
 		name = name[:240]
 	}
-	record := workbenchAttachmentRecord{AssistantAttachment: domain.AssistantAttachment{ID: id, Name: name, MimeType: http.DetectContentType(data), Size: int64(len(data))}, ProjectID: project}
-	dir := workbenchAttachmentDir(u.ID)
-	if err = os.MkdirAll(dir, 0700); err == nil {
-		err = os.WriteFile(filepath.Join(dir, id+".bin"), data, 0600)
-	}
-	raw, _ := json.Marshal(record)
-	if err == nil {
-		err = os.WriteFile(filepath.Join(dir, id+".json"), raw, 0600)
-	}
+	record := workbenchAttachmentRecord{AssistantAttachment: domain.AssistantAttachment{Name: name, MimeType: http.DetectContentType(sample[:n])}, ProjectID: project}
+	record, err = storeWorkbenchAttachment(u.ID, record, io.MultiReader(bytes.NewReader(sample[:n]), f))
 	if err != nil {
-		os.Remove(filepath.Join(dir, id+".bin"))
 		c.JSON(500, gin.H{"error": "保存附件失败"})
 		return
 	}
 	c.JSON(201, record.AssistantAttachment)
+}
+
+// Store the binary before its metadata. If either write fails, leave no entry.
+func storeWorkbenchAttachment(userID int64, record workbenchAttachmentRecord, source io.Reader) (workbenchAttachmentRecord, error) {
+	token := make([]byte, 16)
+	if _, err := rand.Read(token); err != nil {
+		return record, err
+	}
+	record.ID = hex.EncodeToString(token)
+	dir := workbenchAttachmentDir(userID)
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		return record, err
+	}
+	path := filepath.Join(dir, record.ID+".bin")
+	size, err := writeWorkbenchAttachmentFile(path, source)
+	if err != nil {
+		return record, err
+	}
+	record.Size = size
+	raw, _ := json.Marshal(record)
+	if err := os.WriteFile(filepath.Join(dir, record.ID+".json"), raw, 0600); err != nil {
+		_ = os.Remove(path)
+		_ = os.Remove(filepath.Join(dir, record.ID+".json"))
+		return record, err
+	}
+	return record, nil
+}
+
+func writeWorkbenchAttachmentFile(path string, source io.Reader) (int64, error) {
+	file, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+	if err != nil {
+		return 0, err
+	}
+	n, copyErr := io.Copy(file, io.LimitReader(source, workbenchAttachmentLimit+1))
+	err = errors.Join(copyErr, file.Close())
+	if n > workbenchAttachmentLimit || n == 0 {
+		err = errors.Join(err, os.ErrInvalid)
+	}
+	if err != nil {
+		_ = os.Remove(path)
+	}
+	return n, err
 }
 
 // transcriptAttachmentOwner reports who uploaded attachmentID according to the

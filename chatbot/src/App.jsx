@@ -1218,7 +1218,7 @@ export default function App() {
     const results = [];
     try {
       for (const file of completed) {
-        if (file.size > 10 * 1024 * 1024) throw Error(uiText("单个附件不能超过 10 MB", "Attachments must be 10 MB or smaller"));
+        if (file.size > 512 * 1024 * 1024) throw Error(uiText("单个附件不能超过 512 MiB", "Attachments must be 512 MiB or smaller"));
         // Show the picture as soon as it is pasted or dropped. A filename
         // chip alone leaves people unable to tell which screenshot is queued.
         const previewURL =
