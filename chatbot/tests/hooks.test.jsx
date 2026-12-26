@@ -610,6 +610,36 @@ describe("conversation hooks", () => {
     }
   });
 
+  test("does not offer a CLI the owner disabled on the selected runner", async () => {
+    const original = apiMock.getMockImplementation();
+    const runner = {
+      id: "mixed-machine",
+      ownerUserId: 1,
+      runtimes: [
+        { provider: "codex", authMode: "local", status: "disabled" },
+        { provider: "claude-code", authMode: "local", status: "online" },
+      ],
+    };
+    apiMock.mockImplementation(async (path, options) => {
+      if (path === "/api/runners?mine=1") return [runner];
+      if (path === "/api/assistant/models") {
+        const catalog = await original(path, options);
+        return { ...catalog, engines: [{ id: "codex", configured: false }, { id: "claude-code", configured: false }] };
+      }
+      return original(path, options);
+    });
+    try {
+      const { result } = renderHook(useChat);
+      await waitFor(() => expect(result.current).toMatchObject({ ready: true, machinesReady: true }));
+      await act(() => result.current.selectMachine(runner.id));
+      await waitFor(() => expect(result.current.executors.map(item => item.id)).toContain("claude-code"));
+      expect(result.current.executors.map(item => item.id)).not.toContain("codex");
+      expect(result.current.executor).not.toBe("codex");
+    } finally {
+      apiMock.mockImplementation(original);
+    }
+  });
+
   test.each([
     ["codex", "gpt-5.5", false],
     ["claude-code", "claude-sonnet-4-6", true],
