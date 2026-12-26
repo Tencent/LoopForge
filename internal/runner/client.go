@@ -263,7 +263,9 @@ func (c *Client) Claim(ctx context.Context, req ClaimRequest) (*domain.RunnerTas
 }
 
 func (c *Client) StartTask(ctx context.Context, taskID string) error {
-	return c.do(ctx, http.MethodPost, "/runners/tasks/"+taskID+"/start", map[string]any{}, nil)
+	return retryTaskTransfer(ctx, func() error {
+		return c.do(ctx, http.MethodPost, "/runners/tasks/"+taskID+"/start", map[string]any{}, nil)
+	})
 }
 
 type RenewResponse struct {

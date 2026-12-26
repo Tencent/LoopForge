@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -385,6 +386,59 @@ func TestEventBatcherAndExecHelpers(t *testing.T) {
 	}
 	if exitCode(nil) != 0 || exitCode(errors.New("x")) != -1 {
 		t.Fatal("exit code")
+	}
+}
+
+func TestClientStartTaskRetriesTransientErrors(t *testing.T) {
+	var transientHits atomic.Int32
+	var leaseLostHits atomic.Int32
+	var unauthHits atomic.Int32
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/runners/tasks/transient/start":
+			if transientHits.Add(1) <= 2 {
+				w.WriteHeader(http.StatusInternalServerError)
+				_, _ = io.WriteString(w, "temporary deadlock")
+				return
+			}
+			w.WriteHeader(http.StatusNoContent)
+		case "/runners/tasks/lost/start":
+			leaseLostHits.Add(1)
+			w.WriteHeader(http.StatusConflict)
+			_, _ = io.WriteString(w, `{"error":"task lease lost"}`)
+		case "/runners/tasks/unauth/start":
+			unauthHits.Add(1)
+			w.WriteHeader(http.StatusUnauthorized)
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer server.Close()
+
+	c := NewClient(server.URL)
+	c.SetSession("session")
+	ctx := context.Background()
+
+	if err := c.StartTask(ctx, "transient"); err != nil {
+		t.Fatalf("StartTask transient err = %v, want nil after retries", err)
+	}
+	if got := transientHits.Load(); got != 3 {
+		t.Fatalf("transient attempts = %d, want 3", got)
+	}
+
+	if err := c.StartTask(ctx, "lost"); !errors.Is(err, ErrTaskLeaseLost) {
+		t.Fatalf("StartTask lost err = %v, want ErrTaskLeaseLost", err)
+	}
+	if got := leaseLostHits.Load(); got != 1 {
+		t.Fatalf("lease lost attempts = %d, want 1 (no retry)", got)
+	}
+
+	if err := c.StartTask(ctx, "unauth"); !errors.Is(err, ErrUnauthorized) {
+		t.Fatalf("StartTask unauth err = %v, want ErrUnauthorized", err)
+	}
+	if got := unauthHits.Load(); got != 1 {
+		t.Fatalf("unauth attempts = %d, want 1 (no retry)", got)
 	}
 }
 

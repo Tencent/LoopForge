@@ -570,7 +570,7 @@ type runnerTaskRow struct {
 	ID           string     `gorm:"column:id;primaryKey;size:64"`
 	RunnerID     string     `gorm:"column:runner_id;index:idx_runner_tasks_runner;size:64"`
 	Provider     string     `gorm:"column:provider;index:idx_runner_tasks_dispatch,priority:2;size:64"`
-	Status       string     `gorm:"column:status;index:idx_runner_tasks_dispatch;index:idx_runner_tasks_lease;size:32"`
+	Status       string     `gorm:"column:status;index:idx_runner_tasks_dispatch,priority:1;index:idx_runner_tasks_lease,priority:1;index:idx_runner_tasks_status_updated,priority:1;size:32"`
 	LeaseOwner   string     `gorm:"column:lease_owner;size:64"`
 	LeaseUntil   *time.Time `gorm:"column:lease_until;index:idx_runner_tasks_lease,priority:2"`
 	DesiredState string     `gorm:"column:desired_state;size:32"`
@@ -578,7 +578,7 @@ type runnerTaskRow struct {
 	MaxAttempts  int        `gorm:"column:max_attempts"`
 	Payload      []byte     `gorm:"column:payload;type:json"`
 	Created      *time.Time `gorm:"column:created_at"`
-	Updated      *time.Time `gorm:"column:updated_at"`
+	Updated      *time.Time `gorm:"column:updated_at;index:idx_runner_tasks_status_updated,priority:2"`
 }
 
 func (runnerTaskRow) TableName() string { return "runner_tasks" }

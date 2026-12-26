@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -314,5 +315,122 @@ func TestMySQLGitSSHCredentialLifecycle(t *testing.T) {
 	}
 	if user, _ := s.User(user.ID); user.GitSSHKeyConfigured || user.GitToken != "test-only token" {
 		t.Fatal("deleting SSH keys changed the token or left the configured flag set")
+	}
+}
+
+func TestMySQLRunnerTaskConcurrentExpireAndLeaseOpsNoDeadlock(t *testing.T) {
+	dsn := os.Getenv("AGENTFLOW_TEST_MYSQL_DSN")
+	if dsn == "" {
+		t.Skip("AGENTFLOW_TEST_MYSQL_DSN is not set")
+	}
+	s, err := Open(dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+
+	suffix := time.Now().UTC().UnixNano()
+	prefix := fmt.Sprintf("deadlock-test-%d-", suffix)
+	runnerOnline := fmt.Sprintf("%srunner-online", prefix)
+	runnerOffline := fmt.Sprintf("%srunner-offline", prefix)
+	defer func() {
+		_ = s.DB.Exec(`DELETE FROM runner_tasks WHERE id LIKE ?`, prefix+"%")
+		_ = s.DB.Exec(`DELETE FROM runners WHERE id IN (?, ?)`, runnerOnline, runnerOffline)
+	}()
+
+	if err := s.PutRunner(domain.Runner{ID: runnerOnline, Status: domain.RunnerStatusOnline}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.PutRunner(domain.Runner{ID: runnerOffline, Status: domain.RunnerStatusOffline}); err != nil {
+		t.Fatal(err)
+	}
+
+	now := time.Now().UTC()
+	// Seed background historical rows + stale offline queued rows to stress index scans.
+	for i := 0; i < 60; i++ {
+		status := domain.RunnerTaskSuccess
+		rID := runnerOnline
+		if i%10 == 0 {
+			status = domain.RunnerTaskQueued
+			rID = runnerOffline
+		}
+		task := domain.RunnerTask{
+			ID: fmt.Sprintf("%shist-%03d", prefix, i), RunnerID: rID, Provider: "codex",
+			Status: status, MaxAttempts: 1,
+		}
+		if err := s.PutRunnerTask(task); err != nil {
+			t.Fatal(err)
+		}
+		if status == domain.RunnerTaskQueued {
+			if err := s.DB.Model(&runnerTaskRow{}).Where("id = ?", task.ID).Update("updated_at", now.Add(-5*time.Minute)).Error; err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+
+	// Seed active queued tasks targeted at runnerOnline.
+	const activeCount = 24
+	for i := 0; i < activeCount; i++ {
+		task := domain.RunnerTask{
+			ID: fmt.Sprintf("%sactive-%03d", prefix, i), RunnerID: runnerOnline, Provider: "codex",
+			Status: domain.RunnerTaskQueued, MaxAttempts: 2,
+		}
+		if err := s.PutRunnerTask(task); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	var (
+		wg   sync.WaitGroup
+		mu   sync.Mutex
+		errs []error
+	)
+	recordErr := func(op string, err error) {
+		if err == nil || errors.Is(err, ErrRunnerTaskLeaseLost) {
+			return
+		}
+		mu.Lock()
+		errs = append(errs, fmt.Errorf("%s: %w", op, err))
+		mu.Unlock()
+	}
+
+	// Concurrent ExpireRunnerTasks hammers.
+	for g := 0; g < 4; g++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for i := 0; i < 20; i++ {
+				_, err := s.ExpireRunnerTasks(time.Now().UTC())
+				recordErr("ExpireRunnerTasks", err)
+			}
+		}()
+	}
+
+	// Concurrent Claim -> Start -> Renew -> Complete / Cancel workers.
+	for w := 0; w < 6; w++ {
+		wg.Add(1)
+		go func(worker int) {
+			defer wg.Done()
+			for i := 0; i < 12; i++ {
+				claimed, ok, err := s.ClaimRunnerTask(runnerOnline, []string{"codex"}, time.Now().UTC(), 30*time.Second)
+				recordErr("ClaimRunnerTask", err)
+				if err != nil || !ok {
+					continue
+				}
+				recordErr("StartRunnerTask", s.StartRunnerTask(claimed.ID, runnerOnline, time.Now().UTC()))
+				_, renewErr := s.RenewRunnerTaskLease(claimed.ID, runnerOnline, 30*time.Second, time.Now().UTC())
+				recordErr("RenewRunnerTaskLease", renewErr)
+				if (worker+i)%4 == 0 {
+					recordErr("CancelRunnerTask", s.CancelRunnerTask(claimed.ID, time.Now().UTC()))
+				}
+				exit := 0
+				recordErr("CompleteRunnerTask", s.CompleteRunnerTask(claimed.ID, runnerOnline, domain.RunnerTaskSuccess, &exit, "done", "", nil, nil, time.Now().UTC()))
+			}
+		}(w)
+	}
+
+	wg.Wait()
+	if len(errs) > 0 {
+		t.Fatalf("concurrent runner_tasks ops returned %d errors (first: %v)", len(errs), errs[0])
 	}
 }
