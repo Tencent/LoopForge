@@ -1432,6 +1432,7 @@ func checkoutInvocationRepositories(ctx context.Context, workspace string, inv *
 	ctx = invocationGitHTTPContext(ctx, inv)
 	ctx = gitwork.WithWorkspaceCheckoutRoot(ctx, workspace)
 	repos := invocationRepositories(inv)
+	refresh := len(refreshClean) > 0 && refreshClean[0]
 	for i := range repos {
 		repo := repos[i]
 		if strings.TrimSpace(repo.CloneURL) == "" {
@@ -1444,18 +1445,26 @@ func checkoutInvocationRepositories(ctx context.Context, workspace string, inv *
 				return fmt.Errorf("create repository directory %s: %w", dir, err)
 			}
 		}
-		refresh := len(refreshClean) > 0 && refreshClean[0]
-		if err := checkoutRepositoryForPreparation(ctx, target, &repo, refresh); err != nil {
-			return err
-		}
-		if err := gitwork.RecordBaselineContext(ctx, target, repo.Ref); err != nil {
-			return err
-		}
-		if err := configureRepositoryGitIdentity(ctx, target, inv.GitUserName, inv.GitUserEmail); err != nil {
+		if err := prepareInvocationRepository(ctx, target, &repo, refresh, inv.GitUserName, inv.GitUserEmail); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+func prepareInvocationRepository(ctx context.Context, target string, repo *domain.RunnerRepository, refresh bool, gitUserName, gitUserEmail string) error {
+	unlock, err := lockRepositoryCheckout(ctx, target)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	if err := checkoutRepositoryForPreparation(ctx, target, repo, refresh); err != nil {
+		return err
+	}
+	if err := gitwork.RecordBaselineContext(ctx, target, repo.Ref); err != nil {
+		return err
+	}
+	return configureRepositoryGitIdentity(ctx, target, gitUserName, gitUserEmail)
 }
 
 func configureRepositoryGitIdentity(ctx context.Context, workspace, name, email string) error {
@@ -1498,6 +1507,11 @@ func safeRunnerRepoDir(dir string) string {
 // (once per workspace; later invocations and gates reuse the checkout). The
 // token, when present, authenticates private HTTPS remotes.
 func checkoutRepository(ctx context.Context, workspace string, repo *domain.RunnerRepository) error {
+	unlock, err := lockRepositoryCheckout(ctx, workspace)
+	if err != nil {
+		return err
+	}
+	defer unlock()
 	return checkoutRepositoryForPreparation(ctx, workspace, repo, false)
 }
 
