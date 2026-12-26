@@ -14,6 +14,25 @@ import (
 
 type projectCredentialEnvKey struct{}
 
+type taskIdentityEnvKey struct{}
+
+// TaskIdentityEnv names the task a command runs for. Every key is set, empty
+// where it does not apply, so a profile or inherited value never stands in.
+func TaskIdentityEnv(task domain.RunnerTask) map[string]string {
+	agent := ""
+	if task.Invocation != nil {
+		agent = task.Invocation.Agent.ID
+	}
+	return map[string]string{"AGENTFLOW_RUN_ID": task.RunID, "AGENTFLOW_NODE_ID": task.NodeID,
+		"AGENTFLOW_TASK_ID": task.ID, "AGENTFLOW_AGENT_ID": agent}
+}
+
+// WithTaskIdentityEnv binds TaskIdentityEnv to every command of one task. A key
+// of its own: WithProjectCredentialEnv drops an empty map.
+func WithTaskIdentityEnv(ctx context.Context, task domain.RunnerTask) context.Context {
+	return context.WithValue(ctx, taskIdentityEnvKey{}, TaskIdentityEnv(task))
+}
+
 const dshProjectCredentialKeysEnv = "AGENTFLOW_PROJECT_CREDENTIAL_ENV_KEYS"
 
 // WithProjectCredentialEnv scopes sensitive variables to commands launched
@@ -27,6 +46,10 @@ func WithProjectCredentialEnv(ctx context.Context, env map[string]string) contex
 
 func sandboxCommandEnvironment(ctx context.Context, command CommandSpec, profile map[string]string) (CommandSpec, error) {
 	env, _ := ctx.Value(projectCredentialEnvKey{}).(map[string]string)
+	// Last in the command layer, which every sandbox merges over the profile.
+	if identity, ok := ctx.Value(taskIdentityEnvKey{}).(map[string]string); ok {
+		command.environment = mergeEnvironmentMaps(command.environment, identity)
+	}
 	if command.Provider == AgentCLIDeepSeek {
 		var keys []string
 		if !command.NetworkIsolated {
@@ -61,6 +84,21 @@ func sandboxCommandEnvironment(ctx context.Context, command CommandSpec, profile
 		command.environment = mergeEnvironmentMaps(command.environment, map[string]string{"OTEL_LOG_TOOL_DETAILS": "0"})
 	}
 	return WithCodexShellCredentials(command), nil
+}
+
+// RedactProjectCredentials masks the task's project credential values in text
+// bound for task events from outside the command's own output.
+func RedactProjectCredentials(env map[string]string, text string) string {
+	if redact := projectCredentialRedactor(env); redact != nil {
+		return redact(text)
+	}
+	return text
+}
+
+// ProjectCredentialRedactor is the masker RedactProjectCredentials applies,
+// built once for a caller that masks many lines; nil when env is empty.
+func ProjectCredentialRedactor(env map[string]string) func(string) string {
+	return projectCredentialRedactor(env)
 }
 
 // projectCredentialRedactor filters command output before it is streamed or

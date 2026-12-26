@@ -21,7 +21,8 @@ func taskLeaseManaged(ctx context.Context) bool {
 // StartTask and artifact collection after the process exits. Its independent
 // goroutine is not delayed by output uploads or sandbox setup.
 func (d *Daemon) keepTaskLease(parent context.Context, task domain.RunnerTask, interval time.Duration) (context.Context, func()) {
-	ctx, cancel := context.WithCancel(context.WithValue(parent, taskLeaseContextKey{}, true))
+	// The cause tells a TaskEnd hook a requested cancel from a lost lease.
+	ctx, cancel := context.WithCancelCause(context.WithValue(parent, taskLeaseContextKey{}, true))
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
@@ -38,7 +39,7 @@ func (d *Daemon) keepTaskLease(parent context.Context, task domain.RunnerTask, i
 			stop()
 			if err == nil && response != nil {
 				if strings.EqualFold(response.DesiredState, domain.RunnerTaskDesiredCancel) {
-					cancel()
+					cancel(errTaskCancelRequested)
 					return
 				}
 				if !response.LeaseUntil.IsZero() {
@@ -48,7 +49,7 @@ func (d *Daemon) keepTaskLease(parent context.Context, task domain.RunnerTask, i
 			} else if err != nil && ctx.Err() == nil {
 				log.Printf("task %s renew lease: %v", task.ID, err)
 				if errors.Is(err, ErrUnauthorized) || errors.Is(err, ErrTaskLeaseLost) || (until != nil && !time.Now().Before(*until)) {
-					cancel()
+					cancel(ErrTaskLeaseLost)
 					return
 				}
 			}
@@ -65,7 +66,7 @@ func (d *Daemon) keepTaskLease(parent context.Context, task domain.RunnerTask, i
 				}
 				return
 			case <-expiry:
-				cancel()
+				cancel(ErrTaskLeaseLost)
 				return
 			case <-ticker.C:
 				if timer != nil {
@@ -75,7 +76,7 @@ func (d *Daemon) keepTaskLease(parent context.Context, task domain.RunnerTask, i
 		}
 	}()
 	return ctx, func() {
-		cancel()
+		cancel(nil)
 		<-done
 	}
 }
