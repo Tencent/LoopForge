@@ -28,7 +28,9 @@
       tip.setAttribute('role', 'tooltip');
       tip.hidden = true;
     }
-    if (tip.parentNode !== doc.body && doc.body) doc.body.appendChild(tip);
+    // A modal dialog is above the entire document, regardless of z-index.
+    const host = current?.closest('dialog[open]') || doc.body;
+    if (host && tip.parentNode !== host) host.appendChild(tip);
     return tip;
   }
   function titleOf(node) {
@@ -127,6 +129,7 @@
     if (tip) {
       tip.classList.remove('is-visible');
       tip.hidden = true;
+      if (tip.parentNode !== doc.body && doc.body) doc.body.appendChild(tip);
     }
   }
   function arm(el, delay) {
@@ -159,6 +162,9 @@
     if (event.target === current || event.target === pending) hide();
   }, true);
   doc.addEventListener('pointerdown', () => { if (current || pending) hide(); }, true);
+  doc.addEventListener('close', event => {
+    if (event.target.tagName === 'DIALOG' && event.target.contains(current || pending)) hide();
+  }, true);
   doc.addEventListener('keydown', event => { if (event.key === 'Escape' && (current || pending)) hide(); }, true);
   window.addEventListener('scroll', () => { if (current || pending) hide(); }, { capture: true, passive: true });
   window.addEventListener('resize', () => { if (current) hide(); }, { passive: true });
