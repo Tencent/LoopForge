@@ -161,20 +161,7 @@ func runGitCredentialHostOrder(run domain.Run, creds map[string]domain.GitHTTPEx
 
 func applyWorkspaceGitIdentity(ctx context.Context, workspace string) error {
 	identity := gitIdentityFrom(ctx)
-	if identity.name == "" || identity.email == "" {
-		return nil
-	}
-	for _, item := range []struct {
-		key, value string
-	}{
-		{key: "user.name", value: identity.name},
-		{key: "user.email", value: identity.email},
-	} {
-		if _, err := gitC(ctx, workspace, "config", "--local", item.key, item.value); err != nil {
-			return fmt.Errorf("configure git %s: %w", item.key, err)
-		}
-	}
-	return nil
+	return gitwork.EnsureLocalIdentity(ctx, workspace, identity.name, identity.email)
 }
 
 func resolveGitHubToken(s *repo.Store, userID int64) string {
