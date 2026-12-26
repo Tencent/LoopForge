@@ -30,6 +30,7 @@ func TestConversationLifecycle(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { s.Close() })
+	setTestDispatchRepository(t, s, "platform")
 	if err := s.PutWorkflow(domain.WorkflowDefinition{
 		ID: "space-fe", Name: "前端研发", Version: 1, ProjectID: "platform", Status: "published", SandboxProfileID: "test-native",
 		Nodes: []domain.WorkflowNode{{ID: "review", Name: "方案评审", Type: "approval", MaxAttempts: 1}},
