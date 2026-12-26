@@ -672,6 +672,11 @@ func (h *catalogHandlers) cloneAgentMCPServers(ids []string, projectID string, u
 			continue
 		}
 		switch source.Scope {
+		case "shared":
+			if userID > 0 && source.ProjectID == "" && source.OwnerUserID == 0 {
+				out = append(out, source.ID)
+			}
+			continue
 		case "personal":
 			if userID <= 0 {
 				return nil, errPersonalMCPCloneRequiresLogin
