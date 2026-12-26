@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -44,12 +45,31 @@ func newGenericTemplateServer(t *testing.T) (http.Handler, *repo.Store) {
 	}
 	installTestTrackerMCPs(t, s, "alpha")
 	installTestTrackerMCPs(t, s, "beta")
-	e := engine.New(s, runtime.NewManager(filepath.Join(t.TempDir(), "workspaces")))
+	workspaces := filepath.Join(t.TempDir(), "workspaces")
+	e := engine.New(s, runtime.NewManager(workspaces))
 	t.Cleanup(func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		// Runs report success before reclaiming their workspaces. Drain before
+		// t.TempDir cleanup so its removal cannot race the reclaim rename.
+		// Even native runs can spend over 10s in Docker teardown before the rename.
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
 		if err := e.Drain(ctx); err != nil {
 			t.Errorf("drain engine: %v", err)
+		}
+		if t.Failed() {
+			return
+		}
+		entries, err := os.ReadDir(workspaces)
+		if err != nil && !os.IsNotExist(err) {
+			t.Errorf("read workspaces after drain: %v", err)
+			return
+		}
+		for _, entry := range entries {
+			// Ignore service directories such as .locks, but catch detached workspaces.
+			name := entry.Name()
+			if !strings.HasPrefix(name, ".") || strings.HasPrefix(name, ".workspace-reclaim-") {
+				t.Errorf("workspace %q still present after engine drain", name)
+			}
 		}
 	})
 	h := New(s, e, tracker.NewService(), "", "")
