@@ -73,6 +73,9 @@ name=event.get("tool_name", "")
 # Hooks can concatenate the versioned namespace and tool, e.g. multi_agent_v1wait_agent.
 collab_name=re.sub(r"^multi_agent_v[0-9]+[._]?", "multi_agent.", name)
 namespace, _, tool=collab_name.rpartition(".")
+# Codex v2 also flattens collaboration.spawn_agent to collaborationspawn_agent.
+if not namespace and name.startswith("collaboration"):
+    namespace, tool = "collaboration", name[len("collaboration"):]
 collab_tools={"spawn_agent","wait_agent","send_input","resume_agent","close_agent","send_message","followup_task","interrupt_agent","list_agents"}
 allow_subagents="allow-subagents" in sys.argv[1:]
 subagents=allow_subagents and namespace in {"","multi_agent","collaboration"} and tool in collab_tools
