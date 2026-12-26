@@ -276,7 +276,12 @@ func (e *Engine) dispatchRunnerTask(ctx context.Context, runnerID string, run do
 			invocation.CodeBuddyInternetEnvironment = credential.InternetEnvironment
 		default:
 			if runtime.IsAgentCLI(ex.Kind) {
-				cred := sb.credentialSnapshot().AgentCLI[ex.Kind]
+				// The role's own choice wins over the machine's; both are already
+				// resolved into the snapshot, so no credential table travels.
+				cred, err := runtime.AgentCLICredentialFor(ex.Kind, ex.Connection, sb.credentialSnapshot())
+				if err != nil {
+					return "", err
+				}
 				if strings.TrimSpace(cred.APIKey) == "" {
 					return "", fmt.Errorf("当前责任人未配置 %s API Key：请先在个人配置中配置", runtime.AgentCLILabel(ex.Kind))
 				}

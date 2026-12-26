@@ -125,15 +125,29 @@
   }
   // renderOptions renders any {id,name,family,credits,icon} list; icon:false
   // skips the icon slot (effort levels, custom model entry).
-  function renderOptions(menu, items, selectedId, onPick) {
+  function renderOptions(menu, items, selectedId, onPick, selectedConnection) {
     if (!menu) return;
     menu.replaceChildren();
+    // The same model id can exist under several connections, so the tick also
+    // has to match the account that owns the row.
+    const isSelected = (item) => item.id === selectedId && (!selectedConnection || (item.connection || '') === selectedConnection);
+    let group = null;
     for (const item of items || []) {
+      // Options that belong to a saved connection are listed under its name;
+      // the name is the identity, so two addresses or two keys stay apart.
+      if (item.group && item.group !== group) {
+        group = item.group;
+        const title = document.createElement('div');
+        title.className = 'ai-model-group-title';
+        title.textContent = group;
+        menu.append(title);
+      }
       const opt = document.createElement('button');
       opt.type = 'button';
       opt.setAttribute('role', 'option');
-      opt.setAttribute('aria-selected', String(item.id === selectedId));
-      opt.className = 'ai-model-option' + (item.id === selectedId ? ' is-active' : '');
+      const active = isSelected(item);
+      opt.setAttribute('aria-selected', String(active));
+      opt.className = 'ai-model-option' + (active ? ' is-active' : '');
       opt.dataset.id = item.id;
       if (item.icon !== false) {
         const icon = document.createElement('span');
@@ -151,7 +165,7 @@
       credits.textContent = creditLabel(item);
       opt.append(label, credits);
       opt.onclick = () => {
-        try { onPick(item.id); } finally {
+        try { onPick(item.id, item); } finally {
           menu.hidden = true;
           const toggle = menu.parentElement?.querySelector('[data-model-toggle]');
           if (toggle) toggle.setAttribute('aria-expanded', 'false');
