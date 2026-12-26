@@ -6521,6 +6521,9 @@ components:
           enum: [shell, python]
         script:
           type: string
+        keepProcesses:
+          type: boolean
+          description: Keep background processes the script started, such as an acceptance environment, alive after the node completes.
         command:
           type: string
           deprecated: true

@@ -65,9 +65,13 @@ type WorkflowNode struct {
 	// SOPWorkflowID is the referenced workflow when Type is "sop".
 	SOPWorkflowID string `json:"sopWorkflowId,omitempty"`
 	// RunOnWorkspaceRebuild replays this script when restoring an already-used environment.
-	RunOnWorkspaceRebuild bool   `json:"runOnWorkspaceRebuild,omitempty"`
-	ScriptLanguage        string `json:"scriptLanguage,omitempty"` // shell, python
-	Script                string `json:"script,omitempty"`
+	RunOnWorkspaceRebuild bool `json:"runOnWorkspaceRebuild,omitempty"`
+	// KeepProcesses keeps background processes the script started (e.g.
+	// acceptance-environment services) alive after the node completes
+	// instead of letting the sandbox reap the whole process tree.
+	KeepProcesses  bool   `json:"keepProcesses,omitempty"`
+	ScriptLanguage string `json:"scriptLanguage,omitempty"` // shell, python
+	Script         string `json:"script,omitempty"`
 	// CredentialEnv requests platform-managed credentials as environment
 	// variables for script and verification commands.
 	CredentialEnv   map[string]string  `json:"credentialEnv,omitempty"`
