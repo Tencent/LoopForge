@@ -299,7 +299,7 @@ func (h *runnersHandlers) runnerDefault(c *gin.Context) {
 	if c.Query("conversation") == "1" {
 		defaults = h.repo.ResolveConversationRunnerDefaults(user.ID, projectID)
 	} else {
-		defaults = h.repo.ResolveRunnerDefaults(user.ID, projectID)
+		defaults = h.repo.ResolveManualRunnerDefaults(user.ID, projectID)
 	}
 	runner := defaults.Runner
 	platform, err := h.platformRunnerStatus(c.Request.Context(), projectID, h.isPlatformAdmin(c.Request))
@@ -571,7 +571,7 @@ func (h *runnersHandlers) runnerDefaultSet(c *gin.Context) {
 			c.JSON(http.StatusForbidden, map[string]string{"error": "只能选择自己绑定的执行机器"})
 			return
 		}
-		if projectID != "" && !h.repo.CanUseRunner(runner, projectID, user.ID) {
+		if projectID != "" && !h.repo.CanUseConversationRunner(runner, projectID, user.ID) {
 			runnerPreferenceError(c, repo.ErrRunnerProjectDenied)
 			return
 		}
@@ -594,7 +594,7 @@ func (h *runnersHandlers) runnerDefaultSet(c *gin.Context) {
 		case runnerID == "":
 			message = "已清除此项目的默认执行机器"
 		}
-		defaults := h.repo.ResolveRunnerDefaults(user.ID, projectID)
+		defaults := h.repo.ResolveManualRunnerDefaults(user.ID, projectID)
 		c.JSON(http.StatusOK, gin.H{"runnerId": defaults.Runner.ID, "projectRunnerMode": defaults.ProjectRunnerMode, "message": message})
 		return
 	}
