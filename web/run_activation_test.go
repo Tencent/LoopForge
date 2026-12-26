@@ -27,11 +27,12 @@ let poll=0,fail=false;
 const api=async(path,opts={})=>{
  calls.push({path,...opts});
  if(opts.method==='POST'){
+  assert.equal(opts.withStatus,true);
   assert.equal(opts.headers.Prefer,'respond-async');
   const posts=calls.filter(c=>c.method==='POST');
-  if(posts.length===1||fail)return {workspaceRestore:{status:'restoring'}};
+  if(posts.length===1||fail)return {status:202,body:{workspaceRestore:{status:'restoring'}}};
   if(path.endsWith('/retry'))assert.equal(JSON.parse(opts.body).expected.attempt,11,'delayed retry must retain the original attempt');
-  return {ok:true};
+  return {status:200,body:{ok:true}};
  }
  if(fail)return {status:'failed',error:'runner disconnected'};
  return ++poll===1?{status:'restoring'}:{status:'ready'};

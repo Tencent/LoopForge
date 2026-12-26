@@ -426,8 +426,8 @@ test('run activation waits for workspace restoration, deduplicates intent, and f
   app.router.post('/api/runs/run-1/retry', () => {
     activationCalls++;
     return activationCalls === 1
-      ? { workspaceRestore: { status: 'restoring' } }
-      : { id: 'run-1', status: 'running' };
+      ? { status: 202, body: { workspaceRestore: { status: 'restoring' } } }
+      : { ok: true };
   });
   app.router.get('/api/runs/run-1/workspace/restore', { status: 'ready' });
   app.evaluate(`
@@ -440,8 +440,8 @@ test('run activation waits for workspace restoration, deduplicates intent, and f
     requestRunActivation('run-1','retry',{nodeId:'node-1',reason:'continue'}),
     requestRunActivation('run-1','retry',{nodeId:'node-1',reason:'continue'})
   ])`);
-  assert.equal(values[0].status, 'running');
-  assert.equal(values[1].status, 'running');
+  assert.equal(values[0].ok, true);
+  assert.equal(values[1].ok, true);
   assert.equal(activationCalls, 2);
   const posts = app.router.calls.filter(c => c.method === 'POST' && c.path.endsWith('/retry'));
   assert.equal(posts[0].body.expected.status, 'failed');

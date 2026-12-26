@@ -132,8 +132,8 @@ test('approval list sends context and removes the approved run after refreshing'
   app.router.get('/api/runs', [{ ...run, status: 'running' }]);
   app.router.get('/api/tasks', []);
   app.router.get('/api/issues', []);
-  app.router.post('/api/runs/approval-run/retry', { ...run, status: 'running' });
-  app.router.post('/api/runs/approval-run/resume', { ...run, status: 'running' });
+  app.router.post('/api/runs/approval-run/retry', { ok: true });
+  app.router.post('/api/runs/approval-run/resume', { ok: true });
   app.router.post('/api/runs/approval-run/pause', { ok: true });
   app.evaluate(`
     state.currentUser={id:7,loginName:'reviewer'};
