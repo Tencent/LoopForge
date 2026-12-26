@@ -1299,13 +1299,14 @@ function bind(){
   };
   $$('.canvas-view-toggle [data-flow-view]').forEach(btn=>btn.onclick=()=>setFlowView(btn.dataset.flowView));
   const refreshRunnersBtn=$('#refreshRunners');if(refreshRunnersBtn)refreshRunnersBtn.onclick=()=>refreshRunners();
-  $('#themeToggle').onclick=toggleTheme;renderThemeToggle();
+  $('#themeToggle').onclick=toggleTheme;renderThemeToggle();applyNavLayout(readNavLayout(),{persist:false});
+  matchMedia('(max-width: 1000px)').addEventListener('change',()=>applyNavLayout(readNavLayout(),{persist:false}));
   const profileWrap = $('#userProfileWrap');
   const userBadge = $('#userBadge');
   const credentialsButton = $('#userCredentialsButton');
   if (userBadge && profileWrap) {
     // The card's visibility transition still reports hidden on its first frame, so wait until the switcher can be measured.
-    const snapThemeSegment=(tries=12)=>requestAnimationFrame(()=>{const active=$('#userProfilePopover .upp-theme-seg .active');if(active&&getComputedStyle(active).visibility==='hidden'&&tries>0)return snapThemeSegment(tries-1);renderThemeSegment({snap:true})});
+    const snapThemeSegment=(tries=12)=>requestAnimationFrame(()=>{const active=$('#userProfilePopover .upp-theme-seg .active');if(active&&getComputedStyle(active).visibility==='hidden'&&tries>0)return snapThemeSegment(tries-1);renderThemeSegment({snap:true});renderLangSegment({snap:true});renderNavLayoutSegment({snap:true})});
     profileWrap.addEventListener('mouseenter',()=>snapThemeSegment());
     const toggleProfile=()=>{profileWrap.classList.toggle('is-open');userBadge.setAttribute('aria-expanded',String(profileWrap.classList.contains('is-open')));if(profileWrap.classList.contains('is-open'))snapThemeSegment()};
     userBadge.onclick = (e) => {
