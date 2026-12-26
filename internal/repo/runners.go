@@ -576,10 +576,18 @@ func (r *RunnersRepo) MarkRunnerOffline(id string, now time.Time) error {
 	return nil
 }
 
+// runner_tasks lock-order invariant: every write transaction locks ONLY a
+// single row by primary key (`WHERE id = ? FOR UPDATE`) so all writers follow
+// `PRIMARY -> secondary index` order and never trigger AB-BA InnoDB deadlocks.
+// Multi-row discovery queries run lock-free first and re-check eligibility
+// under the per-row PK lock. All write transactions wrap in RetryDeadlock.
+//
 // ---------- Runner tasks ----------
 
 func (r *RunnersRepo) PutRunnerTask(v domain.RunnerTask) error {
-	return r.putRunnerTask(r.DB, v)
+	return RetryDeadlock(func() error {
+		return r.putRunnerTask(r.DB, v)
+	})
 }
 
 func (r *RunnersRepo) putRunnerTask(tx *gorm.DB, v domain.RunnerTask) error {
@@ -666,9 +674,14 @@ func (r *RunnersRepo) RunnerTaskAvailable(runnerID string, providers []string) (
 
 // ClaimRunnerTask atomically leases the oldest queued task whose provider is
 // in the runner's available list and whose runner targeting (if any) matches.
-// The transactional claim guarantees exactly one winner even when several
-// runners wake up at the same time.
+// Candidate discovery runs lock-free (selecting only id) and each candidate is
+// claimed under a single-row PK lock so concurrent runners and lease writers
+// always acquire locks in PRIMARY -> secondary-index order.
 func (r *RunnersRepo) ClaimRunnerTask(runnerID string, providers []string, now time.Time, leaseTTL time.Duration) (domain.RunnerTask, bool, error) {
+	const (
+		claimCandidateBatch = 16
+		claimMaxRounds      = 4
+	)
 	if strings.TrimSpace(runnerID) == "" {
 		return domain.RunnerTask{}, false, fmt.Errorf("runner id is required")
 	}
@@ -684,41 +697,74 @@ func (r *RunnersRepo) ClaimRunnerTask(runnerID string, providers []string, now t
 	if len(allowed) == 0 {
 		return domain.RunnerTask{}, false, nil
 	}
+	for round := 0; round < claimMaxRounds; round++ {
+		var candidateIDs []string
+		// Select only id without locking; avoids MySQL "Out of sort memory" on
+		// large payloads and avoids secondary-index FOR UPDATE scans.
+		if err := r.DB.Model(&runnerTaskRow{}).
+			Where("status = ? AND (runner_id = '' OR runner_id = ?) AND provider IN ?", domain.RunnerTaskQueued, runnerID, allowed).
+			Order("created_at ASC, id ASC").
+			Limit(claimCandidateBatch).
+			Pluck("id", &candidateIDs).Error; err != nil {
+			return domain.RunnerTask{}, false, err
+		}
+		if len(candidateIDs) == 0 {
+			return domain.RunnerTask{}, false, nil
+		}
+		for _, taskID := range candidateIDs {
+			claimed, found, err := r.claimRunnerTaskByID(taskID, runnerID, allowed, now, leaseTTL)
+			if err != nil {
+				return domain.RunnerTask{}, false, err
+			}
+			if found {
+				return claimed, true, nil
+			}
+		}
+		if len(candidateIDs) < claimCandidateBatch {
+			break
+		}
+	}
+	return domain.RunnerTask{}, false, nil
+}
+
+func (r *RunnersRepo) claimRunnerTaskByID(taskID, runnerID string, allowed []string, now time.Time, leaseTTL time.Duration) (domain.RunnerTask, bool, error) {
 	var claimed domain.RunnerTask
 	var found bool
-	err := r.DB.Transaction(func(tx *gorm.DB) error {
-		var rows []runnerTaskRow
-		// Select only what the lease update needs; see RunnerTasks.
-		if err := r.locking(tx).Select("id", "attempt").
-			Where("status = ? AND (runner_id = '' OR runner_id = ?) AND provider IN ?", domain.RunnerTaskQueued, runnerID, allowed).
-			Order("created_at").Limit(1).
-			Find(&rows).Error; err != nil {
-			return err
-		}
-		if len(rows) == 0 {
+	err := RetryDeadlock(func() error {
+		claimed = domain.RunnerTask{}
+		found = false
+		return r.DB.Transaction(func(tx *gorm.DB) error {
+			var row runnerTaskRow
+			if err := r.locking(tx).Where("id = ?", taskID).Take(&row).Error; err != nil {
+				if errors.Is(err, gorm.ErrRecordNotFound) {
+					return nil
+				}
+				return err
+			}
+			if row.Status != domain.RunnerTaskQueued || (row.RunnerID != "" && row.RunnerID != runnerID) || !slices.Contains(allowed, row.Provider) {
+				return nil
+			}
+			res := tx.Model(&runnerTaskRow{}).
+				Where("id = ? AND status = ?", taskID, domain.RunnerTaskQueued).
+				Updates(map[string]any{
+					"status": domain.RunnerTaskLeased, "lease_owner": runnerID,
+					"lease_until": now.Add(leaseTTL), "attempt": row.Attempt + 1,
+					"desired_state": "", "updated_at": now,
+				})
+			if res.Error != nil {
+				return res.Error
+			}
+			if res.RowsAffected == 0 {
+				return nil
+			}
+			updatedRow, ok := takeRunnerTask(tx, taskID)
+			if !ok {
+				return fmt.Errorf("claimed task %s disappeared", taskID)
+			}
+			claimed = runnerTaskFromRow(updatedRow)
+			found = true
 			return nil
-		}
-		taskID := rows[0].ID
-		res := tx.Model(&runnerTaskRow{}).
-			Where("id = ? AND status = ?", taskID, domain.RunnerTaskQueued).
-			Updates(map[string]any{
-				"status": domain.RunnerTaskLeased, "lease_owner": runnerID,
-				"lease_until": now.Add(leaseTTL), "attempt": rows[0].Attempt + 1,
-				"desired_state": "", "updated_at": now,
-			})
-		if res.Error != nil {
-			return res.Error
-		}
-		if res.RowsAffected == 0 {
-			return nil
-		}
-		row, ok := takeRunnerTask(tx, taskID)
-		if !ok {
-			return fmt.Errorf("claimed task %s disappeared", taskID)
-		}
-		claimed = runnerTaskFromRow(row)
-		found = true
-		return nil
+		})
 	})
 	if err != nil {
 		return domain.RunnerTask{}, false, err
@@ -728,23 +774,25 @@ func (r *RunnersRepo) ClaimRunnerTask(runnerID string, providers []string, now t
 
 // StartRunnerTask moves a leased task into running.
 func (r *RunnersRepo) StartRunnerTask(id, runnerID string, now time.Time) error {
-	return r.DB.Transaction(func(tx *gorm.DB) error {
-		row, ok := r.takeRunnerTaskForLease(tx, id, runnerID)
-		// Preparing the sandbox may take longer than a cancellation. Keep
-		// the lease for completion, but do not authorize a late launch.
-		if !ok || row.DesiredState == domain.RunnerTaskDesiredCancel {
-			return ErrRunnerTaskLeaseLost
-		}
-		task := runnerTaskFromRow(row)
-		task.Status = domain.RunnerTaskRunning
-		if task.StartedAt == nil {
-			started := now
-			task.StartedAt = &started
-		}
-		task.UpdatedAt = now
-		return tx.Model(&runnerTaskRow{}).Where("id = ?", id).Updates(map[string]any{
-			"status": task.Status, "payload": runnerTaskPayloadBytes(task), "updated_at": now,
-		}).Error
+	return RetryDeadlock(func() error {
+		return r.DB.Transaction(func(tx *gorm.DB) error {
+			row, ok := r.takeRunnerTaskForLease(tx, id, runnerID)
+			// Preparing the sandbox may take longer than a cancellation. Keep
+			// the lease for completion, but do not authorize a late launch.
+			if !ok || row.DesiredState == domain.RunnerTaskDesiredCancel {
+				return ErrRunnerTaskLeaseLost
+			}
+			task := runnerTaskFromRow(row)
+			task.Status = domain.RunnerTaskRunning
+			if task.StartedAt == nil {
+				started := now
+				task.StartedAt = &started
+			}
+			task.UpdatedAt = now
+			return tx.Model(&runnerTaskRow{}).Where("id = ?", id).Updates(map[string]any{
+				"status": task.Status, "payload": runnerTaskPayloadBytes(task), "updated_at": now,
+			}).Error
+		})
 	})
 }
 
@@ -763,18 +811,21 @@ func (r *RunnersRepo) takeRunnerTaskForLease(tx *gorm.DB, id, runnerID string) (
 // cancel can travel on the same response without extra polling.
 func (r *RunnersRepo) RenewRunnerTaskLease(id, runnerID string, ttl time.Duration, now time.Time) (string, error) {
 	var desired string
-	err := r.DB.Transaction(func(tx *gorm.DB) error {
-		row, ok := r.takeRunnerTaskForLease(tx, id, runnerID)
-		if !ok {
-			return ErrRunnerTaskLeaseLost
-		}
-		if err := tx.Model(&runnerTaskRow{}).Where("id = ?", id).Updates(map[string]any{
-			"lease_until": now.Add(ttl), "updated_at": now,
-		}).Error; err != nil {
-			return err
-		}
-		desired = row.DesiredState
-		return nil
+	err := RetryDeadlock(func() error {
+		desired = ""
+		return r.DB.Transaction(func(tx *gorm.DB) error {
+			row, ok := r.takeRunnerTaskForLease(tx, id, runnerID)
+			if !ok {
+				return ErrRunnerTaskLeaseLost
+			}
+			if err := tx.Model(&runnerTaskRow{}).Where("id = ?", id).Updates(map[string]any{
+				"lease_until": now.Add(ttl), "updated_at": now,
+			}).Error; err != nil {
+				return err
+			}
+			desired = row.DesiredState
+			return nil
+		})
 	})
 	return desired, err
 }
@@ -786,29 +837,31 @@ func (r *RunnersRepo) CompleteRunnerTask(id, runnerID, status string, exitCode *
 	if status != domain.RunnerTaskSuccess && status != domain.RunnerTaskFailed && status != domain.RunnerTaskCanceled {
 		return fmt.Errorf("invalid final task status %q", status)
 	}
-	return r.DB.Transaction(func(tx *gorm.DB) error {
-		row, ok := r.takeRunnerTaskForLease(tx, id, runnerID)
-		if !ok {
-			return ErrRunnerTaskLeaseLost
-		}
-		task := runnerTaskFromRow(row)
-		task.Status = status
-		task.ExitCode = exitCode
-		task.Result = result
-		task.Error = errMsg
-		if artifacts != nil {
-			task.Artifacts = artifacts
-		}
-		if outputs != nil {
-			task.Outputs = outputs
-		}
-		scrubRunnerTaskCredentials(&task)
-		completed := now
-		task.CompletedAt = &completed
-		task.LeaseOwner = ""
-		task.LeaseUntil = nil
-		task.UpdatedAt = now
-		return tx.Model(&runnerTaskRow{}).Where("id = ?", id).Updates(runnerTaskRowValues(task)).Error
+	return RetryDeadlock(func() error {
+		return r.DB.Transaction(func(tx *gorm.DB) error {
+			row, ok := r.takeRunnerTaskForLease(tx, id, runnerID)
+			if !ok {
+				return ErrRunnerTaskLeaseLost
+			}
+			task := runnerTaskFromRow(row)
+			task.Status = status
+			task.ExitCode = exitCode
+			task.Result = result
+			task.Error = errMsg
+			if artifacts != nil {
+				task.Artifacts = artifacts
+			}
+			if outputs != nil {
+				task.Outputs = outputs
+			}
+			scrubRunnerTaskCredentials(&task)
+			completed := now
+			task.CompletedAt = &completed
+			task.LeaseOwner = ""
+			task.LeaseUntil = nil
+			task.UpdatedAt = now
+			return tx.Model(&runnerTaskRow{}).Where("id = ?", id).Updates(runnerTaskRowValues(task)).Error
+		})
 	})
 }
 
@@ -843,29 +896,34 @@ func scrubRunnerTaskCredentials(task *domain.RunnerTask) {
 // CancelRunnerTask asks for cancellation. Queued tasks are canceled outright;
 // live tasks are flagged and the flag reaches the runner on lease renewal.
 func (r *RunnersRepo) CancelRunnerTask(id string, now time.Time) error {
-	return r.DB.Transaction(func(tx *gorm.DB) error {
-		res := tx.Model(&runnerTaskRow{}).
-			Where("id = ? AND status = ?", id, domain.RunnerTaskQueued).
-			Updates(map[string]any{"status": domain.RunnerTaskCanceled, "lease_owner": "", "lease_until": nil, "desired_state": "", "updated_at": now})
-		if res.Error != nil {
-			return res.Error
-		}
-		if res.RowsAffected > 0 {
-			// Scrub credentials in the payload of the canceled task.
-			if row, ok := takeRunnerTask(tx, id); ok {
+	return RetryDeadlock(func() error {
+		return r.DB.Transaction(func(tx *gorm.DB) error {
+			var row runnerTaskRow
+			if err := r.locking(tx).Where("id = ?", id).Take(&row).Error; err != nil {
+				if errors.Is(err, gorm.ErrRecordNotFound) {
+					return nil
+				}
+				return err
+			}
+			if row.Status == domain.RunnerTaskQueued {
 				task := runnerTaskFromRow(row)
 				scrubRunnerTaskCredentials(&task)
 				completed := now
+				task.Status = domain.RunnerTaskCanceled
+				task.LeaseOwner = ""
+				task.LeaseUntil = nil
+				task.DesiredState = ""
 				task.CompletedAt = &completed
+				task.UpdatedAt = now
+				return tx.Model(&runnerTaskRow{}).Where("id = ?", id).Updates(runnerTaskRowValues(task)).Error
+			}
+			if row.Status == domain.RunnerTaskLeased || row.Status == domain.RunnerTaskRunning {
 				return tx.Model(&runnerTaskRow{}).Where("id = ?", id).Updates(map[string]any{
-					"payload": runnerTaskPayloadBytes(task), "updated_at": now,
+					"desired_state": domain.RunnerTaskDesiredCancel, "updated_at": now,
 				}).Error
 			}
 			return nil
-		}
-		return tx.Model(&runnerTaskRow{}).
-			Where("id = ? AND status IN ?", id, []string{domain.RunnerTaskLeased, domain.RunnerTaskRunning}).
-			Updates(map[string]any{"desired_state": domain.RunnerTaskDesiredCancel, "updated_at": now}).Error
+		})
 	})
 }
 
@@ -875,16 +933,96 @@ func (r *RunnersRepo) CancelRunnerTask(id string, now time.Time) error {
 // back to QUEUED; exhausted tasks fail. Returns the recovered tasks for
 // observability.
 func (r *RunnersRepo) ExpireRunnerTasks(now time.Time) ([]domain.RunnerTask, error) {
+	if r.DB == nil {
+		return nil, nil
+	}
 	const queuedOfflineGrace = 2 * time.Minute
 	var recovered []domain.RunnerTask
-	err := r.DB.Transaction(func(tx *gorm.DB) error {
-		var rows []runnerTaskRow
-		if err := r.locking(tx).
-			Where("status IN ? AND lease_until IS NOT NULL AND lease_until < ?", []string{domain.RunnerTaskLeased, domain.RunnerTaskRunning}, now).
-			Find(&rows).Error; err != nil {
-			return err
+
+	// Phase 1a: lock-free discovery of expired leased/running tasks (id only).
+	var expiredIDs []string
+	if err := r.DB.Model(&runnerTaskRow{}).
+		Where("status IN ? AND lease_until IS NOT NULL AND lease_until < ?", []string{domain.RunnerTaskLeased, domain.RunnerTaskRunning}, now).
+		Order("id ASC").
+		Pluck("id", &expiredIDs).Error; err != nil {
+		return nil, err
+	}
+	for _, id := range expiredIDs {
+		task, changed, err := r.expireLeasedRunnerTask(id, now)
+		if err != nil {
+			return recovered, err
 		}
-		for _, row := range rows {
+		if changed {
+			recovered = append(recovered, task)
+		}
+	}
+
+	// Phase 1b: lock-free discovery of stale queued tasks targeted at a runner.
+	type queuedCandidate struct {
+		ID       string `gorm:"column:id"`
+		RunnerID string `gorm:"column:runner_id"`
+	}
+	var queuedCandidates []queuedCandidate
+	cutoff := now.Add(-queuedOfflineGrace)
+	if err := r.DB.Model(&runnerTaskRow{}).
+		Select("id", "runner_id").
+		Where("status = ? AND runner_id <> '' AND updated_at < ?", domain.RunnerTaskQueued, cutoff).
+		Order("id ASC").
+		Find(&queuedCandidates).Error; err != nil {
+		return recovered, err
+	}
+	if len(queuedCandidates) > 0 {
+		runnerIDs := make([]string, 0, len(queuedCandidates))
+		seen := make(map[string]bool, len(queuedCandidates))
+		for _, c := range queuedCandidates {
+			if !seen[c.RunnerID] {
+				seen[c.RunnerID] = true
+				runnerIDs = append(runnerIDs, c.RunnerID)
+			}
+		}
+		var runners []runnerRow
+		if err := r.DB.Select("id", "status").Where("id IN ?", runnerIDs).Find(&runners).Error; err != nil {
+			return recovered, err
+		}
+		online := make(map[string]bool, len(runners))
+		for _, rr := range runners {
+			if rr.Status == domain.RunnerStatusOnline {
+				online[rr.ID] = true
+			}
+		}
+		for _, c := range queuedCandidates {
+			if online[c.RunnerID] {
+				continue
+			}
+			task, changed, err := r.failOfflineQueuedRunnerTask(c.ID, cutoff, now)
+			if err != nil {
+				return recovered, err
+			}
+			if changed {
+				recovered = append(recovered, task)
+			}
+		}
+	}
+	return recovered, nil
+}
+
+func (r *RunnersRepo) expireLeasedRunnerTask(id string, now time.Time) (domain.RunnerTask, bool, error) {
+	var out domain.RunnerTask
+	var changed bool
+	err := RetryDeadlock(func() error {
+		out = domain.RunnerTask{}
+		changed = false
+		return r.DB.Transaction(func(tx *gorm.DB) error {
+			var row runnerTaskRow
+			if err := r.locking(tx).Where("id = ?", id).Take(&row).Error; err != nil {
+				if errors.Is(err, gorm.ErrRecordNotFound) {
+					return nil
+				}
+				return err
+			}
+			if (row.Status != domain.RunnerTaskLeased && row.Status != domain.RunnerTaskRunning) || row.LeaseUntil == nil || !row.LeaseUntil.Before(now) {
+				return nil
+			}
 			task := runnerTaskFromRow(row)
 			stopping := task.DesiredState == domain.RunnerTaskDesiredCancel
 			startedNode := task.RunID != "" && task.NodeID != "" && task.Action == "" && task.StartedAt != nil
@@ -908,62 +1046,61 @@ func (r *RunnersRepo) ExpireRunnerTasks(now time.Time) ([]domain.RunnerTask, err
 			if err := tx.Model(&runnerTaskRow{}).Where("id = ?", task.ID).Updates(runnerTaskRowValues(task)).Error; err != nil {
 				return err
 			}
-			recovered = append(recovered, task)
-		}
-		// Fail queued non-cleanup tasks whose assigned runner is offline/missing
-		// past the grace period so awaitRunnerTask does not hang forever with no logs.
-		var queuedRows []runnerTaskRow
-		cutoff := now.Add(-queuedOfflineGrace)
-		if err := r.locking(tx).
-			Where("status = ? AND runner_id <> '' AND updated_at < ?", domain.RunnerTaskQueued, cutoff).
-			Find(&queuedRows).Error; err != nil {
-			return err
-		}
-		if len(queuedRows) > 0 {
-			runnerIDs := make([]string, 0, len(queuedRows))
-			seen := map[string]bool{}
-			for _, row := range queuedRows {
-				if !seen[row.RunnerID] {
-					seen[row.RunnerID] = true
-					runnerIDs = append(runnerIDs, row.RunnerID)
+			out = task
+			changed = true
+			return nil
+		})
+	})
+	return out, changed, err
+}
+
+func (r *RunnersRepo) failOfflineQueuedRunnerTask(id string, cutoff, now time.Time) (domain.RunnerTask, bool, error) {
+	var out domain.RunnerTask
+	var changed bool
+	err := RetryDeadlock(func() error {
+		out = domain.RunnerTask{}
+		changed = false
+		return r.DB.Transaction(func(tx *gorm.DB) error {
+			var row runnerTaskRow
+			if err := r.locking(tx).Where("id = ?", id).Take(&row).Error; err != nil {
+				if errors.Is(err, gorm.ErrRecordNotFound) {
+					return nil
 				}
-			}
-			var runners []runnerRow
-			if err := tx.Where("id IN ?", runnerIDs).Find(&runners).Error; err != nil {
 				return err
 			}
-			online := make(map[string]bool, len(runners))
-			for _, rr := range runners {
-				if rr.Status == domain.RunnerStatusOnline {
-					online[rr.ID] = true
-				}
+			if row.Status != domain.RunnerTaskQueued || row.RunnerID == "" || row.Updated == nil || !row.Updated.Before(cutoff) {
+				return nil
 			}
-			for _, row := range queuedRows {
-				if online[row.RunnerID] {
-					continue
-				}
-				task := runnerTaskFromRow(row)
-				if task.Action == domain.RunnerTaskActionCleanupRun {
-					continue
-				}
-				task.Status = domain.RunnerTaskFailed
-				task.Error = "execution machine went offline before claiming task"
-				completed := now
-				task.CompletedAt = &completed
-				task.LeaseOwner = ""
-				task.LeaseUntil = nil
-				task.DesiredState = ""
-				task.UpdatedAt = now
-				scrubRunnerTaskCredentials(&task)
-				if err := tx.Model(&runnerTaskRow{}).Where("id = ?", task.ID).Updates(runnerTaskRowValues(task)).Error; err != nil {
-					return err
-				}
-				recovered = append(recovered, task)
+			var rr runnerRow
+			err := tx.Select("id", "status").Where("id = ?", row.RunnerID).Take(&rr).Error
+			if err == nil && rr.Status == domain.RunnerStatusOnline {
+				return nil
 			}
-		}
-		return nil
+			if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
+				return err
+			}
+			task := runnerTaskFromRow(row)
+			if task.Action == domain.RunnerTaskActionCleanupRun {
+				return nil
+			}
+			task.Status = domain.RunnerTaskFailed
+			task.Error = "execution machine went offline before claiming task"
+			completed := now
+			task.CompletedAt = &completed
+			task.LeaseOwner = ""
+			task.LeaseUntil = nil
+			task.DesiredState = ""
+			task.UpdatedAt = now
+			scrubRunnerTaskCredentials(&task)
+			if err := tx.Model(&runnerTaskRow{}).Where("id = ?", task.ID).Updates(runnerTaskRowValues(task)).Error; err != nil {
+				return err
+			}
+			out = task
+			changed = true
+			return nil
+		})
 	})
-	return recovered, err
+	return out, changed, err
 }
 
 // AppendRunnerTaskEvents stores batched runner output. (task_id, seq) is the
@@ -1026,41 +1163,43 @@ func (r *RunnersRepo) DeregisterRunner(id string, now time.Time) error {
 	if id == "" {
 		return fmt.Errorf("runner id is required")
 	}
-	return r.DB.Transaction(func(tx *gorm.DB) error {
-		if _, err := r.lockRunner(tx, id); err != nil {
-			return err
-		}
-		var rows []runnerTaskRow
-		if err := tx.Where("runner_id = ? AND status = ?", id, domain.RunnerTaskQueued).Find(&rows).Error; err != nil {
-			return err
-		}
-		for _, row := range rows {
-			task := runnerTaskFromRow(row)
-			task.Status = domain.RunnerTaskCanceled
-			task.LeaseOwner = ""
-			task.LeaseUntil = nil
-			scrubRunnerTaskCredentials(&task)
-			completed := now
-			task.CompletedAt = &completed
-			task.UpdatedAt = now
-			if err := tx.Model(&runnerTaskRow{}).Where("id = ?", task.ID).Updates(runnerTaskRowValues(task)).Error; err != nil {
+	return RetryDeadlock(func() error {
+		return r.DB.Transaction(func(tx *gorm.DB) error {
+			if _, err := r.lockRunner(tx, id); err != nil {
 				return err
 			}
-		}
-		if err := tx.Where("default_runner_id = ?", id).Delete(&userRunnerPrefRow{}).Error; err != nil {
-			return err
-		}
-		if err := tx.Where("default_runner_id = ?", id).Delete(&userProjectRunnerPrefRow{}).Error; err != nil {
-			return err
-		}
-		res := tx.Where("id = ?", id).Delete(&runnerRow{})
-		if res.Error != nil {
-			return res.Error
-		}
-		if res.RowsAffected == 0 {
-			return ErrRunnerNotFound
-		}
-		return nil
+			var rows []runnerTaskRow
+			if err := tx.Where("runner_id = ? AND status = ?", id, domain.RunnerTaskQueued).Order("id ASC").Find(&rows).Error; err != nil {
+				return err
+			}
+			for _, row := range rows {
+				task := runnerTaskFromRow(row)
+				task.Status = domain.RunnerTaskCanceled
+				task.LeaseOwner = ""
+				task.LeaseUntil = nil
+				scrubRunnerTaskCredentials(&task)
+				completed := now
+				task.CompletedAt = &completed
+				task.UpdatedAt = now
+				if err := tx.Model(&runnerTaskRow{}).Where("id = ?", task.ID).Updates(runnerTaskRowValues(task)).Error; err != nil {
+					return err
+				}
+			}
+			if err := tx.Where("default_runner_id = ?", id).Delete(&userRunnerPrefRow{}).Error; err != nil {
+				return err
+			}
+			if err := tx.Where("default_runner_id = ?", id).Delete(&userProjectRunnerPrefRow{}).Error; err != nil {
+				return err
+			}
+			res := tx.Where("id = ?", id).Delete(&runnerRow{})
+			if res.Error != nil {
+				return res.Error
+			}
+			if res.RowsAffected == 0 {
+				return ErrRunnerNotFound
+			}
+			return nil
+		})
 	})
 }
 
