@@ -93,3 +93,68 @@ func TestWeComWebhookBotAPI(t *testing.T) {
 		t.Fatalf("test message = %+v", fake.sent)
 	}
 }
+
+func TestNotificationBotIncludeNotificationDetailsSwitch(t *testing.T) {
+	s, err := repo.OpenTest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if err = s.PutProject(domain.Project{ID: "p", Name: "测试项目"}); err != nil {
+		t.Fatal(err)
+	}
+	svc := notification.New(s)
+	svc.Interactions.RegisterChannel(&webhookAPIChannel{})
+	h := &notificationHandlers{deps: &deps{repo: s}, service: svc}
+	g := gin.New()
+	g.POST("/bots", h.bots)
+	g.PUT("/bots/:id", h.bot)
+	request := func(method, path, body string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(method, path, strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		rec := httptest.NewRecorder()
+		g.ServeHTTP(rec, req)
+		return rec
+	}
+
+	// Default (omitted) preserves backward-compatible detailed mode.
+	rsp := request("POST", "/bots", `{"projectId":"p","name":"企微","channel":"wecom","botId":"wx-1","secret":"sec","enabled":true}`)
+	if rsp.Code != 200 {
+		t.Fatalf("create wecom: %d %s", rsp.Code, rsp.Body.String())
+	}
+	var wecomBot domain.NotificationBot
+	_ = json.Unmarshal(rsp.Body.Bytes(), &wecomBot)
+	if !wecomBot.ShowsNotificationDetails() {
+		t.Fatalf("default bot should show details: %+v", wecomBot)
+	}
+
+	// Explicitly turning details off persists across updates, including updates that omit the field.
+	rsp = request("PUT", "/bots/"+wecomBot.ID, `{"name":"企微","channel":"wecom","botId":"wx-1","enabled":true,"includeNotificationDetails":false}`)
+	if rsp.Code != 200 {
+		t.Fatalf("disable details: %d %s", rsp.Code, rsp.Body.String())
+	}
+	_ = json.Unmarshal(rsp.Body.Bytes(), &wecomBot)
+	if wecomBot.ShowsNotificationDetails() || wecomBot.IncludeNotificationDetails == nil || *wecomBot.IncludeNotificationDetails {
+		t.Fatalf("expected details off: %+v", wecomBot)
+	}
+	rsp = request("PUT", "/bots/"+wecomBot.ID, `{"name":"企微改名","channel":"wecom","botId":"wx-1","enabled":true}`)
+	if rsp.Code != 200 {
+		t.Fatalf("rename without field: %d %s", rsp.Code, rsp.Body.String())
+	}
+	_ = json.Unmarshal(rsp.Body.Bytes(), &wecomBot)
+	if wecomBot.ShowsNotificationDetails() {
+		t.Fatalf("omitting field on PUT should preserve false: %+v", wecomBot)
+	}
+
+	// Also works on webhook bots at creation time.
+	const key = "example-webhook-key-1111"
+	rsp = request("POST", "/bots", `{"projectId":"p","name":"群","channel":"wecom_webhook","secret":"https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=`+key+`","enabled":true,"includeNotificationDetails":false}`)
+	if rsp.Code != 200 {
+		t.Fatalf("create webhook: %d %s", rsp.Code, rsp.Body.String())
+	}
+	var hookBot domain.NotificationBot
+	_ = json.Unmarshal(rsp.Body.Bytes(), &hookBot)
+	if hookBot.ShowsNotificationDetails() {
+		t.Fatalf("webhook bot should respect includeNotificationDetails=false: %+v", hookBot)
+	}
+}

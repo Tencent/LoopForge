@@ -127,17 +127,18 @@ func (h *notificationHandlers) save(c *gin.Context, old *domain.NotificationBot)
 		return
 	}
 	var req struct {
-		ProjectID          string  `json:"projectId"`
-		Name               string  `json:"name"`
-		Channel            string  `json:"channel"`
-		BotID              string  `json:"botId"`
-		Secret             string  `json:"secret"`
-		Enabled            bool    `json:"enabled"`
-		Model              *string `json:"model"`
-		InteractionEnabled *bool   `json:"interactionEnabled"`
-		TargetID           *string `json:"targetId"`
-		WriteApproval      *string `json:"writeApproval"`
-		ConfigVersion      *int64  `json:"configVersion"`
+		ProjectID                  string  `json:"projectId"`
+		Name                       string  `json:"name"`
+		Channel                    string  `json:"channel"`
+		BotID                      string  `json:"botId"`
+		Secret                     string  `json:"secret"`
+		Enabled                    bool    `json:"enabled"`
+		Model                      *string `json:"model"`
+		InteractionEnabled         *bool   `json:"interactionEnabled"`
+		IncludeNotificationDetails *bool   `json:"includeNotificationDetails"`
+		TargetID                   *string `json:"targetId"`
+		WriteApproval              *string `json:"writeApproval"`
+		ConfigVersion              *int64  `json:"configVersion"`
 		// TenantKey is the DingTalk CorpId entered by the administrator.
 		TenantKey *string `json:"tenantKey"`
 		// CardTemplateID is the DingTalk interactive card template for
@@ -226,6 +227,10 @@ func (h *notificationHandlers) save(c *gin.Context, old *domain.NotificationBot)
 	}
 	if req.InteractionEnabled != nil {
 		bot.InteractionEnabled = *req.InteractionEnabled
+	}
+	if req.IncludeNotificationDetails != nil {
+		includeDetails := *req.IncludeNotificationDetails
+		bot.IncludeNotificationDetails = &includeDetails
 	}
 	if channel == domain.BotChannelWeComWebhook && bot.InteractionEnabled {
 		c.JSON(400, gin.H{"error": "企业微信群机器人只能发送通知，不能启用对话"})

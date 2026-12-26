@@ -437,3 +437,64 @@ test('new bot form picks an executor and model and submits the concrete model', 
   const post = app.router.calls.find(c => c.method === 'POST' && c.path === '/api/notification-bots');
   assert.equal(post.body.model, 'codex:gpt-x');
 });
+
+test('bot editor toggles includeNotificationDetails across channels and preserves false on target save', async (t) => {
+  const app = await loadApp();
+  t.after(app.close);
+  app.router.post('/api/notification-bots', (call) => ({
+    id: 'bot-compact', projectId: 'project-1', ownerId: 'user-1', name: call.body.name,
+    channel: call.body.channel, botId: call.body.botId, model: call.body.model,
+    enabled: call.body.enabled, interactionEnabled: call.body.interactionEnabled,
+    includeNotificationDetails: call.body.includeNotificationDetails,
+    writeApproval: call.body.writeApproval, secretConfigured: true, health: 'ready', configVersion: 1,
+  }));
+  app.router.get('/api/notification-bots/bot-compact/sessions', {
+    sessions: [{ id: 'chat-1', name: '研发群', type: 'group' }], total: 1,
+  });
+  app.router.put('/api/notification-bots/bot-compact', (call) => ({
+    id: 'bot-compact', projectId: 'project-1', ownerId: 'user-1', name: call.body.name,
+    channel: call.body.channel, botId: call.body.botId, model: call.body.model,
+    enabled: call.body.enabled, interactionEnabled: call.body.interactionEnabled,
+    includeNotificationDetails: call.body.includeNotificationDetails,
+    writeApproval: call.body.writeApproval, secretConfigured: true, health: 'ready', configVersion: 2,
+    target: call.body.targetId ? { id: call.body.targetId, name: '研发群', type: 'group' } : null,
+  }));
+  app.router.get('/api/notification-deliveries', []);
+  app.evaluate(`botUI.projectId=state.projectFilter;botUI.items=[];botUI.loading=false;renderBots();botOpenEditor(null)`);
+  const host = () => app.document.querySelector('#botsContent');
+  const form = host().querySelector('#botForm');
+  const toggle = form.elements.includeNotificationDetails;
+  assert.ok(toggle, 'includeNotificationDetails switch should render');
+  assert.equal(toggle.checked, true, 'defaults to including details');
+  form.elements.name.value = 'Compact Bot';
+  form.elements.botId.value = 'wx-compact';
+  form.elements.secret.value = 'sec';
+  toggle.checked = false;
+  form.dispatchEvent(new app.window.Event('change', { bubbles: true }));
+  form.dispatchEvent(new app.window.Event('submit', { bubbles: true, cancelable: true }));
+  await settle(8);
+  const post = app.router.calls.find(c => c.method === 'POST' && c.path === '/api/notification-bots');
+  assert.equal(post.body.includeNotificationDetails, false);
+
+  host().querySelector('#botRefreshSessions').click();
+  await settle(8);
+  const target = host().querySelector('input[value="chat-1"]');
+  target.checked = true;
+  target.dispatchEvent(new app.window.Event('change', { bubbles: true }));
+  host().querySelector('#botSaveTarget').click();
+  await settle(8);
+  const put = app.router.calls.find(c => c.method === 'PUT' && c.path.endsWith('/bot-compact'));
+  assert.equal(put.body.includeNotificationDetails, false);
+
+  // Legacy bots without the field still default to checked, and toggling marks credentials dirty.
+  app.evaluate(`
+    const legacy={id:'bot-legacy',projectId:state.projectFilter,name:'Legacy',botId:'wx-l',enabled:true};
+    botUI.items=[legacy];botOpenEditor(legacy);
+  `);
+  const legacyForm = host().querySelector('#botForm');
+  assert.equal(legacyForm.elements.includeNotificationDetails.checked, true);
+  assert.equal(app.evaluate(`botCredentialsDirty(botUI.selected)`), false);
+  legacyForm.elements.includeNotificationDetails.checked = false;
+  legacyForm.dispatchEvent(new app.window.Event('change', { bubbles: true }));
+  assert.equal(app.evaluate(`botCredentialsDirty(botUI.selected)`), true);
+});
