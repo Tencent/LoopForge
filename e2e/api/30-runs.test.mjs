@@ -52,19 +52,25 @@ test('approval gate: reject reworks upstream in the same workspace, approve comp
   });
 
   await test.test('wrong node cannot be approved', async () => {
-    await api('POST', `/api/runs/${id}/approve`, { nodeId: 'prep' }, { expect: [400, 409, 500] });
+    await api('POST', `/api/runs/${id}/approve`, { nodeId: 'prep' }, { expect: 400 });
   });
 
   await post(`/api/runs/${id}/reject`, { nodeId: 'gate', targetId: 'prep', reason: 'e2e 打回：再写一行' });
   run = await waitRun(id, r => nodeStatus(r, 'gate') === 'waiting_approval' && (nodeOf(r, 'prep').attempt >= 2 || nodeOf(r, 'prep').reworkCount >= 1), { label: 'rework back at gate' });
 
-  await post(`/api/runs/${id}/approve`, { nodeId: 'gate', context: 'e2e 批准' });
+  // The gate has run again. An old client must not approve it without
+  // confirming the new gate attempt (not the upstream script's rework count).
+  const { status, attempt, reworkCount } = nodeOf(run, 'gate');
+  const conflict = await post(`/api/runs/${id}/approve`, { nodeId: 'gate' }, { expect: 409 });
+  assert.equal(conflict.code, 'APPROVAL_CHANGED');
+  await post(`/api/runs/${id}/approve`, { nodeId: 'gate', context: 'e2e 批准', expected: { status, attempt, reworkCount } });
   run = await waitRun(id, r => r.status === 'succeeded', { label: 'succeeded' });
   assert.equal(nodeStatus(run, 'finish'), 'succeeded');
 
   const logs = await logsText(id);
   assert.match(logs, /FINISH_DONE/);
-  assert.match(logs, /LINES=2/, 'rework must reuse the workspace so notes.txt has two lines');
+  // BSD wc pads the count with spaces; GNU wc does not.
+  assert.match(logs, /LINES=[ \t]*2\b/, 'rework must reuse the workspace so notes.txt has two lines');
 
   const artifacts = run.artifacts || [];
   const result = artifacts.find(a => a.name === 'result');

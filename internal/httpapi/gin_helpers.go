@@ -46,6 +46,10 @@ func respond(c *gin.Context, err error) {
 		c.JSON(appErrStatus(ae.Kind), body)
 		return
 	}
+	if errors.Is(err, engine.ErrNodeDecisionChanged) {
+		c.JSON(http.StatusConflict, gin.H{"code": "APPROVAL_CHANGED", "error": err.Error()})
+		return
+	}
 	if errors.Is(err, engine.ErrExecutionDisabled) {
 		c.JSON(http.StatusForbidden, map[string]string{"error": err.Error()})
 		return

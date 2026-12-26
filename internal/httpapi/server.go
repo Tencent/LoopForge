@@ -649,6 +649,7 @@ func newWithNotifications(s *repo.Store, e *engine.Engine, syncSvc *tracker.Serv
 	g.POST("/api/runs/:id/signals", api.runs.run)
 	g.GET("/api/runs/:id/artifacts/:name", api.runs.run)
 	g.POST("/api/runs/:id/approve", api.runs.run)
+	g.POST("/api/runs/:id/approval-discussion", api.runs.approvalDiscussion)
 	g.POST("/api/runs/:id/reject", api.runs.run)
 	g.POST("/api/runs/:id/retry", api.runs.run)
 	g.POST("/api/runs/:id/decline-retry", api.runs.run)
