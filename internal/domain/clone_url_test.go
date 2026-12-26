@@ -23,6 +23,19 @@ func TestStripURLCredentials(t *testing.T) {
 	if !URLHasCredentials("https://x:y@h/r.git") || URLHasCredentials("ssh://git@h/r.git") || URLHasCredentials("git@h:r.git") {
 		t.Fatal("URLHasCredentials classification")
 	}
+
+	if got := StripURLCredentials("https://user:secret@github.com/%zz"); got != "https://github.com/%zz" {
+		t.Fatalf("unparseable HTTPS URL leaked credentials: %q", got)
+	}
+	if !URLHasCredentials("https://user:secret@github.com/%zz") {
+		t.Fatal("URLHasCredentials must detect credentials in unparseable URLs")
+	}
+	if got := StripURLCredentials("ssh://git:pw@host/%zz"); got != "ssh://git@host/%zz" {
+		t.Fatalf("unparseable SSH URL password not stripped: %q", got)
+	}
+	if got := StripURLCredentials("ssh://git@host/%zz"); got != "ssh://git@host/%zz" {
+		t.Fatalf("unparseable SSH URL username-only changed: %q", got)
+	}
 	public := PublicRepository(Repository{CloneURL: "https://user:s3cret-token@github.com/acme/app.git", GitToken: "t"})
 	if public.CloneURL != "https://github.com/acme/app.git" || public.GitToken != "" {
 		t.Fatalf("public repository leaks credentials: %+v", public)
