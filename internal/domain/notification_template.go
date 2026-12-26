@@ -14,7 +14,8 @@ const NotificationURLMarker = "__AGENTFLOW_NOTIFICATION_URL__"
 
 var notificationVariable = regexp.MustCompile(`\{\{\s*([a-zA-Z_][a-zA-Z0-9_.]*)\s*\}\}`)
 var notificationJSONBlock = regexp.MustCompile("(?s)```notification[ \\t]*\\r?\\n(.*?)\\r?\\n```")
-var notificationSecretPattern = regexp.MustCompile(`(?i)\b(api[_-]?key|secret|token|authorization)["']?\s*[=:]\s*["']?(?:Bearer\s+)?[^\s,;"']+`)
+var notificationSecretPattern = regexp.MustCompile(`(?i)\b((?:[a-z0-9]+[_-])*(?:api[_-]?key|secret[_-]?key|private[_-]?key|password|passwd|secret|token|authorization))["']?\s*[=:]\s*["']?(?:Bearer\s+)?[^\s,;"']+`)
+var notificationBearerPattern = regexp.MustCompile(`(?i)\bBearer\s+[^\s,;"']+`)
 var NotificationVariableNames = []string{"project", "workflow", "node", "status", "url", "issue.title", "issue.id", "input", "result", "error", "task.name", "ai.summary", "ai.title", "ai.body"}
 
 type NotificationContext struct {
@@ -101,7 +102,8 @@ func validateNotificationEvents(events []string, scope string) error {
 	return nil
 }
 func NotificationText(value string, limit int) string {
-	value = strings.TrimSpace(notificationSecretPattern.ReplaceAllString(value, "$1=[redacted]"))
+	value = notificationSecretPattern.ReplaceAllString(value, "$1=[redacted]")
+	value = strings.TrimSpace(notificationBearerPattern.ReplaceAllString(value, "Bearer [redacted]"))
 	if len(value) <= limit {
 		return value
 	}
