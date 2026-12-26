@@ -213,6 +213,15 @@ func TestLoginURLUsesConfiguredSSOPage(t *testing.T) {
 	if got := NewClient(Config{PaaSID: "app", AppToken: "token"}).LoginURL("https://lf.example.com/"); got != "/login.html" {
 		t.Fatalf("unconfigured SSO login URL = %q", got)
 	}
+	// The password login page keeps only the path to return to.
+	if got := NewClient(Config{}).LoginURL("https://lf.example.com/bot-bind.html?x=1"); got != "/login.html?return=%2Fbot-bind.html%3Fx%3D1" {
+		t.Fatalf("local login URL = %q", got)
+	}
+	for _, bad := range []string{"https://lf.example.com//evil.example/x", "https://lf.example.com/login.html", "", "::"} {
+		if got := NewClient(Config{}).LoginURL(bad); got != "/login.html" {
+			t.Fatalf("local login URL for %q = %q", bad, got)
+		}
+	}
 	if got := NewClient(Config{PaaSID: "app", LoginURL: "https://sso.example.com/signin"}).LoginURL("https://lf.example.com/"); got != "/login.html" {
 		t.Fatalf("SSO without app token login URL = %q", got)
 	}
