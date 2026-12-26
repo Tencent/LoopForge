@@ -42,6 +42,9 @@ func checkoutRepositoryForPreparation(ctx context.Context, workspace string, rep
 			}
 			return gitwork.ContinueSOPCheckout(ctx, workspace, repository.WorkBranch)
 		}
+		if !existing {
+			ctx = gitwork.WithWorkspaceExecutor(ctx, nil)
+		}
 	}
 	info, err := os.Lstat(filepath.Join(workspace, ".git"))
 	if os.IsNotExist(err) {

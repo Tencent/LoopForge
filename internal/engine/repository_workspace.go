@@ -94,7 +94,10 @@ func prepareSharedRepository(ctx context.Context, dir string, repository domain.
 			return err
 		}
 	}
-	if !existing || repository.RequireExistingWorkBranch {
+	if !existing {
+		return prepareRepository(gitwork.WithWorkspaceExecutor(ctx, nil), dir, repository)
+	}
+	if repository.RequireExistingWorkBranch {
 		return prepareRepository(ctx, dir, repository)
 	}
 	ctx = withRepositoryGit(ctx, repository)
