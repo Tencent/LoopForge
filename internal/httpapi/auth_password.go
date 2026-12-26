@@ -6,6 +6,8 @@ import (
 	"sync"
 	"time"
 
+	"agentflow/internal/auth"
+
 	"github.com/gin-gonic/gin"
 )
 
@@ -110,6 +112,7 @@ func (h *authHandlers) authPassword(c *gin.Context) {
 		return
 	}
 	user := domainUserToAuth(u)
+	user.AuthMethod = auth.AuthMethodPassword
 	token, err := h.getAuthClient().SignUser(user)
 	if err != nil {
 		respond(c, err)

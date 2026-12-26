@@ -114,7 +114,10 @@ func protectedAccessPath(path string) bool {
 	switch path {
 	// gongfeng/start checks the session itself so a signed-out browser
 	// gets a page that says so, not a bare JSON 401.
-	case "/api/health", "/api/auth/password", "/api/auth/setup", "/api/auth/register", "/api/auth/current", "/api/auth/exchange", "/api/auth/logout", "/api/auth/local", "/api/auth/photo", "/api/auth/gongfeng/start", "/api/auth/gongfeng/callback":
+	case "/api/health", "/api/auth/password", "/api/auth/setup", "/api/auth/register", "/api/auth/current", "/api/auth/exchange", "/api/auth/logout", "/api/auth/local", "/api/auth/photo", "/api/auth/gongfeng/start", "/api/auth/gongfeng/callback",
+		// The OIDC round-trip has no session until it ends, so start and
+		// callback stay public; linking and unlinking do not.
+		"/api/auth/oidc/start", "/api/auth/oidc/callback":
 		return false
 	default:
 		if strings.HasPrefix(path, "/api/auth/photo/") {
