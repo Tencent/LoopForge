@@ -782,6 +782,11 @@ func assistantRecordID(id string) string {
 	return id
 }
 
+// assistantTitleLimit is how many runes a stored conversation title keeps.
+// Titles longer than this lose their tail, so callers that put distinguishing
+// data at the end (a scheduled run's start time) must budget for it.
+const assistantTitleLimit = 36
+
 func saveAssistantConversation(st *repo.Store, userID int64, conv assistantConversation) error {
 	if st == nil {
 		return os.ErrInvalid
@@ -804,8 +809,8 @@ func prepareAssistantConversation(conv assistantConversation) assistantConversat
 			conv.Title = "新对话"
 		}
 	}
-	if runes := []rune(conv.Title); len(runes) > 36 {
-		conv.Title = string(runes[:36]) + "…"
+	if runes := []rune(conv.Title); len(runes) > assistantTitleLimit {
+		conv.Title = string(runes[:assistantTitleLimit]) + "…"
 	}
 	return conv
 }
