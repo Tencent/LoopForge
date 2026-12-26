@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"net/http"
 	"strconv"
 	"strings"
@@ -38,14 +39,26 @@ type feishuChannel struct {
 	// acknowledges within Feishu's three-second window.
 	ackTimeout time.Duration
 	readyWait  time.Duration
+
+	// botOpenIDs caches each Feishu app's bot open_id fetched from
+	// GET /open-apis/bot/v3/info so group @ detection only matches this bot.
+	botInfoMu           sync.RWMutex
+	botOpenIDs          map[string]string
+	botInfoRetry        map[string]time.Time
+	botInfoRetryBackoff time.Duration
 }
+
+const defaultFeishuBotInfoRetryBackoff = 30 * time.Second
 
 func newFeishuChannel() *feishuChannel {
 	return &feishuChannel{
-		base:       lark.FeishuBaseUrl,
-		http:       &http.Client{Timeout: sendTimeout, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }},
-		ackTimeout: 2500 * time.Millisecond,
-		readyWait:  15 * time.Second,
+		base:                lark.FeishuBaseUrl,
+		http:                &http.Client{Timeout: sendTimeout, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }},
+		ackTimeout:          2500 * time.Millisecond,
+		readyWait:           15 * time.Second,
+		botOpenIDs:          map[string]string{},
+		botInfoRetry:        map[string]time.Time{},
+		botInfoRetryBackoff: defaultFeishuBotInfoRetryBackoff,
 	}
 }
 
@@ -83,7 +96,101 @@ func (f *feishuChannel) Verify(ctx context.Context, bot domain.NotificationBot, 
 			out.TenantName = *q.Data.Tenant.Name
 		}
 	}
+	f.refreshBotOpenID(ctx, bot.BotID, cli)
 	return out, nil
+}
+
+func (f *feishuChannel) cachedBotOpenID(appID string) string {
+	appID = strings.TrimSpace(appID)
+	if appID == "" {
+		return ""
+	}
+	f.botInfoMu.RLock()
+	defer f.botInfoMu.RUnlock()
+	return f.botOpenIDs[appID]
+}
+
+func (f *feishuChannel) fetchBotOpenID(ctx context.Context, cli *lark.Client) (string, error) {
+	reqCtx, cancel := context.WithTimeout(ctx, sendTimeout)
+	defer cancel()
+	resp, err := cli.Get(reqCtx, "/open-apis/bot/v3/info", nil, larkcore.AccessTokenTypeTenant)
+	if err != nil {
+		return "", err
+	}
+	if resp == nil {
+		return "", errors.New("empty response")
+	}
+	if resp.StatusCode != http.StatusOK {
+		return "", fmt.Errorf("http %d", resp.StatusCode)
+	}
+	var out struct {
+		Code int `json:"code"`
+		Bot  struct {
+			OpenID string `json:"open_id"`
+		} `json:"bot"`
+	}
+	if err := json.Unmarshal(resp.RawBody, &out); err != nil {
+		return "", err
+	}
+	if out.Code != 0 {
+		return "", fmt.Errorf("feishu code %d", out.Code)
+	}
+	openID := strings.TrimSpace(out.Bot.OpenID)
+	if openID == "" {
+		return "", errors.New("missing bot open_id")
+	}
+	return openID, nil
+}
+
+func (f *feishuChannel) refreshBotOpenID(ctx context.Context, appID string, cli *lark.Client) string {
+	appID = strings.TrimSpace(appID)
+	if appID == "" {
+		return ""
+	}
+	openID, err := f.fetchBotOpenID(ctx, cli)
+	f.botInfoMu.Lock()
+	defer f.botInfoMu.Unlock()
+	if f.botOpenIDs == nil {
+		f.botOpenIDs = map[string]string{}
+	}
+	if f.botInfoRetry == nil {
+		f.botInfoRetry = map[string]time.Time{}
+	}
+	if err != nil {
+		backoff := f.botInfoRetryBackoff
+		if backoff <= 0 {
+			backoff = defaultFeishuBotInfoRetryBackoff
+		}
+		f.botInfoRetry[appID] = time.Now().Add(backoff)
+		log.Printf("feishu bot info unavailable app_id=%s: %v", appID, err)
+		return f.botOpenIDs[appID]
+	}
+	f.botOpenIDs[appID] = openID
+	delete(f.botInfoRetry, appID)
+	return openID
+}
+
+func (f *feishuChannel) ensureBotOpenID(ctx context.Context, appID string, cli *lark.Client) string {
+	appID = strings.TrimSpace(appID)
+	if appID == "" {
+		return ""
+	}
+	f.botInfoMu.RLock()
+	if openID := f.botOpenIDs[appID]; openID != "" {
+		f.botInfoMu.RUnlock()
+		return openID
+	}
+	retryAt := f.botInfoRetry[appID]
+	f.botInfoMu.RUnlock()
+	if !retryAt.IsZero() && time.Now().Before(retryAt) {
+		return ""
+	}
+	return f.refreshBotOpenID(ctx, appID, cli)
+}
+
+func feishuNeedsBotOpenID(ev *larkim.P2MessageReceiveV1) bool {
+	return ev != nil && ev.Event != nil && ev.Event.Message != nil &&
+		deref(ev.Event.Message.ChatType) == "group" && len(ev.Event.Message.Mentions) > 0
 }
 
 // Connect starts the long connection and returns once the SDK reports it is
@@ -91,8 +198,19 @@ func (f *feishuChannel) Verify(ctx context.Context, bot domain.NotificationBot, 
 // with backoff and re-reads the credential each time.
 func (f *feishuChannel) Connect(ctx context.Context, bot domain.NotificationBot, cred Credential, sink InboundSink) (Conn, error) {
 	conn := &feishuConn{channel: f, bot: bot, api: f.client(bot, cred), done: make(chan struct{})}
+	f.ensureBotOpenID(ctx, bot.BotID, conn.api)
 	handler := dispatcher.NewEventDispatcher("", "").OnP2MessageReceiveV1(func(evCtx context.Context, ev *larkim.P2MessageReceiveV1) error {
-		inbound, ok := feishuEvent(ev)
+		botOpenID := f.cachedBotOpenID(bot.BotID)
+		if botOpenID == "" && feishuNeedsBotOpenID(ev) {
+			retryTimeout := time.Second
+			if half := f.ackTimeout / 2; half > 0 && half < retryTimeout {
+				retryTimeout = half
+			}
+			retryCtx, cancelRetry := context.WithTimeout(ctx, retryTimeout)
+			botOpenID = f.ensureBotOpenID(retryCtx, bot.BotID, conn.api)
+			cancelRetry()
+		}
+		inbound, ok := feishuEvent(ev, botOpenID)
 		if !ok {
 			return nil
 		}
@@ -192,8 +310,9 @@ func feishuCardAnswer(ack InboundAck) *callback.CardActionTriggerResponse {
 
 // feishuEvent maps a receive event to the channel-neutral event. Text
 // content is JSON ({"text": ...}); other message types keep their type and
-// an empty text for classification.
-func feishuEvent(ev *larkim.P2MessageReceiveV1) (InboundEvent, bool) {
+// an empty text for classification. botOpenID is the cached open_id of this
+// bot from GET /open-apis/bot/v3/info.
+func feishuEvent(ev *larkim.P2MessageReceiveV1, botOpenID string) (InboundEvent, bool) {
 	if ev == nil || ev.EventV2Base == nil || ev.EventV2Base.Header == nil || ev.Event == nil || ev.Event.Message == nil || ev.Event.Sender == nil || ev.Event.Sender.SenderId == nil {
 		return InboundEvent{}, false
 	}
@@ -224,16 +343,19 @@ func feishuEvent(ev *larkim.P2MessageReceiveV1) (InboundEvent, bool) {
 			out.Text = content.Text
 		}
 	}
-	// Group messages count only when they @ a bot (without the "all group
-	// messages" permission Feishu delivers nothing else). The @ placeholders
+	// Group messages count only when they explicitly @ this bot (matched by
+	// mentions[].id.open_id == botOpenID, including legacy events that omit
+	// mentioned_type). If botOpenID is unknown, fail closed rather than
+	// responding to mentions of other bots or users. The @ placeholders
 	// (@_user_1 …) are removed from the text.
-	mentionedBot := false
+	botOpenID = strings.TrimSpace(botOpenID)
+	mentionedSelf := false
 	for _, m := range msg.Mentions {
 		if m == nil {
 			continue
 		}
-		if deref(m.MentionedType) == "bot" {
-			mentionedBot = true
+		if botOpenID != "" && m.Id != nil && deref(m.Id.OpenId) == botOpenID {
+			mentionedSelf = true
 		}
 		if key := deref(m.Key); key != "" {
 			out.Text = strings.ReplaceAll(out.Text, key, "")
@@ -241,23 +363,12 @@ func feishuEvent(ev *larkim.P2MessageReceiveV1) (InboundEvent, bool) {
 	}
 	out.Text = strings.TrimSpace(out.Text)
 	if out.ChatType == "group" {
-		out.Mentioned = mentionedBot || (len(msg.Mentions) > 0 && !feishuMentionTypesKnown(msg.Mentions))
+		out.Mentioned = mentionedSelf
 	}
 	out.Route.MessageID = out.MessageID
 	// A reply (quote) of an earlier message, e.g. a clarification card.
 	out.ParentID = deref(msg.ParentId)
 	return out, true
-}
-
-// feishuMentionTypesKnown reports whether the event carries mentioned_type
-// (older events do not); without it any mention counts as an @ of the Bot.
-func feishuMentionTypesKnown(mentions []*larkim.MentionEvent) bool {
-	for _, m := range mentions {
-		if m != nil && m.MentionedType != nil {
-			return true
-		}
-	}
-	return false
 }
 
 // feishuCardEvent maps a card button click (card.action.trigger) to an
