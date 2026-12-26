@@ -81,6 +81,36 @@ test('code editor keyboard controls indent, outdent, auto-indent, save, and clos
   assert.equal(app.document.querySelector('#codeEditorModal').classList.contains('open'), false);
 });
 
+test('code editor hides language choices the caller cannot persist', async (t) => {
+  const app = await loadApp();
+  t.after(app.close);
+  const visibleOptions = () => [...app.document.querySelectorAll('#codeEditorLang option')]
+    .filter((option) => !option.hidden).map((option) => option.value);
+  const languageWrap = () => app.document.querySelector('.code-editor-lang-select');
+
+  // Gate commands are always executed as shell: no picker, so nobody can be
+  // misled into choosing a language the save would silently discard.
+  app.evaluate(`openCodeEditorModal({title:'Gate',language:'shell',languages:['shell'],value:'test -f a.js',onSave:(value,lang)=>window.__gateSaved={value,lang}})`);
+  assert.deepEqual(visibleOptions(), ['shell']);
+  assert.equal(languageWrap().hidden, true);
+  assert.equal(app.document.querySelector('#codeEditorBadge').textContent, 'SHELL');
+  app.document.querySelector('#codeEditorSave').click();
+  assert.deepEqual(JSON.parse(app.evaluate(`JSON.stringify(window.__gateSaved)`)), { value: 'test -f a.js', lang: 'shell' });
+
+  // Scripts and hooks can save shell or python, never plaintext.
+  app.evaluate(`openCodeEditorModal({title:'Script',language:'plaintext',languages:['shell','python'],value:'echo ok'})`);
+  assert.deepEqual(visibleOptions(), ['shell', 'python']);
+  assert.equal(languageWrap().hidden, false);
+  assert.equal(app.document.querySelector('#codeEditorLang').value, 'shell', 'an unsupported starting language falls back to a saveable one');
+  assert.equal(app.document.querySelector('#codeEditorBadge').textContent, 'SHELL');
+
+  // Callers without a `languages` hint keep the full picker for display.
+  app.evaluate(`openCodeEditorModal({title:'Read only',language:'plaintext',value:'hello'})`);
+  assert.deepEqual(visibleOptions(), ['shell', 'python', 'plaintext']);
+  assert.equal(app.document.querySelector('#codeEditorLang').value, 'plaintext');
+  assert.equal(languageWrap().hidden, false);
+});
+
 test('refresh restores a hash-only chat and reveals its frame before the composer is ready', async (t) => {
   const app = await loadApp({ hash: '/collaboration/session-42' });
   t.after(app.close);
