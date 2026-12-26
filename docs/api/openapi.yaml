@@ -3115,6 +3115,32 @@ paths:
           $ref: "#/components/responses/BadRequest"
         "401":
           $ref: "#/components/responses/Unauthorized"
+  /api/mcp-servers/{id}/probe-summary:
+    post:
+      tags: [Assets]
+      operationId: probeMCPServerSummary
+      summary: Initialize a saved HTTP MCP server and list tools without invoking them
+      description: Requires management access to the saved server. Reports connection evidence only. A successful handshake cannot establish permission to call every business tool.
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: string}}
+      responses:
+        "200":
+          description: Inspect code for the outcome. The server URL, tool names, response text and credentials are omitted.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [code]
+                properties:
+                  code: {type: string, enum: [ok, transport, url, credential, egress, http, protocol, response, timeout, connection]}
+                  stage: {type: string, enum: [initialize, tools/list]}
+                  reason: {type: string}
+                  toolCount: {type: integer}
+                  httpStatus: {type: integer}
+                  rpcCode: {type: integer}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404": {$ref: "#/components/responses/NotFound"}
   /api/mcp-servers/{id}/probe:
     post:
       tags: [Assets]

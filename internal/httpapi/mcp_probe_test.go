@@ -19,6 +19,7 @@ import (
 	"agentflow/internal/auth"
 	"agentflow/internal/domain"
 	"agentflow/internal/mcpclient"
+	"agentflow/internal/mcpserver"
 
 	"github.com/gin-gonic/gin"
 )
@@ -119,6 +120,7 @@ func TestMCPProbeUsesSavedDefinitionAndActor(t *testing.T) {
 	handlers := &mcpHandlers{deps: &deps{repo: st}}
 	route := gin.New()
 	route.POST("/api/mcp-servers/:id/probe", handlers.probeMCPServer)
+	route.POST("/api/mcp-servers/:id/probe-summary", handlers.probeMCPServer)
 	probe := func(actor int64, id string) *httptest.ResponseRecorder {
 		req := httptest.NewRequest(http.MethodPost, "/api/mcp-servers/"+id+"/probe", nil)
 		req = req.WithContext(context.WithValue(req.Context(), requestUserContextKey{}, &auth.User{ID: actor}))
@@ -163,6 +165,27 @@ func TestMCPProbeUsesSavedDefinitionAndActor(t *testing.T) {
 		}
 		if strings.Contains(out.Body.String(), "test-probe-token") {
 			t.Fatalf("%s probe leaked remote content: %s", tc.id, out.Body.String())
+		}
+	}
+	mcp := mcpserver.New(mcpserver.LocalInvoker{Handler: route}).HTTPHandler()
+	for _, tc := range []struct {
+		user     int64
+		id, want string
+	}{
+		{81, "reachable", `"toolCount":1`},
+		{81, "protocol-error", `"stage":"tools/list"`},
+		{81, "unauthorized", `"httpStatus":401`},
+		{81, "missing-token", `"code":"credential"`},
+		{82, "reachable", `"status":403`},
+	} {
+		body := fmt.Sprintf(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"mcp_servers_probe","arguments":{"path":{"id":%q}}}}`, tc.id)
+		req := httptest.NewRequest(http.MethodPost, "/mcp", strings.NewReader(body))
+		req = req.WithContext(context.WithValue(req.Context(), requestUserContextKey{}, &auth.User{ID: tc.user}))
+		rec := httptest.NewRecorder()
+		mcp.ServeHTTP(rec, req)
+		raw := rec.Body.String()
+		if !strings.Contains(raw, tc.want) || strings.Contains(raw, "test-probe-token") || strings.Contains(raw, remote.URL) || strings.Contains(raw, "endpoint") {
+			t.Fatalf("unexpected MCP probe for %s: %s", tc.id, raw)
 		}
 	}
 }
