@@ -93,6 +93,7 @@ else:
   'AGENTFLOW_GITHUB_CLIENT_ID': '',
   'AGENTFLOW_BROWSER': '',
   'AGENTFLOW_BROWSER_IMAGE': '',
+  'AGENTFLOW_DOCKER_BROWSER_CPU_MILLICORES': '',
  }
  for name, default in defaults.items():
   value=os.environ.get(name)

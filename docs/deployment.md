@@ -218,6 +218,14 @@ driver or file system lacks quota support or when Docker uses the containerd
 image store. Other creation errors are reported normally.
 
 Image builds and browser sidecars run separately from the workspace container.
+To limit each Docker browser sidecar independently, set
+`AGENTFLOW_DOCKER_BROWSER_CPU_MILLICORES` on the platform or Runner that starts
+it. For example, `500` limits each browser to half a CPU. The minimum enabled
+value is `10`. Restart the process after changing this setting. LoopForge
+applies the limit when starting a sidecar and updates a reused sidecar in
+place the next time it opens the browser. An empty value or `0` leaves new
+sidecars at Docker's default and existing limits untouched. This setting
+does not affect Chromium running directly on the host.
 
 ### Slow networks: clone and image build limits
 
