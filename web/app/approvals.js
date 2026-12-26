@@ -954,10 +954,10 @@ function bindApprovalMoreMenus(host){
 }
 // The list omits gateResult, shortens errors and drops workflow steps, even
 // for questions without artifacts. Only reuse evidence for this exact wait.
-function cachedApprovalDetail(summary){
+function cachedApprovalDetail(summary,cached){
+  if(!cached||cached.approvalDetailMissing)return null;
   const id=waitingNodeId(summary),current=summary.nodes?.[id];
-  const cached=approvalNodeDef(summary)?summary:cachedRun(summary.id);
-  const detail=cached?.nodes?.[id],step=cached&&approvalNodeDef(cached);
+  const detail=cached.nodes?.[id],step=approvalNodeDef(cached);
   if(!current||!detail||step?.id!==id||cached.status!==summary.status||
     detail.status!==current.status||detail.attempt!==current.attempt||detail.reworkCount!==current.reworkCount||
     cached.revision!==summary.revision||cached.updatedAt!==summary.updatedAt||
@@ -974,8 +974,13 @@ async function renderApprovals(background=false){
   const sequence=++approvalRenderSequence;
   if(!background){try{const ticket=issueSnapshotTicket(),[runs,tasks,issues]=await Promise.all([api('/api/runs'),api('/api/tasks'),api('/api/issues')]);applyIssueSnapshot(ticket,{runs,tasks,issues})}catch(e){toast(e.message,'err')}}
   if(sequence!==approvalRenderSequence)return;
+  // A list reload replaces state.data.runs with summaries. The previous
+  // cards can still hold matching details even if no run drawer is open.
+  const previous=new Map((state.approvalItems||[]).map(r=>[r.id,r]));
   const items=(await Promise.all(approvalItems().map(async summary=>{
-    const cached=cachedApprovalDetail(summary);
+    const cached=cachedApprovalDetail(summary,summary)||
+      cachedApprovalDetail(summary,previous.get(summary.id))||
+      cachedApprovalDetail(summary,cachedRun(summary.id));
     if(cached)return cached;
     try{
       const full=await api(`/api/runs/${encodeURIComponent(summary.id)}`,{silent:true});

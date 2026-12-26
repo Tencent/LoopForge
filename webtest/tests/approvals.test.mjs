@@ -151,6 +151,24 @@ test('approval refresh preserves cached question and evidence alongside current 
   assert.equal(app.router.calls.filter(c => c.path === '/api/runs/question').length, 0);
 });
 
+test('consecutive list reloads reuse the same question until the run revision changes', async t => {
+  const app = await loadApp();
+  t.after(app.close);
+  const { summary, full } = questionFixture(1);
+  const detailCalls = () => app.router.calls.filter(c => c.path === '/api/runs/question').length;
+  app.router.get('/api/runs', [summary]).get('/api/runs/question', full);
+  await app.evaluate('renderApprovals()');
+  await app.evaluate('renderApprovals()');
+  assert.equal(detailCalls(), 1);
+  assert.match(app.document.querySelector('#approvalList').textContent, /Question 1/);
+
+  summary.revision = full.revision = 11;
+  full.nodes.check.gateResult.actionRequired = 'Revised question';
+  await app.evaluate('renderApprovals()');
+  assert.equal(detailCalls(), 2);
+  assert.match(app.document.querySelector('#approvalList').textContent, /Revised question/);
+});
+
 test('a waiting summary without artifacts loads details and never inherits a previous question', async t => {
   const app = await loadApp();
   t.after(app.close);
