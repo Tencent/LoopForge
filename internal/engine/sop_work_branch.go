@@ -56,14 +56,16 @@ func (e *Engine) assignSOPWorkBranches(ctx context.Context, ec domain.TelemetryC
 		}
 		branch := naming.Prefix + strings.TrimPrefix(generateDefault(), domain.DefaultWorkBranchPrefix)
 		if naming.Mode == domain.WorkBranchNamingAI {
-			executor, _ := repo.BuiltInExecutor(naming.ExecutorID)
+			execution, defaults, resolveErr := e.sopWorkBranchTarget(ec, naming, candidates)
+			if resolveErr != nil {
+				return fmt.Errorf("仓库 %q 的工作分支生成失败：%w", definition.Name, resolveErr)
+			}
 			task := input
 			if issue, found := getIssue(); found {
 				task = strings.Join([]string{issue.Title, issue.Description, issue.Clarification.Summary, issue.IdentityBlockFor(locale.Language(ec.Language))}, "\n\n")
 			}
 			branch, err = e.generateSOPWorkBranch(ctx, SOPWorkBranchRequest{
-				Execution: e.sopWorkBranchExecution(ec, candidates, executor.Kind),
-				Executor:  domain.AssistantDefaults{Executor: executor.Kind, Model: naming.Model}, Repository: definition.Name,
+				Execution: execution, Executor: defaults, Repository: definition.Name,
 				Task: task, IssueNumber: ec.IssueNumber, Prompt: naming.Prompt,
 			}, func(ctx context.Context, branch string) error {
 				if err := validateSOPWorkBranch(branch, *repository, definition); err != nil {
@@ -115,19 +117,57 @@ func (e *Engine) checkSOPWorkBranchCollision(ctx context.Context, userID int64, 
 	return nil
 }
 
-func (e *Engine) sopWorkBranchExecution(ec domain.TelemetryContext, candidates []autoAssignCandidate, executor string) domain.TelemetryContext {
-	// A helper can use a compatible machine before the run reserves a slot.
+// sopWorkBranchTarget resolves where and on what AI branch naming runs. A
+// repository that pins an executorId names on that CLI and its stored model.
+// A repository that leaves executorId empty follows the responsible user's
+// default executor and model, the same way a role node set to the owner's
+// default resolves it. A helper can use a compatible machine before the run
+// reserves a slot.
+func (e *Engine) sopWorkBranchTarget(ec domain.TelemetryContext, naming domain.WorkBranchNaming, candidates []autoAssignCandidate) (domain.TelemetryContext, domain.AssistantDefaults, error) {
+	var defaults domain.AssistantDefaults
+	if naming.ExecutorID != "" {
+		executor, ok := repo.BuiltInExecutor(naming.ExecutorID)
+		if !ok {
+			return ec, domain.AssistantDefaults{}, fmt.Errorf("AI 分支命名不支持执行器 %q", naming.ExecutorID)
+		}
+		defaults = domain.AssistantDefaults{Executor: executor.Kind, Model: naming.Model}
+	} else {
+		defaults = e.sopExecutorAccess(ec).defaults()
+		if defaults.Executor == "" {
+			// Without a personal credential the helper can still run on a
+			// machine where the owner is logged in.
+			for _, candidate := range candidates {
+				runner := candidate.runner
+				if !runner.SupportsConversationCLI() || !runner.SupportsCLISettings() {
+					continue
+				}
+				if resolved := e.sopExecutorAccess(candidate.bind(ec)).defaults(); resolved.Executor != "" {
+					defaults = resolved
+					break
+				}
+			}
+		}
+		if defaults.Executor == "" {
+			return ec, domain.AssistantDefaults{}, fmt.Errorf("请配置 LOOP 负责人的模型凭据或执行机器登录")
+		}
+		// defaults() reports an executor ID; the helper request carries a kind.
+		executor, ok := repo.BuiltInExecutor(defaults.Executor)
+		if !ok {
+			return ec, domain.AssistantDefaults{}, fmt.Errorf("AI 分支命名不支持执行器 %q", defaults.Executor)
+		}
+		defaults.Executor = executor.Kind
+	}
 	for _, candidate := range candidates {
 		runner := candidate.runner
 		if !runner.SupportsConversationCLI() || !runner.SupportsCLISettings() {
 			continue
 		}
 		target := candidate.bind(ec)
-		if e.sopExecutorAccess(target).configured(executor) {
-			return target
+		if e.sopExecutorAccess(target).configured(defaults.Executor) {
+			return target, defaults, nil
 		}
 	}
-	return ec
+	return ec, defaults, nil
 }
 
 func validateSOPWorkBranch(branch string, repository domain.RepositoryContext, definition domain.Repository) error {
