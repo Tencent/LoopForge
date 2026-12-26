@@ -561,7 +561,7 @@ paths:
       tags: [Runs]
       operationId: getRunControl
       summary: Read run mode and valid next actions
-      description: Requires project membership. Separates execution progress, verification results and explicit delivery acceptance. Returns mode (sop or workspace), status, waitingReason, allowedActions and acceptance evidence. Workspaces and historical role-group records allow no LOOP actions.
+      description: Requires project membership. Separates execution progress, verification results and explicit delivery acceptance. Returns mode (sop or workspace), status, waitingReason, allowedActions and acceptance evidence. Workspaces and historical role-group records allow no LOOP actions. reworkByNode maps each send-back source to targetId, automaticCount, manualCount and manualUnlimited. Non-approval sources also report automaticLimit and automaticRemaining. Counts are shared by target; unlimited manual rework still requires permission and a pending decision.
       responses:
         "200":
           description: Current control state
@@ -6529,6 +6529,7 @@ components:
           type: integer
         maxReworks:
           type: integer
+          description: Automatic upstream rework limit only (minimum effective limit 1). Manual send-backs do not consume it.
         position:
           $ref: "#/components/schemas/OpenObject"
     WorkflowEdge:
@@ -6705,6 +6706,10 @@ components:
           type: integer
         reworkCount:
           type: integer
+          description: Total reworks including manual decisions; retained for stale-decision checks.
+        manualReworkCount:
+          type: integer
+          description: Manual send-backs included in reworkCount. Defaults to zero for older records.
         output:
           type: string
         outputTail:
