@@ -1520,7 +1520,7 @@ function bind(){
   });
   bindReqComposerDropzone?.();
   window.addEventListener('beforeunload',()=>persistRequirementComposer());
-  window.addEventListener('beforeunload',event=>{if(projectAdminDirty()){event.preventDefault();event.returnValue=''}});
+  window.addEventListener('beforeunload',event=>{if(projectAdminDirty()||state.selectedAsset&&state.assetDirty&&isProjectSharedAsset(activeViewName())){event.preventDefault();event.returnValue=''}});
   if($('#sopCreateForm')){$('#sopCreateForm').onsubmit=createSOPFromWizard;$('#sopPrev').onclick=()=>setSOPWizardStep(state.sopWizardStep-1);$('#sopNext').onclick=()=>setSOPWizardStep(state.sopWizardStep+1);$$('[data-wizard-steps="sop"] [data-step-target]').forEach(b=>b.onclick=()=>setSOPWizardStep(Number(b.dataset.stepTarget)));$$('.sop-create-close').forEach(b=>b.onclick=()=>$('#sopCreateModal').classList.remove('open'))}
   $('#newSOP')&&($('#newSOP').onclick=openSOPWizard);
   $('#newSOPFromFlow')&&($('#newSOPFromFlow').onclick=openSOPWizard);
