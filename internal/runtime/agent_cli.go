@@ -109,10 +109,17 @@ type AgentCLIOptions struct {
 const agentCLIKeyEnv = "AGENTFLOW_CLI_API_KEY"
 const kimiThinkingEffortEnv = "KIMI_MODEL_THINKING_EFFORT"
 
+// cursorCredentialStoreEnv selects where Cursor CLI keeps the session it
+// exchanges the API key for. Its macOS default is the login keychain, which a
+// runner started as a background service cannot reach: the CLI then waits 30s
+// and exits with "Keychain operation timed out". The key is supplied on every
+// run, so the session only needs to live in memory.
+const cursorCredentialStoreEnv = "AGENT_CLI_CREDENTIAL_STORE"
+
 // agentCLIHostEnv is cleared for every child: these variables would select
 // the host's own login, key, gateway or configuration directory.
 var agentCLIHostEnv = append([]string{
-	agentCLIKeyEnv, "CURSOR_API_KEY", "CURSOR_AUTH_TOKEN", "GEMINI_API_KEY", "GOOGLE_API_KEY", "GOOGLE_GEMINI_BASE_URL", "GEMINI_BASE_URL",
+	agentCLIKeyEnv, "CURSOR_API_KEY", "CURSOR_AUTH_TOKEN", cursorCredentialStoreEnv, "GEMINI_API_KEY", "GOOGLE_API_KEY", "GOOGLE_GEMINI_BASE_URL", "GEMINI_BASE_URL",
 	"AGY_ADC_AUTH", "GOOGLE_APPLICATION_CREDENTIALS", "GOOGLE_GENAI_USE_VERTEXAI", "GEMINI_HOME", "AGY_ACP_FORCE_FILE_STORAGE",
 	"AGY_LLM_GATEWAY_URL", "AGY_LLM_GATEWAY_API_KEY", "AGY_LLM_GATEWAY_WIRE_PROTOCOL", "AGY_LLM_GATEWAY_MODELS",
 	"DEEPSEEK_API_KEY", "DSH_HOME", "MOONSHOT_API_KEY", "KIMI_API_KEY", "KIMI_BASE_URL", "KIMI_CODE_HOME",
@@ -469,6 +476,7 @@ func ApplyAgentCLICredential(kind string, cred ProviderCredential, options Agent
 		env["OPENCODE_CONFIG_CONTENT"] = string(content)
 	case AgentCLICursor:
 		env["CURSOR_API_KEY"] = key
+		env[cursorCredentialStoreEnv] = "memory"
 		if model != "" {
 			argv = withCursorModelArg(argv, CursorModelID(model, options.Effort, cred.Models))
 		}
