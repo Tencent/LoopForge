@@ -50,7 +50,8 @@ func newGenericTemplateServer(t *testing.T) (http.Handler, *repo.Store) {
 	t.Cleanup(func() {
 		// Runs report success before reclaiming their workspaces. Drain before
 		// t.TempDir cleanup so its removal cannot race the reclaim rename.
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		// Even native runs can spend over 10s in Docker teardown before the rename.
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
 		if err := e.Drain(ctx); err != nil {
 			t.Errorf("drain engine: %v", err)
