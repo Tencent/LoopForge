@@ -59,9 +59,11 @@ printf '%%s\n' "$@"
 			if got := strings.Split(strings.TrimSpace(output), "\n"); !slices.Equal(got, want) {
 				t.Fatalf("argv = %q, want %q", got, want)
 			}
+			// Every run resolves the version: the V2 document conversion needs
+			// it even when no effort is requested.
 			_, err = os.Stat(versionMarker)
-			if probed := err == nil; probed != (tc.effort != "") {
-				t.Fatalf("version probed = %v for effort %q, stat error = %v", probed, tc.effort, err)
+			if err != nil {
+				t.Fatalf("version not probed for effort %q: %v", tc.effort, err)
 			}
 		})
 	}
@@ -84,7 +86,11 @@ printf 'opencode v2.4.4\n'
 	command := AgentCLICommand(AgentCLIOpenCode, AgentCLICommandOptions{Binary: "/mounted/opencode", Model: "fixture", Effort: "high"})
 	command.WorkingDir = "/conversation/ws"
 	command.environment = map[string]string{"PATH": "/selected/bin", agentCLIKeyEnv: "fixture-key"}
-	command = prepareOpenCodeCommand(command, func() string { return sandbox.openCodeVersion(t.Context(), command, "/fallback/bin") })
+	var err error
+	command, err = prepareOpenCodeCommand(command, "", func() string { return sandbox.openCodeVersion(t.Context(), command, "/fallback/bin") })
+	if err != nil {
+		t.Fatal(err)
+	}
 	if !slices.Contains(command.Argv, "agentflow/fixture#high") || slices.Contains(command.Argv, "--variant") {
 		t.Fatalf("argv = %q", command.Argv)
 	}
@@ -114,7 +120,10 @@ func TestOpenCodeV2ConversationKeepsApprovalEvenWithoutVariant(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			command = prepareOpenCodeCommand(original, func() string { return version })
+			command, err = prepareOpenCodeCommand(original, "", func() string { return version })
+			if err != nil {
+				t.Fatal(err)
+			}
 			if version == "2.4.4" {
 				if !slices.Contains(command.Argv, "--standalone") || command.environment[openCodeApprovalVersionEnv] != "2" {
 					t.Fatalf("V2 must start with fresh server and V2 approval hook: %q %q", command.Argv, command.environment)
