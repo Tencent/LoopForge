@@ -1425,6 +1425,18 @@ func bindInvocationCredentials(inv *domain.RunnerInvocation, bindings []runtime.
 // workspace root. Later invocations and gates reuse the existing checkout
 // (once per workspace).
 func checkoutInvocationRepositories(ctx context.Context, workspace string, inv *domain.RunnerInvocation, refreshClean ...bool) error {
+	repos := invocationRepositories(inv)
+	if len(repos) < 2 || (len(refreshClean) > 0 && refreshClean[0]) {
+		return checkoutRepositoryGroup(ctx, workspace, inv, refreshClean...)
+	}
+	return gitwork.PrepareCheckouts(ctx, workspace, invocationRepositoryContexts(inv), func(ctx context.Context, i int) error {
+		one := *inv
+		one.Repositories = repos[i : i+1 : i+1]
+		return checkoutRepositoryGroup(ctx, workspace, &one)
+	})
+}
+
+func checkoutRepositoryGroup(ctx context.Context, workspace string, inv *domain.RunnerInvocation, refreshClean ...bool) error {
 	if inv == nil {
 		return nil
 	}
@@ -1432,6 +1444,7 @@ func checkoutInvocationRepositories(ctx context.Context, workspace string, inv *
 	ctx = invocationGitHTTPContext(ctx, inv)
 	ctx = gitwork.WithWorkspaceCheckoutRoot(ctx, workspace)
 	repos := invocationRepositories(inv)
+	refresh := len(refreshClean) > 0 && refreshClean[0]
 	for i := range repos {
 		repo := repos[i]
 		if strings.TrimSpace(repo.CloneURL) == "" {
@@ -1444,37 +1457,30 @@ func checkoutInvocationRepositories(ctx context.Context, workspace string, inv *
 				return fmt.Errorf("create repository directory %s: %w", dir, err)
 			}
 		}
-		refresh := len(refreshClean) > 0 && refreshClean[0]
-		if err := checkoutRepositoryForPreparation(ctx, target, &repo, refresh); err != nil {
-			return err
-		}
-		if err := gitwork.RecordBaselineContext(ctx, target, repo.Ref); err != nil {
-			return err
-		}
-		if err := configureRepositoryGitIdentity(ctx, target, inv.GitUserName, inv.GitUserEmail); err != nil {
+		if err := prepareInvocationRepository(ctx, target, &repo, refresh, inv.GitUserName, inv.GitUserEmail); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
+func prepareInvocationRepository(ctx context.Context, target string, repo *domain.RunnerRepository, refresh bool, gitUserName, gitUserEmail string) error {
+	unlock, err := lockRepositoryCheckout(ctx, target)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	if err := checkoutRepositoryForPreparation(ctx, target, repo, refresh); err != nil {
+		return err
+	}
+	if err := gitwork.RecordBaselineContext(ctx, target, repo.Ref); err != nil {
+		return err
+	}
+	return configureRepositoryGitIdentity(ctx, target, gitUserName, gitUserEmail)
+}
+
 func configureRepositoryGitIdentity(ctx context.Context, workspace, name, email string) error {
-	name = strings.TrimSpace(name)
-	email = strings.TrimSpace(email)
-	if name == "" || email == "" {
-		return nil
-	}
-	for _, item := range []struct {
-		key, value string
-	}{
-		{key: "user.name", value: name},
-		{key: "user.email", value: email},
-	} {
-		if _, err := gitwork.C(ctx, workspace, "config", "--local", item.key, item.value); err != nil {
-			return fmt.Errorf("configure git %s: %w", item.key, err)
-		}
-	}
-	return nil
+	return gitwork.EnsureLocalIdentity(ctx, workspace, name, email)
 }
 
 func runnerTaskSandboxDriver(task domain.RunnerTask) string {
@@ -1498,6 +1504,11 @@ func safeRunnerRepoDir(dir string) string {
 // (once per workspace; later invocations and gates reuse the checkout). The
 // token, when present, authenticates private HTTPS remotes.
 func checkoutRepository(ctx context.Context, workspace string, repo *domain.RunnerRepository) error {
+	unlock, err := lockRepositoryCheckout(ctx, workspace)
+	if err != nil {
+		return err
+	}
+	defer unlock()
 	return checkoutRepositoryForPreparation(ctx, workspace, repo, false)
 }
 
