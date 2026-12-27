@@ -400,9 +400,33 @@ func (r *RunsRepo) RestoreCheckpointWorkspaceBinding(runID, token, host, root st
 		}).Error
 	})
 }
+
+// CheckpointWorkspaceRunIDs limits the cleanup sweep to outstanding work.
+// A settled checkpoint can still need repair if the Runner cleanup failed,
+// or the process exited between marking the workspace and queuing the task.
+// The engine rechecks the actual task and Runner before resetting a marker.
 func (r *RunsRepo) CheckpointWorkspaceRunIDs() []string {
+	taskID := "'rt-cleanup-' || runs.id"
+	if r.isMySQL() {
+		taskID = "CONCAT('rt-cleanup-', runs.id)"
+	}
+	mode := r.sqlExecutionContextJSONText("executionMode")
+	runner := r.sqlExecutionContextJSONText("executionRunnerId")
+	user := r.sqlExecutionContextJSONText("responsibleUserId")
+	// Include legacy personal Runner bindings as candidates. The normal
+	// default-runner lookup enforces ownership and ignores cloud targets.
+	missing := "cleanup.id IS NULL AND ((" + mode + " = ? AND " + runner + " IN (SELECT id FROM runners)) OR " +
+		"(COALESCE(" + mode + ", '') = '' AND " + user + " IN (SELECT user_id FROM user_runner_prefs)))"
 	var ids []string
-	r.DB.Model(&WorkspaceCheckpoint{}).Pluck("run_id", &ids)
+	err := r.DB.Table("run_workspace_checkpoints AS cp").
+		Joins("JOIN runs ON runs.id = cp.run_id").
+		Joins("LEFT JOIN runner_tasks AS cleanup ON cleanup.id = "+taskID).
+		Where("runs.workspace_cleaned_at IS NULL OR cleanup.status IN ? OR ("+missing+")",
+			[]string{domain.RunnerTaskFailed, domain.RunnerTaskCanceled}, domain.ExecutionModeRunner).
+		Pluck("cp.run_id", &ids).Error
+	if err != nil {
+		return nil
+	}
 	return ids
 }
 

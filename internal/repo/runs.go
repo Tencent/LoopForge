@@ -558,9 +558,10 @@ func (r *RunsRepo) SupersededIssueRunIDs(issueID, keepRunID string) []string {
 }
 
 // LiveSandboxRunIDs protects existing workspaces and those being restored
-// before the restoration can clear the cleanup marker.
+// before the restoration can clear the cleanup marker. A nil result means
+// the lookup failed and no sandbox may safely be reclaimed.
 func (r *RunsRepo) LiveSandboxRunIDs() []string {
-	var ids []string
+	ids := make([]string, 0)
 	if err := r.liveSandboxRuns().Pluck("id", &ids).Error; err != nil {
 		return nil
 	}

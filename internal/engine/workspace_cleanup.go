@@ -435,31 +435,9 @@ func (e *Engine) releaseCleanedRunAdmission(run domain.Run, message string) {
 }
 
 func (e *Engine) liveSandboxRunIDs() []string {
-	ids := e.repo.LiveSandboxRunIDs()
-	seen := map[string]bool{}
-	for _, id := range ids {
-		seen[id] = true
-	}
-	// A not-yet-reclaimed managed workspace, including one with a failed save,
-	// stays protected from the lower-level orphan directory/container sweeps.
-	for _, session := range e.repo.ListSharedAssistantSessions() {
-		if seen[session.RunID] {
-			continue
-		}
-		if run, ok := e.repo.RunState(session.RunID); ok && run.WorkspaceCleanedAt.IsZero() {
-			ids = append(ids, run.ID)
-			seen[run.ID] = true
-		}
-	}
-	for _, id := range e.repo.CheckpointWorkspaceRunIDs() {
-		if !seen[id] {
-			if run, ok := e.repo.RunState(id); ok && run.WorkspaceCleanedAt.IsZero() {
-				ids = append(ids, id)
-				seen[id] = true
-			}
-		}
-	}
-	return ids
+	// The repository already covers every uncleaned run, including shared
+	// sessions and failed saves, plus active leases during restoration.
+	return e.repo.LiveSandboxRunIDs()
 }
 
 // SupersedeIssueRuns releases the sandbox containers of an issue's earlier
@@ -602,6 +580,10 @@ func (e *Engine) settleDeletedRunTasks(run domain.Run) error {
 
 func (e *Engine) reclaimSandboxes() {
 	live := e.liveSandboxRunIDs()
+	if live == nil {
+		log.Printf("skip sandbox reclamation: live workspace lookup failed")
+		return
+	}
 	if err := e.sandboxes.ReclaimDependencyCaches(live, time.Now()); err != nil {
 		log.Printf("reclaim sandbox dependency caches: %v", err)
 	}
