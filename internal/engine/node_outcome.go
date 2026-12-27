@@ -20,6 +20,7 @@ func (e *Engine) waitApproval(runID string, node domain.WorkflowNode, msg string
 		nr := r.Nodes[node.ID]
 		nr.Status = "waiting_approval"
 		nr.RecoveryState = domain.RunRecoveryNone
+		nr.Activity = msg
 		nr.FinishedAt = time.Now().UTC()
 		e.event(r, node.ID, "gate.waiting", msg)
 	})
