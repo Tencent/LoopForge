@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	goruntime "runtime"
 	"strings"
 	"sync"
 
@@ -89,15 +90,25 @@ func (t *repositoryCheckoutLockTable) lock(ctx context.Context, workspace string
 }
 
 func repositoryCheckoutLockKey(workspace string) string {
+	return canonicalRepositoryCheckoutLockKey(workspace, isCaseInsensitiveOS(goruntime.GOOS))
+}
+
+func isCaseInsensitiveOS(goos string) bool {
+	return goos == "darwin" || goos == "windows"
+}
+
+func canonicalRepositoryCheckoutLockKey(workspace string, caseInsensitive bool) string {
 	key := filepath.Clean(strings.TrimSpace(workspace))
 	if abs, err := filepath.Abs(key); err == nil {
 		key = abs
 	}
 	if resolved, err := filepath.EvalSymlinks(key); err == nil {
-		return filepath.Clean(resolved)
+		key = filepath.Clean(resolved)
+	} else if resolved, ok := resolveExistingAncestor(key); ok {
+		key = resolved
 	}
-	if resolved, ok := resolveExistingAncestor(key); ok {
-		return resolved
+	if caseInsensitive {
+		key = strings.ToLower(key)
 	}
 	return key
 }

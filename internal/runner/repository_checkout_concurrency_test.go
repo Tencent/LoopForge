@@ -214,6 +214,94 @@ func TestRepositoryCheckoutLockKeyCanonicalizesSymlinksAndAncestors(t *testing.T
 	}
 }
 
+func TestRepositoryCheckoutLockKeyCanonicalizesCaseAliasesOnCaseInsensitiveFS(t *testing.T) {
+	parent := t.TempDir()
+	lowerDir := filepath.Join(parent, "app")
+	upperDir := filepath.Join(parent, "APP")
+	if err := os.MkdirAll(lowerDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	lowerInfo, err := os.Stat(lowerDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	upperInfo, err := os.Stat(upperDir)
+	if err != nil || !os.SameFile(lowerInfo, upperInfo) {
+		t.Skip("filesystem is case-sensitive")
+	}
+
+	gotLower := repositoryCheckoutLockKey(lowerDir)
+	gotUpper := repositoryCheckoutLockKey(upperDir)
+	if gotLower != gotUpper {
+		t.Fatalf("case-alias keys differ: %q vs %q", gotLower, gotUpper)
+	}
+
+	missingLower := repositoryCheckoutLockKey(filepath.Join(lowerDir, "nested", "repo"))
+	missingUpper := repositoryCheckoutLockKey(filepath.Join(upperDir, "NESTED", "REPO"))
+	if missingLower != missingUpper {
+		t.Fatalf("non-existent child under case-alias keys differ: %q vs %q", missingLower, missingUpper)
+	}
+}
+
+func TestRepositoryCheckoutLockKeyCaseSensitivity(t *testing.T) {
+	for _, tc := range []struct {
+		goos string
+		want bool
+	}{
+		{goos: "darwin", want: true},
+		{goos: "windows", want: true},
+		{goos: "linux", want: false},
+		{goos: "freebsd", want: false},
+	} {
+		if got := isCaseInsensitiveOS(tc.goos); got != tc.want {
+			t.Fatalf("isCaseInsensitiveOS(%q) = %v, want %v", tc.goos, got, tc.want)
+		}
+	}
+
+	parent := t.TempDir()
+	realRoot := filepath.Join(parent, "real")
+	appDir := filepath.Join(realRoot, "app")
+	if err := os.MkdirAll(appDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	linkRoot := filepath.Join(parent, "link")
+	if err := os.Symlink(realRoot, linkRoot); err != nil {
+		t.Fatal(err)
+	}
+
+	// Case-insensitive mode folds existing paths, symlink aliases, and missing descendants.
+	lowerCI := canonicalRepositoryCheckoutLockKey(appDir, true)
+	upperCI := canonicalRepositoryCheckoutLockKey(filepath.Join(realRoot, "APP"), true)
+	if lowerCI != upperCI {
+		t.Fatalf("case-insensitive keys differ for existing dir: %q vs %q", lowerCI, upperCI)
+	}
+	linkUpperCI := canonicalRepositoryCheckoutLockKey(filepath.Join(linkRoot, "APP"), true)
+	if lowerCI != linkUpperCI {
+		t.Fatalf("case-insensitive keys differ across symlink + case alias: %q vs %q", lowerCI, linkUpperCI)
+	}
+	missingLowerCI := canonicalRepositoryCheckoutLockKey(filepath.Join(realRoot, "nested", "repo"), true)
+	missingUpperCI := canonicalRepositoryCheckoutLockKey(filepath.Join(linkRoot, "NESTED", "REPO"), true)
+	if missingLowerCI != missingUpperCI {
+		t.Fatalf("case-insensitive keys differ for non-existent child: %q vs %q", missingLowerCI, missingUpperCI)
+	}
+
+	// Case-sensitive mode preserves distinct keys for case-variant paths while still resolving symlinks.
+	lowerCS := canonicalRepositoryCheckoutLockKey(appDir, false)
+	upperCS := canonicalRepositoryCheckoutLockKey(filepath.Join(realRoot, "APP"), false)
+	if lowerCS == upperCS {
+		t.Fatalf("case-sensitive keys unexpectedly collided: %q", lowerCS)
+	}
+	linkLowerCS := canonicalRepositoryCheckoutLockKey(filepath.Join(linkRoot, "app"), false)
+	if lowerCS != linkLowerCS {
+		t.Fatalf("case-sensitive symlink keys differ: %q vs %q", lowerCS, linkLowerCS)
+	}
+	missingLowerCS := canonicalRepositoryCheckoutLockKey(filepath.Join(realRoot, "nested", "repo"), false)
+	missingUpperCS := canonicalRepositoryCheckoutLockKey(filepath.Join(realRoot, "NESTED", "REPO"), false)
+	if missingLowerCS == missingUpperCS {
+		t.Fatalf("case-sensitive non-existent child keys unexpectedly collided: %q", missingLowerCS)
+	}
+}
+
 func TestRepositoryCheckoutLockAllowsDifferentRepositoriesInParallel(t *testing.T) {
 	var table repositoryCheckoutLockTable
 	dirA := filepath.Join(t.TempDir(), "repo-a")
