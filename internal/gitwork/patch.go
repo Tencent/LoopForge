@@ -133,7 +133,10 @@ func PatchInventory(workspace string) ([]byte, error) {
 func PatchInventoryContext(ctx context.Context, workspace string) ([]byte, error) {
 	// Parallel branches finishing together inventory the same checkout;
 	// StageUntracked's git add -N would race on .git/index.lock.
-	unlock := lockPatchWorkspace(workspace)
+	unlock, err := lockPatchWorkspace(ctx, workspace)
+	if err != nil {
+		return nil, err
+	}
 	defer unlock()
 	inspection, err := openWorkspaceInspection(ctx, workspace)
 	if err != nil {
@@ -201,43 +204,123 @@ func (w *workspaceInspection) diffAgainstBaseline(sha string, extra ...string) (
 // fallback when no nearer upstream exists. The current branch tip is skipped
 // so a pushed work branch does not collapse the patch to empty.
 func (w *workspaceInspection) nearestPatchBaseline(recorded string) string {
+	recorded = strings.TrimSpace(recorded)
 	headOut, err := w.git(nil, "rev-parse", "HEAD")
-	if err != nil {
+	head := strings.TrimSpace(string(headOut))
+	if err != nil || !isObjectID(head) || head == recorded {
 		return recorded
 	}
-	head := strings.TrimSpace(string(headOut))
-	best := strings.TrimSpace(recorded)
+	best := recorded
 	bestCount, bestOK := w.revListCount(best, head)
+	// A proper ancestor leaves at least HEAD in the patch. Only a
+	// strictly smaller count can displace the frozen checkout.
+	if bestOK && bestCount <= 1 {
+		return best
+	}
 	if !bestOK {
 		bestCount = int(^uint(0) >> 1)
 	}
-	refs, err := w.git(nil, "for-each-ref", "--format=%(objectname) %(refname:short)", "refs/remotes/origin")
-	if err != nil {
-		return best
-	}
-	for _, line := range strings.Split(string(refs), "\n") {
-		sha, name, ok := strings.Cut(strings.TrimSpace(line), " ")
-		if !ok || !isObjectID(sha) || sha == head {
-			continue
+	tips := w.patchBaselineCandidates(head, recorded, bestOK)
+	for _, sha := range w.independentPatchTips(tips) {
+		if w.ctx.Err() != nil {
+			break
 		}
-		if strings.EqualFold(name, "origin/HEAD") {
-			continue
-		}
-		if _, err := w.git(nil, "merge-base", "--is-ancestor", sha, head); err != nil {
-			continue
-		}
-		n, ok := w.revListCount(sha, head)
-		if !ok {
-			continue
-		}
-		if n < bestCount {
+		if n, ok := w.revListCount(sha, head); ok && n < bestCount {
 			best, bestCount = sha, n
+			if n == 1 {
+				break
+			}
 		}
-	}
-	if best == "" {
-		return recorded
 	}
 	return best
+}
+
+// A candidate must be reachable from HEAD. A tip contained in the
+// recorded baseline cannot leave fewer commits than the baseline does.
+// Let Git apply both filters to the entire ref set in one process.
+func (w *workspaceInspection) patchBaselineCandidates(head, recorded string, recordedOK bool) []string {
+	query := func(filters ...string) ([]byte, error) {
+		args := append([]string{"for-each-ref", "--format=%(objectname) %(refname)"}, filters...)
+		return w.git(nil, append(args, "refs/remotes/origin")...)
+	}
+	var refs []byte
+	var err error
+	if recordedOK {
+		refs, err = query("--merged="+head, "--no-merged="+recorded)
+	}
+	if !recordedOK || err != nil {
+		// Older Git versions cannot combine both filters.
+		refs, err = query("--merged=" + head)
+	}
+	checkAncestry := false
+	if err != nil {
+		// Git versions without --merged report a usage error. Do not
+		// retry a timeout or repository failure with an unfiltered scan.
+		var exit *exec.ExitError
+		if !errors.As(err, &exit) || exit.ExitCode() != 129 {
+			return nil
+		}
+		refs, err = query()
+		if err != nil {
+			return nil
+		}
+		checkAncestry = true
+	}
+	var tips []string
+	seen := make(map[string]bool)
+	for _, line := range strings.Split(string(refs), "\n") {
+		sha, name, ok := strings.Cut(line, " ")
+		if !ok || !isObjectID(sha) || sha == head || sha == recorded || seen[sha] ||
+			strings.EqualFold(name, "refs/remotes/origin/HEAD") {
+			continue
+		}
+		seen[sha] = true
+		if checkAncestry {
+			if w.ctx.Err() != nil {
+				return nil
+			}
+			if _, err := w.git(nil, "merge-base", "--is-ancestor", sha, head); err != nil {
+				continue
+			}
+		}
+		tips = append(tips, sha)
+	}
+	return tips
+}
+
+// On long-lived work branches many different origin tips can
+// already be merged. If one is an ancestor of another it cannot
+// win. Bound argv size, and preserve ref order for tied counts.
+func (w *workspaceInspection) independentPatchTips(tips []string) []string {
+	const batch = 512
+	original := len(tips)
+	var candidates []string
+	for len(tips) > 0 && w.ctx.Err() == nil {
+		group := tips[:min(batch, len(tips))]
+		tips = tips[len(group):]
+		if len(group) <= 2 {
+			candidates = append(candidates, group...)
+			continue
+		}
+		out, err := w.git(nil, append([]string{"merge-base", "--independent"}, group...)...)
+		if err != nil || len(out) == 0 {
+			candidates = append(candidates, group...)
+			continue
+		}
+		independent := make(map[string]bool)
+		for _, id := range strings.Fields(string(out)) {
+			independent[id] = true
+		}
+		for _, id := range group {
+			if independent[id] {
+				candidates = append(candidates, id)
+			}
+		}
+	}
+	if original > batch && len(candidates) <= batch {
+		return w.independentPatchTips(candidates)
+	}
+	return candidates
 }
 
 func (w *workspaceInspection) revListCount(from, to string) (int, bool) {
@@ -387,17 +470,33 @@ func parseNumstatLine(line string) (path string, added, deleted int, binary, ok 
 	return path, added, deleted, false, true
 }
 
-var patchWorkspaceLocks sync.Map // cleaned absolute path -> *sync.Mutex
+var patchWorkspaceLocks sync.Map // absolute checkout path -> closed on release
 
-func lockPatchWorkspace(workspace string) func() {
+// Parallel nodes share the index. A canceled waiter must not acquire it later
+// and write intent-to-add entries after its task lease has ended.
+func lockPatchWorkspace(ctx context.Context, workspace string) (func(), error) {
 	key := filepath.Clean(workspace)
 	if abs, err := filepath.Abs(key); err == nil {
 		key = abs
 	}
-	value, _ := patchWorkspaceLocks.LoadOrStore(key, &sync.Mutex{})
-	mu := value.(*sync.Mutex)
-	mu.Lock()
-	return mu.Unlock
+	done := make(chan struct{})
+	for {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		current, busy := patchWorkspaceLocks.LoadOrStore(key, done)
+		if !busy {
+			return func() {
+				patchWorkspaceLocks.Delete(key)
+				close(done)
+			}, nil
+		}
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-current.(chan struct{}):
+		}
+	}
 }
 
 func isObjectID(s string) bool {
