@@ -199,6 +199,9 @@ const RunnerVersionRunLimitConcurrency = "0.13.7"
 // stopped, independently of the host-side docker exec client's exit status.
 const RunnerVersionDockerExit = "0.13.8"
 
+// RunnerVersionEventBatches delivers burst output in bounded batches.
+const RunnerVersionEventBatches = "0.13.9"
+
 const (
 	RunnerDockerExitConfirmed   = "confirmed"
 	RunnerDockerExitUnconfirmed = "unconfirmed"

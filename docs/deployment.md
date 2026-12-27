@@ -69,7 +69,7 @@ New installations save generated secrets, data paths and explicit overrides in `
 
 Run it as the installation owner, including an ordinary Linux user. If that user cannot access Docker directly, the installer validates sudo and uses `sudo -n docker` consistently for Compose, schema installation and seeds. Before each operation it checks whether sudo credentials expired during a long build, prompting again in a terminal or failing with instructions in unattended mode. It does not require adding the user to the Docker group or logging out. For unattended installations run `sudo -v` first; `LOOPFORGE_YES=1` accepts installation prompts but does not bypass operating-system permissions. Without sudo or Docker access it fails immediately with instructions. Rootless Docker uses its active context's Unix socket; remote Docker contexts need a separately configured deployment because sandbox workspaces are local bind mounts.
 
-`compose.yaml` is the published-image stack and never builds: `./start.sh`, `scripts/install.sh` and a plain `docker compose --profile platform up` all pull the GHCR release pinned there (currently `ghcr.io/tencent/loopforge:0.4.6`). The pin matches the checkout's migrations and seeds, so check out a release tag when you install. Set `LOOPFORGE_IMAGE` (for example to an `@sha256:` digest) only to override it; a value saved in `.env` takes precedence over later pin changes.
+`compose.yaml` is the published-image stack and never builds: `./start.sh`, `scripts/install.sh` and a plain `docker compose --profile platform up` all pull the GHCR release pinned there (currently `ghcr.io/tencent/loopforge:0.4.7`). The pin matches the checkout's migrations and seeds, so check out a release tag when you install. Set `LOOPFORGE_IMAGE` (for example to an `@sha256:` digest) only to override it; a value saved in `.env` takes precedence over later pin changes.
 
 To upgrade, update the checkout first, apply any manual migrations required by the release, then refresh the containers. The Compose upgrade applies sandbox migration 041 before starting the platform when needed. See [Migrating existing sandboxes to inline assets](#migrating-existing-sandboxes-to-inline-assets).
 
@@ -96,12 +96,18 @@ MIRROR=ghcr.nju.edu.cn ./start.sh pull
 
 ### MySQL binary log retention
 
-The bundled MySQL service keeps its server and site settings by default. On a write-heavy installation, check free space and the binary logs during a representative workload. If shorter retention fits your recovery and replication requirements, set either or both variables in `.env` or export them before the first installation. The following example uses a one-day retention period and a 64 MiB file rotation target.
+On a fresh installation, `./start.sh` sets a three-day expiration period and a 64 MiB rotation target for the bundled MySQL 8.4 database. It writes the two settings to the new `.env`. Review the example below before the first start if this database will supply replicas or point-in-time recovery.
+
+Existing installations keep their current policy on upgrade. The installer leaves both settings alone if an environment file, a data directory, an existing MySQL volume, custom storage, or either explicit variable is present. If the installer cannot confirm a new stock volume, it leaves the server defaults in place. Direct use of Compose or `scripts/configure.sh` also keeps the server settings unless you provide explicit values.
+
+To adopt the fresh-install policy on an existing bundled instance after checking your recovery requirements, add these settings to `.env`.
 
 ```dotenv
-LOOPFORGE_MYSQL_BINLOG_EXPIRE_SECONDS=86400
+LOOPFORGE_MYSQL_BINLOG_EXPIRE_SECONDS=259200
 LOOPFORGE_MYSQL_MAX_BINLOG_SIZE=67108864
 ```
+
+Check the live values using `SELECT @@log_bin, @@binlog_expire_logs_seconds, @@binlog_expire_logs_auto_purge, @@max_binlog_size` and a privileged account for `SHOW BINARY LOGS`. A zero expiration value or disabled automatic purge prevents expiration. Keep a verified backup and leave enough logs for all recovery and replication consumers.
 
 Review backups, the point-in-time recovery window and the maximum outage or lag of every replica before reducing retention. Explicit values take precedence over MySQL option files. Applying the change recreates the MySQL container and can expire older logs at startup or rotation. Schedule a maintenance window and use the normal Compose upgrade procedure. Removing a variable restores the corresponding server setting on recreation. It cannot restore deleted logs.
 
@@ -413,6 +419,16 @@ artifact-migration`, resolve the database error and rerun the upgrade.
 For **MySQL 8 / InnoDB** installations where most runs have been reclaimed, review [060_workspace_sweep_indexes.sql](../migrations/060_workspace_sweep_indexes.sql) if the background sweeps still examine many rows. The indexes allow separate lookups for workspaces on disk, live restore leases and runs still holding admission. They are optional and are never installed on startup. Existing indexes with a matching leading column can already serve these lookups. Check the query plan and how many rows actually match before adding each index. A site with few historical runs may see no benefit.
 
 Allow space for the indexes, temporary files and replicated changes. Each index adds work to writes, particularly lease renewals. Test on a copy first. Back up, use a maintenance window and set a short session `lock_wait_timeout` to avoid a long metadata lock queue. Each statement requests an online build and can fail independently. Check `SHOW INDEX` and retry after resolving errors. Compare rows examined, I/O, write latency and replica lag with the previous workload. To revert, drop only the indexes confirmed to have been created by this migration. No run state, retention or cleanup schedule changes.
+
+### Upgrading from v0.4.6 to v0.4.7
+
+1. Pause dispatch, drain in-flight work and stop other processes writing to the same database. Back up the database, data directory and `.env`. Check free space and test that the backup restores.
+2. Inspect [Runner event storage](#large-runner-events) before resuming high-volume output. If the existing `runner_task_events.data` type is `TEXT`, schedule migration 058 in a maintenance window for events above 65,535 bytes. The [workspace indexes](#optional-workspace-sweep-indexes) in 060 are optional. Neither script is required to start the platform. Retain your existing [binary log policy](#mysql-binary-log-retention) until you have checked recovery and replication needs.
+3. Once the images are published, check out `v0.4.7`. Review any `LOOPFORGE_IMAGE` and `AGENTFLOW_BROWSER_IMAGE` overrides, then run `./start.sh pull`. Check `/api/health?ready=1`. Update [connected execution machines](conversation-native-cli.md) to Runner 0.13.9. Older Runners can still connect but do not include the new checkout and event delivery fixes.
+4. Check a previous conversation, a restored workspace and a small LOOP through completion before resuming dispatch. If a client requires full payloads for large tasks, see the [Runner task list](api/orchestration.md) and opt in with `?includePayload=true`.
+5. To roll back, drain work again, restore the previous checkout, image overrides and Runner binaries, then run `./start.sh pull` and repeat the checks. Keep any widened event column. Narrowing it could truncate new events. Restore a backup only as a coordinated recovery procedure.
+
+To keep repository preparation serial, set `AGENTFLOW_REPOSITORY_CLONE_CONCURRENCY=1` where checkouts run. By default up to two independent fresh checkouts can run at once. Existing or shared paths keep their ordering. A quiet executor has a 30-minute inactivity limit (`AGENTFLOW_SOP_NODE_STALL_TIMEOUT`). Set it to `0` if long silent commands are expected. A separate 15-second grace period applies after a valid new gate submission. Use `AGENTFLOW_GATE_SUBMIT_GRACE=0` to disable it. The total agent runtime limit (`AGENTFLOW_AGENT_TIMEOUT`) is disabled by default.
 
 ### Upgrading from v0.4.5 to v0.4.6
 
