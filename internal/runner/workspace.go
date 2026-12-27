@@ -196,7 +196,15 @@ func (d *Daemon) readRunnerWorkspace(ctx context.Context, request domain.RunnerW
 		if statErr == nil {
 			statErr = fmt.Errorf("workspace is not a directory")
 		}
-		return runnerWorkspaceError(statErr)
+		response := runnerWorkspaceError(statErr)
+		// A missing child file or a broken symlink does not establish that
+		// the workspace itself disappeared. Match the checkpoint root probe.
+		if request.Operation == domain.RunnerWorkspaceOperationInfo && errors.Is(statErr, os.ErrNotExist) {
+			if _, err := os.Lstat(root); errors.Is(err, os.ErrNotExist) {
+				response.Code = domain.WorkspaceErrorMissing
+			}
+		}
+		return response
 	}
 
 	if request.Operation == domain.RunnerWorkspaceOperationPreparationRecord {

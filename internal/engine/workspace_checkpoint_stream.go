@@ -19,14 +19,36 @@ import (
 )
 
 func (e *Engine) saveConversationWorkspace(ctx context.Context, run domain.Run, token string, previous *repo.WorkspaceCheckpoint) error {
+	// A tokenless export must still surface the Runner's terminal fence.
+	if token != "" {
+		// A foreground handoff can leave less time than it takes to stream
+		// the archive. Renew only our own short lease. RenewWorkspaceUse checks
+		// the token again under the run lock, as does publication.
+		until, err := e.repo.WorkspaceSaveLeaseUntil(run.ID, token)
+		if err != nil {
+			return err
+		}
+		now := time.Now().UTC()
+		if until.Before(now.Add(conversationSaveTimeout)) {
+			if err := e.repo.RenewWorkspaceUse(run.ID, token, now); err != nil {
+				return fmt.Errorf("renew workspace save lease: %w", err)
+			}
+		}
+	}
 	file, err := os.CreateTemp("", "agentflow-checkpoint-save-")
 	if err != nil {
 		return err
 	}
 	defer func() { file.Close(); os.Remove(file.Name()) }()
+	// Only an explicit reclaim retry may fall back to an old archive when
+	// the workspace is missing. A regular save must export it successfully.
+	var published repo.WorkspaceCheckpoint
+	if previous == nil && token != "" {
+		published, _ = e.repo.WorkspaceCheckpoint(run.ID)
+	}
 	digest := sha256.New()
 	var destination io.Writer = file
-	if previous != nil {
+	if previous != nil || published.ArchiveID != "" {
 		destination = io.MultiWriter(file, digest)
 	}
 	runner := e.defaultExecutionRunner(run) != ""
@@ -82,8 +104,20 @@ func (e *Engine) saveConversationWorkspace(ctx context.Context, run domain.Run, 
 	if previous != nil && hex.EncodeToString(digest.Sum(nil)) == previous.SHA256 && e.reuseWorkspaceCheckpoint(ctx, run.ID, token, previous) == nil {
 		return nil
 	}
+	// Identical exports still count as new saves. Verify all stored chunks
+	// first, and repair a missing/corrupt archive via normal publication.
+	if published.ArchiveID != "" && published.LeaseToken == token && published.SavedAt != nil &&
+		hex.EncodeToString(digest.Sum(nil)) == published.SHA256 && e.verifyStoredCheckpoint(ctx, run.ID) == nil {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		return e.repo.RefreshVerifiedWorkspaceCheckpoint(published, time.Now().UTC())
+	}
 	if _, err = file.Seek(0, io.SeekStart); err != nil {
 		return err
+	}
+	if token == "" {
+		return repo.ErrWorkspaceInUse
 	}
 	return e.repo.SaveWorkspaceCheckpointStream(run.ID, token, time.Now().UTC(), workspaceCheckpointContextReader{ctx, file})
 }
@@ -176,7 +210,8 @@ func (e *Engine) downloadConversationCheckpoint(ctx context.Context, run domain.
 		return err
 	}
 	if err = workspaceCheckpointResponseError(response); err != nil {
-		if errors.Is(err, os.ErrNotExist) && idleSOPStatus(run) && e.defaultExecutionRunner(run) != "" {
+		if errors.Is(err, os.ErrNotExist) && e.defaultExecutionRunner(run) != "" &&
+			(idleSOPStatus(run) || !run.IsWorkspace() && (run.Status == "cancelled" || run.Status == "succeeded")) {
 			// Export may also report a missing file inside the checkout. Only
 			// the Runner's direct probe can confirm that the root is absent.
 			meta, _ := e.repo.WorkspaceCheckpoint(run.ID)

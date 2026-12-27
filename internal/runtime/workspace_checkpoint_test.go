@@ -501,3 +501,31 @@ func TestReplaceRestoredWorkspaceRollsBackOnConcurrentWrite(t *testing.T) {
 		t.Fatalf("stage snapshot leaked into target after rollback: %v", snapErr)
 	}
 }
+
+func TestIsPermanentWorkspaceCheckpointError(t *testing.T) {
+	for _, msg := range []string{
+		"workspace checkpoint exceeds size limit; keep original workspace",
+		"workspace checkpoint request failed (HTTP 409): workspace checkpoint exceeds size limit; keep original workspace",
+		"workspace checkpoint request failed (HTTP 409): workspace checkpoint exceeds expanded size limit",
+		"workspace checkpoint request failed (HTTP 409): workspace checkpoint exceeds file count limit",
+		"workspace checkpoint request failed (HTTP 409): external Git worktree metadata cannot be checkpointed: work/repo/.git",
+		"unsupported checkpoint file: work/sock",
+		"git output exceeds limit",
+	} {
+		if !IsPermanentWorkspaceCheckpointError(msg) {
+			t.Fatalf("expected permanent checkpoint error: %q", msg)
+		}
+	}
+	for _, msg := range []string{
+		"",
+		"runner offline",
+		"workspace checkpoint request failed (HTTP 503): runner workspace unavailable",
+		"file does not exist: a file disappeared during export",
+		"workspace is in use",
+		"workspace terminal is still active",
+	} {
+		if IsPermanentWorkspaceCheckpointError(msg) {
+			t.Fatalf("unexpected permanent checkpoint error: %q", msg)
+		}
+	}
+}

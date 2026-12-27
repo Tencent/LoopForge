@@ -40,6 +40,12 @@ var checkpointRestoreExcludedNames = []string{".agentflow"}
 // Git-tracked repository files (except checkpointRestoreExcludedNames).
 var checkpointExcludedNames = append(slices.Clone(checkpointRestoreExcludedNames), "node_modules", ".cache", "__pycache__", ".zvec-grep", ".next")
 
+// These are also common source package names. Only omit individual files
+// that the repository itself marks as ignored, never a whole tree by name.
+var checkpointOutputDirs = []string{
+	"build", "dist", "target", ".umi", ".umi-production", ".mfsu", ".nuxt", ".turbo", ".vite", ".parcel-cache",
+}
+
 // WorkspaceDirHasContent reports whether root already holds user or repository
 // files on disk. An empty directory or one containing only the platform's
 // runtime .agentflow directory holds no user workspace data.
@@ -152,6 +158,9 @@ func CreateWorkspaceCheckpointToContext(ctx context.Context, root string, destin
 				}
 				return nil
 			}
+		}
+		if !entry.IsDir() && tracker.ignoredOutput(path) {
+			return nil
 		}
 		info, err := entry.Info()
 		if errors.Is(err, fs.ErrNotExist) {
@@ -285,6 +294,7 @@ type checkpointGitTracker struct {
 	base      *os.Root
 	repoFlags map[string]bool
 	indexes   map[string]*checkpointGitIndex
+	ignored   map[string]map[string]bool
 }
 
 func (t *checkpointGitTracker) keeps(rel string, isDir bool) bool {
@@ -345,12 +355,68 @@ func (t *checkpointGitTracker) repoIndex(repoRel string) *checkpointGitIndex {
 	}
 	idx := &checkpointGitIndex{}
 	t.indexes[repoRel] = idx
+	for _, raw := range t.gitFiles(repoRel, "--") {
+		if len(raw) == 0 {
+			continue
+		}
+		p := filepath.ToSlash(string(raw))
+		if !checkpointExcluded(p) || checkpointRestoreExcluded(p) {
+			continue
+		}
+		if idx.files == nil {
+			idx.files = map[string]bool{}
+			idx.dirs = map[string]bool{}
+		}
+		idx.files[p] = true
+		for dir := pathpkg.Dir(p); dir != "." && dir != ""; dir = pathpkg.Dir(dir) {
+			if idx.dirs[dir] {
+				break
+			}
+			idx.dirs[dir] = true
+		}
+	}
+	return idx
+}
+
+// ignoredOutput uses a bounded, NUL-separated list per repository, so a Git
+// failure, a new file after enumeration or an unknown workspace keeps data.
+// Do not consult the host's global excludes or a checkout's private excludes.
+func (t *checkpointGitTracker) ignoredOutput(rel string) bool {
+	parent := pathpkg.Dir(rel)
+	if !checkpointPathHasComponent(parent, checkpointOutputDirs) || pathpkg.Base(rel) == ".git" {
+		return false
+	}
+	repoRel, ok := t.findRepo(parent)
+	if !ok {
+		return false
+	}
+	if t.ignored == nil {
+		t.ignored = make(map[string]map[string]bool)
+	}
+	files, cached := t.ignored[repoRel]
+	if !cached {
+		files = make(map[string]bool)
+		t.ignored[repoRel] = files
+		args := []string{"--others", "--ignored", "--exclude-per-directory=.gitignore", "--"}
+		for _, dir := range checkpointOutputDirs {
+			args = append(args, ":(glob)**/"+dir+"/**")
+		}
+		for _, raw := range t.gitFiles(repoRel, args...) {
+			if len(raw) > 0 {
+				files[string(raw)] = true
+			}
+		}
+	}
+	return files[strings.TrimPrefix(rel, repoRel+"/")]
+}
+
+func (t *checkpointGitTracker) gitFiles(repoRel string, args ...string) [][]byte {
 	if indexInfo, statErr := t.base.Lstat(filepath.FromSlash(pathpkg.Join(repoRel, ".git/index"))); statErr == nil {
 		if !indexInfo.Mode().IsRegular() {
-			return idx
+			return nil
 		}
 	} else if !os.IsNotExist(statErr) {
-		return idx
+		return nil
 	}
 	repoAbs := t.root
 	if repoRel != "." {
@@ -374,8 +440,9 @@ func (t *checkpointGitTracker) repoIndex(repoRel string) *checkpointGitIndex {
 		"-c", "core.editor=true",
 		"-c", "core.askPass=",
 		"-c", "credential.helper=",
-		"ls-files", "-z", "--",
+		"ls-files", "-z",
 	)
+	cmd.Args = append(cmd.Args, args...)
 	cmd.WaitDelay = time.Second
 	cmd.Dir = repoAbs
 	env := make([]string, 0, len(os.Environ())+7)
@@ -399,27 +466,9 @@ func (t *checkpointGitTracker) repoIndex(repoRel string) *checkpointGitIndex {
 	out := &checkpointLimitedBuffer{limit: checkpointGitOutputMaxBytes}
 	cmd.Stdout = out
 	if err := cmd.Run(); err != nil || out.overflow || out.buf.Len() == 0 {
-		return idx
+		return nil
 	}
-	idx.files = map[string]bool{}
-	idx.dirs = map[string]bool{}
-	for _, raw := range bytes.Split(out.buf.Bytes(), []byte{0}) {
-		if len(raw) == 0 {
-			continue
-		}
-		p := filepath.ToSlash(string(raw))
-		if !checkpointExcluded(p) || checkpointRestoreExcluded(p) {
-			continue
-		}
-		idx.files[p] = true
-		for dir := pathpkg.Dir(p); dir != "." && dir != ""; dir = pathpkg.Dir(dir) {
-			if idx.dirs[dir] {
-				break
-			}
-			idx.dirs[dir] = true
-		}
-	}
-	return idx
+	return bytes.Split(out.buf.Bytes(), []byte{0})
 }
 
 func ensureReplaceableWorkspaceTarget(root string) (bool, error) {
@@ -490,6 +539,10 @@ func RestoreWorkspaceCheckpoint(root string, content []byte) error {
 }
 
 func RestoreWorkspaceCheckpointFrom(root string, source io.Reader) error {
+	return restoreWorkspaceCheckpointFrom(root, source, syncCheckpointFile)
+}
+
+func restoreWorkspaceCheckpointFrom(root string, source io.Reader, syncFile func(*os.File) error) error {
 	root = filepath.Clean(root)
 	if _, err := ensureReplaceableWorkspaceTarget(root); err != nil {
 		return err
@@ -507,9 +560,16 @@ func RestoreWorkspaceCheckpointFrom(root string, source io.Reader) error {
 		return err
 	}
 	defer base.Close()
-	directories, err := unpackWorkspaceCheckpoint(base, source)
+	files := checkpointFiles{syncFile: syncFile, done: make(chan error, checkpointSyncLimit)}
+	directories, err := unpackWorkspaceCheckpoint(base, source, files.submit)
+	// Drain even if parsing failed. No staging file may still be pending
+	// when we remove the tree, apply final modes or publish it.
+	syncErr := files.wait()
 	if err != nil {
 		return err
+	}
+	if syncErr != nil {
+		return syncErr
 	}
 	// Restore descendants before their parents can lose search permission.
 	slices.SortFunc(directories, func(a, b checkpointDirectory) int {
@@ -540,7 +600,9 @@ type checkpointDirectory struct {
 	mode fs.FileMode
 }
 
-func unpackWorkspaceCheckpoint(base *os.Root, source io.Reader) ([]checkpointDirectory, error) {
+// A nil finish validates in a throwaway tree. For a restore, finish
+// assumes ownership of each completed regular file, including on error.
+func unpackWorkspaceCheckpoint(base *os.Root, source io.Reader, finish func(*os.File) error) ([]checkpointDirectory, error) {
 	compressed := &io.LimitedReader{R: source, N: WorkspaceCheckpointArchiveMaxBytes + 1}
 	zipped, err := gzip.NewReader(compressed)
 	if err != nil {
@@ -575,7 +637,7 @@ func unpackWorkspaceCheckpoint(base *os.Root, source io.Reader) ([]checkpointDir
 		if header.Size < 0 || expanded > workspaceCheckpointExpandedMax {
 			return nil, fmt.Errorf("checkpoint expanded size exceeds limit")
 		}
-		if err = restoreCheckpointEntry(base, path, header, reader); err != nil {
+		if err = restoreCheckpointEntry(base, path, header, reader, finish); err != nil {
 			return nil, err
 		}
 		if header.Typeflag == tar.TypeDir {
@@ -595,7 +657,7 @@ func unpackWorkspaceCheckpoint(base *os.Root, source io.Reader) ([]checkpointDir
 // restoreCheckpointEntry materializes one validated tar entry at path inside
 // the staging root. Regular file content is read from reader, which must be
 // positioned at the entry body.
-func restoreCheckpointEntry(base *os.Root, path string, header *tar.Header, reader io.Reader) error {
+func restoreCheckpointEntry(base *os.Root, path string, header *tar.Header, reader io.Reader, finish func(*os.File) error) error {
 	if err := base.MkdirAll(filepath.Dir(path), 0755); err != nil {
 		return err
 	}
@@ -609,15 +671,21 @@ func restoreCheckpointEntry(base *os.Root, path string, header *tar.Header, read
 		if err != nil {
 			return err
 		}
-		_, err = io.CopyN(file, reader, header.Size)
-		if err == nil {
-			err = file.Sync()
+		if finish == nil {
+			// Keep a real, exclusive placeholder so path collisions and symlink
+			// checks exactly match restore. Consume all bytes and verify gzip
+			// below without writing another copy to the validation directory.
+			if err := file.Close(); err != nil {
+				return err
+			}
+			_, err = io.CopyN(io.Discard, reader, header.Size)
+			return err
 		}
-		closeErr := file.Close()
-		if err == nil {
-			err = closeErr
+		if _, err = io.CopyN(file, reader, header.Size); err != nil {
+			_ = file.Close()
+			return err
 		}
-		return err
+		return finish(file)
 	case tar.TypeSymlink:
 		// The target is restored as inert data, exactly like git checkout
 		// does. os.Root refuses to traverse any link leaving the staging
@@ -656,7 +724,7 @@ func ValidateWorkspaceCheckpointFrom(source io.Reader) error {
 	defer base.Close()
 	// Validation does not publish the tree, so leave its directories writable
 	// for temporary-file cleanup.
-	_, err = unpackWorkspaceCheckpoint(base, source)
+	_, err = unpackWorkspaceCheckpoint(base, source, nil)
 	return err
 }
 
@@ -674,4 +742,23 @@ func (w *checkpointBoundedWriter) Write(p []byte) (int, error) {
 	n, err := w.writer.Write(p)
 	w.left -= int64(n)
 	return n, err
+}
+
+// IsPermanentWorkspaceCheckpointError reports whether a checkpoint capture
+// failure comes from a workspace limit or unsupported filesystem metadata that
+// retrying unchanged files cannot resolve on its own.
+func IsPermanentWorkspaceCheckpointError(message string) bool {
+	for _, needle := range []string{
+		"workspace checkpoint exceeds size limit",
+		"workspace checkpoint exceeds expanded size limit",
+		"workspace checkpoint exceeds file count limit",
+		"external Git worktree metadata cannot be checkpointed",
+		"unsupported checkpoint file",
+		"git output exceeds limit",
+	} {
+		if strings.Contains(message, needle) {
+			return true
+		}
+	}
+	return false
 }
