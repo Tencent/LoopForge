@@ -343,6 +343,14 @@ Configure provider credentials in the platform UI, not the host's global CLI con
 
 After upgrading, the machine owner can resume a conversation already bound to their machine in a project where they have write access. To let other writable members continue that conversation on the same machine, the owner can grant access to the project under **Shared projects** (共享项目). Those members run with their own credentials or an applicable platform credential.
 
+### Diagnosing a quiet LOOP agent
+
+The worker logs `agent.progress.quiet` after 2, 5 and 15 minutes without a new execution milestone during an agent invocation. Check the last known stage (dispatch, workspace setup, process startup, session, model, tool, output or cleanup). A recent event with an older milestone can indicate background activity. Delayed delivery can also cause a notice. A notice does not stop, retry or extend the task.
+
+The attributes give elapsed time, time since the last milestone and last received event, and time to first observed text output in milliseconds (`firstOutputMs` is -1 while no text has arrived). Times are measured at the worker. No extra output content is included.
+
+The independent process inactivity limit `AGENTFLOW_SOP_NODE_STALL_TIMEOUT` defaults to `30m` and accepts `0` to disable it. It tracks raw process activity, including stderr. Set it on the machine running the executor. Compose configures the platform only. Configure remote Runner services separately. Allow for long-running silent tools before shortening it.
+
 ## Observability schema
 
 After the base tables have been created, run `bash scripts/install-schema-extensions.sh` for the Compose database. It installs absent `run_telemetry.adapter` and `run_logs.level` columns and their indexes from upstream migration `001_run_obs_generated_columns.sql`, then replays the `INSERT IGNORE` starter catalog and the built-in catalog updates in `033_generic_sop_mr_node.sql`, `038_generic_sop_host_credentials.sql`, `043_loop_terminology.sql` and `044_product_delivery_review_rework.sql`, in that order. The rewrites are repeatable and apply only to matching defaults. The installer runs it before printing the address, and `./start.sh pull` runs it again after recreating containers, so an older data volume upgraded to a newer image picks up the columns the new code reads and the built-in LOOP graphs the new code ships. Application startup does not run data migrations.
