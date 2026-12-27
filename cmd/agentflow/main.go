@@ -206,6 +206,9 @@ func main() {
 	log.Printf("engine instance=%s role=%s execute_runs=%t run_lease_ttl=%s", instanceID, role, executeRuns, leaseTTL)
 	claimCtx, stopClaim := context.WithCancel(context.Background())
 	defer stopClaim()
+	if role == "worker" || role == "all" {
+		go runtime.MaintainRepositoryCaches(claimCtx)
+	}
 	endpoints, err := config.LoadEndpoints(role, strings.TrimSpace(*addr))
 	if err != nil {
 		log.Fatal(err)

@@ -189,6 +189,7 @@ func (d *Daemon) Run(ctx context.Context) error {
 	if goruntime.GOOS == "darwin" && !d.cfg.DisableAutoUpdate {
 		d.dockerHelperSyncDone = make(chan struct{})
 	}
+	go runtime.MaintainRepositoryCaches(ctx)
 	go d.rescanLoop(ctx, 5*time.Minute)
 	heartbeatDone := d.startHeartbeats(ctx)
 	controlDone := make(chan struct{})
