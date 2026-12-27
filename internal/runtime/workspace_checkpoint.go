@@ -490,6 +490,10 @@ func RestoreWorkspaceCheckpoint(root string, content []byte) error {
 }
 
 func RestoreWorkspaceCheckpointFrom(root string, source io.Reader) error {
+	return restoreWorkspaceCheckpointFrom(root, source, syncCheckpointFile)
+}
+
+func restoreWorkspaceCheckpointFrom(root string, source io.Reader, syncFile func(*os.File) error) error {
 	root = filepath.Clean(root)
 	if _, err := ensureReplaceableWorkspaceTarget(root); err != nil {
 		return err
@@ -507,9 +511,16 @@ func RestoreWorkspaceCheckpointFrom(root string, source io.Reader) error {
 		return err
 	}
 	defer base.Close()
-	directories, err := unpackWorkspaceCheckpoint(base, source)
+	files := checkpointFiles{syncFile: syncFile, done: make(chan error, checkpointSyncLimit)}
+	directories, err := unpackWorkspaceCheckpoint(base, source, files.submit)
+	// Drain even if parsing failed. No staging file may still be pending
+	// when we remove the tree, apply final modes or publish it.
+	syncErr := files.wait()
 	if err != nil {
 		return err
+	}
+	if syncErr != nil {
+		return syncErr
 	}
 	// Restore descendants before their parents can lose search permission.
 	slices.SortFunc(directories, func(a, b checkpointDirectory) int {
@@ -540,7 +551,9 @@ type checkpointDirectory struct {
 	mode fs.FileMode
 }
 
-func unpackWorkspaceCheckpoint(base *os.Root, source io.Reader) ([]checkpointDirectory, error) {
+// A nil finish validates in a throwaway tree. For a restore, finish
+// assumes ownership of each completed regular file, including on error.
+func unpackWorkspaceCheckpoint(base *os.Root, source io.Reader, finish func(*os.File) error) ([]checkpointDirectory, error) {
 	compressed := &io.LimitedReader{R: source, N: WorkspaceCheckpointArchiveMaxBytes + 1}
 	zipped, err := gzip.NewReader(compressed)
 	if err != nil {
@@ -575,7 +588,7 @@ func unpackWorkspaceCheckpoint(base *os.Root, source io.Reader) ([]checkpointDir
 		if header.Size < 0 || expanded > workspaceCheckpointExpandedMax {
 			return nil, fmt.Errorf("checkpoint expanded size exceeds limit")
 		}
-		if err = restoreCheckpointEntry(base, path, header, reader); err != nil {
+		if err = restoreCheckpointEntry(base, path, header, reader, finish); err != nil {
 			return nil, err
 		}
 		if header.Typeflag == tar.TypeDir {
@@ -595,7 +608,7 @@ func unpackWorkspaceCheckpoint(base *os.Root, source io.Reader) ([]checkpointDir
 // restoreCheckpointEntry materializes one validated tar entry at path inside
 // the staging root. Regular file content is read from reader, which must be
 // positioned at the entry body.
-func restoreCheckpointEntry(base *os.Root, path string, header *tar.Header, reader io.Reader) error {
+func restoreCheckpointEntry(base *os.Root, path string, header *tar.Header, reader io.Reader, finish func(*os.File) error) error {
 	if err := base.MkdirAll(filepath.Dir(path), 0755); err != nil {
 		return err
 	}
@@ -609,15 +622,21 @@ func restoreCheckpointEntry(base *os.Root, path string, header *tar.Header, read
 		if err != nil {
 			return err
 		}
-		_, err = io.CopyN(file, reader, header.Size)
-		if err == nil {
-			err = file.Sync()
+		if finish == nil {
+			// Keep a real, exclusive placeholder so path collisions and symlink
+			// checks exactly match restore. Consume all bytes and verify gzip
+			// below without writing another copy to the validation directory.
+			if err := file.Close(); err != nil {
+				return err
+			}
+			_, err = io.CopyN(io.Discard, reader, header.Size)
+			return err
 		}
-		closeErr := file.Close()
-		if err == nil {
-			err = closeErr
+		if _, err = io.CopyN(file, reader, header.Size); err != nil {
+			_ = file.Close()
+			return err
 		}
-		return err
+		return finish(file)
 	case tar.TypeSymlink:
 		// The target is restored as inert data, exactly like git checkout
 		// does. os.Root refuses to traverse any link leaving the staging
@@ -656,7 +675,7 @@ func ValidateWorkspaceCheckpointFrom(source io.Reader) error {
 	defer base.Close()
 	// Validation does not publish the tree, so leave its directories writable
 	// for temporary-file cleanup.
-	_, err = unpackWorkspaceCheckpoint(base, source)
+	_, err = unpackWorkspaceCheckpoint(base, source, nil)
 	return err
 }
 
