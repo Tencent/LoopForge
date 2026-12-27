@@ -19,6 +19,19 @@ import (
 )
 
 func (e *Engine) saveConversationWorkspace(ctx context.Context, run domain.Run, token string, previous *repo.WorkspaceCheckpoint) error {
+	// A foreground handoff can leave less time than it takes to stream
+	// the archive. Renew only our own short lease. RenewWorkspaceUse checks
+	// the token again under the run lock, as does publication.
+	until, err := e.repo.WorkspaceSaveLeaseUntil(run.ID, token)
+	if err != nil {
+		return err
+	}
+	now := time.Now().UTC()
+	if until.Before(now.Add(conversationSaveTimeout)) {
+		if err := e.repo.RenewWorkspaceUse(run.ID, token, now); err != nil {
+			return fmt.Errorf("renew workspace save lease: %w", err)
+		}
+	}
 	file, err := os.CreateTemp("", "agentflow-checkpoint-save-")
 	if err != nil {
 		return err
