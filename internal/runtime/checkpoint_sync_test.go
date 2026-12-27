@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -91,6 +92,46 @@ func TestCheckpointRestoreSyncErrorPreventsPublication(t *testing.T) {
 				t.Fatalf("partial publication or staging leak: %v %v", entries, err)
 			}
 		})
+	}
+}
+
+func TestCheckpointRestoreDrainsSyncBeforeCleaningRejectedArchive(t *testing.T) {
+	// The second header is invalid while the first file is still open.
+	// Check that cleanup waits for the file even on the parser error path.
+	data := makeCheckpoint(t, checkpointTestRegularHeader("item"), checkpointTestRegularHeader("item"))
+	parent := t.TempDir()
+	root := filepath.Join(parent, "dest")
+	synctest.Test(t, func(t *testing.T) {
+		release := make(chan struct{})
+		result := make(chan error, 1)
+		var started, closed bool
+		go func() {
+			result <- restoreWorkspaceCheckpointFrom(root, bytes.NewReader(data), func(file *os.File) error {
+				started = true
+				<-release
+				err := file.Close()
+				closed = true
+				return err
+			})
+		}()
+		synctest.Wait()
+		if !started || len(result) != 0 {
+			t.Error("restore did not wait for pending file on invalid input")
+		}
+		entries, err := os.ReadDir(parent)
+		if err != nil || len(entries) != 1 || !strings.HasPrefix(entries[0].Name(), ".workspace-restore-") {
+			t.Errorf("staging tree was removed or published too early: %v %v", entries, err)
+		}
+		close(release)
+		if err := <-result; err == nil || !strings.Contains(err.Error(), "invalid checkpoint entry") {
+			t.Errorf("missing duplicate entry error: %v", err)
+		}
+		if !closed {
+			t.Error("restore returned before file close")
+		}
+	})
+	if entries, err := os.ReadDir(parent); err != nil || len(entries) != 0 {
+		t.Fatalf("incomplete workspace or staging directory left behind: %v %v", entries, err)
 	}
 }
 
