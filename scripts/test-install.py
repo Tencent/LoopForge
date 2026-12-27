@@ -67,6 +67,16 @@ if [[ "$1" == inspect && "${@: -1}" == container-to-upgrade ]]; then
   echo "$MOCK_WORKSPACE_HOST"
   exit 0
 fi
+if [[ "$*" == 'compose --profile platform config --format json mysql' ]]; then
+  [[ -n "${MOCK_MYSQL_CONFIG:-}" ]] || exit 1
+  printf '%s\\n' "$MOCK_MYSQL_CONFIG"
+  exit 0
+fi
+if [[ "$1 $2" == 'volume ls' ]]; then
+  [[ "${MOCK_VOLUME_ERROR:-}" != yes ]] || exit 1
+  printf '%s\\n' "${MOCK_VOLUMES:-}"
+  exit 0
+fi
 if [[ "$*" == 'compose --profile platform config --format json platform' ]]; then
   printf '{"services":{"mysql":{"image":"mysql:8.4"},"platform":{"image":"ghcr.io/example/target:next","environment":{"AGENTFLOW_BROWSER":"%s","AGENTFLOW_BROWSER_IMAGE":"%s"}}}}\\n' "${MOCK_BROWSER_ENABLED:-}" "${MOCK_BROWSER_OVERRIDE:-}"
   exit 0
@@ -128,6 +138,8 @@ exec "$@"
 ''')
         self.environ = dict(os.environ, PATH=str(self.root / 'mock') + ':' + os.environ['PATH'], MOCK_LOG=str(self.root / 'docker.log'), MOCK_SQL_LOG=str(self.root / 'mysql.log'), AGENTFLOW_HTTP_PORT='18765', LOOPFORGE_PUBLIC_URL='https://team.example.test', LOOPFORGE_BIND='0.0.0.0')
         for name in ('LOOPFORGE_DOCKER_USE_SUDO', 'LOOPFORGE_DATA_DIR', 'LOOPFORGE_IMAGE', 'COMPOSE_FILE', 'LOOPFORGE_BUILD_FROM_SOURCE', 'LOOPFORGE_PULL_POLICY', 'MIRROR', 'MOCK_USER', 'MOCK_DIRECT', 'MOCK_SUDO_DENIED', 'MOCK_IMAGE_PRESENT', 'MOCK_PULL_FAIL', 'MOCK_TAG_FAIL', 'MOCK_MIRROR_GHCR', 'MOCK_MIRROR_NJU', 'MOCK_CURL_LOG'):
+            self.environ.pop(name, None)
+        for name in ('LOOPFORGE_MYSQL_IMAGE', 'LOOPFORGE_MYSQL_BINLOG_EXPIRE_SECONDS', 'LOOPFORGE_MYSQL_MAX_BINLOG_SIZE', 'MOCK_MYSQL_CONFIG', 'MOCK_VOLUMES', 'MOCK_VOLUME_ERROR'):
             self.environ.pop(name, None)
         self.environ.pop('MOCK_COLUMN_COUNT', None)
         self.environ.pop('MOCK_MIGRATION_PLATFORM', None)
@@ -192,7 +204,56 @@ exec "$@"
         self.assertEqual((self.root / '.env').read_text(), secrets)
         self.assertEqual((self.root / '.env').stat().st_mode & 0o777, 0o600)
 
-    def test_mysql_binlog_settings_are_opt_in_and_persist_across_setup(self):
+    def test_binlog_defaults_require_new_stock_database(self):
+        import json
+        source = "mysql-data"
+        mysql = dict(image="mysql:8.4", volumes=[
+            dict(type="volume", source=source, target="/var/lib/mysql")])
+        def model(**volume):
+            return json.dumps(dict(name="team", services=dict(mysql=mysql),
+                                   volumes={source: dict(name="team_mysql-data", **volume)}))
+        env = self.root / ".env"
+        args = dict(MOCK_MYSQL_CONFIG=model(), MOCK_VOLUMES="unrelated")
+        self.assert_success(self.install(**args))
+        saved = env.read_text()
+        self.assertTrue("LOOPFORGE_MYSQL_BINLOG_EXPIRE_SECONDS=259200" in saved.splitlines())
+        self.assertTrue("LOOPFORGE_MYSQL_MAX_BINLOG_SIZE=67108864" in saved.splitlines())
+        self.assertEqual(env.stat().st_mode & 0o777, 0o600)
+        self.assert_success(self.install(**args))
+        self.assertTrue(env.read_text() == saved, "reinstall changed the environment file")
+
+    def test_existing_mysql_policy_not_changed_by_reinstall(self):
+        import json
+        env = self.root / ".env"
+        def model(image="mysql:8.4", mount="volume", **options):
+            return json.dumps(dict(name="team", services=dict(mysql=dict(image=image,
+                    volumes=[dict(type=mount, source="mysql-data", target="/var/lib/mysql")])),
+                    volumes={"mysql-data": dict(name="team_mysql-data", **options)}))
+        for i, values in enumerate([
+            dict(MOCK_VOLUMES="other\nteam_mysql-data\nanother"),
+            dict(MOCK_VOLUME_ERROR="yes"),
+            dict(MOCK_MYSQL_CONFIG="invalid"),
+            dict(MOCK_MYSQL_CONFIG=model(external=True)),
+            dict(MOCK_MYSQL_CONFIG=model(driver="nfs")),
+            dict(MOCK_MYSQL_CONFIG=model(mount="bind")),
+            dict(MOCK_MYSQL_CONFIG=model(image="custom:8")),
+            dict(LOOPFORGE_MYSQL_BINLOG_EXPIRE_SECONDS=""),
+            dict(LOOPFORGE_MYSQL_MAX_BINLOG_SIZE="33554432"),
+            dict(LOOPFORGE_MYSQL_BINLOG_EXPIRE_SECONDS="0"),
+        ]):
+            with self.subTest(i=i):
+                options = dict(MOCK_MYSQL_CONFIG=model(), LOOPFORGE_DATA_DIR=str(self.root / ("new-%d" % i)))
+                options.update(values)
+                self.assert_success(self.install(**options))
+                before = env.read_text()
+                for key in ("LOOPFORGE_MYSQL_BINLOG_EXPIRE_SECONDS", "LOOPFORGE_MYSQL_MAX_BINLOG_SIZE"):
+                    actual = [s for s in before.splitlines() if s.startswith(key + "=")]
+                    self.assertEqual(actual, [key + "=" + values[key]] if values.get(key) else [])
+                self.assert_success(self.install(MOCK_MYSQL_CONFIG=model()))
+                self.assertTrue(before == env.read_text(), "reinstall changed the environment file")
+                env.rename(self.root / ("fixture-%d.env" % i))
+
+    def test_configure_alone_only_persists_explicit_mysql_binlog_settings(self):
         opts = {'LOOPFORGE_MYSQL_BINLOG_EXPIRE_SECONDS': '86400',
                 'LOOPFORGE_MYSQL_MAX_BINLOG_SIZE': '67108864'}
         for key in opts:
