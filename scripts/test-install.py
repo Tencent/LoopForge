@@ -192,6 +192,51 @@ exec "$@"
         self.assertEqual((self.root / '.env').read_text(), secrets)
         self.assertEqual((self.root / '.env').stat().st_mode & 0o777, 0o600)
 
+    def test_mysql_binlog_settings_are_opt_in_and_persist_across_setup(self):
+        opts = {'LOOPFORGE_MYSQL_BINLOG_EXPIRE_SECONDS': '86400',
+                'LOOPFORGE_MYSQL_MAX_BINLOG_SIZE': '67108864'}
+        for key in opts:
+            self.environ.pop(key, None)
+        def configure(**values):
+            subprocess.run([self.shell(), 'scripts/configure.sh'], cwd=self.root,
+                           env=dict(self.environ, **values), check=True, capture_output=True)
+            return (self.root / '.env').read_text().splitlines()
+        defaults = configure()
+        for key in opts:
+            self.assertFalse(any(line.startswith(key + '=') for line in defaults))
+        (self.root / '.env').rename(self.root / 'default.env')
+        configured = configure(**opts)
+        for key, value in opts.items():
+            self.assertIn(key + '=' + value, configured)
+        self.assertEqual(configure(), configured)
+
+    def test_mysql_binlog_flags_render_independently(self):
+        import json
+        if not shutil.which('docker') or subprocess.run(
+                ['docker', 'compose', 'version'], capture_output=True).returncode:
+            self.skipTest('Docker Compose unavailable')
+        env = dict(PATH=os.environ['PATH'], HOME=os.environ.get('HOME', str(self.root)),
+                   LOOPFORGE_DB_PASSWORD='fixture', LOOPFORGE_DB_ROOT_PASSWORD='fixture',
+                   AGENTFLOW_SESSION_SECRET='fixture', LOOPFORGE_DATA_DIR=str(self.root))
+        base = ['--character-set-server=utf8mb4', '--collation-server=utf8mb4_unicode_ci']
+        for expire in (None, '', '86400'):
+            for rotate in (None, '', '67108864'):
+                with self.subTest(expire=expire, rotate=rotate):
+                    values = dict(env)
+                    expected = list(base)
+                    if expire is not None:
+                        values['LOOPFORGE_MYSQL_BINLOG_EXPIRE_SECONDS'] = expire
+                    if rotate is not None:
+                        values['LOOPFORGE_MYSQL_MAX_BINLOG_SIZE'] = rotate
+                    if expire:
+                        expected.append('--binlog-expire-logs-seconds=' + expire)
+                    if rotate:
+                        expected.append('--max-binlog-size=' + rotate)
+                    out = subprocess.check_output(
+                        ['docker', 'compose', '--env-file', os.devnull, '-f', 'compose.yaml',
+                         'config', '--format', 'json', 'mysql'], cwd=ROOT, env=values)
+                    self.assertEqual(json.loads(out)['services']['mysql']['command'], expected)
+
     def test_credential_key_generated_once_and_added_to_existing_env(self):
         import base64, re
         self.assert_success(self.install())

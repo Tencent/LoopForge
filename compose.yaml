@@ -8,7 +8,12 @@ services:
       MYSQL_USER: loopforge
       MYSQL_PASSWORD: ${LOOPFORGE_DB_PASSWORD:?Run scripts/configure.sh first}
       MYSQL_ROOT_PASSWORD: ${LOOPFORGE_DB_ROOT_PASSWORD:?Run scripts/configure.sh first}
-    command: ["--character-set-server=utf8mb4", "--collation-server=utf8mb4_unicode_ci"]
+    # Keep server and site defaults unless the operator explicitly opts in.
+    command: >-
+      --character-set-server=utf8mb4
+      --collation-server=utf8mb4_unicode_ci
+      ${LOOPFORGE_MYSQL_BINLOG_EXPIRE_SECONDS:+--binlog-expire-logs-seconds=${LOOPFORGE_MYSQL_BINLOG_EXPIRE_SECONDS}}
+      ${LOOPFORGE_MYSQL_MAX_BINLOG_SIZE:+--max-binlog-size=${LOOPFORGE_MYSQL_MAX_BINLOG_SIZE}}
     ports:
       - "127.0.0.1:${LOOPFORGE_MYSQL_PORT:-33315}:3306"
     volumes:
