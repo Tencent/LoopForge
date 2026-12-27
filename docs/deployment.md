@@ -94,6 +94,19 @@ MIRROR=ghcr.nju.edu.cn ./start.sh pull
 
 `./start.sh dev` (or `LOOPFORGE_BUILD_FROM_SOURCE=1 bash scripts/install.sh`) builds this checkout as `loopforge-platform:local` from `compose.dev.yaml`. It saves `COMPOSE_FILE=compose.yaml:compose.dev.yaml` in `.env`, so later runs and plain `docker compose` commands keep using the source build until `./start.sh release`. Source builds reuse npm, Go module and Go compiler caches.
 
+### MySQL binary log retention
+
+The bundled MySQL service keeps its server and site settings by default. On a write-heavy installation, check free space and the binary logs during a representative workload. If shorter retention fits your recovery and replication requirements, set either or both variables in `.env` or export them before the first installation. The following example uses a one-day retention period and a 64 MiB file rotation target.
+
+```dotenv
+LOOPFORGE_MYSQL_BINLOG_EXPIRE_SECONDS=86400
+LOOPFORGE_MYSQL_MAX_BINLOG_SIZE=67108864
+```
+
+Review backups, the point-in-time recovery window and the maximum outage or lag of every replica before reducing retention. Explicit values take precedence over MySQL option files. Applying the change recreates the MySQL container and can expire older logs at startup or rotation. Schedule a maintenance window and use the normal Compose upgrade procedure. Removing a variable restores the corresponding server setting on recreation. It cannot restore deleted logs.
+
+Rotation limits the target size of an individual log. Large transactions can exceed it and total disk use depends on the write rate, retention and purge settings. These options apply only to the bundled MySQL service. See [MySQL binary log options](https://dev.mysql.com/doc/refman/8.4/en/replication-options-binary-log.html).
+
 ### Offline installation and private registries
 
 Check out the same platform release on a connected machine and the target. Use Docker daemons of the same CPU architecture. On the connected machine, create a portable archive with the platform image, MySQL image and the release browser sidecar where available.
