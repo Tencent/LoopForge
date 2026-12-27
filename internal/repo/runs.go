@@ -184,7 +184,7 @@ func isAlignOnlyHeader(run domain.Run) bool {
 // "running" or "waiting" states without hydrating nodes or artifacts.
 func (r *RunsRepo) ActiveWorkflowRuns(workflowID string) []domain.Run {
 	var rows []runRow
-	if err := r.DB.Where("workflow_id = ? AND status IN ?", workflowID, []string{"running", "waiting"}).Find(&rows).Error; err != nil {
+	if err := r.DB.Where("workflow_id = ? AND status IN ?", workflowID, []string{"running", "waiting"}).Order("created_at DESC, id DESC").Find(&rows).Error; err != nil {
 		return []domain.Run{}
 	}
 	out := make([]domain.Run, 0, len(rows))

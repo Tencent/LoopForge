@@ -143,8 +143,8 @@ func TestActiveWorkflowRunsAndCleanupFilters(t *testing.T) {
 
 	cleaned := time.Now().UTC()
 	runs := []domain.Run{
-		{ID: "wf-a-run", WorkflowID: "wf-a", Status: "running"},
-		{ID: "wf-a-wait", WorkflowID: "wf-a", Status: "waiting"},
+		{ID: "wf-a-run", CreatedAt: cleaned.Add(-time.Hour), WorkflowID: "wf-a", Status: "running"},
+		{ID: "wf-a-wait", CreatedAt: cleaned, WorkflowID: "wf-a", Status: "waiting"},
 		{ID: "wf-a-queued", WorkflowID: "wf-a", Status: "queued"},
 		{ID: "wf-a-done", WorkflowID: "wf-a", Status: "succeeded"},
 		{ID: "wf-b-run", WorkflowID: "wf-b", Status: "running"},
@@ -163,6 +163,9 @@ func TestActiveWorkflowRunsAndCleanupFilters(t *testing.T) {
 	activeA := s.ActiveWorkflowRuns("wf-a")
 	if len(activeA) != 2 {
 		t.Fatalf("ActiveWorkflowRuns(wf-a) len = %d, want 2 (%v)", len(activeA), activeA)
+	}
+	if activeA[0].ID != "wf-a-wait" {
+		t.Fatalf("expected newest active run first, got %s", activeA[0].ID)
 	}
 	gotActive := map[string]bool{}
 	for _, r := range activeA {
