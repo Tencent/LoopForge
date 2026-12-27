@@ -234,15 +234,11 @@ func (e *Engine) observationContext(run domain.Run, nodeID string, nr *domain.No
 			break
 		}
 	}
-	for _, task := range e.repo.Tasks() {
-		if task.RunID == run.ID {
-			ctx.TaskID = task.ID
-			ctx.IssueID = task.IssueID
-			if issue, ok := e.repo.Issue(task.IssueID); ok {
-				ctx.ProjectID = issue.ProjectID
-				ctx.TAPDID = issue.RequirementTAPDID()
-			}
-			break
+	if task, ok := e.repo.LatestTaskForRun(run.ID); ok {
+		ctx.TaskID, ctx.IssueID = task.ID, task.IssueID
+		if issue, ok := e.repo.Issue(task.IssueID); ok {
+			ctx.ProjectID = issue.ProjectID
+			ctx.TAPDID = issue.RequirementTAPDID()
 		}
 	}
 	return ctx

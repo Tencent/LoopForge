@@ -19,6 +19,23 @@ func (r *TasksRepo) Tasks() []domain.Task {
 	return out
 }
 
+// LatestTaskForRun uses idx_tasks_run. Compare payload timestamps just as
+// Tasks does, even on stores where created_at has lower precision.
+func (r *TasksRepo) LatestTaskForRun(runID string) (domain.Task, bool) {
+	if runID == "" {
+		return domain.Task{}, false
+	}
+	var latest domain.Task
+	found := false
+	for _, task := range payloadList[domain.Task](r.DB.Select("payload"), "tasks", "run_id = ?", runID) {
+		// A case-insensitive database collation can also return near matches.
+		if task.RunID == runID && (!found || task.CreatedAt.After(latest.CreatedAt)) {
+			latest, found = task, true
+		}
+	}
+	return latest, found
+}
+
 func (r *TasksRepo) Task(id string) (domain.Task, bool) {
 	return payloadOne[domain.Task](r.DB, "tasks", id)
 }

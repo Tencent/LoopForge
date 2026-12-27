@@ -621,28 +621,74 @@ func (r *RunnersRepo) RunnerTaskControl(id string) (domain.RunnerTask, bool) {
 	return domain.RunnerTask{ID: row.ID, DesiredState: row.DesiredState, Status: row.Status, LeaseOwner: row.LeaseOwner}, true
 }
 
+// RunnerTasks is the full internal view, including files required for execution.
 func (r *RunnersRepo) RunnerTasks() []domain.RunnerTask {
-	// Sort ids only: MySQL filesort fails with "Out of sort memory" when one
-	// row's payload (e.g. embedded skill files) exceeds sort_buffer_size.
+	items, _ := r.RunnerTaskList(true)
+	tasks := make([]domain.RunnerTask, len(items))
+	for i := range items {
+		tasks[i] = items[i].RunnerTask
+	}
+	return tasks
+}
+
+type RunnerTaskListItem struct {
+	domain.RunnerTask
+	PayloadOmitted bool `json:"payloadOmitted,omitempty"`
+}
+
+// RunnerTaskList retains the latest 200 tasks in creation order. The default
+// management projection bounds the bytes transferred from the database too.
+// PublicRunnerTask still needs to be applied before returning items over HTTP.
+func (r *RunnersRepo) RunnerTaskList(includePayload bool) ([]RunnerTaskListItem, error) {
+	// Sort IDs only. Sorting a row with embedded files can exhaust MySQL's
+	// sort buffer, even if the final result only contains a small excerpt.
 	var ids []string
-	if err := r.DB.Model(&runnerTaskRow{}).Order("created_at DESC").Limit(200).Pluck("id", &ids).Error; err != nil || len(ids) == 0 {
-		return []domain.RunnerTask{}
+	if err := r.DB.Model(&runnerTaskRow{}).Order("created_at DESC, id DESC").Limit(200).Pluck("id", &ids).Error; err != nil || len(ids) == 0 {
+		return []RunnerTaskListItem{}, err
 	}
-	var rows []runnerTaskRow
-	if err := r.DB.Where("id IN ?", ids).Find(&rows).Error; err != nil {
-		return []domain.RunnerTask{}
+	columns := "*"
+	if !includePayload {
+		columns = r.runnerTaskListProjection()
 	}
-	byID := make(map[string]runnerTaskRow, len(rows))
+	var rows []struct {
+		Task           runnerTaskRow `gorm:"embedded"`
+		PayloadOmitted bool
+	}
+	if err := r.DB.Model(&runnerTaskRow{}).Select(columns).Where("id IN ?", ids).Find(&rows).Error; err != nil {
+		return nil, err
+	}
+	byID := make(map[string]RunnerTaskListItem, len(rows))
 	for _, row := range rows {
-		byID[row.ID] = row
+		byID[row.Task.ID] = RunnerTaskListItem{RunnerTask: runnerTaskFromRow(row.Task), PayloadOmitted: row.PayloadOmitted}
 	}
-	out := make([]domain.RunnerTask, 0, len(rows))
+	out := make([]RunnerTaskListItem, 0, len(rows))
 	for _, id := range ids {
-		if row, ok := byID[id]; ok {
-			out = append(out, runnerTaskFromRow(row))
+		if item, ok := byID[id]; ok {
+			out = append(out, item)
 		}
 	}
-	return out
+	return out, nil
+}
+
+// Keep ordinary payloads intact. For rows over 32 KiB, project only identity,
+// timing and short diagnostics. New binary fields cannot enlarge this view.
+func (r *RunnersRepo) runnerTaskListProjection() string {
+	large := "LENGTH(CAST(payload AS BLOB)) > 32768"
+	if r.isMySQL() {
+		large = "OCTET_LENGTH(payload) > 32768"
+	}
+	// Limit the projection before decoding. One extra character lets the
+	// HTTP previews indicate truncation.
+	fields := []string{"'exitCode', JSON_EXTRACT(payload, '$.exitCode')"}
+	for _, name := range []string{"runId", "nodeId", "action", "workspace", "startedAt", "completedAt", "prompt", "error", "result"} {
+		fields = append(fields, "'"+name+"', SUBSTR("+r.sqlPayloadJSONText(name)+", 1, 513)")
+	}
+	return fmt.Sprintf(`id, runner_id, provider, status, lease_owner, lease_until,
+		desired_state, attempt, max_attempts, created_at, updated_at,
+		%[1]s AS payload_omitted,
+		CASE WHEN NOT (%[1]s) THEN payload
+		     WHEN JSON_VALID(payload) THEN JSON_OBJECT(%[2]s)
+		END AS payload`, large, strings.Join(fields, ", "))
 }
 
 // RunnerTaskAvailable checks for eligible queued work without taking a lease.
