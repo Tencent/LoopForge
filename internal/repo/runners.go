@@ -936,14 +936,30 @@ func (r *RunnersRepo) ExpireRunnerTasks(now time.Time) ([]domain.RunnerTask, err
 		}
 		// Fail queued non-cleanup tasks whose assigned runner is offline/missing
 		// past the grace period so awaitRunnerTask does not hang forever with no logs.
-		var queuedRows []runnerTaskRow
 		cutoff := now.Add(-queuedOfflineGrace)
-		if err := r.lockingSkipLocked(tx).
+		// An online runner can have a large backlog. Do not transfer its
+		// prompts and artifacts or lock its entire queue on every sweep. This
+		// non-locking read is only a shortlist, never authority to fail a task.
+		var ids []string
+		if err := tx.Model(&runnerTaskRow{}).
 			Where("status = ? AND runner_id <> '' AND updated_at < ?", domain.RunnerTaskQueued, cutoff).
-			Find(&queuedRows).Error; err != nil {
+			Where("NOT EXISTS (SELECT 1 FROM runners WHERE runners.id = runner_tasks.runner_id AND runners.status = ?)", domain.RunnerStatusOnline).
+			Order("id").Pluck("id", &ids).Error; err != nil {
 			return err
 		}
-		if len(queuedRows) > 0 {
+		// A claim, cancellation, rebind or heartbeat can win after the read.
+		// Recheck eligibility under the task lock, then read the current
+		// runner status. Keep both IN lists small even during a long outage.
+		for batch := range slices.Chunk(ids, 32) {
+			var queuedRows []runnerTaskRow
+			if err := r.lockingSkipLocked(tx).
+				Where("id IN ? AND status = ? AND runner_id <> '' AND updated_at < ?", batch, domain.RunnerTaskQueued, cutoff).
+				Find(&queuedRows).Error; err != nil {
+				return err
+			}
+			if len(queuedRows) == 0 {
+				continue
+			}
 			runnerIDs := make([]string, 0, len(queuedRows))
 			seen := map[string]bool{}
 			for _, row := range queuedRows {
@@ -953,7 +969,7 @@ func (r *RunnersRepo) ExpireRunnerTasks(now time.Time) ([]domain.RunnerTask, err
 				}
 			}
 			var runners []runnerRow
-			if err := tx.Where("id IN ?", runnerIDs).Find(&runners).Error; err != nil {
+			if err := tx.Select("id", "status").Where("id IN ?", runnerIDs).Find(&runners).Error; err != nil {
 				return err
 			}
 			online := make(map[string]bool, len(runners))
