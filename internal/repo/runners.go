@@ -579,7 +579,7 @@ func (r *RunnersRepo) MarkRunnerOffline(id string, now time.Time) error {
 // ---------- Runner tasks ----------
 
 func (r *RunnersRepo) PutRunnerTask(v domain.RunnerTask) error {
-	return r.putRunnerTask(r.DB, v)
+	return RetryDeadlock(func() error { return r.putRunnerTask(r.DB, v) })
 }
 
 func (r *RunnersRepo) putRunnerTask(tx *gorm.DB, v domain.RunnerTask) error {
@@ -726,13 +726,22 @@ func (r *RunnersRepo) ClaimRunnerTask(runnerID string, providers []string, now t
 	return claimed, found, nil
 }
 
+// runnerTaskWrite retries a complete, rolled-back transaction only on
+// MySQL 1213. Re-check ownership and cancellation on every attempt.
+func (r *RunnersRepo) runnerTaskWrite(write func(*gorm.DB) error) error {
+	return RetryDeadlock(func() error { return r.DB.Transaction(write) })
+}
+
 // StartRunnerTask moves a leased task into running.
 func (r *RunnersRepo) StartRunnerTask(id, runnerID string, now time.Time) error {
-	return r.DB.Transaction(func(tx *gorm.DB) error {
-		row, ok := r.takeRunnerTaskForLease(tx, id, runnerID)
+	return r.runnerTaskWrite(func(tx *gorm.DB) error {
+		row, err := r.takeRunnerTaskForLease(tx, id, runnerID)
+		if err != nil {
+			return err
+		}
 		// Preparing the sandbox may take longer than a cancellation. Keep
 		// the lease for completion, but do not authorize a late launch.
-		if !ok || row.DesiredState == domain.RunnerTaskDesiredCancel {
+		if row.DesiredState == domain.RunnerTaskDesiredCancel {
 			return ErrRunnerTaskLeaseLost
 		}
 		task := runnerTaskFromRow(row)
@@ -748,25 +757,31 @@ func (r *RunnersRepo) StartRunnerTask(id, runnerID string, now time.Time) error 
 	})
 }
 
-// takeRunnerTaskForLease loads a task that must currently be leased by runnerID.
-func (r *RunnersRepo) takeRunnerTaskForLease(tx *gorm.DB, id, runnerID string) (runnerTaskRow, bool) {
+// A failed locking read is not evidence of a lost lease. A 409 response
+// would make the Runner cancel work even if it still owns the task.
+func (r *RunnersRepo) takeRunnerTaskForLease(tx *gorm.DB, id, runnerID string, columns ...string) (runnerTaskRow, error) {
 	var row runnerTaskRow
-	if err := r.locking(tx).
-		Where("id = ? AND lease_owner = ? AND status IN ?", id, runnerID, []string{domain.RunnerTaskLeased, domain.RunnerTaskRunning}).
-		Take(&row).Error; err != nil {
-		return runnerTaskRow{}, false
+	query := r.locking(tx).Where("id = ? AND lease_owner = ? AND status IN ?", id, runnerID,
+		[]string{domain.RunnerTaskLeased, domain.RunnerTaskRunning})
+	if len(columns) != 0 {
+		query = query.Select(columns)
 	}
-	return row, true
+	err := query.Take(&row).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return runnerTaskRow{}, ErrRunnerTaskLeaseLost
+	}
+	return row, err
 }
 
 // RenewRunnerTaskLease extends the lease and returns the desired state so a
 // cancel can travel on the same response without extra polling.
 func (r *RunnersRepo) RenewRunnerTaskLease(id, runnerID string, ttl time.Duration, now time.Time) (string, error) {
 	var desired string
-	err := r.DB.Transaction(func(tx *gorm.DB) error {
-		row, ok := r.takeRunnerTaskForLease(tx, id, runnerID)
-		if !ok {
-			return ErrRunnerTaskLeaseLost
+	err := r.runnerTaskWrite(func(tx *gorm.DB) error {
+		// Heartbeats do not need the task prompt or artifact payload.
+		row, err := r.takeRunnerTaskForLease(tx, id, runnerID, "id", "desired_state")
+		if err != nil {
+			return err
 		}
 		if err := tx.Model(&runnerTaskRow{}).Where("id = ?", id).Updates(map[string]any{
 			"lease_until": now.Add(ttl), "updated_at": now,
@@ -776,7 +791,10 @@ func (r *RunnersRepo) RenewRunnerTaskLease(id, runnerID string, ttl time.Duratio
 		desired = row.DesiredState
 		return nil
 	})
-	return desired, err
+	if err != nil {
+		return "", err
+	}
+	return desired, nil
 }
 
 // CompleteRunnerTask finalizes a task. Only the lease owner may complete it.
@@ -786,10 +804,10 @@ func (r *RunnersRepo) CompleteRunnerTask(id, runnerID, status string, exitCode *
 	if status != domain.RunnerTaskSuccess && status != domain.RunnerTaskFailed && status != domain.RunnerTaskCanceled {
 		return fmt.Errorf("invalid final task status %q", status)
 	}
-	return r.DB.Transaction(func(tx *gorm.DB) error {
-		row, ok := r.takeRunnerTaskForLease(tx, id, runnerID)
-		if !ok {
-			return ErrRunnerTaskLeaseLost
+	return r.runnerTaskWrite(func(tx *gorm.DB) error {
+		row, err := r.takeRunnerTaskForLease(tx, id, runnerID)
+		if err != nil {
+			return err
 		}
 		task := runnerTaskFromRow(row)
 		task.Status = status
@@ -843,29 +861,34 @@ func scrubRunnerTaskCredentials(task *domain.RunnerTask) {
 // CancelRunnerTask asks for cancellation. Queued tasks are canceled outright;
 // live tasks are flagged and the flag reaches the runner on lease renewal.
 func (r *RunnersRepo) CancelRunnerTask(id string, now time.Time) error {
-	return r.DB.Transaction(func(tx *gorm.DB) error {
-		res := tx.Model(&runnerTaskRow{}).
-			Where("id = ? AND status = ?", id, domain.RunnerTaskQueued).
-			Updates(map[string]any{"status": domain.RunnerTaskCanceled, "lease_owner": "", "lease_until": nil, "desired_state": "", "updated_at": now})
-		if res.Error != nil {
-			return res.Error
-		}
-		if res.RowsAffected > 0 {
-			// Scrub credentials in the payload of the canceled task.
-			if row, ok := takeRunnerTask(tx, id); ok {
-				task := runnerTaskFromRow(row)
-				scrubRunnerTaskCredentials(&task)
-				completed := now
-				task.CompletedAt = &completed
-				return tx.Model(&runnerTaskRow{}).Where("id = ?", id).Updates(map[string]any{
-					"payload": runnerTaskPayloadBytes(task), "updated_at": now,
-				}).Error
-			}
+	return r.runnerTaskWrite(func(tx *gorm.DB) error {
+		var row runnerTaskRow
+		err := r.locking(tx).Select("id", "status").Where("id = ?", id).Take(&row).Error
+		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return nil
 		}
-		return tx.Model(&runnerTaskRow{}).
-			Where("id = ? AND status IN ?", id, []string{domain.RunnerTaskLeased, domain.RunnerTaskRunning}).
-			Updates(map[string]any{"desired_state": domain.RunnerTaskDesiredCancel, "updated_at": now}).Error
+		if err != nil {
+			return err
+		}
+		switch row.Status {
+		case domain.RunnerTaskQueued:
+			// Clear the queued payload in the same transaction. A failed
+			// read must not commit a cancellation with credentials intact.
+			if err := tx.Where("id = ?", id).Take(&row).Error; err != nil {
+				return err
+			}
+			task := runnerTaskFromRow(row)
+			scrubRunnerTaskCredentials(&task)
+			task.CompletedAt = &now
+			return tx.Model(&runnerTaskRow{}).Where("id = ?", id).Updates(map[string]any{
+				"status": domain.RunnerTaskCanceled, "lease_owner": "", "lease_until": nil,
+				"desired_state": "", "updated_at": now, "payload": runnerTaskPayloadBytes(task),
+			}).Error
+		case domain.RunnerTaskLeased, domain.RunnerTaskRunning:
+			return tx.Model(&runnerTaskRow{}).Where("id = ?", id).
+				Updates(map[string]any{"desired_state": domain.RunnerTaskDesiredCancel, "updated_at": now}).Error
+		}
+		return nil
 	})
 }
 

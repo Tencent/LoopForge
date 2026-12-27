@@ -263,7 +263,11 @@ func (c *Client) Claim(ctx context.Context, req ClaimRequest) (*domain.RunnerTas
 }
 
 func (c *Client) StartTask(ctx context.Context, taskID string) error {
-	return c.do(ctx, http.MethodPost, "/runners/tasks/"+taskID+"/start", map[string]any{}, nil)
+	// Start is idempotent for the lease owner. The server checks cancellation
+	// on every call. A rejected lease or session must stop retries immediately.
+	return retryTaskTransfer(ctx, func() error {
+		return c.do(ctx, http.MethodPost, "/runners/tasks/"+taskID+"/start", map[string]any{}, nil)
+	})
 }
 
 type RenewResponse struct {
