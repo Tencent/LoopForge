@@ -13,7 +13,7 @@ import (
 	"agentflow/internal/repo"
 )
 
-func startReportingRunner(t *testing.T, s *repo.Store, serverURL string) domain.Runner {
+func startReportingRunner(t *testing.T, s *repo.Store, e *engine.Engine, serverURL string) domain.Runner {
 	t.Helper()
 	daemon, err := New(Config{
 		ServerURL:            serverURL,
@@ -29,8 +29,27 @@ func startReportingRunner(t *testing.T, s *repo.Store, serverURL string) domain.
 		t.Fatal(err)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	t.Cleanup(cancel)
-	go func() { _ = daemon.Run(ctx) }()
+	stopped := make(chan struct{})
+	go func() {
+		defer close(stopped)
+		_ = daemon.Run(ctx)
+	}()
+	t.Cleanup(func() {
+		// The terminal status can be visible while the scheduler is still
+		// writing its checkpoint. Keep the runner and test server available
+		// until that work has stopped, then join the daemon before TempDir.
+		drainCtx, stop := context.WithTimeout(context.Background(), 5*time.Second)
+		defer stop()
+		if err := e.Drain(drainCtx); err != nil {
+			t.Errorf("drain reporting engine: %v", err)
+		}
+		cancel()
+		select {
+		case <-stopped:
+		case <-time.After(10 * time.Second):
+			t.Error("reporting runner did not stop")
+		}
+	})
 	waitFor(t, 5*time.Second, "runner registration", func() bool { return len(s.Runners()) == 1 })
 	runner := s.Runners()[0]
 	if !runner.SupportsReportedOutputs() {
@@ -78,7 +97,7 @@ func latestArtifact(run domain.Run, nodeID, name string) (domain.Artifact, bool)
 func TestRunnerReportedOutputsDriveArtifactsAndHandoff(t *testing.T) {
 	server, s, e := newDaemonTestServer(t)
 	remote := bareRemoteWithBaseline(t)
-	startReportingRunner(t, s, server.URL)
+	startReportingRunner(t, s, e, server.URL)
 	wf := domain.WorkflowDefinition{
 		ID: "runner-reported-outputs", Name: "Runner reported outputs", SandboxProfileID: "test-native",
 		Nodes: []domain.WorkflowNode{
@@ -119,7 +138,7 @@ func TestRunnerReportedOutputsDriveArtifactsAndHandoff(t *testing.T) {
 // 节点失败时，执行机器已经写出的产物也要登记，方便排查。
 func TestRunnerReportedOutputsKeepFailedNodeArtifacts(t *testing.T) {
 	server, s, e := newDaemonTestServer(t)
-	startReportingRunner(t, s, server.URL)
+	startReportingRunner(t, s, e, server.URL)
 	wf := domain.WorkflowDefinition{
 		ID: "runner-reported-failure", Name: "Runner reported failure", SandboxProfileID: "test-native",
 		Nodes: []domain.WorkflowNode{
@@ -140,7 +159,7 @@ func TestRunnerReportedOutputsKeepFailedNodeArtifacts(t *testing.T) {
 
 func TestRunnerReworkRetiresOptionalArtifactHandoff(t *testing.T) {
 	server, store, e := newDaemonTestServer(t)
-	startReportingRunner(t, store, server.URL)
+	startReportingRunner(t, store, e, server.URL)
 	wf := domain.WorkflowDefinition{
 		ID: "runner-rework-artifact", Name: "Runner rework artifact", SandboxProfileID: "test-native",
 		Nodes: []domain.WorkflowNode{

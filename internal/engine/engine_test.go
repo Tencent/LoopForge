@@ -1821,6 +1821,17 @@ func TestHumanGateFailureRetryRerunsNode(t *testing.T) {
 	}
 }
 
+// A terminal run can still be finishing a checkpoint or releasing a
+// sandbox. Drain before closing its store or removing its workspace.
+func drainTestEngine(t *testing.T, e *Engine) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := e.Drain(ctx); err != nil {
+		t.Errorf("drain test engine: %v", err)
+	}
+}
+
 func TestCancelMarksActiveNodeCancelled(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
@@ -1836,6 +1847,7 @@ func TestCancelMarksActiveNodeCancelled(t *testing.T) {
 		t.Fatal(err)
 	}
 	e := New(s, runtime.NewManager(filepath.Join(dir, "workspaces")))
+	defer drainTestEngine(t, e)
 	r, err := e.Start(wf.ID, "")
 	if err != nil {
 		t.Fatal(err)
