@@ -16,14 +16,7 @@ func TestAutomaticSOPSandboxRunsSelectedToolchain(t *testing.T) {
 		t.Skip("native sandbox unavailable")
 	}
 	e, store := retryEngine(t)
-	// Terminal status can precede the last checkpoint and sandbox cleanup.
-	t.Cleanup(func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-		if err := e.Drain(ctx); err != nil {
-			t.Errorf("drain selected toolchain: %v", err)
-		}
-	})
+	defer drainTestEngine(t, e)
 	profile := domain.SandboxProfile{
 		ID: "project-toolchain", Name: "Project toolchain", ProjectID: "platform", Driver: domain.SandboxDriverNative,
 		Environment: map[string]string{"SOP_TOOLCHAIN_TEST": "selected"},

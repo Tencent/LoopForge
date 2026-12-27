@@ -204,6 +204,7 @@ func TestSOPNodeReattachesChildAfterDrain(t *testing.T) {
 	}
 
 	b := New(s, runtime.NewManagerWithLimit(root, 2))
+	defer drainTestEngine(t, b)
 	b.ConfigureExecution("worker-b", "shared-host", 2*time.Second, true)
 	if claimed := b.ResumeInterruptedRuns(); len(claimed) != 2 {
 		t.Fatalf("claimed %v", claimed)

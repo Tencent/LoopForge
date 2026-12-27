@@ -457,6 +457,19 @@ func TestWaitingRunArchivesPreviewAfterBuild(t *testing.T) {
 	}
 }
 
+type previewReleaseObserver struct {
+	preview.Host
+	released chan string
+}
+
+func (o *previewReleaseObserver) ReleaseWorkspace(id string) {
+	o.Host.ReleaseWorkspace(id)
+	select {
+	case o.released <- id:
+	default:
+	}
+}
+
 func TestMultiRepositoryPreviewBuildArchivesItsAttempt(t *testing.T) {
 	store, err := repo.OpenTest()
 	if err != nil {
@@ -472,7 +485,9 @@ func TestMultiRepositoryPreviewBuildArchivesItsAttempt(t *testing.T) {
 		t.Fatal(err)
 	}
 	engine := New(store, runtime.NewManager(t.TempDir()))
-	enablePreview(t, engine, store)
+	defer drainTestEngine(t, engine)
+	released := make(chan string, 1)
+	enablePreview(t, engine, store).SetHost(&previewReleaseObserver{Host: engine, released: released})
 	var repositories []domain.RepositoryContext
 	for _, name := range []string{"shop", "admin"} {
 		source := t.TempDir()
@@ -514,6 +529,16 @@ func TestMultiRepositoryPreviewBuildArchivesItsAttempt(t *testing.T) {
 	}
 	if archived.Status != domain.PreviewReady || archived.SourcePath != plan.SourcePath || archived.FileCount != 3 {
 		t.Fatalf("archive did not include both sites and their index: %+v", archived)
+	}
+	// A ready archive is visible before its background publisher releases
+	// the workspace. Drain waits for the scheduler, not for this callback.
+	select {
+	case id := <-released:
+		if id != run.ID {
+			t.Fatalf("released %s instead of %s", id, run.ID)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("preview did not complete workspace release")
 	}
 }
 
