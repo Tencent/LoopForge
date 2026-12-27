@@ -135,8 +135,9 @@ func TestMySQLRunnerTaskExpiryLocks(t *testing.T) {
 		// Hold the same primary-key lock as a renewal. Release it without
 		// extending the lease to model a renewal that never finished.
 		err := s.DB.Transaction(func(tx *gorm.DB) error {
-			if _, ok := s.takeRunnerTaskForLease(tx, held, prefix); !ok {
-				t.Fatal("could not lock task for renewal")
+			var row runnerTaskRow
+			if err := s.RunnersRepo.locking(tx).Select("id").Where("id = ? AND lease_owner = ? AND status = ?", held, prefix, domain.RunnerTaskRunning).Take(&row).Error; err != nil {
+				return fmt.Errorf("lock task for renewal: %w", err)
 			}
 			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 			defer cancel()
