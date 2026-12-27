@@ -4,7 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log"
 	"strings"
+	"time"
 
 	"agentflow/internal/domain"
 )
@@ -75,13 +77,33 @@ func (b *eventBatcher) flushAsync(ctx context.Context) {
 	}()
 }
 
-func (b *eventBatcher) flush(ctx context.Context) {
+func (b *eventBatcher) flush(ctx context.Context) error {
 	b.sender.Lock()
 	defer b.sender.Unlock()
-	b.send(ctx, b.takeEvents())
+	return b.send(ctx, b.takeEvents())
 }
 
-func (b *eventBatcher) send(ctx context.Context, pending []domain.RunnerTaskEvent) {
+// No next tick will pick up an unacknowledged suffix after process exit.
+// Preserve the original final attempt even on shutdown. Give only transient
+// failures two extra attempts sharing one short, cancelable budget. Never
+// replay the command or change its result because an event upload failed.
+func (b *eventBatcher) flushFinal(ctx context.Context) {
+	err := b.flush(context.Background())
+	if err == nil {
+		return
+	}
+	retryCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	if retryFailedTransfer(retryCtx, err, func() error { return b.flush(retryCtx) }) != nil {
+		b.mu.Lock()
+		count := len(b.buf)
+		b.mu.Unlock()
+		// The response body may contain user output. Log only task ID and count.
+		log.Printf("runner task %q ended with %d unacknowledged events", b.taskID, count)
+	}
+}
+
+func (b *eventBatcher) send(ctx context.Context, pending []domain.RunnerTaskEvent) error {
 	for len(pending) > 0 {
 		n := nextEventBatch(pending)
 		if err := b.client.SendEvents(ctx, b.taskID, pending[:n]); err != nil {
@@ -93,11 +115,12 @@ func (b *eventBatcher) send(ctx context.Context, pending []domain.RunnerTaskEven
 			}
 			b.buf = append(pending, b.buf...)
 			b.mu.Unlock()
-			return
+			return err
 		}
 		clear(pending[:n])
 		pending = pending[n:]
 	}
+	return nil
 }
 
 // Only the last resultTailBytes of newline-joined raw stdout can be returned.

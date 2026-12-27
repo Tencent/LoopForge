@@ -115,7 +115,7 @@ func (d *Daemon) executeSandboxProcess(ctx context.Context, task domain.RunnerTa
 				err = errors.New("无法确认 Docker 任务已退出，请在执行机器核实后重试")
 			}
 			batcher.finalizeProtocol(err == nil)
-			batcher.flush(context.Background())
+			batcher.flushFinal(ctx)
 			result := execResult{result: batcher.taskResult(completed.output), dockerExit: completed.dockerExit}
 			if result.dockerExit == domain.RunnerDockerExitUnconfirmed {
 				result.status, result.errMsg = domain.RunnerTaskFailed, err.Error()
@@ -428,7 +428,7 @@ func (d *Daemon) executeHostCommand(ctx context.Context, task domain.RunnerTask,
 			}
 			batcher.addObservation(domain.TelemetryEvent{Category: "process", Name: "process.finished", Phase: "finish", Level: level, Message: fmt.Sprintf("executor exited %d", code), Attributes: map[string]any{"exitCode": code}})
 			batcher.finalizeProtocol(err == nil && !stalledOut)
-			batcher.flush(context.Background())
+			batcher.flushFinal(ctx)
 			result := execResult{result: batcher.taskResult(batcher.result())}
 			if stalledOut {
 				result.status = domain.RunnerTaskFailed
