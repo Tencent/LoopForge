@@ -1243,10 +1243,10 @@ func (r *RunsRepo) writeRunOnce(run domain.Run, lockKey string, guard ...runWrit
 }
 
 func (r *RunsRepo) persistRun(tx *gorm.DB, run domain.Run, current runRow) error {
+	// Scan into exported fields. Otherwise GORM leaves all cursors zero
+	// and replays historical events and their notification work on each save.
 	var cur struct {
-		logs      int64
-		telemetry int64
-		events    int64
+		Logs, Telemetry, Events int64
 	}
 	if current.ID != "" {
 		if err := tx.Raw(`SELECT
@@ -1294,8 +1294,8 @@ func (r *RunsRepo) persistRun(tx *gorm.DB, run domain.Run, current runRow) error
 		}
 	}
 	// Events: append-only by index.
-	if int64(len(run.Events)) > cur.events {
-		for i := cur.events; i < int64(len(run.Events)); i++ {
+	if int64(len(run.Events)) > cur.Events {
+		for i := cur.Events; i < int64(len(run.Events)); i++ {
 			ev := run.Events[i]
 			if err := r.notifications.enqueueRunNotifications(tx, run, ev, i); err != nil {
 				return err
@@ -1313,25 +1313,11 @@ func (r *RunsRepo) persistRun(tx *gorm.DB, run domain.Run, current runRow) error
 			return err
 		}
 	}
-	for _, ev := range run.Telemetry {
-		if ev.Sequence == 0 || ev.Sequence <= cur.telemetry {
-			continue
-		}
-		if err := upsert(tx, "run_telemetry", map[string]any{
-			"run_id": run.ID, "seq": ev.Sequence, "payload": mustJSON(ev),
-		}); err != nil {
-			return err
-		}
+	if err := writeProgressRows(tx, "run_telemetry", run.ID, cur.Telemetry, run.Telemetry, func(ev *domain.TelemetryEvent) int64 { return ev.Sequence }); err != nil {
+		return err
 	}
-	for _, rec := range run.Logs {
-		if rec.Sequence == 0 || rec.Sequence <= cur.logs {
-			continue
-		}
-		if err := upsert(tx, "run_logs", map[string]any{
-			"run_id": run.ID, "seq": rec.Sequence, "payload": mustJSON(rec),
-		}); err != nil {
-			return err
-		}
+	if err := writeProgressRows(tx, "run_logs", run.ID, cur.Logs, run.Logs, func(rec *domain.LogRecord) int64 { return rec.Sequence }); err != nil {
+		return err
 	}
 	return writeRunArtifacts(tx, run)
 }

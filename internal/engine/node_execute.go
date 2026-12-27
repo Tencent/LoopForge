@@ -719,7 +719,7 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 			sb.nodeMu.Unlock()
 		}
 	}()
-	sink := func(event domain.TelemetryEvent) { e.observe(runID, node.ID, event) }
+	sink := e.executionSink(runID, node.ID, executionGeneration, executionAttempt)
 	// gateExec runs a verification-gate command. In cloud mode it executes in
 	// the control-plane sandbox; when the Agent is bound to a CLI Runner
 	// (执行器) it is dispatched to that machine so gates run next to the CLI
