@@ -204,3 +204,25 @@ func TestActiveWorkflowRunsAndCleanupFilters(t *testing.T) {
 		t.Fatalf("FailedRunnerCleanupRunIDs = %v, want r1 and r2", failedCleanup)
 	}
 }
+
+func TestRunSummariesOrderEqualTimestampsByID(t *testing.T) {
+	t.Parallel()
+	s, err := OpenTest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(s.Close)
+	when := time.Now().UTC().Truncate(time.Second)
+	for _, id := range []string{"first", "third", "second"} {
+		if err := s.PutRun(domain.Run{ID: id, Status: "succeeded", CreatedAt: when}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, err := s.RunSummaries()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 3 || got[0].ID != "third" || got[1].ID != "second" || got[2].ID != "first" {
+		t.Fatalf("wrong order for tied timestamps: %v", got)
+	}
+}

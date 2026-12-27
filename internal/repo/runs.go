@@ -184,13 +184,20 @@ func isAlignOnlyHeader(run domain.Run) bool {
 // "running" or "waiting" states without hydrating nodes or artifacts.
 func (r *RunsRepo) ActiveWorkflowRuns(workflowID string) []domain.Run {
 	var rows []runRow
-	if err := r.DB.Where("workflow_id = ? AND status IN ?", workflowID, []string{"running", "waiting"}).Order("created_at DESC, id DESC").Find(&rows).Error; err != nil {
+	if err := r.DB.Where("workflow_id = ? AND status IN ?", workflowID, []string{"running", "waiting"}).Find(&rows).Error; err != nil {
 		return []domain.Run{}
 	}
 	out := make([]domain.Run, 0, len(rows))
 	for _, row := range rows {
 		out = append(out, runFromRow(row))
 	}
+	// Sorting full headers in MySQL can exhaust sort_buffer_size.
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].CreatedAt.Equal(out[j].CreatedAt) {
+			return out[i].ID > out[j].ID
+		}
+		return out[i].CreatedAt.After(out[j].CreatedAt)
+	})
 	return out
 }
 
@@ -262,40 +269,14 @@ func (r *RunsRepo) runSummariesFor(filter domain.AnalyticsFilter, issueID string
 			'collaborationMode', JSON_UNQUOTE(JSON_EXTRACT(snapshot, '$.collaborationMode')), 'status', JSON_UNQUOTE(JSON_EXTRACT(snapshot, '$.status')),
 			'version', JSON_EXTRACT(snapshot, '$.version'), 'publishedRevision', JSON_EXTRACT(snapshot, '$.publishedRevision')) AS snapshot`
 	}
-	// Sort only the narrow id/timestamp projection. Fetching JSON/TEXT columns
-	// in the sorted query makes MySQL filesort materialize wide rows.
-	var ordered []struct {
-		ID      string     `gorm:"column:id"`
-		Created *time.Time `gorm:"column:created_at"`
-	}
-	if err := q.Model(&runRow{}).Select("id", "created_at").Order("created_at DESC, id DESC").Find(&ordered).Error; err != nil {
+	// Read each filtered header once. The final in-memory sort below
+	// preserves newest-first ordering and its ID tie-breaker without a
+	// MySQL filesort over JSON/TEXT columns or a second header fetch.
+	if err := q.Select("id", "kind", "workflow_id", "status", "admission_state", "queue_entered_at", "quota_exempt", "cancel_requested", "pause_requested", "human_context", "revision", "SUBSTR(input, 1, 500) AS input", "repository", "repositories", snapshotExpr, "execution_context", "usage_json", "tool_calls", "telemetry_sequence", "log_sequence", "owner_instance_id", "lease_until", "execution_generation", "workspace_host", "workspace_root", "workspace_cleaned_at", "created_at", "updated_at").Find(&rows).Error; err != nil {
 		return nil, nil, err
 	}
-	orderedIDs := make([]string, 0, len(ordered))
-	for _, item := range ordered {
-		orderedIDs = append(orderedIDs, item.ID)
-	}
-	for start := 0; start < len(orderedIDs); start += 500 {
-		end := start + 500
-		if end > len(orderedIDs) {
-			end = len(orderedIDs)
-		}
-		var batch []runRow
-		if err := r.DB.Where("id IN ?", orderedIDs[start:end]).Select("id", "kind", "workflow_id", "status", "admission_state", "queue_entered_at", "quota_exempt", "cancel_requested", "pause_requested", "human_context", "revision", "SUBSTR(input, 1, 500) AS input", "repository", "repositories", snapshotExpr, "execution_context", "usage_json", "tool_calls", "telemetry_sequence", "log_sequence", "owner_instance_id", "lease_until", "execution_generation", "workspace_host", "workspace_root", "workspace_cleaned_at", "created_at", "updated_at").Find(&batch).Error; err != nil {
-			return nil, nil, err
-		}
-		rows = append(rows, batch...)
-	}
-	rowByID := make(map[string]runRow, len(rows))
-	for _, row := range rows {
-		rowByID[row.ID] = row
-	}
 	candidates := make([]domain.Run, 0, len(rows))
-	for _, id := range orderedIDs {
-		row, ok := rowByID[id]
-		if !ok {
-			continue
-		}
+	for _, row := range rows {
 		run := runFromRow(row)
 		if run.ExecutionContext.IsEvolutionReplay() && !filter.IncludeEvolutionReplays {
 			continue
@@ -344,8 +325,9 @@ func (r *RunsRepo) runSummariesFor(filter domain.AnalyticsFilter, issueID string
 		return nil, nil, err
 	}
 	now := time.Now().UTC()
-	out := make([]domain.Run, 0, len(candidates))
-	for _, run := range candidates {
+	out := candidates
+	for i := range out {
+		run := &out[i]
 		// Keep only the summary fields of each node (drop heavy output).
 		for nodeID, node := range nodes[run.ID] {
 			if run.Nodes == nil {
@@ -357,9 +339,8 @@ func (r *RunsRepo) runSummariesFor(filter domain.AnalyticsFilter, issueID string
 			run.Nodes = map[string]*domain.NodeRun{}
 		}
 		run.ArtifactCount = artifactCounts[run.ID]
-		timing := domain.ComputeRunTiming(run, timingEvents[run.ID], now)
+		timing := domain.ComputeRunTiming(*run, timingEvents[run.ID], now)
 		run.Timing = &timing
-		out = append(out, run)
 	}
 	sort.Slice(out, func(i, j int) bool {
 		if out[i].CreatedAt.Equal(out[j].CreatedAt) {
