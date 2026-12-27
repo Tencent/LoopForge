@@ -295,51 +295,42 @@ func (e *Engine) cleanupWorkspace(run domain.Run, now time.Time) {
 	log.Printf("cleaned workspace %s", run.ID)
 }
 
+// Cancellation can precede the first task claim. Neither a branch name nor
+// the intent to create one proves that this run created a remote ref or that
+// its tip still belongs to us. Leave remote refs to explicit Git operations.
 func (e *Engine) cleanupCancelledRunBranches(run domain.Run) {
-	if len(domain.ResolveRunDeliveryMRs(run, nil)) > 0 {
+	if !sharesWorkspace(run) || len(domain.ResolveRunDeliveryMRs(run, nil)) > 0 {
+		return
+	}
+	ownerRoot := ""
+	if e.sandboxes != nil {
+		ownerRoot = e.sandboxes.RunWorkspace(workspaceRunID(run))
+	}
+	if ownerRoot == "" {
+		_, ownerRoot = e.workspaceBind(run)
+	}
+	if ownerRoot == "" {
 		return
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
-	shared := sharesWorkspace(run)
-	ownerRoot := ""
-	if shared {
-		if e.sandboxes != nil {
-			ownerRoot = e.sandboxes.RunWorkspace(workspaceRunID(run))
-		}
-		if ownerRoot == "" {
-			_, ownerRoot = e.workspaceBind(run)
-		}
-	}
 	for _, rc := range run.RepositoryContexts() {
 		branch := strings.TrimSpace(rc.WorkBranch)
-		if branch == "" || rc.ReadOnly || rc.RequireExistingWorkBranch || branch == strings.TrimSpace(rc.BaseBranch) {
+		if branch == "" || !rc.CreateNewWorkBranch || rc.ReadOnly || rc.RequireExistingWorkBranch || branch == strings.TrimSpace(rc.BaseBranch) {
 			continue
 		}
-		if !rc.CreateNewWorkBranch && !strings.HasPrefix(branch, domain.DefaultWorkBranchPrefix) {
+		dir, ok := workspaceRepoDir(ownerRoot, rc.WorkspaceDir)
+		if !ok {
+			log.Printf("skip cancelled local branch cleanup %s: invalid workspace dir %q", branch, rc.WorkspaceDir)
 			continue
 		}
-		if shared && ownerRoot != "" {
-			dir, ok := workspaceRepoDir(ownerRoot, rc.WorkspaceDir)
-			if !ok {
-				log.Printf("skip cancelled local branch cleanup %s: invalid workspace dir %q", branch, rc.WorkspaceDir)
-			} else if _, err := os.Stat(filepath.Join(dir, ".git")); err == nil {
-				if deleted, err := gitwork.CleanupLocalSOPBranch(ctx, dir, branch, rc.BaseBranch); err != nil {
-					log.Printf("cleanup cancelled local branch %s in %s: %v", branch, dir, err)
-				} else if deleted {
-					log.Printf("cleaned cancelled local branch %s in %s", branch, dir)
-				}
-			}
-		}
-		remote := repositoryCheckoutRemote(rc)
-		if remote == "" {
+		if _, err := os.Stat(filepath.Join(dir, ".git")); err != nil {
 			continue
 		}
-		gitCtx := e.gitContextForRepository(ctx, run.ExecutionContext.ResponsibleUserID, rc, remote)
-		if deleted, err := gitwork.DeleteRemoteWorkBranch(gitCtx, remote, branch); err != nil {
-			log.Printf("cleanup cancelled remote branch %s on %s: %v", branch, rc.Name, err)
+		if deleted, err := gitwork.CleanupLocalSOPBranch(ctx, dir, branch, rc.BaseBranch); err != nil {
+			log.Printf("cleanup cancelled local branch %s in %s: %v", branch, dir, err)
 		} else if deleted {
-			log.Printf("cleaned cancelled remote branch %s on %s", branch, rc.Name)
+			log.Printf("cleaned cancelled local branch %s in %s", branch, dir)
 		}
 	}
 }
@@ -376,26 +367,6 @@ func workspaceRepoDir(ownerRoot, sub string) (string, bool) {
 		return "", false
 	}
 	return dir, true
-}
-
-func (e *Engine) gitContextForRepository(ctx context.Context, userID int64, repository domain.RepositoryContext, remote string) context.Context {
-	ctx = withRepositoryGit(ctx, repository)
-	if gitwork.UsesSSH(ctx) {
-		return gitwork.WithSSHKeys(e.withSSHKnownHosts(ctx), e.repo.GitSSHKeysForRemotes(userID, []string{remote}))
-	}
-	if endpoint, ok := gitwork.GitHTTPRemoteEndpoint(remote); ok {
-		if endpoint.Scheme == "http" {
-			if allowed, err := e.repo.PlatformGitHTTPHostAuthorized(ctx, endpoint.Authority); err != nil || !allowed {
-				return ctx
-			}
-		}
-		if credential, ok := e.repo.GitHTTPCredentialForHost(ctx, userID, endpoint.Scope()); ok {
-			return gitwork.WithHTTPCredentials(ctx, map[string]gitwork.HTTPCredential{
-				endpoint.Scope(): {Username: credential.GitUsername(), Token: credential.Token},
-			})
-		}
-	}
-	return ctx
 }
 
 func (e *Engine) reclaimLocalRunWorkspace(runID string, retainCache bool) error {
