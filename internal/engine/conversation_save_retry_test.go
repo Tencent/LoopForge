@@ -129,3 +129,19 @@ func TestWorkspaceSaveLeaseChecksOwnerAndExpiry(t *testing.T) {
 		})
 	}
 }
+
+func TestWorkspaceSaveLeaseCannotPublishWithoutToken(t *testing.T) {
+	e, id := checkpointFixture(t)
+	run, _ := e.repo.RunState(id)
+	owner, err := e.BeginConversationWorkspaceUse(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := e.saveConversationWorkspace(t.Context(), run, "", nil); !errors.Is(err, repo.ErrWorkspaceInUse) {
+		t.Fatalf("missing token: %v", err)
+	}
+	meta, ok := e.repo.WorkspaceCheckpoint(id)
+	if !ok || meta.LeaseToken != owner || meta.SavedAt != nil {
+		t.Fatal("tokenless save published a checkpoint or changed ownership")
+	}
+}
