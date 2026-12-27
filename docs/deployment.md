@@ -117,6 +117,19 @@ For a private registry, mirror the matching platform, MySQL and browser images a
 
 The Docker sandbox reuses images for identical Dockerfiles and build-context files. Host-side Git preparation for new runs uses a private repository cache where available. Each checkout authenticates to its remote and is independent of the cache after preparation. Repository settings can select a preferred sandbox for LOOPs configured to choose a sandbox automatically. All repositories in one run share that run’s sandbox.
 
+For depth-one requests, a new private mirror fetches just the selected branch and its reachable tags. A later full-history checkout rebuilds that mirror from the authenticated origin. Allow for the cost of the first full fetch and temporary space for the replacement. Existing full mirrors stay full. The checked-out workspace keeps independent objects. Git servers that reject shallow clones follow the full-history fallback.
+
+The platform and Runner accept `AGENTFLOW_REPOSITORY_CACHE_IDLE` on the host performing the checkout. Automatic removal is disabled when unset or set to `0`. For example, `720h` schedules a daily pass for disposable mirrors idle for 30 days, starting ten minutes after launch. The minimum is `24h`. Invalid values disable the pass. For a separately installed Runner set the variable on the service and restart it. Set `0` and restart to disable future passes.
+
+Use the same OS user, deployment namespace and absolute workspace root as the running process. In the platform container the executable is `/app/bin/loopforge-cache`. Build a separate host copy with `go build -o loopforge-cache ./cmd/loopforge-cache` if needed.
+
+```sh
+loopforge-cache -workspace-root "$WORKSPACE_ROOT" -report -top 0 -json
+loopforge-cache -workspace-root "$WORKSPACE_ROOT" -idle 720h
+```
+
+The report scans disk usage and can take time on a large checkout. The second command previews eligible mirrors. Add `-target-bytes` to select the oldest whole mirrors up to a space goal. Only add `-apply` after reviewing the preview. The command rechecks ownership, marker, lock and file types. It skips busy, unmarked and linked mirrors. It never removes run files, work branches, checkpoints or database logs. An evicted cache needs network access and valid credentials at the next checkout.
+
 Set `AGENTFLOW_WORKSPACE_IDLE_TIMEOUT` to a Go duration such as `4h` when eligible workspaces should stay available longer between runs. The default is `1h`. Keep this setting consistent across API and worker instances. Checkpoint restores still recreate dependencies excluded from the checkpoint archive.
 
 Enable **Keep dependency download cache** on a platform-hosted Docker sandbox profile to let the same run reuse package downloads when its workspace is restored on the same host. The cache belongs to that workspace, sandbox profile and Docker image. npm, pnpm, Yarn Berry, pip and Go can use it through their cache settings. Yarn Berry uses the mount for its global cache or download mirror and honors the project's local cache settings, including committed zero-install cache files. Environment setup runs again when Docker recreates the sandbox and can reinstall dependencies from the cached downloads. Caches live beside the workspaces and final cleanup removes them. Abandoned caches become eligible for removal after seven days. Runner-hosted tasks, remote Docker daemons, privileged, read-only and offline sandboxes, and containers with a configured storage limit use normal package downloads.
