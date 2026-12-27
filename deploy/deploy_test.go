@@ -112,7 +112,7 @@ exit 0
 		t.Fatalf("user manager was not started before enable: %s", logText)
 	}
 	unit, err := os.ReadFile(filepath.Join(home, ".config/systemd/user/agentflow-runner.service"))
-	if err != nil || !strings.Contains(string(unit), "Restart=always") {
+	if err != nil || !strings.Contains(string(unit), "Restart=always") || !strings.Contains(string(unit), "Environment=AGENTFLOW_RUNNER_SERVICE=1") {
 		t.Fatalf("user unit missing: %q %v", unit, err)
 	}
 	if want := `"--workspace" "` + home + `/LoopForge Data %%i $$CACHE \"one\"\\repo"`; !strings.Contains(string(unit), want) {

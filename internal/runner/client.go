@@ -168,7 +168,16 @@ func (c *Client) Register(ctx context.Context, bootstrapToken string, req Regist
 	defer resp.Body.Close()
 	payload, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("register: %s", strings.TrimSpace(string(payload)))
+		// Registration can fail at a reverse proxy. Keep the status for
+		// startup retry decisions without logging an arbitrary response body.
+		detail := fmt.Sprintf("runner registration failed (HTTP %d)", resp.StatusCode)
+		switch resp.StatusCode {
+		case http.StatusUnauthorized:
+			detail += ": check the bootstrap token or rebind with a fresh runner binding code"
+		case http.StatusForbidden:
+			detail += ": check runner registration permissions before rebinding"
+		}
+		return nil, &runnerHTTPError{status: resp.StatusCode, detail: detail}
 	}
 	if err := json.Unmarshal(payload, &out); err != nil {
 		return nil, fmt.Errorf("decode register response: %w", err)

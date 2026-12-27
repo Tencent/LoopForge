@@ -911,10 +911,11 @@ if [[ "$UPGRADE" == "1" ]]; then
         /usr/bin/plutil -insert ProgramArguments -string -auto-update=false -append "$PLIST"
       fi
     fi
+    if ! /usr/bin/plutil -type EnvironmentVariables "$PLIST" >/dev/null 2>&1; then
+      /usr/bin/plutil -insert EnvironmentVariables -dictionary "$PLIST"
+    fi
+    /usr/bin/plutil -replace EnvironmentVariables.AGENTFLOW_RUNNER_SERVICE -string 1 "$PLIST"
     if [[ "$AGENTFLOW_RUNNER_BINARY" == *"{os}"* ]]; then
-      if ! /usr/bin/plutil -type EnvironmentVariables "$PLIST" >/dev/null 2>&1; then
-        /usr/bin/plutil -insert EnvironmentVariables -dictionary "$PLIST"
-      fi
       /usr/bin/plutil -replace EnvironmentVariables.AGENTFLOW_RUNNER_BINARY -string "$AGENTFLOW_RUNNER_BINARY" "$PLIST"
     elif /usr/bin/plutil -type EnvironmentVariables.AGENTFLOW_RUNNER_BINARY "$PLIST" >/dev/null 2>&1; then
       /usr/bin/plutil -remove EnvironmentVariables.AGENTFLOW_RUNNER_BINARY "$PLIST"
@@ -1001,6 +1002,7 @@ EOF
     cat >> "$PLIST" <<EOF
   </array>
   <key>EnvironmentVariables</key><dict>
+    <key>AGENTFLOW_RUNNER_SERVICE</key><string>1</string>
     <key>PATH</key><string>$(xml_escape "$USER_PATH")</string>
     <key>AGENTFLOW_GATE_MCP_BINARY</key><string>$(xml_escape "$GATE_BINARY_PATTERN")</string>
     <key>AGENTFLOW_RUNNER_BINARY</key><string>$(xml_escape "$AGENTFLOW_RUNNER_BINARY")</string>
@@ -1022,6 +1024,7 @@ EOF
       echo "After=network-online.target"
       echo ""
       echo "[Service]"
+      echo "Environment=AGENTFLOW_RUNNER_SERVICE=1"
       echo "Environment=PATH=${USER_PATH}"
       echo "Environment=AGENTFLOW_GATE_MCP_BINARY=${GATE_BINARY_PATTERN}"
       printf 'ExecStart=%s' "$(systemd_exec_arg "$BINARY")"
