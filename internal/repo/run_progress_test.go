@@ -81,3 +81,25 @@ func TestRunProgressDoesNotRewriteCommittedHistory(t *testing.T) {
 		t.Fatalf("unexpected history %+v %+v", got.Events, got.Telemetry)
 	}
 }
+
+func TestRunProgressReplacementEventAtSameIndex(t *testing.T) {
+	t.Parallel()
+	s, err := OpenTest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	r := domain.Run{ID: "replace", WorkflowID: "wf", Status: "waiting", Events: []domain.RunEvent{{ID: "first", Type: "gate.waiting"}}}
+	if err := s.PutRun(r); err != nil {
+		t.Fatal(err)
+	}
+	r.Events = []domain.RunEvent{{ID: "second", Type: "run.succeeded"}}
+	r.Status = "succeeded"
+	if err := s.PutRun(r); err != nil {
+		t.Fatal(err)
+	}
+	got, ok := s.Run(r.ID)
+	if !ok || len(got.Events) != 1 || got.Events[0].ID != "second" || got.Events[0].Type != "run.succeeded" {
+		t.Fatalf("missing replacement %+v", got.Events)
+	}
+}

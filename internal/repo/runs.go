@@ -1247,14 +1247,22 @@ func (r *RunsRepo) persistRun(tx *gorm.DB, run domain.Run, current runRow) error
 	// and replays historical events and their notification work on each save.
 	var cur struct {
 		Logs, Telemetry, Events int64
+		LastEventID             string
 	}
 	if current.ID != "" {
 		if err := tx.Raw(`SELECT
 		COALESCE((SELECT MAX(seq) FROM run_logs WHERE run_id=?), 0) AS logs,
 		COALESCE((SELECT MAX(seq) FROM run_telemetry WHERE run_id=?), 0) AS telemetry,
-		COALESCE((SELECT MAX(seq) FROM run_events WHERE run_id=?), -1) + 1 AS events`,
-			run.ID, run.ID, run.ID).Scan(&cur).Error; err != nil {
+		COALESCE((SELECT MAX(seq) FROM run_events WHERE run_id=? AND seq<?), -1) + 1 AS events,
+        COALESCE((SELECT event_id FROM run_events WHERE run_id=? AND seq<? ORDER BY seq DESC LIMIT 1), '') AS last_event_id`,
+			run.ID, run.ID, run.ID, len(run.Events), run.ID, len(run.Events)).Scan(&cur).Error; err != nil {
 			return err
+		}
+		// A full snapshot may replace a waiting event with a different
+		// outcome at the same index. Only skip a matching history prefix.
+		// The replacement must still go through the notification outbox.
+		if cur.Events > 0 && (cur.LastEventID == "" || run.Events[cur.Events-1].ID != cur.LastEventID) {
+			cur.Events = 0
 		}
 	}
 	// On conflict only the run header is refreshed. Lease fields
