@@ -420,6 +420,18 @@ func (e *Engine) claimIdleConversationWorkspace(run domain.Run, now time.Time) (
 	if sharesWorkspace(run) {
 		return false, false, nil, nil
 	}
+	// Persist pending observations (such as finish's sandbox.closed) for this
+	// run before snapshotting and claiming cleanup so an async flush during
+	// export cannot bump Revision and fail ClaimCheckpointWorkspaceCleanup.
+	e.flushRunObservations(run.ID)
+	fresh, err := e.repo.RunWithNodes(run.ID)
+	if err != nil || fresh.ID == "" {
+		return true, false, nil, err
+	}
+	run = fresh
+	if run.Status == "running" || run.Status == "queued" {
+		return true, false, nil, nil
+	}
 	sopIdleReclaim := idleSOPStatus(run)
 	if !run.IsWorkspace() && (run.Status == "failed" || run.Status == "waiting") && !sopIdleReclaim {
 		return true, false, nil, nil

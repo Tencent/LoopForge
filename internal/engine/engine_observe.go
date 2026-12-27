@@ -67,8 +67,15 @@ func (e *Engine) flushAllObservations() {
 		return
 	}
 	for _, runID := range e.pendingObservationRunIDs() {
-		e.updateRun(runID, nil)
+		e.flushRunObservations(runID)
 	}
+}
+
+func (e *Engine) flushRunObservations(runID string) {
+	if e == nil || runID == "" {
+		return
+	}
+	e.updateRun(runID, nil)
 }
 
 func (e *Engine) pendingObservationRunIDs() []string {
