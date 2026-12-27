@@ -12,6 +12,57 @@ import (
 	"agentflow/internal/domain"
 )
 
+func TestMySQLRunSummariesWithLargeWorkflowSnapshot(t *testing.T) {
+	dsn := os.Getenv("AGENTFLOW_TEST_MYSQL_DSN")
+	if dsn == "" {
+		t.Skip("AGENTFLOW_TEST_MYSQL_DSN is not set")
+	}
+	s, err := Open(dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	suffix := time.Now().UTC().UnixNano()
+	ids := []string{fmt.Sprintf("large-snapshot-a-%d", suffix), fmt.Sprintf("large-snapshot-b-%d", suffix)}
+	defer func() {
+		for _, id := range ids {
+			_ = s.DB.Exec("DELETE FROM runs WHERE id=?", id)
+		}
+	}()
+	base := time.Now().UTC().Add(-time.Minute)
+	for i, id := range ids {
+		run := domain.Run{ID: id, WorkflowID: id, Status: "succeeded", CreatedAt: base.Add(time.Duration(i) * time.Second),
+			WorkflowSnapshot: domain.WorkflowDefinition{ID: id, Name: "large snapshot", Description: strings.Repeat("x", 400*1024)}}
+		if err := s.PutRun(run); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, err := s.RunSummariesFor(domain.AnalyticsFilter{WorkflowID: ids[0]}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Query each workflow independently above would only return one row; use the
+	// unfiltered call to verify both rows and their tie-break ordering.
+	got, err = s.RunSummariesFor(domain.AnalyticsFilter{}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var found []domain.Run
+	for _, run := range got {
+		if run.ID == ids[0] || run.ID == ids[1] {
+			found = append(found, run)
+		}
+	}
+	if len(found) != 2 || found[0].ID != ids[1] || found[1].ID != ids[0] {
+		t.Fatalf("large snapshot ordering: got=%v", found)
+	}
+	for _, run := range found {
+		if run.WorkflowSnapshot.Description != "" {
+			t.Fatalf("snapshot description was not omitted for %s", run.ID)
+		}
+	}
+}
+
 func TestMySQLReadsObserveExternalChangesWithoutReload(t *testing.T) {
 	dsn := os.Getenv("AGENTFLOW_TEST_MYSQL_DSN")
 	if dsn == "" {

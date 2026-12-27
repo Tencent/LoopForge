@@ -129,6 +129,9 @@ func (e *Engine) reconcileTerminalWorkspaceCleanup() {
 	for _, run := range e.repo.CleanedSOPRunsHoldingAdmission() {
 		visit(run)
 	}
+	for _, id := range e.repo.FailedRunnerCleanupRunIDs() {
+		visit(domain.Run{ID: id})
+	}
 }
 
 // recoverBuiltPreviewArchives covers a finished preview build that never
