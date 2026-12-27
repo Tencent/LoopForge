@@ -38,7 +38,22 @@ func (r *RunsRepo) SaveWorkspaceCheckpointStream(runID, token string, now time.T
 	return r.SaveWorkspaceCheckpointStreamContext(context.Background(), runID, token, now, source)
 }
 
+// Canceling a database/sql transaction can discard its connection. On
+// single-connection in-memory SQLite it would also drop the entire database.
+// Check for cancellation between writes and before commit there. Keep MySQL
+// lock waits and object transfers interruptible.
+func checkpointWriteDB(ctx context.Context, db *gorm.DB) *gorm.DB {
+	if db.Dialector.Name() == "sqlite" {
+		return db
+	}
+	return db.WithContext(ctx)
+}
+
 func (r *RunsRepo) SaveWorkspaceCheckpointStreamContext(ctx context.Context, runID, token string, now time.Time, source io.Reader) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	db := checkpointWriteDB(ctx, r.DB)
 	storage, err := objectstore.Configured()
 	if err != nil {
 		return err
@@ -55,7 +70,7 @@ func (r *RunsRepo) SaveWorkspaceCheckpointStreamContext(ctx context.Context, run
 			r.DB.Where("run_id = ? AND archive_id = ?", runID, id).Delete(&workspaceCheckpointChunk{})
 		}
 	}()
-	if err := r.DB.WithContext(ctx).Where("run_id = ? AND created_at < ? AND archive_id NOT IN (?)", runID, time.Now().UTC().Add(-time.Hour),
+	if err := db.Where("run_id = ? AND created_at < ? AND archive_id NOT IN (?)", runID, time.Now().UTC().Add(-time.Hour),
 		r.DB.Model(&WorkspaceCheckpoint{}).Select("COALESCE(archive_id, '')").Where("run_id = ?", runID)).Delete(&workspaceCheckpointChunk{}).Error; err != nil {
 		return err
 	}
@@ -79,7 +94,7 @@ func (r *RunsRepo) SaveWorkspaceCheckpointStreamContext(ctx context.Context, run
 			return fmt.Errorf("workspace checkpoint exceeds archive size limit")
 		}
 		var active int64
-		if err := r.DB.WithContext(ctx).Model(&WorkspaceCheckpoint{}).Where("run_id = ? AND lease_token = ? AND lease_until > ?", runID, token, time.Now().UTC()).Count(&active).Error; err != nil {
+		if err := db.Model(&WorkspaceCheckpoint{}).Where("run_id = ? AND lease_token = ? AND lease_until > ?", runID, token, time.Now().UTC()).Count(&active).Error; err != nil {
 			return err
 		}
 		if active != 1 {
@@ -92,7 +107,10 @@ func (r *RunsRepo) SaveWorkspaceCheckpointStreamContext(ctx context.Context, run
 		if chunk.ObjectToken != "" {
 			staged = append(staged, chunk.ObjectToken)
 		}
-		if err := r.DB.WithContext(ctx).Create(&chunk).Error; err != nil {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if err := db.Create(&chunk).Error; err != nil {
 			return err
 		}
 		hash.Write(buffer[:n])
@@ -104,7 +122,10 @@ func (r *RunsRepo) SaveWorkspaceCheckpointStreamContext(ctx context.Context, run
 	if size == 0 {
 		return fmt.Errorf("empty workspace checkpoint")
 	}
-	return r.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	return db.Transaction(func(tx *gorm.DB) error {
 		if _, err := r.takeRunForUpdate(tx, runID); err != nil {
 			return err
 		}
@@ -134,6 +155,9 @@ func (r *RunsRepo) SaveWorkspaceCheckpointStreamContext(ctx context.Context, run
 		// Remove obsolete and abandoned SQL staging rows. A competing
 		// writer must prove all its chunks still exist under the run lock.
 		if err := tx.Where("run_id = ? AND archive_id <> ?", runID, id).Delete(&workspaceCheckpointChunk{}).Error; err != nil {
+			return err
+		}
+		if err := ctx.Err(); err != nil {
 			return err
 		}
 		// A lost commit reply does not prove that the manifest was rolled back.

@@ -11,6 +11,7 @@ import (
 	"agentflow/internal/domain"
 	"agentflow/internal/objectstore"
 	"agentflow/internal/objectstore/s3test"
+	"gorm.io/gorm"
 )
 
 func checkpointObjectFixture(t *testing.T) (*Store, string, string) {
@@ -284,5 +285,43 @@ func TestCheckpointObjectsReplacedWriterCannotPublish(t *testing.T) {
 	report, err := s.CheckpointStorage(ctx)
 	if err != nil || report.PendingCleanup != 1 || report.ObjectParts != 1 {
 		t.Fatalf("unexpected cleanup state: %+v %v", report, err)
+	}
+}
+
+// A foreground browser operation may take over from an asynchronous save.
+// Interrupt it before publication, including in the SQL-only deployment.
+func TestCheckpointSaveCanceledDuringPublication(t *testing.T) {
+	t.Setenv("AGENTFLOW_S3_ENDPOINT", "")
+	st, id, token := checkpointObjectFixture(t)
+	previous := []byte("previous")
+	if err := st.SaveWorkspaceCheckpointStream(id, token, time.Now().UTC(), bytes.NewReader(previous)); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	interrupted := false
+	if err := st.DB.Callback().Update().Before("gorm:update").Register("test:cancel-publish", func(tx *gorm.DB) {
+		if !interrupted && tx.Statement.Table == (WorkspaceCheckpoint{}).TableName() {
+			interrupted = true
+			cancel()
+		}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	err := st.SaveWorkspaceCheckpointStreamContext(ctx, id, token, time.Now().UTC(), bytes.NewReader([]byte("replacement")))
+	if !interrupted || err == nil {
+		t.Fatalf("cancellation ignored: %v", err)
+	}
+	if _, ok := st.RunState(id); !ok {
+		t.Fatal("run disappeared after aborting publication")
+	}
+	reader, err := st.OpenWorkspaceCheckpointArchive(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reader.Close()
+	data, err := io.ReadAll(reader)
+	if err != nil || !bytes.Equal(data, previous) {
+		t.Fatalf("previous archive unavailable: %v", err)
 	}
 }

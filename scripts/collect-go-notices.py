@@ -17,6 +17,22 @@ while raw.strip():
     item, end = decoder.raw_decode(raw.lstrip())
     modules.append(item)
     raw = raw.lstrip()[end:]
+# MinIO's go.mod also requires its golangci-lint toolchain. Avoid
+# distributing a linter's own dependencies as part of the application.
+# A module can be excluded only when the SDK is its sole parent AND
+# Go confirms no package in this module (including tests) needs it.
+graph = subprocess.check_output(['go', 'mod', 'graph'], cwd=ROOT, text=True)
+parents = {}
+for edge in graph.splitlines():
+    parent, child = (module.split('@', 1)[0] for module in edge.split())
+    parents.setdefault(child, set()).add(parent)
+why = set(subprocess.check_output(['go', 'mod', 'why', '-m', 'all'], cwd=ROOT, text=True).strip().split('\n\n'))
+
+def sdk_tool_only(path):
+    unused = '# ' + path + '\n(main module does not need module ' + path + ')'
+    return parents.get(path) == {'github.com/minio/minio-go/v7'} and unused in why
+
+modules = [m for m in modules if not sdk_tool_only(m['Path'])]
 parts = ['LoopForge Go dependency license bundle\nGenerated from go.mod; retain with binary distributions.\n']
 for module in sorted(modules, key=lambda m: m['Path']):
     if module.get('Main'):

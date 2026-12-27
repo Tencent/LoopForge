@@ -26,7 +26,10 @@ func (pendingObjectRow) TableName() string { return "checkpoint_object_gc" }
 func stageObject(ctx context.Context, db *gorm.DB, s *objectstore.Store, runID, identity, digest string, data []byte) (string, error) {
 	token := s.NewToken()
 	row := pendingObjectRow{Token: token, RunID: runID, Identity: identity, Due: time.Now().UTC().Add(24 * time.Hour)}
-	if err := db.WithContext(ctx).Create(&row).Error; err != nil {
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
+	if err := checkpointWriteDB(ctx, db).Create(&row).Error; err != nil {
 		return "", err
 	}
 	if err := s.Upload(ctx, identity, token, data, digest); err != nil {
