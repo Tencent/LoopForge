@@ -219,6 +219,12 @@ image store. Other creation errors are reported normally.
 
 Image builds and browser sidecars run separately from the workspace container.
 
+### Preparing multiple repositories
+
+New, independent remote checkouts in separate first-level directories on the same host can run two at a time per workspace. Set `AGENTFLOW_REPOSITORY_CLONE_CONCURRENCY=1` for serial preparation on a constrained host. Values above four are capped at four. Configure each external Runner service separately from the Compose platform.
+
+Local sources, existing targets, duplicate directories or repositories, ambiguous paths, shared sandbox Git and explicit Runner refreshes stay sequential. A failure stops new work. In-flight checkouts finish before the caller receives the error. Repository initialization that may publish a branch waits for earlier checkouts to succeed.
+
 ### Slow networks: clone and image build limits
 
 Cloning a repository and building a custom sandbox image report progress while they work, and their errors keep the last lines of Git or Docker output. Conversations show the current Docker build step on the platform and on connected runners. A long, quiet Dockerfile step can continue until its caller or a configured limit stops the build. All settings take Go durations such as `90s` or `20m`. `0` turns a limit off. Set the variables on the platform process or execution machine that runs the command.

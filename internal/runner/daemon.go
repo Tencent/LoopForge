@@ -1425,6 +1425,18 @@ func bindInvocationCredentials(inv *domain.RunnerInvocation, bindings []runtime.
 // workspace root. Later invocations and gates reuse the existing checkout
 // (once per workspace).
 func checkoutInvocationRepositories(ctx context.Context, workspace string, inv *domain.RunnerInvocation, refreshClean ...bool) error {
+	repos := invocationRepositories(inv)
+	if len(repos) < 2 || (len(refreshClean) > 0 && refreshClean[0]) {
+		return checkoutRepositoryGroup(ctx, workspace, inv, refreshClean...)
+	}
+	return gitwork.PrepareCheckouts(ctx, workspace, invocationRepositoryContexts(inv), func(ctx context.Context, i int) error {
+		one := *inv
+		one.Repositories = repos[i : i+1 : i+1]
+		return checkoutRepositoryGroup(ctx, workspace, &one)
+	})
+}
+
+func checkoutRepositoryGroup(ctx context.Context, workspace string, inv *domain.RunnerInvocation, refreshClean ...bool) error {
 	if inv == nil {
 		return nil
 	}
