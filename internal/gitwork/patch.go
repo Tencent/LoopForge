@@ -11,7 +11,6 @@ import (
 	"sort"
 	"strconv"
 	"strings"
-	"sync"
 )
 
 // MaxPatchBytes bounds one repository-patch inventory; it matches the
@@ -470,33 +469,12 @@ func parseNumstatLine(line string) (path string, added, deleted int, binary, ok 
 	return path, added, deleted, false, true
 }
 
-var patchWorkspaceLocks sync.Map // absolute checkout path -> closed on release
+var patchWorkspaceLocks WorkspaceLocks
 
-// Parallel nodes share the index. A canceled waiter must not acquire it later
-// and write intent-to-add entries after its task lease has ended.
+// Parallel branches can reach the same index via different workspace paths.
+// A canceled waiter must never stage files after its task lease has ended.
 func lockPatchWorkspace(ctx context.Context, workspace string) (func(), error) {
-	key := filepath.Clean(workspace)
-	if abs, err := filepath.Abs(key); err == nil {
-		key = abs
-	}
-	done := make(chan struct{})
-	for {
-		if err := ctx.Err(); err != nil {
-			return nil, err
-		}
-		current, busy := patchWorkspaceLocks.LoadOrStore(key, done)
-		if !busy {
-			return func() {
-				patchWorkspaceLocks.Delete(key)
-				close(done)
-			}, nil
-		}
-		select {
-		case <-ctx.Done():
-			return nil, ctx.Err()
-		case <-current.(chan struct{}):
-		}
-	}
+	return patchWorkspaceLocks.Lock(ctx, workspace)
 }
 
 func isObjectID(s string) bool {

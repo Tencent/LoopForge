@@ -271,7 +271,35 @@ func TestPatchWorkspaceWaitHonorsCancellationAndReleasesEntry(t *testing.T) {
 		t.Error("canceled waiter did not exit")
 	}
 	unlock()
-	if _, ok := patchWorkspaceLocks.Load(dir); ok {
+	patchWorkspaceLocks.mu.Lock()
+	defer patchWorkspaceLocks.mu.Unlock()
+	if _, ok := patchWorkspaceLocks.entries[workspaceLockKey(dir)]; ok {
 		t.Error("unused patch lock retained")
+	}
+}
+
+func TestPatchWorkspaceAliasesDoNotRaceOnIndex(t *testing.T) {
+	root := t.TempDir()
+	work := filepath.Join(root, "work")
+	alias := filepath.Join(root, "alias")
+	if err := os.Mkdir(work, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(work, alias); err != nil {
+		t.Fatal(err)
+	}
+	unlock, err := lockPatchWorkspace(t.Context(), work)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer unlock()
+	ctx, cancel := context.WithTimeout(t.Context(), 60*time.Millisecond)
+	defer cancel()
+	release, err := lockPatchWorkspace(ctx, alias)
+	if release != nil {
+		release()
+	}
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("duplicate writer acquired the same index through an alias: %v", err)
 	}
 }
