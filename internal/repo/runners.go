@@ -110,7 +110,7 @@ func runnerTaskFromRow(row runnerTaskRow) domain.RunnerTask {
 		t.UpdatedAt = *row.Updated
 	}
 	var p runnerTaskPayload
-	if json.Unmarshal(row.Payload, &p) == nil {
+	if len(row.Payload) != 0 && json.Unmarshal(row.Payload, &p) == nil {
 		t.Prompt = p.Prompt
 		t.Workspace = p.Workspace
 		t.Args = p.Args
@@ -640,15 +640,27 @@ type RunnerTaskListItem struct {
 // management projection bounds the bytes transferred from the database too.
 // PublicRunnerTask still needs to be applied before returning items over HTTP.
 func (r *RunnersRepo) RunnerTaskList(includePayload bool) ([]RunnerTaskListItem, error) {
+	if includePayload {
+		return r.listRunnerTasks("*")
+	}
+	return r.listRunnerTasks(r.runnerTaskListProjection())
+}
+
+const runnerTaskStatusColumns = `id, runner_id, provider, status, lease_owner, lease_until,
+		desired_state, attempt, max_attempts, created_at, updated_at`
+
+// RunnerTaskStatusList is for queue polling. Even measuring or extracting
+// fields from a large JSON payload makes InnoDB read its external pages.
+func (r *RunnersRepo) RunnerTaskStatusList() ([]RunnerTaskListItem, error) {
+	return r.listRunnerTasks(runnerTaskStatusColumns + ", 1 AS payload_omitted")
+}
+
+func (r *RunnersRepo) listRunnerTasks(columns string) ([]RunnerTaskListItem, error) {
 	// Sort IDs only. Sorting a row with embedded files can exhaust MySQL's
 	// sort buffer, even if the final result only contains a small excerpt.
 	var ids []string
 	if err := r.DB.Model(&runnerTaskRow{}).Order("created_at DESC, id DESC").Limit(200).Pluck("id", &ids).Error; err != nil || len(ids) == 0 {
 		return []RunnerTaskListItem{}, err
-	}
-	columns := "*"
-	if !includePayload {
-		columns = r.runnerTaskListProjection()
 	}
 	var rows []struct {
 		Task           runnerTaskRow `gorm:"embedded"`
@@ -683,8 +695,7 @@ func (r *RunnersRepo) runnerTaskListProjection() string {
 	for _, name := range []string{"runId", "nodeId", "action", "workspace", "startedAt", "completedAt", "prompt", "error", "result"} {
 		fields = append(fields, "'"+name+"', SUBSTR("+r.sqlPayloadJSONText(name)+", 1, 513)")
 	}
-	return fmt.Sprintf(`id, runner_id, provider, status, lease_owner, lease_until,
-		desired_state, attempt, max_attempts, created_at, updated_at,
+	return runnerTaskStatusColumns + fmt.Sprintf(`,
 		%[1]s AS payload_omitted,
 		CASE WHEN NOT (%[1]s) THEN payload
 		     WHEN JSON_VALID(payload) THEN JSON_OBJECT(%[2]s)

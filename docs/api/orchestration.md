@@ -133,6 +133,8 @@ curl -u "$AGENTFLOW_USER:$AGENTFLOW_PASS" -X POST \
 
 单条任务的 JSON 负载超过 32 KiB 时，列表标记 `payloadOmitted: true`，保留任务与运行标识、状态、租约、执行时间、退出码和简短诊断等信息。调用方若依赖大任务的调用参数、制品或完整结果，可使用 `GET /api/runners/tasks?includePayload=true` 获取原有的脱敏视图。这个选项可能返回大量数据，同样受管理员权限和提示词预览限制。Runner 领取任务时仍获得执行所需的完整内容。
 
+只查看队列状态时，管理员可用 `GET /api/runners/tasks?view=status`。它保持同样的条数和排序，只读任务 ID、执行机、提供方、状态、租约、尝试次数和创建更新时间，不读取任务 JSON。每条都标记 `payloadOmitted: true`，提示词为空，不含运行和节点 ID、输出、退出码或诊断。该视图优先于 `includePayload=true`。需要定位具体运行时请用默认列表。
+
 ## SSE 实时运行
 
 ### `GET /api/runs/{runId}/stream?after={seq}&logsAfter={seq}`

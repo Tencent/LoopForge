@@ -997,7 +997,13 @@ func (h *runnersHandlers) runnerTasksCollection(c *gin.Context) {
 	}
 	switch c.Request.Method {
 	case http.MethodGet:
-		tasks, err := h.repo.RunnerTaskList(c.Query("includePayload") == "true")
+		var tasks []repo.RunnerTaskListItem
+		var err error
+		if c.Query("view") == "status" {
+			tasks, err = h.repo.RunnerTaskStatusList()
+		} else {
+			tasks, err = h.repo.RunnerTaskList(c.Query("includePayload") == "true")
+		}
 		if err != nil {
 			c.JSON(http.StatusInternalServerError, map[string]string{"error": "读取执行机器任务失败"})
 			return
