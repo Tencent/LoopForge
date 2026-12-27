@@ -3,23 +3,11 @@ package gitwork
 import (
 	"context"
 	"fmt"
-	"path/filepath"
 	"strings"
-	"sync"
 	"time"
 )
 
-var localIdentityLocks sync.Map
-
-func workspaceIdentityMutex(workspace string) *sync.Mutex {
-	key := filepath.Clean(CommandDir(workspace))
-	if mu, ok := localIdentityLocks.Load(key); ok {
-		return mu.(*sync.Mutex)
-	}
-	fresh := &sync.Mutex{}
-	actual, _ := localIdentityLocks.LoadOrStore(key, fresh)
-	return actual.(*sync.Mutex)
-}
+var localIdentityLocks WorkspaceLocks
 
 func isGitConfigLockError(err error) bool {
 	if err == nil {
@@ -70,9 +58,11 @@ func EnsureLocalIdentity(ctx context.Context, workspace, name, email string) err
 		return nil
 	}
 
-	mu := workspaceIdentityMutex(workspace)
-	mu.Lock()
-	defer mu.Unlock()
+	unlock, err := localIdentityLocks.Lock(ctx, CommandDir(workspace))
+	if err != nil {
+		return err
+	}
+	defer unlock()
 
 	const maxAttempts = 8
 	for _, item := range items {

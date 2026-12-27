@@ -6,28 +6,14 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	goruntime "runtime"
 	"strings"
-	"sync"
 
 	"agentflow/internal/domain"
 	"agentflow/internal/gitwork"
 	"agentflow/internal/runtime"
 )
 
-type repositoryCheckoutLockEntry struct {
-	sem  chan struct{}
-	refs int
-}
-
-type repositoryCheckoutLockTable struct {
-	mu      sync.Mutex
-	entries map[string]*repositoryCheckoutLockEntry
-}
-
-var repositoryCheckoutLocks = &repositoryCheckoutLockTable{
-	entries: make(map[string]*repositoryCheckoutLockEntry),
-}
+var repositoryCheckoutLocks gitwork.WorkspaceLocks
 
 // lockRepositoryCheckout serializes repository preparation (clone, fetch,
 // branch checkout, baseline recording, and local git identity writes) per
@@ -35,103 +21,7 @@ var repositoryCheckoutLocks = &repositoryCheckoutLockTable{
 // on .git/index.lock or .git/config.lock. Waiting honors ctx cancellation, and
 // idle entries are removed when the last holder or waiter leaves.
 func lockRepositoryCheckout(ctx context.Context, workspace string) (func(), error) {
-	return repositoryCheckoutLocks.lock(ctx, workspace)
-}
-
-func (t *repositoryCheckoutLockTable) lock(ctx context.Context, workspace string) (func(), error) {
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
-	key := repositoryCheckoutLockKey(workspace)
-
-	t.mu.Lock()
-	if t.entries == nil {
-		t.entries = make(map[string]*repositoryCheckoutLockEntry)
-	}
-	entry, ok := t.entries[key]
-	if !ok {
-		entry = &repositoryCheckoutLockEntry{sem: make(chan struct{}, 1)}
-		t.entries[key] = entry
-	}
-	entry.refs++
-	t.mu.Unlock()
-
-	releaseRef := func() {
-		t.mu.Lock()
-		entry.refs--
-		if entry.refs == 0 && t.entries[key] == entry {
-			delete(t.entries, key)
-		}
-		t.mu.Unlock()
-	}
-
-	select {
-	case entry.sem <- struct{}{}:
-		if err := ctx.Err(); err != nil {
-			<-entry.sem
-			releaseRef()
-			return nil, err
-		}
-	case <-ctx.Done():
-		releaseRef()
-		return nil, ctx.Err()
-	}
-
-	var once sync.Once
-	return func() {
-		once.Do(func() {
-			<-entry.sem
-			releaseRef()
-		})
-	}, nil
-}
-
-func repositoryCheckoutLockKey(workspace string) string {
-	return canonicalRepositoryCheckoutLockKey(workspace, isCaseInsensitiveOS(goruntime.GOOS))
-}
-
-func isCaseInsensitiveOS(goos string) bool {
-	return goos == "darwin" || goos == "windows"
-}
-
-func canonicalRepositoryCheckoutLockKey(workspace string, caseInsensitive bool) string {
-	key := filepath.Clean(strings.TrimSpace(workspace))
-	if abs, err := filepath.Abs(key); err == nil {
-		key = abs
-	}
-	if resolved, err := filepath.EvalSymlinks(key); err == nil {
-		key = filepath.Clean(resolved)
-	} else if resolved, ok := resolveExistingAncestor(key); ok {
-		key = resolved
-	}
-	if caseInsensitive {
-		key = strings.ToLower(key)
-	}
-	return key
-}
-
-func resolveExistingAncestor(path string) (string, bool) {
-	var tail []string
-	cur := path
-	for {
-		parent := filepath.Dir(cur)
-		if parent == cur {
-			return "", false
-		}
-		tail = append(tail, filepath.Base(cur))
-		cur = parent
-		if resolved, err := filepath.EvalSymlinks(cur); err == nil {
-			parts := make([]string, 0, len(tail)+1)
-			parts = append(parts, filepath.Clean(resolved))
-			for i := len(tail) - 1; i >= 0; i-- {
-				parts = append(parts, tail[i])
-			}
-			return filepath.Join(parts...), true
-		}
-	}
+	return repositoryCheckoutLocks.Lock(ctx, workspace)
 }
 
 // checkoutRepositoryForPreparation prepares workspace for repository. Callers
