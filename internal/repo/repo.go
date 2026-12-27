@@ -243,6 +243,23 @@ func newStore(db *gorm.DB) *Store {
 // Open connects the store to MySQL, which is where all state lives. An empty
 // DSN is a configuration error, not a reason to invent state somewhere else.
 func Open(dsn string) (*Store, error) {
+	s, err := OpenExisting(dsn)
+	if err != nil {
+		return nil, err
+	}
+	// Incremental DDL only (missing columns/tables/indexes) via gorm's
+	// migrator. Schema baselines, data migrations and seed data are NOT run
+	// from code: they are plain SQL scripts under migrations/, applied
+	// manually by the operator.
+	if err := autoMigrateIncremental(s.DB); err != nil {
+		s.Close()
+		return nil, fmt.Errorf("auto migrate: %w", err)
+	}
+	return s, nil
+}
+
+// OpenExisting connects maintenance commands without running DDL.
+func OpenExisting(dsn string) (*Store, error) {
 	dsn = strings.TrimSpace(dsn)
 	if dsn == "" {
 		dsn = strings.TrimSpace(os.Getenv("AGENTFLOW_MYSQL_DSN"))
@@ -273,14 +290,6 @@ func Open(dsn string) (*Store, error) {
 		}
 	}
 	s := newStore(db)
-	// Incremental DDL only (missing columns/tables/indexes) via gorm's
-	// migrator. Schema baselines, data migrations and seed data are NOT run
-	// from code: they are plain SQL scripts under migrations/, applied
-	// manually by the operator.
-	if err := autoMigrateIncremental(s.DB); err != nil {
-		s.Close()
-		return nil, fmt.Errorf("auto migrate: %w", err)
-	}
 	return s, nil
 }
 
