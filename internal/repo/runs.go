@@ -562,15 +562,29 @@ func (r *RunsRepo) SupersededIssueRunIDs(issueID, keepRunID string) []string {
 // the lookup failed and no sandbox may safely be reclaimed.
 func (r *RunsRepo) LiveSandboxRunIDs() []string {
 	ids := make([]string, 0)
-	if err := r.liveSandboxRuns().Pluck("id", &ids).Error; err != nil {
+	if err := r.liveSandboxRuns("runs.id", "").Scan(&ids).Error; err != nil {
 		return nil
 	}
 	return ids
 }
 
-func (r *RunsRepo) liveSandboxRuns() *gorm.DB {
-	leased := r.DB.Model(&WorkspaceCheckpoint{}).Select("run_id").Where("lease_until > ?", time.Now().UTC())
-	return r.DB.Model(&runRow{}).Where("(workspace_cleaned_at IS NULL OR id IN (?))", leased)
+// Keep both sets in the same read snapshot. Separating the predicates lets
+// MySQL use indexes on workspace_cleaned_at and lease_until independently.
+// The sets are disjoint and there is only one checkpoint row per run.
+// Only pass constant SQL expressions to projection and filter.
+func (r *RunsRepo) liveSandboxRuns(projection, filter string) *gorm.DB {
+	selectRuns := func() *gorm.DB {
+		q := r.DB.Model(&runRow{}).Select(projection)
+		if filter != "" {
+			q = q.Where(filter)
+		}
+		return q
+	}
+	active := selectRuns().Where("runs.workspace_cleaned_at IS NULL")
+	restoring := selectRuns().
+		Joins("JOIN run_workspace_checkpoints AS cp ON cp.run_id = runs.id").
+		Where("runs.workspace_cleaned_at IS NOT NULL AND cp.lease_until > ?", time.Now().UTC())
+	return r.DB.Raw("? UNION ALL ?", active, restoring)
 }
 
 // LiveSandboxDockerfiles returns the Dockerfiles frozen into runs that still
@@ -587,7 +601,7 @@ func (r *RunsRepo) LiveSandboxDockerfiles() ([]domain.DockerfileDefinition, erro
 		ID         string
 		Dockerfile []byte
 	}
-	if err := r.liveSandboxRuns().Select("id, " + expr + " AS dockerfile").Where(expr + " IS NOT NULL").Find(&rows).Error; err != nil {
+	if err := r.liveSandboxRuns("runs.id, "+expr+" AS dockerfile", expr+" IS NOT NULL").Scan(&rows).Error; err != nil {
 		return nil, err
 	}
 	out := make([]domain.DockerfileDefinition, 0, len(rows))

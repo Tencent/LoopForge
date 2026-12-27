@@ -2,6 +2,7 @@ package repo
 
 import (
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"testing"
@@ -79,5 +80,70 @@ func TestLiveSandboxLookupDistinguishesFailureFromEmpty(t *testing.T) {
 	}
 	if ids := s.LiveSandboxRunIDs(); ids != nil {
 		t.Fatalf("failed lookup: %#v", ids)
+	}
+}
+
+func TestLiveSandboxSweepProtectsRestoresOnce(t *testing.T) {
+	s := queryTestStore(t)
+	now := time.Now().UTC()
+	future, past := now.Add(time.Hour), now.Add(-time.Hour)
+	prefix := fmt.Sprintf("live-%d-", now.UnixNano())
+	t.Cleanup(func() {
+		s.DB.Where("run_id LIKE ?", prefix+"%").Delete(&WorkspaceCheckpoint{})
+		s.DB.Where("id LIKE ?", prefix+"%").Delete(&runRow{})
+	})
+	want := map[string]int{}
+	for _, c := range []struct {
+		id             string
+		cleaned, lease *time.Time
+		live           bool
+	}{
+		{"new", nil, nil, true},
+		{"active", nil, &future, true},
+		{"expired-active", nil, &past, true},
+		{"restoring", &now, &future, true},
+		{"expired", &now, &past, false},
+		{"removed", &now, nil, false},
+		{"orphan", nil, &future, false},
+	} {
+		id := prefix + c.id
+		if c.live {
+			want[id] = 1
+		}
+		if c.id != "orphan" {
+			snapshot := []byte(fmt.Sprintf(`{"sandboxSnapshot":{"dockerfile":{"content":%q}}}`, id))
+			if err := s.DB.Create(&runRow{ID: id, Status: "waiting", Snapshot: snapshot, WorkspaceCleaned: c.cleaned}).Error; err != nil {
+				t.Fatal(err)
+			}
+		}
+		if c.lease != nil {
+			if err := s.DB.Create(&WorkspaceCheckpoint{RunID: id, LastUsedAt: now, LeaseUntil: c.lease}).Error; err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	recorder := &queryRecorder{Interface: logger.Default}
+	s.DB.Logger = recorder
+	ids := s.LiveSandboxRunIDs()
+	files, err := s.LiveSandboxDockerfiles()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(recorder.queries) != 2 {
+		t.Fatalf("want a single consistent read per inventory, got %d", len(recorder.queries))
+	}
+	live, recipes := map[string]int{}, map[string]int{}
+	for _, id := range ids {
+		if strings.HasPrefix(id, prefix) {
+			live[id]++
+		}
+	}
+	for _, file := range files {
+		if strings.HasPrefix(file.Content, prefix) {
+			recipes[file.Content]++
+		}
+	}
+	if !maps.Equal(live, want) || !maps.Equal(recipes, want) {
+		t.Fatalf("ids=%v frozen recipes=%v want=%v", live, recipes, want)
 	}
 }

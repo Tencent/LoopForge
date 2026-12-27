@@ -371,6 +371,12 @@ SQL file in the deployment's database upgrade step before starting the new binar
 If the Compose migration fails, review `docker compose --profile platform logs
 artifact-migration`, resolve the database error and rerun the upgrade.
 
+### Optional workspace sweep indexes
+
+For **MySQL 8 / InnoDB** installations where most runs have been reclaimed, review [060_workspace_sweep_indexes.sql](../migrations/060_workspace_sweep_indexes.sql) if the background sweeps still examine many rows. The indexes allow separate lookups for workspaces on disk, live restore leases and runs still holding admission. They are optional and are never installed on startup. Existing indexes with a matching leading column can already serve these lookups. Check the query plan and how many rows actually match before adding each index. A site with few historical runs may see no benefit.
+
+Allow space for the indexes, temporary files and replicated changes. Each index adds work to writes, particularly lease renewals. Test on a copy first. Back up, use a maintenance window and set a short session `lock_wait_timeout` to avoid a long metadata lock queue. Each statement requests an online build and can fail independently. Check `SHOW INDEX` and retry after resolving errors. Compare rows examined, I/O, write latency and replica lag with the previous workload. To revert, drop only the indexes confirmed to have been created by this migration. No run state, retention or cleanup schedule changes.
+
 ### Upgrading from v0.4.5 to v0.4.6
 
 1. Pause new dispatches and scheduled work, let active runs and Runner tasks finish, and back up MySQL and the data directory. On takeover, the scheduler requests cancellation of outstanding node tasks and waits for them to leave the active queue before retrying. An interrupted script can run again; check any external side effects before retrying it manually.
