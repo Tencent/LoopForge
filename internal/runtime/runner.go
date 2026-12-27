@@ -189,7 +189,7 @@ func (r *ExecutorRunner) Run(ctx context.Context, sb Sandbox, invocationID strin
 		}()
 	}
 	raw, err := sb.Exec(execCtx, command, handleEvent)
-	adapter.finishCodeBuddyStream()
+	adapter.finishProcessStream()
 	// A valid gate cannot acknowledge process exit.
 	// A failed supervisor stop or an interrupted unsupervised Docker exec
 	// must block all automatic retries, including protocol-drain races.
