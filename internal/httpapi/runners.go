@@ -1353,7 +1353,9 @@ func (h *runnersHandlers) runnerTaskEventsIngest(c *gin.Context) {
 		return
 	}
 	taskID := c.Param("id")
-	task, exists := h.repo.RunnerTask(taskID)
+	// Only the owner and task status authorize an event upload. Avoid
+	// reloading the full prompt and artifacts for every output batch.
+	task, exists := h.repo.RunnerTaskControl(taskID)
 	if !exists {
 		c.Status(http.StatusNotFound)
 		return

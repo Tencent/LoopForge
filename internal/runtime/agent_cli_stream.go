@@ -359,7 +359,7 @@ func (o *openCodeStream) part(s *ClaudeStream, raw map[string]any) (out []string
 		tokens, _ := part["tokens"].(map[string]any)
 		cache, _ := tokens["cache"].(map[string]any)
 		s.AddUsage(int64Value(tokens["input"]), int64Value(tokens["output"]), int64Value(cache["read"]), int64Value(cache["write"]), int64Value(tokens["reasoning"]))
-		if reason := stringValue(part["reason"]); !o.native && reason != "tool-calls" && reason != "" {
+		if reason := stringValue(part["reason"]); !o.native && reason != "tool-calls" && reason != "unknown" && reason != "" {
 			out = append(out, s.Result("", o.failure != "" && s.LastText == "")...)
 		}
 	case "result":

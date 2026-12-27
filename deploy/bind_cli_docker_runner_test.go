@@ -434,6 +434,10 @@ func TestBindCLIInstallsDockerRunnerHelper(t *testing.T) {
 					patternEnv = ""
 				}
 				install() // The same upgrade must keep only one disabling argument.
+				marker, err := exec.Command("/usr/bin/plutil", "-extract", "EnvironmentVariables.AGENTFLOW_RUNNER_SERVICE", "raw", filepath.Join(fixtureHome, "reloaded.plist")).CombinedOutput()
+				if err != nil || strings.TrimSpace(string(marker)) != "1" {
+					t.Fatalf("launchd registration service marker = %q, %v", marker, err)
+				}
 				out, err := exec.Command("/usr/bin/plutil", "-extract", "ProgramArguments", "json", "-o", "-", filepath.Join(fixtureHome, "reloaded.plist")).CombinedOutput()
 				if err != nil {
 					t.Fatalf("read reloaded launchd arguments: %v %s", err, out)

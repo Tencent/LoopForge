@@ -1038,23 +1038,36 @@ func (r *RunnersRepo) AppendRunnerTaskEvents(taskID string, events []domain.Runn
 	if len(events) == 0 {
 		return 0, nil
 	}
+	// Five bind variables per event. Keep batches below SQLite's legacy
+	// parameter limit and within the same transaction on both dialects.
+	const batchSize = 100
+	insert := "INSERT OR IGNORE"
+	if r.DB.Dialector.Name() == "mysql" {
+		insert = "INSERT IGNORE"
+	}
+	const columns = " INTO runner_task_events (task_id, seq, type, data, ts) VALUES "
 	accepted := 0
 	err := r.DB.Transaction(func(tx *gorm.DB) error {
 		accepted = 0
-		for _, ev := range events {
-			inserted, err := insertIgnore(tx, "runner_task_events", map[string]any{
-				"task_id": taskID, "seq": ev.Seq, "type": ev.Type, "data": ev.Data, "ts": timePtr(ev.Ts),
-			})
-			if err != nil {
-				return err
+		for start := 0; start < len(events); start += batchSize {
+			batch := events[start:min(start+batchSize, len(events))]
+			args := make([]any, 0, len(batch)*5)
+			for _, ev := range batch {
+				args = append(args, taskID, ev.Seq, ev.Type, ev.Data, timePtr(ev.Ts))
 			}
-			if inserted {
-				accepted++
+			values := strings.TrimSuffix(strings.Repeat("(?,?,?,?,?),", len(batch)), ",")
+			result := tx.Exec(insert+columns+values, args...)
+			if result.Error != nil {
+				return result.Error
 			}
+			accepted += int(result.RowsAffected)
 		}
 		return nil
 	})
-	return accepted, err
+	if err != nil {
+		return 0, err
+	}
+	return accepted, nil
 }
 
 func (r *RunnersRepo) RunnerTaskEvents(taskID string) []domain.RunnerTaskEvent {

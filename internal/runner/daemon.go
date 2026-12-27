@@ -5,7 +5,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log"
+	"net"
 	"net/http"
 	"os"
 	"os/exec"
@@ -16,6 +18,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"time"
 
 	"agentflow/internal/domain"
@@ -179,7 +182,7 @@ func trimTrailingSlash(s string) string {
 func (d *Daemon) Run(ctx context.Context) error {
 	ctx, stop := context.WithCancel(ctx)
 	defer stop()
-	if err := d.ensureRegistered(ctx); err != nil {
+	if err := d.registerUntilReady(ctx); err != nil {
 		return err
 	}
 	d.refreshRuntimes(ctx)
@@ -316,6 +319,54 @@ func (d *Daemon) refreshSessionExpiry(expires time.Time) {
 }
 
 // ---------- registration ----------
+
+// LaunchAgents may initially get EHOSTUNREACH until macOS grants Local
+// Network access. Keep the process alive across transient startup failures.
+func (d *Daemon) registerUntilReady(ctx context.Context) error {
+	return d.registerWithBackoff(ctx, 3*time.Second)
+}
+
+func (d *Daemon) registerWithBackoff(ctx context.Context, delay time.Duration) error {
+	for ctx.Err() == nil {
+		err := d.ensureRegistered(ctx)
+		if err == nil {
+			return nil
+		}
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		var response *runnerHTTPError
+		if errors.As(err, &response) && (response.status == http.StatusUnauthorized || response.status == http.StatusForbidden) &&
+			os.Getenv("AGENTFLOW_RUNNER_SERVICE") == "1" {
+			// KeepAlive/Restart=always would immediately replay a rejected
+			// credential. Rebinding replaces the service and stops this one.
+			log.Printf("%v; registration paused until the service is reconfigured", err)
+			<-ctx.Done()
+			return ctx.Err()
+		}
+		if !retryRegistration(err) {
+			return err
+		}
+		log.Printf("runner registration temporarily unavailable, retrying in %s", delay)
+		if !waitContext(ctx, delay) {
+			return ctx.Err()
+		}
+		delay = min(2*delay, time.Minute)
+	}
+	return ctx.Err()
+}
+
+func retryRegistration(err error) bool {
+	var response *runnerHTTPError
+	if errors.As(err, &response) {
+		return response.status == http.StatusRequestTimeout || response.status == http.StatusTooManyRequests ||
+			(response.status >= 500 && response.status < 600)
+	}
+	var op *net.OpError
+	var network net.Error
+	return errors.As(err, &op) || errors.Is(err, syscall.EHOSTUNREACH) ||
+		(errors.As(err, &network) && network.Timeout()) || errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF)
+}
 
 func (d *Daemon) ensureRegistered(ctx context.Context) error {
 	d.registerMu.Lock()

@@ -142,7 +142,7 @@ func shouldRetryFailedAttempt(node domain.WorkflowNode, attempt int, err error) 
 		errors.Is(err, errSOPArtifactWrite) || errors.Is(err, errNodeArtifactCommit) || isArtifactHandoffFailure(err) {
 		return false
 	}
-	if err != nil && (isMaxTurnsErr(err) || strings.Contains(err.Error(), "verification ") || runtime.IsCwdMountFailure(err)) {
+	if err != nil && (isMaxTurnsErr(err) || runtime.IsAgentTimeout(err) || strings.Contains(err.Error(), "verification ") || runtime.IsCwdMountFailure(err)) {
 		return false
 	}
 	return attempt < max(1, node.MaxAttempts)

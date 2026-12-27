@@ -328,6 +328,10 @@ Use `-admin` only when granting platform administration. Running the command aga
 
 The upstream process roles remain `-role api`, `-role worker` and `-role all`. API and worker instances must share the MySQL database and configuration appropriate to their deployment. Set `AGENTFLOW_CONTROL_TOKEN`, `AGENTFLOW_CONTROL_URL` and `AGENTFLOW_WORKER_URL` when separating control and execution. Set `AGENTFLOW_PLATFORM_MCP_URL` to the actual platform URL reachable from execution containers.
 
+After a gated LOOP Agent submits a valid result, its CLI has 15 seconds to exit before the executor stops it. The engine still applies the submitted decision and verification checks. Set `AGENTFLOW_GATE_SUBMIT_GRACE=0` to disable this fallback. To limit a gated Agent that never submits a result, set `AGENTFLOW_AGENT_TIMEOUT` to a duration such as `2h`. The total deadline is disabled by default and is separate from the silence timeout. An explicit timeout or an unconfirmed Docker exit requires manual review before retrying.
+
+Set these variables on the machine running the CLI. The bundled Compose platform reads them from `.env`. A personal Runner reads its own service environment.
+
 Personal runners are connected from the execution-machine page with a short-lived binding code. The installer is served at `/runners/install.sh`. `AGENTFLOW_RUNNER_BINARY` can point to binaries with `{os}` and `{arch}` substitutions. Container images bundle Linux/macOS amd64/arm64 runner and gate binaries. Native source installations can build on demand with Go.
 
 With Runner 0.13.7 or later and a matching server, **Max concurrent runs** on a personal machine also sets the number of tasks its Runner can execute at once. For example, a limit of 5 allows up to 5 top-level LOOPs and up to 5 concurrent tasks across their workspaces. One LOOP can issue multiple tasks. The default is 10. Entering 0 or leaving the field blank removes both limits, so choose a finite value to cap resource use.
@@ -362,11 +366,25 @@ Configure provider credentials in the platform UI, not the host's global CLI con
 
 After upgrading, the machine owner can resume a conversation already bound to their machine in a project where they have write access. To let other writable members continue that conversation on the same machine, the owner can grant access to the project under **Shared projects** (共享项目). Those members run with their own credentials or an applicable platform credential.
 
+### Diagnosing a quiet LOOP agent
+
+The worker logs `agent.progress.quiet` after 2, 5 and 15 minutes without a new execution milestone during an agent invocation. Check the last known stage (dispatch, workspace setup, process startup, session, model, tool, output or cleanup). A recent event with an older milestone can indicate background activity. Delayed delivery can also cause a notice. A notice does not stop, retry or extend the task.
+
+The attributes give elapsed time, time since the last milestone and last received event, and time to first observed text output in milliseconds (`firstOutputMs` is -1 while no text has arrived). Times are measured at the worker. No extra output content is included.
+
+The independent process inactivity limit `AGENTFLOW_SOP_NODE_STALL_TIMEOUT` defaults to `30m` and accepts `0` to disable it. It tracks raw process activity, including stderr. Set it on the machine running the executor. Compose configures the platform only. Configure remote Runner services separately. Allow for long-running silent tools before shortening it.
+
 ## Observability schema
 
 After the base tables have been created, run `bash scripts/install-schema-extensions.sh` for the Compose database. It installs absent `run_telemetry.adapter` and `run_logs.level` columns and their indexes from upstream migration `001_run_obs_generated_columns.sql`, then replays the `INSERT IGNORE` starter catalog and the built-in catalog updates in `033_generic_sop_mr_node.sql`, `038_generic_sop_host_credentials.sql`, `043_loop_terminology.sql` and `044_product_delivery_review_rework.sql`, in that order. The rewrites are repeatable and apply only to matching defaults. The installer runs it before printing the address, and `./start.sh pull` runs it again after recreating containers, so an older data volume upgraded to a newer image picks up the columns the new code reads and the built-in LOOP graphs the new code ships. Application startup does not run data migrations.
 
 For an external MySQL deployment, review that migration and check column existence before applying its corresponding statements. Stored generated columns can rebuild large existing tables; schedule the operation accordingly.
+
+### Large Runner events
+
+New MySQL installations store Runner event data as `MEDIUMTEXT`. On an existing deployment, check the type of `runner_task_events.data`. A legacy `TEXT` column can silently truncate individual JSON records above 65,535 bytes. In a maintenance window, back up the database, stop writers and apply `migrations/058_runner_event_data_mediumtext.sql` to support larger records. Allow temporary disk space for a possible table rebuild. The script preserves existing rows, skips already widened columns and cannot recover previously truncated events.
+
+The Runner sends at most 500 events and 2 MiB of encoded JSON per request. A single event that cannot fit in one request is represented by a system event with the same sequence number, so later output can still arrive. Upgrade the Runner for batching and the platform for faster ingestion.
 
 ### Which migrations an upgrade needs
 
