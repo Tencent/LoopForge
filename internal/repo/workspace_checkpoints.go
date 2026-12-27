@@ -246,6 +246,9 @@ func (r *RunsRepo) finishWorkspaceUse(runID, token string, now, attemptedAt time
 		}
 		values := map[string]any{"lease_token": "", "lease_until": nil, "lease_handoff_id": "", "last_used_at": now}
 		if archive != nil {
+			if err := retireCheckpoint(tx, runID); err != nil {
+				return err
+			}
 			sum := sha256.Sum256(archive)
 			values["archive"], values["archive_id"], values["archive_bytes"], values["archive_chunks"] = archive, "", len(archive), 0
 			values["sha256"], values["saved_at"] = hex.EncodeToString(sum[:]), now
@@ -413,6 +416,9 @@ func (r *RunsRepo) SaveWorkspaceCheckpoint(runID, token string, now time.Time, a
 	sum := sha256.Sum256(archive)
 	return r.DB.Transaction(func(tx *gorm.DB) error {
 		if _, err := r.takeRunForUpdate(tx, runID); err != nil {
+			return err
+		}
+		if err := retireCheckpoint(tx, runID); err != nil {
 			return err
 		}
 		result := tx.Model(&WorkspaceCheckpoint{}).Where("run_id = ? AND lease_token = ? AND lease_until > ?", runID, token, time.Now().UTC()).Updates(map[string]any{"archive": archive, "archive_id": "", "archive_bytes": len(archive), "archive_chunks": 0, "sha256": hex.EncodeToString(sum[:]), "saved_at": now, "error": "", "save_failures": 0, "save_retry_at": nil})

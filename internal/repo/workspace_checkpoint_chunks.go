@@ -2,6 +2,7 @@ package repo
 
 import (
 	"bytes"
+	"context"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
@@ -10,6 +11,7 @@ import (
 	"io"
 	"time"
 
+	"agentflow/internal/objectstore"
 	"gorm.io/gorm"
 )
 
@@ -18,11 +20,13 @@ const workspaceCheckpointArchiveBytes = 512 << 20
 const workspaceCheckpointInlineBytes = 12 << 20
 
 type workspaceCheckpointChunk struct {
-	RunID     string `gorm:"primaryKey;size:64"`
-	ArchiveID string `gorm:"primaryKey;size:64"`
-	Sequence  int    `gorm:"primaryKey"`
-	Data      []byte `gorm:"type:mediumblob"`
-	CreatedAt time.Time
+	RunID       string `gorm:"primaryKey;size:64"`
+	ArchiveID   string `gorm:"primaryKey;size:64"`
+	Sequence    int    `gorm:"primaryKey"`
+	ObjectToken string `gorm:"size:64"`
+	Digest      string `gorm:"size:64"`
+	Data        []byte `gorm:"type:mediumblob"`
+	CreatedAt   time.Time
 }
 
 func (workspaceCheckpointChunk) TableName() string { return "run_workspace_checkpoint_chunks" }
@@ -31,6 +35,15 @@ func (workspaceCheckpointChunk) TableName() string { return "run_workspace_check
 // cannot replace the previous archive. Crashed staging rows expire on the next
 // save; deleting a run also deletes all its chunks.
 func (r *RunsRepo) SaveWorkspaceCheckpointStream(runID, token string, now time.Time, source io.Reader) error {
+	return r.SaveWorkspaceCheckpointStreamContext(context.Background(), runID, token, now, source)
+}
+
+func (r *RunsRepo) SaveWorkspaceCheckpointStreamContext(ctx context.Context, runID, token string, now time.Time, source io.Reader) error {
+	storage, err := objectstore.Configured()
+	if err != nil {
+		return err
+	}
+	var staged []string
 	raw := make([]byte, 24)
 	if _, err := rand.Read(raw); err != nil {
 		return err
@@ -42,7 +55,7 @@ func (r *RunsRepo) SaveWorkspaceCheckpointStream(runID, token string, now time.T
 			r.DB.Where("run_id = ? AND archive_id = ?", runID, id).Delete(&workspaceCheckpointChunk{})
 		}
 	}()
-	if err := r.DB.Where("run_id = ? AND created_at < ? AND archive_id NOT IN (?)", runID, time.Now().UTC().Add(-time.Hour),
+	if err := r.DB.WithContext(ctx).Where("run_id = ? AND created_at < ? AND archive_id NOT IN (?)", runID, time.Now().UTC().Add(-time.Hour),
 		r.DB.Model(&WorkspaceCheckpoint{}).Select("COALESCE(archive_id, '')").Where("run_id = ?", runID)).Delete(&workspaceCheckpointChunk{}).Error; err != nil {
 		return err
 	}
@@ -51,6 +64,9 @@ func (r *RunsRepo) SaveWorkspaceCheckpointStream(runID, token string, now time.T
 	count := 0
 	buffer := make([]byte, workspaceCheckpointChunkBytes)
 	for {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		n, err := io.ReadFull(source, buffer)
 		if err != nil && err != io.EOF && err != io.ErrUnexpectedEOF {
 			return err
@@ -63,14 +79,20 @@ func (r *RunsRepo) SaveWorkspaceCheckpointStream(runID, token string, now time.T
 			return fmt.Errorf("workspace checkpoint exceeds archive size limit")
 		}
 		var active int64
-		if err := r.DB.Model(&WorkspaceCheckpoint{}).Where("run_id = ? AND lease_token = ? AND lease_until > ?", runID, token, time.Now().UTC()).Count(&active).Error; err != nil {
+		if err := r.DB.WithContext(ctx).Model(&WorkspaceCheckpoint{}).Where("run_id = ? AND lease_token = ? AND lease_until > ?", runID, token, time.Now().UTC()).Count(&active).Error; err != nil {
 			return err
 		}
 		if active != 1 {
 			return ErrWorkspaceInUse
 		}
 		chunk := workspaceCheckpointChunk{RunID: runID, ArchiveID: id, Sequence: count, Data: buffer[:n], CreatedAt: time.Now().UTC()}
-		if err := r.DB.Create(&chunk).Error; err != nil {
+		if err := chunk.stage(ctx, r.DB, storage); err != nil {
+			return err
+		}
+		if chunk.ObjectToken != "" {
+			staged = append(staged, chunk.ObjectToken)
+		}
+		if err := r.DB.WithContext(ctx).Create(&chunk).Error; err != nil {
 			return err
 		}
 		hash.Write(buffer[:n])
@@ -82,9 +104,19 @@ func (r *RunsRepo) SaveWorkspaceCheckpointStream(runID, token string, now time.T
 	if size == 0 {
 		return fmt.Errorf("empty workspace checkpoint")
 	}
-	return r.DB.Transaction(func(tx *gorm.DB) error {
+	return r.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		if _, err := r.takeRunForUpdate(tx, runID); err != nil {
 			return err
+		}
+		if err := retireCheckpoint(tx, runID); err != nil {
+			return err
+		}
+		var ready int64
+		if err := tx.Model(&workspaceCheckpointChunk{}).Where("run_id = ? AND archive_id = ?", runID, id).Count(&ready).Error; err != nil {
+			return err
+		}
+		if ready != int64(count) {
+			return ErrWorkspaceInUse
 		}
 		result := tx.Model(&WorkspaceCheckpoint{}).Where("run_id = ? AND lease_token = ? AND lease_until > ?", runID, token, time.Now().UTC()).Updates(map[string]any{
 			"archive": nil, "archive_id": id, "archive_bytes": size, "archive_chunks": count,
@@ -96,6 +128,11 @@ func (r *RunsRepo) SaveWorkspaceCheckpointStream(runID, token string, now time.T
 		if result.RowsAffected != 1 {
 			return ErrWorkspaceInUse
 		}
+		if err := claimObjects(tx, staged); err != nil {
+			return err
+		}
+		// Remove obsolete and abandoned SQL staging rows. A competing
+		// writer must prove all its chunks still exist under the run lock.
 		if err := tx.Where("run_id = ? AND archive_id <> ?", runID, id).Delete(&workspaceCheckpointChunk{}).Error; err != nil {
 			return err
 		}
@@ -106,8 +143,12 @@ func (r *RunsRepo) SaveWorkspaceCheckpointStream(runID, token string, now time.T
 }
 
 func (r *RunsRepo) OpenWorkspaceCheckpointArchive(runID string) (io.ReadCloser, error) {
+	return r.OpenWorkspaceCheckpointArchiveContext(context.Background(), runID)
+}
+
+func (r *RunsRepo) OpenWorkspaceCheckpointArchiveContext(ctx context.Context, runID string) (io.ReadCloser, error) {
 	var item WorkspaceCheckpoint
-	if err := r.DB.Where("run_id = ?", runID).Take(&item).Error; err != nil {
+	if err := r.DB.WithContext(ctx).Where("run_id = ?", runID).Take(&item).Error; err != nil {
 		return nil, err
 	}
 	if item.ArchiveID == "" {
@@ -123,11 +164,12 @@ func (r *RunsRepo) OpenWorkspaceCheckpointArchive(runID string) (io.ReadCloser, 
 	if item.ArchiveBytes <= 0 || item.ArchiveBytes > workspaceCheckpointArchiveBytes || item.ArchiveChunks != int((item.ArchiveBytes+workspaceCheckpointChunkBytes-1)/workspaceCheckpointChunkBytes) || len(item.SHA256) != 64 {
 		return nil, fmt.Errorf("工作区快照校验失败：invalid manifest")
 	}
-	reader := &workspaceCheckpointReader{repo: r, manifest: item, hash: sha256.New()}
+	reader := &workspaceCheckpointReader{ctx: ctx, repo: r, manifest: item, hash: sha256.New()}
 	return io.NopCloser(reader), nil
 }
 
 type workspaceCheckpointReader struct {
+	ctx      context.Context
 	repo     *RunsRepo
 	manifest WorkspaceCheckpoint
 	hash     hash.Hash
@@ -149,10 +191,13 @@ func (r *workspaceCheckpointReader) Read(data []byte) (int, error) {
 			return 0, io.EOF
 		}
 		var chunk workspaceCheckpointChunk
-		if err := r.repo.DB.Where("run_id = ? AND archive_id = ? AND sequence = ?", r.manifest.RunID, r.manifest.ArchiveID, r.next).Take(&chunk).Error; err != nil {
+		if err := r.repo.DB.WithContext(r.ctx).Where("run_id = ? AND archive_id = ? AND sequence = ?", r.manifest.RunID, r.manifest.ArchiveID, r.next).Take(&chunk).Error; err != nil {
 			return 0, fmt.Errorf("read checkpoint chunk %d: %w", r.next, err)
 		}
 		expected := min(int64(workspaceCheckpointChunkBytes), r.manifest.ArchiveBytes-r.read)
+		if err := chunk.hydrate(r.ctx, expected); err != nil {
+			return 0, err
+		}
 		if int64(len(chunk.Data)) != expected {
 			return 0, fmt.Errorf("invalid checkpoint chunk size")
 		}
