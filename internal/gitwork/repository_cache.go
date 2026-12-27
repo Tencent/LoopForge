@@ -139,6 +139,14 @@ func alignShallowOriginHEAD(ctx context.Context, cache, workspace, branch string
 }
 
 func refreshLockedCache(ctx context.Context, dir, remote, shallowBranch string, watch procwatch.Options) error {
+	// The host lock is already held. On a cold cache a config subprocess
+	// can only fail, consuming part of the transfer's shared time budget.
+	if _, err := os.Lstat(dir); os.IsNotExist(err) {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		return replaceLockedCache(ctx, dir, remote, shallowBranch, watch)
+	}
 	configured, err := localGitOutput(ctx, "--git-dir", dir, "config", "--local", "--get", "remote.origin.url")
 	if err := ctx.Err(); err != nil {
 		return err

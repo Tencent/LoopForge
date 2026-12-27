@@ -215,3 +215,41 @@ exec "$CACHE_TEST_GIT" "$@"
 		t.Fatalf("workspace history after fallback: %s", n)
 	}
 }
+
+// A first checkout should spend the shared clone budget on the transfer.
+// Once the cache exists we must still verify its origin before every fetch.
+func TestRepositoryCacheColdStartSkipsOnlyMissingConfig(t *testing.T) {
+	git, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	origin, root := t.TempDir(), t.TempDir()
+	cacheTestGit(t, origin, "init", "-q", "-b", "main")
+	cacheTestCommit(t, origin, "one")
+	bin, calls := t.TempDir(), filepath.Join(t.TempDir(), "calls")
+	script := `#!/bin/sh
+case "$*" in
+  *"config --local --get remote.origin.url"*) echo probe >> "$LF_PROBES" ;;
+esac
+exec "$LF_REAL_GIT" "$@"
+`
+	if err := os.WriteFile(filepath.Join(bin, "git"), []byte(script), 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("LF_PROBES", calls)
+	t.Setenv("LF_REAL_GIT", git)
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	for i := range 2 {
+		err := CloneFromRepositoryCache(t.Context(), root, "app", "file://"+origin, "main", t.TempDir(), CloneOptions{}, procwatch.Options{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		data, err := os.ReadFile(calls)
+		if i == 0 && !os.IsNotExist(err) {
+			t.Fatalf("cold config probes %q, %v", data, err)
+		}
+		if i == 1 && (err != nil || string(data) != "probe\n") {
+			t.Fatalf("warm config probes %q, %v", data, err)
+		}
+	}
+}
