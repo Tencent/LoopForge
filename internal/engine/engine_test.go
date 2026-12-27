@@ -3224,7 +3224,7 @@ func TestCollectRepositoryPatchSkipsQuotedAgentflowModuleCache(t *testing.T) {
 	if err := os.WriteFile(e2e, []byte("package httpapi\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	patch, err := collectRepositoryPatch(workspace, workspace)
+	patch, err := collectRepositoryPatch(workspace, workspace, domain.RepositoryContext{})
 	if err != nil {
 		t.Fatalf("collectRepositoryPatch: %v", err)
 	}
@@ -3312,7 +3312,7 @@ func TestCollectRepositoryPatchUsesNearerUpstreamAfterMerge(t *testing.T) {
 		t.Fatalf("merge integrate: %v: %s", err, output)
 	}
 
-	patch, err := collectRepositoryPatch(work, work)
+	patch, err := collectRepositoryPatch(work, work, domain.RepositoryContext{BaseBranch: "master", IntegrateBranch: "agentflow/integration", WorkBranch: "feature/issue"})
 	if err != nil {
 		t.Fatalf("collectRepositoryPatch: %v", err)
 	}
@@ -3320,7 +3320,7 @@ func TestCollectRepositoryPatchUsesNearerUpstreamAfterMerge(t *testing.T) {
 	if !strings.Contains(text, "fix.go") {
 		t.Fatalf("patch missing issue change:\n%s", text)
 	}
-	if strings.Contains(text, "func Upstream") || strings.Contains(text, "padding") {
+	if strings.Contains(text, "upstream.go") || strings.Contains(text, "func Upstream") || strings.Contains(text, "padding") {
 		t.Fatalf("patch included already-merged integrate history:\n%s", text)
 	}
 }
@@ -3609,7 +3609,7 @@ func TestCollectRepositoryPatchExcludesMultiLanguageDependencies(t *testing.T) {
 		}
 	}
 
-	patch, err := collectRepositoryPatch(workspace, workspace)
+	patch, err := collectRepositoryPatch(workspace, workspace, domain.RepositoryContext{})
 	if err != nil {
 		t.Fatalf("collectRepositoryPatch: %v", err)
 	}

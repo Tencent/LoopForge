@@ -9,10 +9,11 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"reflect"
 	"strings"
 	"testing"
 	"time"
+
+	"agentflow/internal/domain"
 )
 
 // baselineGit builds fixtures without the developer's global or system Git
@@ -42,7 +43,6 @@ func baselineRepo(t *testing.T) (string, func(string) string) {
 
 type mergedFixture struct {
 	dir, recorded, old, integrate, head string
-	sides                               []string
 }
 
 // A work branch that merged an integration branch, in a checkout that also
@@ -58,7 +58,6 @@ func newMergedFixture(t *testing.T) mergedFixture {
 	for i := 0; i < 6; i++ {
 		baselineGit(t, dir, "checkout", "-q", "--detach", f.old)
 		side := commit(fmt.Sprintf("side %d", i))
-		f.sides = append(f.sides, side)
 		baselineGit(t, dir, "update-ref", fmt.Sprintf("refs/remotes/origin/side-%02d", i), side)
 	}
 	baselineGit(t, dir, "checkout", "-q", "-b", "integrate", f.recorded)
@@ -74,138 +73,6 @@ func newMergedFixture(t *testing.T) mergedFixture {
 	return f
 }
 
-func (f mergedFixture) checkCandidates(t *testing.T, got []string) {
-	t.Helper()
-	found := false
-	for _, sha := range got {
-		for _, side := range f.sides {
-			if sha == side {
-				t.Fatalf("candidates %v include unmerged side tip %s", got, side)
-			}
-		}
-		if sha == f.head {
-			t.Fatalf("candidates %v include HEAD", got)
-		}
-		found = found || sha == f.integrate
-	}
-	if !found {
-		t.Fatalf("candidates %v miss the merged integrate tip %s", got, f.integrate)
-	}
-}
-
-// Only the tips HEAD gained since the recorded checkout are offered, and the
-// nearest of them still wins after a merge.
-func TestPatchBaselineCandidatesSkipUnrelatedAndOlderRefs(t *testing.T) {
-	t.Parallel()
-	f := newMergedFixture(t)
-
-	got := baselineInspection(t, f.dir).patchBaselineCandidates(f.head, f.recorded, true)
-	f.checkCandidates(t, got)
-	if exec.Command("git", "-C", f.dir, "for-each-ref", "--merged=HEAD", "--no-merged=HEAD").Run() == nil &&
-		!reflect.DeepEqual(got, []string{f.integrate}) {
-		t.Fatalf("candidates = %v, want only the merged integrate tip %s", got, f.integrate)
-	}
-	if nearest := baselineInspection(t, f.dir).nearestPatchBaseline(f.recorded); nearest != f.integrate {
-		t.Fatalf("nearest baseline = %s, want integrate tip %s", nearest, f.integrate)
-	}
-
-	unresolved := strings.Repeat("0", 40)
-	got = baselineInspection(t, f.dir).patchBaselineCandidates(f.head, unresolved, false)
-	f.checkCandidates(t, got)
-	if want := []string{f.integrate, f.recorded, f.old}; !reflect.DeepEqual(got, want) {
-		t.Fatalf("candidates without a recorded baseline = %v, want %v", got, want)
-	}
-	if nearest := baselineInspection(t, f.dir).nearestPatchBaseline(unresolved); nearest != f.integrate {
-		t.Fatalf("nearest baseline without a recorded baseline = %s, want %s", nearest, f.integrate)
-	}
-}
-
-// Git releases that reject the combined filters, or --merged altogether, get
-// the same baseline through the fallback queries.
-func TestNearestPatchBaselineFallsBackForOlderGit(t *testing.T) {
-	realGit, err := exec.LookPath("git")
-	if err != nil {
-		t.Skip("git not found")
-	}
-	f := newMergedFixture(t)
-	for _, mode := range []string{"combined", "merged"} {
-		t.Run(mode, func(t *testing.T) {
-			bin := t.TempDir()
-			script := fmt.Sprintf(`#!/bin/sh
-merged=0
-nomerged=0
-for arg in "$@"; do
-	case "$arg" in
-	--merged=*) merged=1 ;;
-	--no-merged=*) nomerged=1 ;;
-	esac
-done
-if [ %q = combined ] && [ $merged = 1 ] && [ $nomerged = 1 ]; then echo "unsupported" >&2; exit 129; fi
-if [ %q = merged ] && [ $merged = 1 ]; then echo "unsupported" >&2; exit 129; fi
-exec %q "$@"
-`, mode, mode, realGit)
-			if err := os.WriteFile(filepath.Join(bin, "git"), []byte(script), 0o755); err != nil {
-				t.Fatal(err)
-			}
-			t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
-			f.checkCandidates(t, baselineInspection(t, f.dir).patchBaselineCandidates(f.head, f.recorded, true))
-			if nearest := baselineInspection(t, f.dir).nearestPatchBaseline(f.recorded); nearest != f.integrate {
-				t.Fatalf("nearest baseline = %s, want integrate tip %s", nearest, f.integrate)
-			}
-		})
-	}
-}
-
-// The remote default branch pointer is not a candidate of its own, so a tie
-// is broken by branch name as for any other ref.
-func TestPatchBaselineCandidatesSkipSymbolicOriginHead(t *testing.T) {
-	t.Parallel()
-	dir, commit := baselineRepo(t)
-	recorded := commit("checkout")
-	baselineGit(t, dir, "checkout", "-q", "-b", "a")
-	a := commit("a")
-	baselineGit(t, dir, "checkout", "-q", "-b", "b", recorded)
-	b := commit("b")
-	baselineGit(t, dir, "update-ref", "refs/remotes/origin/a", a)
-	baselineGit(t, dir, "update-ref", "refs/remotes/origin/b", b)
-	baselineGit(t, dir, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/b")
-	baselineGit(t, dir, "checkout", "-q", "-b", "work", a)
-	baselineGit(t, dir, "merge", "-q", "--no-edit", "b")
-	head := baselineGit(t, dir, "rev-parse", "HEAD")
-
-	if got := baselineInspection(t, dir).patchBaselineCandidates(head, recorded, true); !reflect.DeepEqual(got, []string{a, b}) {
-		t.Fatalf("candidates = %v, want origin/a then origin/b", got)
-	}
-	if got := baselineInspection(t, dir).nearestPatchBaseline(recorded); got != a {
-		t.Fatalf("nearest baseline = %s, want origin/a %s on a tie", got, a)
-	}
-}
-
-// A branch tip the work has not merged never becomes the baseline, and with
-// no nearer upstream the recorded checkout is kept.
-func TestNearestPatchBaselineKeepsRecordedWithoutNearerUpstream(t *testing.T) {
-	t.Parallel()
-	dir, commit := baselineRepo(t)
-	recorded := commit("checkout")
-	baselineGit(t, dir, "update-ref", "refs/remotes/origin/main", recorded)
-	baselineGit(t, dir, "checkout", "-q", "-b", "ahead")
-	baselineGit(t, dir, "update-ref", "refs/remotes/origin/ahead", commit("unmerged upstream"))
-	baselineGit(t, dir, "checkout", "-q", "-b", "work", recorded)
-	head := commit("issue fix")
-
-	for _, sha := range baselineInspection(t, dir).patchBaselineCandidates(head, recorded, true) {
-		if sha != recorded {
-			t.Fatalf("unexpected candidate %s", sha)
-		}
-	}
-	if got := baselineInspection(t, dir).nearestPatchBaseline(recorded); got != recorded {
-		t.Fatalf("nearest baseline = %s, want recorded %s", got, recorded)
-	}
-	if got := baselineInspection(t, dir).nearestPatchBaseline(head); got != head {
-		t.Fatalf("nearest baseline at HEAD = %s, want HEAD %s", got, head)
-	}
-}
-
 func baselineInspection(t *testing.T, dir string) *workspaceInspection {
 	t.Helper()
 	w, err := openWorkspaceInspection(t.Context(), dir)
@@ -216,33 +83,103 @@ func baselineInspection(t *testing.T, dir string) *workspaceInspection {
 	return w
 }
 
-func TestPatchBaselineDropsDominatedTipsAndKeepsLocalChanges(t *testing.T) {
+func TestPatchInventoryIgnoresPartialPushAndUnrelatedRefs(t *testing.T) {
 	dir := t.TempDir()
 	cacheTestGit(t, dir, "init", "-q", "-b", "work")
-	base := cacheTestCommit(t, dir, "base")
-	if err := os.WriteFile(BaselinePath(dir), []byte(base), 0600); err != nil {
+	base := cacheTestCommit(t, dir, "base.go")
+	cacheTestGit(t, dir, "update-ref", "refs/remotes/origin/main", base)
+	if err := RecordBaseline(dir, "main"); err != nil {
 		t.Fatal(err)
 	}
-	var earlier []string
-	for i := 0; i < 4; i++ {
-		sha := cacheTestCommit(t, dir, fmt.Sprintf("merged-%d", i))
-		cacheTestGit(t, dir, "update-ref", fmt.Sprintf("refs/remotes/origin/tip-%d", i), sha)
-		earlier = append(earlier, sha)
+	first := cacheTestCommit(t, dir, "first.go")
+	head := cacheTestCommit(t, dir, "second.go")
+	repo := domain.RepositoryContext{BaseBranch: "main", IntegrateBranch: "rc", WorkBranch: "work"}
+	inventory := func(repo domain.RepositoryContext) string {
+		t.Helper()
+		got, err := PatchInventoryForRepository(t.Context(), dir, repo)
+		if err != nil || !strings.Contains(string(got), "first.go") || !strings.Contains(string(got), "second.go") {
+			t.Fatalf("incomplete inventory %q: %v", got, err)
+		}
+		return string(got)
 	}
-	last := earlier[len(earlier)-1]
-	cacheTestGit(t, dir, "update-ref", "refs/remotes/origin/also-merged", last)
-	head := cacheTestCommit(t, dir, "local")
-	cacheTestGit(t, dir, "update-ref", "refs/remotes/origin/pushed-work", head)
-	w := baselineInspection(t, dir)
-	if got := w.independentPatchTips(earlier); !reflect.DeepEqual(got, []string{last}) {
-		t.Fatalf("undominated tips = %v", got)
+	want := inventory(repo)
+	for _, ref := range []struct{ name, sha string }{
+		{"work", first}, {"work", head}, {"unrelated", first}, {"rc/topic", first}, {"main-copy", first},
+	} {
+		cacheTestGit(t, dir, "update-ref", "refs/remotes/origin/"+ref.name, ref.sha)
+		if got := inventory(repo); got != want {
+			t.Fatalf("inventory changed with origin/%s: %s", ref.name, got)
+		}
 	}
-	if got := w.nearestPatchBaseline(base); got != last {
-		t.Fatalf("nearest %s want %s", got, last)
+	cacheTestGit(t, dir, "update-ref", "refs/remotes/origin/work", first)
+	for _, name := range []string{"work", "work~1", "*", "--all", "work\nmain", "HEAD", ""} {
+		if got := inventory(domain.RepositoryContext{BaseBranch: name, WorkBranch: "work"}); got != want {
+			t.Fatalf("unexpected inventory with base %q: %s", name, got)
+		}
 	}
-	inv, err := PatchInventory(dir)
-	if err != nil || !strings.Contains(string(inv), "local") || strings.Contains(string(inv), "merged-") {
-		t.Fatalf("inventory %s %v", inv, err)
+	if got, err := PatchInventory(dir); err != nil || string(got) != want {
+		t.Fatalf("no branch metadata: %s %v", got, err)
+	}
+}
+
+func TestPatchBaselineUsesOnlyIntegratedUpstream(t *testing.T) {
+	t.Parallel()
+	f := newMergedFixture(t)
+	w := baselineInspection(t, f.dir)
+	want := func(target domain.RepositoryContext, expected string) {
+		t.Helper()
+		if got := w.patchBaseline(f.recorded, target); got != expected {
+			t.Fatalf("upstream %+v: got %s, want %s", target, got, expected)
+		}
+	}
+	target := domain.RepositoryContext{BaseBranch: "main", IntegrateBranch: "integrate", WorkBranch: "work"}
+	want(target, f.integrate)
+	want(domain.RepositoryContext{DefaultBranch: "integrate"}, f.integrate)
+	want(domain.RepositoryContext{BaseBranch: "integrate", IntegrateBranch: "integrate"}, f.integrate)
+	want(domain.RepositoryContext{BaseBranch: "main"}, f.recorded)
+	want(domain.RepositoryContext{BaseBranch: "missing"}, f.recorded)
+	want(domain.RepositoryContext{BaseBranch: "side-01"}, f.recorded)
+	want(domain.RepositoryContext{BaseBranch: "old"}, f.recorded)
+	want(domain.RepositoryContext{BaseBranch: "work"}, f.recorded)
+	if got := w.patchBaseline(f.head, target); got != f.head {
+		t.Fatalf("HEAD should keep the checkout baseline: %s", got)
+	}
+	baselineGit(t, f.dir, "update-ref", "refs/remotes/origin/integrate", f.head)
+	want(target, f.recorded)
+}
+
+func traceInventoryGit(t *testing.T) func() string {
+	t.Helper()
+	real, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	bin := t.TempDir()
+	log := filepath.Join(bin, "args")
+	script := fmt.Sprintf("#!/bin/sh\nprintf '%%s\\n' \"$@\" >> %q\nexec %q \"$@\"\n", log, real)
+	if err := os.WriteFile(filepath.Join(bin, "git"), []byte(script), 0755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	return func() string {
+		t.Helper()
+		args, err := os.ReadFile(log)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(args)
+	}
+}
+
+func TestPatchBaselineDoesNotListRefs(t *testing.T) {
+	f := newMergedFixture(t)
+	log := traceInventoryGit(t)
+	got := baselineInspection(t, f.dir).patchBaseline(f.recorded, domain.RepositoryContext{BaseBranch: "main", IntegrateBranch: "integrate"})
+	if got != f.integrate {
+		t.Fatalf("wrong baseline %s", got)
+	}
+	if args := log(); strings.Contains(args, "for-each-ref") || strings.Contains(args, "--remotes") || strings.Count(args, "--hash\n") > 2 {
+		t.Fatalf("unbounded ref lookup: %s", args)
 	}
 }
 
