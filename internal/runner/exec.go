@@ -2,6 +2,7 @@ package runner
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -40,7 +41,8 @@ type eventBatcher struct {
 	seq          int64
 	size         int
 	buf          []domain.RunnerTaskEvent
-	tail         []string
+	tail         runnerOutputTail
+	sender       sync.Mutex
 	observer     *flowruntime.ProtocolObserver
 	lastActivity time.Time
 }
@@ -139,7 +141,7 @@ func (d *Daemon) executeSandboxProcess(ctx context.Context, task domain.RunnerTa
 			}
 			return result
 		case <-flushTicker.C:
-			batcher.flush(ctx)
+			batcher.flushAsync(ctx)
 			if stallTimeout > 0 && !canceled && !stalledOut && batcher.idleFor() >= stallTimeout {
 				stalledOut = true
 				batcher.addLine("system", fmt.Sprintf("executor produced no output for %s; stopping stalled process", stallTimeout))
@@ -214,7 +216,7 @@ func (b *eventBatcher) add(typ, data string) {
 	b.buf = append(b.buf, domain.RunnerTaskEvent{Seq: b.seq, Type: typ, Data: data, Ts: time.Now().UTC()})
 	b.size += len(data)
 	if typ == "stdout" {
-		b.tail = append(b.tail, data)
+		b.tail.add(data)
 	}
 }
 
@@ -263,37 +265,6 @@ func (b *eventBatcher) protocolProcessError(err error, stoppedAfterDrain bool) e
 		return protocolErr
 	}
 	return err
-}
-
-func (b *eventBatcher) flush(ctx context.Context) {
-	b.mu.Lock()
-	pending := b.buf
-	b.buf = nil
-	b.size = 0
-	b.mu.Unlock()
-	if len(pending) == 0 {
-		return
-	}
-	if err := b.client.SendEvents(ctx, b.taskID, pending); err != nil {
-		// Re-queue for the next batch; seq keys make the retry idempotent.
-		b.mu.Lock()
-		b.buf = append(pending, b.buf...)
-		b.size = 0
-		for _, ev := range b.buf {
-			b.size += len(ev.Data)
-		}
-		b.mu.Unlock()
-	}
-}
-
-func (b *eventBatcher) result() string {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	joined := strings.Join(b.tail, "\n")
-	if len(joined) > resultTailBytes {
-		joined = joined[len(joined)-resultTailBytes:]
-	}
-	return joined
 }
 
 func (b *eventBatcher) visibleOutput() string {
@@ -479,7 +450,7 @@ func (d *Daemon) executeHostCommand(ctx context.Context, task domain.RunnerTask,
 			}
 			return result
 		case <-flushTicker.C:
-			batcher.flush(ctx)
+			batcher.flushAsync(ctx)
 			if stallTimeout > 0 && !canceled && !stalledOut && batcher.idleFor() >= stallTimeout {
 				stalledOut = true
 				batcher.addLine("system", fmt.Sprintf("executor produced no output for %s; stopping stalled process", stallTimeout))
@@ -541,29 +512,23 @@ func newLineStreamWriter(typ string, batcher *eventBatcher) *lineStreamWriter {
 func (w *lineStreamWriter) Write(p []byte) (int, error) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	w.pending = append(w.pending, p...)
+	n := len(p)
 	for {
-		idx := -1
-		for i, b := range w.pending {
-			if b == '\n' {
-				idx = i
-				break
-			}
+		i := bytes.IndexByte(p, '\n')
+		if i < 0 {
+			break
 		}
-		if idx >= 0 {
-			line := strings.TrimSuffix(string(w.pending[:idx]), "\r")
-			w.pending = append(w.pending[:0], w.pending[idx+1:]...)
-			w.batcher.addLine(w.typ, line)
-			continue
-		}
-		if len(w.pending) >= maxStreamLineBytes {
-			line := string(w.pending)
-			w.pending = w.pending[:0]
-			w.batcher.addLine(w.typ, line)
-		}
-		break
+		w.pending = append(w.pending, p[:i]...)
+		w.batcher.addLine(w.typ, strings.TrimSuffix(string(w.pending), "\r"))
+		w.pending = w.pending[:0]
+		p = p[i+1:]
 	}
-	return len(p), nil
+	w.pending = append(w.pending, p...)
+	if len(w.pending) >= maxStreamLineBytes {
+		w.batcher.addLine(w.typ, string(w.pending))
+		w.pending = w.pending[:0]
+	}
+	return n, nil
 }
 
 func (w *lineStreamWriter) Flush() {

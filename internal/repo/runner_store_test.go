@@ -436,3 +436,33 @@ func TestRunnerSessionLookup(t *testing.T) {
 		t.Fatal("expired session resolved")
 	}
 }
+
+func TestRunnerTaskEventsBulkInsertKeepsFirstCopyAndRollsBack(t *testing.T) {
+	s := newTestRunner(t)
+	putQueuedTask(t, s, "rt-batch", "mock", "", 0)
+	at := time.Now().UTC().Truncate(time.Second)
+	var events []domain.RunnerTaskEvent
+	for i := 1; i <= 500; i++ {
+		events = append(events, domain.RunnerTaskEvent{Seq: int64(i), Type: "stdout", Data: "first", Ts: at})
+	}
+	events[250] = domain.RunnerTaskEvent{Seq: 1, Type: "stderr", Data: "duplicate"}
+	if err := s.DB.Exec("CREATE TRIGGER fail_late_row BEFORE INSERT ON runner_task_events WHEN NEW.seq = 456 BEGIN SELECT RAISE(ABORT,'late failure'); END").Error; err != nil {
+		t.Fatal(err)
+	}
+	if n, err := s.AppendRunnerTaskEvents("rt-batch", events); err == nil || n != 0 || len(s.RunnerTaskEvents("rt-batch")) != 0 {
+		t.Fatalf("not atomic accepted=%d err=%v", n, err)
+	}
+	if err := s.DB.Exec("DROP TRIGGER fail_late_row").Error; err != nil {
+		t.Fatal(err)
+	}
+	if n, err := s.AppendRunnerTaskEvents("rt-batch", events); err != nil || n != 499 {
+		t.Fatalf("accepted=%d err=%v", n, err)
+	}
+	if n, err := s.AppendRunnerTaskEvents("rt-batch", events); err != nil || n != 0 {
+		t.Fatalf("retry accepted=%d err=%v", n, err)
+	}
+	rows := s.RunnerTaskEventsAfter("rt-batch", 0)
+	if len(rows) != 499 || rows[0].Data != "first" || !rows[0].Ts.Equal(at) || rows[498].Seq != 500 {
+		t.Fatalf("stored count=%d or invalid row", len(rows))
+	}
+}

@@ -349,6 +349,12 @@ After the base tables have been created, run `bash scripts/install-schema-extens
 
 For an external MySQL deployment, review that migration and check column existence before applying its corresponding statements. Stored generated columns can rebuild large existing tables; schedule the operation accordingly.
 
+### Large Runner events
+
+New MySQL installations store Runner event data as `MEDIUMTEXT`. On an existing deployment, check the type of `runner_task_events.data`. A legacy `TEXT` column can silently truncate individual JSON records above 65,535 bytes. In a maintenance window, back up the database, stop writers and apply `migrations/058_runner_event_data_mediumtext.sql` to support larger records. Allow temporary disk space for a possible table rebuild. The script preserves existing rows, skips already widened columns and cannot recover previously truncated events.
+
+The Runner sends at most 500 events and 2 MiB of encoded JSON per request. A single event that cannot fit in one request is represented by a system event with the same sequence number, so later output can still arrive. Upgrade the Runner for batching and the platform for faster ingestion.
+
 ### Which migrations an upgrade needs
 
 `migrations/` holds three kinds of script. Check the release notes for the files a given version adds, then read the script's own header before running it.
