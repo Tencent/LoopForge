@@ -40,6 +40,12 @@ var checkpointRestoreExcludedNames = []string{".agentflow"}
 // Git-tracked repository files (except checkpointRestoreExcludedNames).
 var checkpointExcludedNames = append(slices.Clone(checkpointRestoreExcludedNames), "node_modules", ".cache", "__pycache__", ".zvec-grep", ".next")
 
+// These are also common source package names. Only omit individual files
+// that the repository itself marks as ignored, never a whole tree by name.
+var checkpointOutputDirs = []string{
+	"build", "dist", "target", ".umi", ".umi-production", ".mfsu", ".nuxt", ".turbo", ".vite", ".parcel-cache",
+}
+
 // WorkspaceDirHasContent reports whether root already holds user or repository
 // files on disk. An empty directory or one containing only the platform's
 // runtime .agentflow directory holds no user workspace data.
@@ -152,6 +158,9 @@ func CreateWorkspaceCheckpointToContext(ctx context.Context, root string, destin
 				}
 				return nil
 			}
+		}
+		if !entry.IsDir() && tracker.ignoredOutput(path) {
+			return nil
 		}
 		info, err := entry.Info()
 		if errors.Is(err, fs.ErrNotExist) {
@@ -285,6 +294,7 @@ type checkpointGitTracker struct {
 	base      *os.Root
 	repoFlags map[string]bool
 	indexes   map[string]*checkpointGitIndex
+	ignored   map[string]map[string]bool
 }
 
 func (t *checkpointGitTracker) keeps(rel string, isDir bool) bool {
@@ -345,12 +355,68 @@ func (t *checkpointGitTracker) repoIndex(repoRel string) *checkpointGitIndex {
 	}
 	idx := &checkpointGitIndex{}
 	t.indexes[repoRel] = idx
+	for _, raw := range t.gitFiles(repoRel, "--") {
+		if len(raw) == 0 {
+			continue
+		}
+		p := filepath.ToSlash(string(raw))
+		if !checkpointExcluded(p) || checkpointRestoreExcluded(p) {
+			continue
+		}
+		if idx.files == nil {
+			idx.files = map[string]bool{}
+			idx.dirs = map[string]bool{}
+		}
+		idx.files[p] = true
+		for dir := pathpkg.Dir(p); dir != "." && dir != ""; dir = pathpkg.Dir(dir) {
+			if idx.dirs[dir] {
+				break
+			}
+			idx.dirs[dir] = true
+		}
+	}
+	return idx
+}
+
+// ignoredOutput uses a bounded, NUL-separated list per repository, so a Git
+// failure, a new file after enumeration or an unknown workspace keeps data.
+// Do not consult the host's global excludes or a checkout's private excludes.
+func (t *checkpointGitTracker) ignoredOutput(rel string) bool {
+	parent := pathpkg.Dir(rel)
+	if !checkpointPathHasComponent(parent, checkpointOutputDirs) || pathpkg.Base(rel) == ".git" {
+		return false
+	}
+	repoRel, ok := t.findRepo(parent)
+	if !ok {
+		return false
+	}
+	if t.ignored == nil {
+		t.ignored = make(map[string]map[string]bool)
+	}
+	files, cached := t.ignored[repoRel]
+	if !cached {
+		files = make(map[string]bool)
+		t.ignored[repoRel] = files
+		args := []string{"--others", "--ignored", "--exclude-per-directory=.gitignore", "--"}
+		for _, dir := range checkpointOutputDirs {
+			args = append(args, ":(glob)**/"+dir+"/**")
+		}
+		for _, raw := range t.gitFiles(repoRel, args...) {
+			if len(raw) > 0 {
+				files[string(raw)] = true
+			}
+		}
+	}
+	return files[strings.TrimPrefix(rel, repoRel+"/")]
+}
+
+func (t *checkpointGitTracker) gitFiles(repoRel string, args ...string) [][]byte {
 	if indexInfo, statErr := t.base.Lstat(filepath.FromSlash(pathpkg.Join(repoRel, ".git/index"))); statErr == nil {
 		if !indexInfo.Mode().IsRegular() {
-			return idx
+			return nil
 		}
 	} else if !os.IsNotExist(statErr) {
-		return idx
+		return nil
 	}
 	repoAbs := t.root
 	if repoRel != "." {
@@ -374,8 +440,9 @@ func (t *checkpointGitTracker) repoIndex(repoRel string) *checkpointGitIndex {
 		"-c", "core.editor=true",
 		"-c", "core.askPass=",
 		"-c", "credential.helper=",
-		"ls-files", "-z", "--",
+		"ls-files", "-z",
 	)
+	cmd.Args = append(cmd.Args, args...)
 	cmd.WaitDelay = time.Second
 	cmd.Dir = repoAbs
 	env := make([]string, 0, len(os.Environ())+7)
@@ -399,27 +466,9 @@ func (t *checkpointGitTracker) repoIndex(repoRel string) *checkpointGitIndex {
 	out := &checkpointLimitedBuffer{limit: checkpointGitOutputMaxBytes}
 	cmd.Stdout = out
 	if err := cmd.Run(); err != nil || out.overflow || out.buf.Len() == 0 {
-		return idx
+		return nil
 	}
-	idx.files = map[string]bool{}
-	idx.dirs = map[string]bool{}
-	for _, raw := range bytes.Split(out.buf.Bytes(), []byte{0}) {
-		if len(raw) == 0 {
-			continue
-		}
-		p := filepath.ToSlash(string(raw))
-		if !checkpointExcluded(p) || checkpointRestoreExcluded(p) {
-			continue
-		}
-		idx.files[p] = true
-		for dir := pathpkg.Dir(p); dir != "." && dir != ""; dir = pathpkg.Dir(dir) {
-			if idx.dirs[dir] {
-				break
-			}
-			idx.dirs[dir] = true
-		}
-	}
-	return idx
+	return bytes.Split(out.buf.Bytes(), []byte{0})
 }
 
 func ensureReplaceableWorkspaceTarget(root string) (bool, error) {
