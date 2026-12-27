@@ -223,12 +223,26 @@ func TestMySQLRunnerTaskWithLargeSkillFileIsListedAndClaimed(t *testing.T) {
 	content := []byte(strings.Repeat("x", int(domain.SkillFileMaxBytes)))
 	task := domain.RunnerTask{
 		ID: taskID, RunnerID: runnerID, Provider: "codex", Status: domain.RunnerTaskQueued, MaxAttempts: 1,
+		RunID: "list-run", NodeID: "list-node", Prompt: "task prompt",
 		Invocation: &domain.RunnerInvocation{Assets: domain.AgentAssetBundle{
 			SkillFiles: map[string]map[string][]byte{"big-skill": {"SKILL.md": content}},
 		}},
 	}
 	if err := s.PutRunnerTask(task); err != nil {
 		t.Fatal(err)
+	}
+	items, err := s.RunnerTaskList(false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	summarized := false
+	for _, item := range items {
+		if item.ID == taskID {
+			summarized = item.PayloadOmitted && item.Invocation == nil && item.Prompt == task.Prompt && item.RunID == task.RunID && item.NodeID == task.NodeID
+		}
+	}
+	if !summarized {
+		t.Fatal("large skill was not summarized with task metadata")
 	}
 	listed := false
 	for _, v := range s.RunnerTasks() {

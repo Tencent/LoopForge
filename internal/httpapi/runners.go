@@ -976,6 +976,18 @@ func (h *runnersHandlers) runnerHeartbeat(c *gin.Context) {
 
 // ---------- task collection (management) ----------
 
+func runnerTaskListPreview(text string) string {
+	const limit = 512
+	if len(text) <= limit {
+		return text
+	}
+	end := limit
+	for end > 0 && !utf8.RuneStart(text[end]) {
+		end--
+	}
+	return text[:end] + "..."
+}
+
 // 路由: g.GET("/api/runners/tasks", h.runnerTasksCollection)
 //
 //	g.POST("/api/runners/tasks", h.runnerTasksCollection)
@@ -985,11 +997,18 @@ func (h *runnersHandlers) runnerTasksCollection(c *gin.Context) {
 	}
 	switch c.Request.Method {
 	case http.MethodGet:
-		tasks := h.repo.RunnerTasks()
+		tasks, err := h.repo.RunnerTaskList(c.Query("includePayload") == "true")
+		if err != nil {
+			c.JSON(http.StatusInternalServerError, map[string]string{"error": "读取执行机器任务失败"})
+			return
+		}
 		for i := range tasks {
-			tasks[i] = domain.PublicRunnerTask(tasks[i])
-			if len(tasks[i].Prompt) > 512 {
-				tasks[i].Prompt = tasks[i].Prompt[:512] + "..."
+			task := &tasks[i].RunnerTask
+			*task = domain.PublicRunnerTask(*task)
+			task.Prompt = runnerTaskListPreview(task.Prompt)
+			if tasks[i].PayloadOmitted {
+				task.Result = runnerTaskListPreview(task.Result)
+				task.Error = runnerTaskListPreview(task.Error)
 			}
 		}
 		c.JSON(http.StatusOK, tasks)
