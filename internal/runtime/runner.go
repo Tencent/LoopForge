@@ -172,8 +172,42 @@ func (r *ExecutorRunner) Run(ctx context.Context, sb Sandbox, invocationID strin
 		lastActivity.Store(time.Now().UnixNano())
 		adapter.Handle(event)
 	}
+	var gateStop atomic.Pointer[AgentStop]
+	var dockerExit string
+	if stop := WatchAgentGate(execCtx, sb.Workspace(), options.GateResultPath); stop != nil {
+		command.gracefulAgentStop = true
+		if driver == domain.SandboxDriverDocker {
+			command.runnerDockerExit = &dockerExit
+		}
+		go func() {
+			select {
+			case reason := <-stop:
+				gateStop.Store(&reason)
+				cancel()
+			case <-execCtx.Done():
+			}
+		}()
+	}
 	raw, err := sb.Exec(execCtx, command, handleEvent)
 	adapter.finishCodeBuddyStream()
+	// A valid gate cannot acknowledge process exit.
+	// A failed supervisor stop or an interrupted unsupervised Docker exec
+	// must block all automatic retries, including protocol-drain races.
+	if command.runnerDockerExit != nil && (dockerExit == domain.RunnerDockerExitUnconfirmed ||
+		execCtx.Err() != nil && dockerExit != domain.RunnerDockerExitConfirmed) {
+		return clipExecutorOutput(strings.TrimSpace(adapter.VisibleOutput())), ErrAgentExitUnconfirmed
+	}
+	if stopped := gateStop.Load(); stopped != nil {
+		output := clipExecutorOutput(strings.TrimSpace(adapter.VisibleOutput()))
+		if ctx.Err() != nil {
+			return output, ctx.Err()
+		}
+		stopped.Report(adapter.emit)
+		if stopped.Err != nil {
+			return output, stopped.Err
+		}
+		stoppedAfterDrain.Store(true)
+	}
 	if stalledOut.Load() && ctx.Err() == nil {
 		return clipExecutorOutput(strings.TrimSpace(adapter.VisibleOutput())), fmt.Errorf("executor produced no output for %s (stall timeout)", stallTimeout)
 	}
@@ -302,6 +336,7 @@ func (r *ExecutorRunner) PrepareRemote(workspace string, inv RemoteInvocation) (
 		command.HookOutput = compiled.HookOutput
 	}
 	command = WithCommandEnvironment(command, hookExecutionEnvironment(inv.Options.Repositories))
+	command.gracefulAgentStop = inv.Options.GateResultPath != ""
 	return &PreparedRemote{Command: withBwrapManagedCLI(command, driver)}, nil
 }
 

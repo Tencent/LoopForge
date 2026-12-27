@@ -829,7 +829,7 @@ func (e *Engine) subscribeRunnerTask(taskID string) (<-chan struct{}, func()) {
 	}
 }
 
-var errRunnerExitUnconfirmed = errors.New("无法确认旧任务已退出，请在执行机器核对进程和写入结果后手动重试")
+var errRunnerExitUnconfirmed = runtime.ErrAgentExitUnconfirmed
 
 func runnerExitError(task domain.RunnerTask) error {
 	if !task.ExitUnconfirmed() {

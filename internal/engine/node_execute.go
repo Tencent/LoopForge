@@ -1455,7 +1455,7 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 				}
 			}
 		}
-		if errors.Is(err, errRunnerExitUnconfirmed) {
+		if errors.Is(err, errRunnerExitUnconfirmed) || runtime.IsAgentTimeout(err) {
 			// Do not self-correct, reject upstream or start another writer.
 			failNode(err, false)
 			return

@@ -309,6 +309,10 @@ Use `-admin` only when granting platform administration. Running the command aga
 
 The upstream process roles remain `-role api`, `-role worker` and `-role all`. API and worker instances must share the MySQL database and configuration appropriate to their deployment. Set `AGENTFLOW_CONTROL_TOKEN`, `AGENTFLOW_CONTROL_URL` and `AGENTFLOW_WORKER_URL` when separating control and execution. Set `AGENTFLOW_PLATFORM_MCP_URL` to the actual platform URL reachable from execution containers.
 
+After a gated LOOP Agent submits a valid result, its CLI has 15 seconds to exit before the executor stops it. The engine still applies the submitted decision and verification checks. Set `AGENTFLOW_GATE_SUBMIT_GRACE=0` to disable this fallback. To limit a gated Agent that never submits a result, set `AGENTFLOW_AGENT_TIMEOUT` to a duration such as `2h`. The total deadline is disabled by default and is separate from the silence timeout. An explicit timeout or an unconfirmed Docker exit requires manual review before retrying.
+
+Set these variables on the machine running the CLI. The bundled Compose platform reads them from `.env`. A personal Runner reads its own service environment.
+
 Personal runners are connected from the execution-machine page with a short-lived binding code. The installer is served at `/runners/install.sh`. `AGENTFLOW_RUNNER_BINARY` can point to binaries with `{os}` and `{arch}` substitutions. Container images bundle Linux/macOS amd64/arm64 runner and gate binaries. Native source installations can build on demand with Go.
 
 With Runner 0.13.7 or later and a matching server, **Max concurrent runs** on a personal machine also sets the number of tasks its Runner can execute at once. For example, a limit of 5 allows up to 5 top-level LOOPs and up to 5 concurrent tasks across their workspaces. One LOOP can issue multiple tasks. The default is 10. Entering 0 or leaving the field blank removes both limits, so choose a finite value to cap resource use.
