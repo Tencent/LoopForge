@@ -312,7 +312,13 @@ func TestMySQLGitSSHCredentialLifecycle(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if user, _ := s.User(user.ID); user.GitSSHKeyConfigured || user.GitToken != "test-only token" {
-		t.Fatal("deleting SSH keys changed the token or left the configured flag set")
+	stored, ok := s.User(user.ID)
+	if !ok || stored.GitSSHKeyConfigured || stored.GitToken != user.GitToken {
+		t.Fatal("deleting SSH keys changed the legacy token or left the configured flag set")
+	}
+	// The fixture installed a per-host credential, separate from users.git_token.
+	credential, ok := s.GitHTTPCredentialForHost(t.Context(), user.ID, "github.com")
+	if !ok || credential.Token != "test-only-token" {
+		t.Fatal("deleting SSH keys changed the HTTP credential")
 	}
 }
