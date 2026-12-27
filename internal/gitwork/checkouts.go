@@ -66,6 +66,25 @@ func checkouts(ctx context.Context, root string, includeNested bool) []Checkout 
 	return out
 }
 
+// CheckoutPaths identifies the same top-level checkouts as Checkouts
+// without enumerating branch tips or remote URLs. Keep the repo check so
+// a directory merely named .git does not authorize rewriting its config.
+func CheckoutPaths(ctx context.Context, root string) []string {
+	var paths []string
+	for _, dir := range checkoutDirectories(root, false) {
+		if ctx.Err() != nil {
+			break
+		}
+		if _, err := checkoutGit(ctx, dir, "rev-parse", "--git-dir"); err != nil {
+			continue
+		}
+		if rel, err := filepath.Rel(root, dir); err == nil {
+			paths = append(paths, filepath.ToSlash(rel))
+		}
+	}
+	return paths
+}
+
 // UnboundWorkspaceRepositories returns relative paths for clones created by a chat
 // inside an initially empty workspace. A checkout at the root already has
 // the standard workspace label.
