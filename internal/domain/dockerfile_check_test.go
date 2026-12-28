@@ -24,6 +24,8 @@ func TestValidateDockerfileSyntax(t *testing.T) {
 		{"heredoc body unchecked", "FROM alpine\nCOPY <<EOF /tmp/x\nRUNN inside heredoc\nEOF\n", ""},
 		{"escaped quote is not unbalanced", "FROM alpine\nLABEL a=\"b\\\"c\"\nRUN echo \"say \\\"hi\\\"\"\n", ""},
 		{"crlf with continuation", "FROM alpine:3.20\r\nRUN apt-get update && \\\r\n    apt-get install -y curl\r\n", ""},
+		{"crlf with 3+ line continuation", "FROM alpine:3.20\r\nRUN apt-get update && \\\r\n    apt-get install -y curl && \\\r\n    apt-get clean\r\n", ""},
+		{"crlf unclosed continuation at EOF", "FROM alpine:3.20\r\nRUN echo hi \\\r\n", "结构错误"},
 		// AC-07：空白正文缺少 FROM。
 		{"blank", "   \n\t\n", "缺少有效 FROM"},
 		// AC-08：非法指令，定位到行。

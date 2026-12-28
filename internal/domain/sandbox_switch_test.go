@@ -58,6 +58,9 @@ func TestSwitchSandboxProfile(t *testing.T) {
 	t.Run("docker to microsandbox keeps compatible fields and clears docker-only states", func(t *testing.T) {
 		incoming := dockerAsset
 		incoming.Driver = SandboxDriverMicrosandbox
+		// Q12/Q13：前端切入 Microsandbox 不提交两个开关（即 false），原 Docker
+		// 存储的 true 状态随之清除；显式 true 不在过渡中静默清除，交由校验拒绝。
+		incoming.Privileged, incoming.ReadOnlyRootFS = false, false
 		out, err := SwitchSandboxProfile(&dockerAsset, incoming)
 		if err != nil {
 			t.Fatal(err)
@@ -79,6 +82,25 @@ func TestSwitchSandboxProfile(t *testing.T) {
 		}
 		if out.DockerfileID != "" {
 			t.Fatalf("stored profiles must not carry a dockerfileId: %+v", out)
+		}
+	})
+
+	t.Run("docker to microsandbox keeps incoming restricted true visible for validation", func(t *testing.T) {
+		for _, field := range []string{"privileged", "readOnlyRootFS"} {
+			incoming := dockerAsset
+			incoming.Driver = SandboxDriverMicrosandbox
+			incoming.Privileged = field == "privileged"
+			incoming.ReadOnlyRootFS = field == "readOnlyRootFS"
+			out, err := SwitchSandboxProfile(&dockerAsset, incoming)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if out.Privileged != incoming.Privileged || out.ReadOnlyRootFS != incoming.ReadOnlyRootFS {
+				t.Fatalf("%s: switch must not silently drop incoming restricted switches: %+v", field, out)
+			}
+			if err := ValidateSandboxAssets(out); err == nil {
+				t.Fatalf("%s: true must be rejected when switching into Microsandbox (Q12/Q13)", field)
+			}
 		}
 	})
 
@@ -175,6 +197,7 @@ func TestSwitchSandboxProfileOutputPassesValidation(t *testing.T) {
 	}
 	incoming := dockerAsset
 	incoming.Driver = SandboxDriverMicrosandbox
+	incoming.Privileged, incoming.ReadOnlyRootFS = false, false
 	out, err := SwitchSandboxProfile(&dockerAsset, incoming)
 	if err != nil {
 		t.Fatal(err)

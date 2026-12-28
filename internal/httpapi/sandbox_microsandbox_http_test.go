@@ -108,6 +108,61 @@ func TestSandboxMicrosandboxNewAssetRejectsRestrictedTrue(t *testing.T) {
 	}
 }
 
+// AC-03 / Q12 / Q13 on the driver-switch path (AC-11): switching an existing
+// Docker asset to Microsandbox rejects privileged:true / readOnlyRootFS:true
+// with HTTP 400 without touching the stored asset, while omitted/false values
+// succeed and clear the previously stored Docker states.
+func TestSandboxMicrosandboxSwitchFromDockerRejectsRestrictedTrue(t *testing.T) {
+	f := msbHTTPFixture(t)
+	create := map[string]any{
+		"id": "msb-switch-docker", "name": "Docker box", "projectId": "msb-proj",
+		"driver": "docker", "privileged": true, "readOnlyRootFS": true,
+		"dockerfile": map[string]any{"content": "FROM alpine:3.20"},
+	}
+	if saved := cvBRequest(t, f, http.MethodPut, "/api/sandboxes", create, true); saved.Code != http.StatusOK {
+		t.Fatalf("create docker asset: %d %s", saved.Code, saved.Body.String())
+	}
+	find := func() *domain.SandboxProfile {
+		listed := cvBRequest(t, f, http.MethodGet, "/api/sandboxes?projectId=msb-proj", nil, true)
+		var profiles []domain.SandboxProfile
+		if listed.Code != http.StatusOK || json.Unmarshal(listed.Body.Bytes(), &profiles) != nil {
+			t.Fatalf("list sandboxes: %d %s", listed.Code, listed.Body.String())
+		}
+		for i := range profiles {
+			if profiles[i].ID == "msb-switch-docker" {
+				return &profiles[i]
+			}
+		}
+		return nil
+	}
+	for _, field := range []string{"privileged", "readOnlyRootFS"} {
+		body := map[string]any{
+			"id": "msb-switch-docker", "name": "Docker box", "projectId": "msb-proj",
+			"driver": "microsandbox", field: true,
+			"dockerfile": map[string]any{"content": "FROM alpine:3.20"},
+		}
+		saved := cvBRequest(t, f, http.MethodPut, "/api/sandboxes", body, true)
+		if saved.Code != http.StatusBadRequest {
+			t.Errorf("switch with %s:true: HTTP %d %s, want 400", field, saved.Code, saved.Body.String())
+		}
+		stored := find()
+		if stored == nil || stored.Driver != domain.SandboxDriverDocker || !stored.Privileged || !stored.ReadOnlyRootFS {
+			t.Errorf("switch with %s:true must leave the original Docker asset unchanged: %+v", field, stored)
+		}
+	}
+	// Omitted switches (what the Microsandbox form submits) clear stored state.
+	body := map[string]any{
+		"id": "msb-switch-docker", "name": "MSB switched", "projectId": "msb-proj",
+		"driver": "microsandbox", "dockerfile": map[string]any{"content": "FROM alpine:3.20"},
+	}
+	if saved := cvBRequest(t, f, http.MethodPut, "/api/sandboxes", body, true); saved.Code != http.StatusOK {
+		t.Fatalf("switch with omitted switches must succeed: %d %s", saved.Code, saved.Body.String())
+	}
+	if stored := find(); stored == nil || stored.Driver != domain.SandboxDriverMicrosandbox || stored.Privileged || stored.ReadOnlyRootFS || stored.Name != "MSB switched" {
+		t.Fatalf("successful switch must store microsandbox with cleared restricted states: %+v", stored)
+	}
+}
+
 // AC-04 / AC-05 / AC-06：配额接口校验（含显式 0、负数、小数与回读）。
 func TestSandboxMicrosandboxQuotasHTTP(t *testing.T) {
 	f := msbHTTPFixture(t)

@@ -44,9 +44,11 @@ func SandboxDriverKey(driver string) string {
 
 // SwitchSandboxProfile transitions a sandbox profile between drivers and
 // returns the profile ready to store. incoming wins for every field the
-// target driver keeps; fields the target driver cannot use are cleared so a
-// switch never fails because of leftovers. existing only steers the
-// direction-specific rules (Q3/Q13); a nil existing means the asset is new.
+// target driver keeps; driver-specific leftovers (Dockerfile, quotas) are
+// cleared. Microsandbox restricted switches take the incoming value so
+// explicit true fails validation (Q12/Q13) instead of being silently cleared.
+// existing only steers the direction-specific rules (Q3/Q13); a nil existing
+// means the asset is new.
 // Validation of the returned profile is the caller's job (PutSandbox).
 func SwitchSandboxProfile(existing *SandboxProfile, incoming SandboxProfile) (SandboxProfile, error) {
 	out := incoming
@@ -57,18 +59,11 @@ func SwitchSandboxProfile(existing *SandboxProfile, incoming SandboxProfile) (Sa
 	}
 	switch out.Driver {
 	case SandboxDriverMicrosandbox:
-		// Switching into Microsandbox clears the Docker-only states of the
-		// stored asset: privileged and read-only rootfs are dropped with the
-		// old driver (Q13) and the network stays enabled. Same-driver saves
-		// never reach this branch, so an incoming true there is still rejected
-		// by validation (Q12). A new asset (existing == nil) is not a switch:
-		// its incoming values are left for validation so privileged:true is
-		// rejected instead of silently stored as false.
+		// Switching into Microsandbox keeps the network enabled. Restricted
+		// switches take the incoming value (omitted/false from the form clears
+		// the stored Docker true state, Q13) and are left for validation to
+		// reject explicit true with 400 on every path (Q12/Q13, AC-03).
 		out.NetworkDisabled = false
-		if existing != nil {
-			out.Privileged = false
-			out.ReadOnlyRootFS = false
-		}
 	case SandboxDriverDocker:
 		// 切回 Docker：特权与只读默认关闭，由维护者重新打开。
 		if existing != nil && SandboxDriverKey(existing.Driver) == SandboxDriverMicrosandbox {

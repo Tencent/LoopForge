@@ -124,6 +124,48 @@ func TestPutSandboxDriverSwitchTransitions(t *testing.T) {
 	})
 }
 
+// AC-03 / Q12 / Q13：从 Docker 切入 Microsandbox 时显式携带 privileged:true /
+// readOnlyRootFS:true 必须拒绝且原 Docker 资产不变；省略或 false 则清除原状态。
+func TestPutSandboxSwitchToMicrosandboxRejectsRestrictedTrue(t *testing.T) {
+	for _, field := range []string{"privileged", "readOnlyRootFS"} {
+		t.Run(field+" true rejected atomically", func(t *testing.T) {
+			s := sandboxTestStore(t)
+			if err := s.PutSandbox(dockerSwitchAsset()); err != nil {
+				t.Fatal(err)
+			}
+			incoming := dockerSwitchAsset()
+			incoming.Driver = domain.SandboxDriverMicrosandbox
+			incoming.NetworkDisabled = false
+			incoming.Privileged = field == "privileged"
+			incoming.ReadOnlyRootFS = field == "readOnlyRootFS"
+			if err := s.PutSandbox(incoming); err == nil {
+				t.Fatalf("%s:true on switch into Microsandbox must be rejected", field)
+			}
+			stored, ok := s.Sandbox("switch-box")
+			if !ok || stored.Driver != domain.SandboxDriverDocker || !stored.Privileged || !stored.ReadOnlyRootFS || !stored.NetworkDisabled {
+				t.Fatalf("rejected switch must leave the original Docker asset untouched: %+v", stored)
+			}
+		})
+	}
+	t.Run("omitted switches clear the stored Docker states", func(t *testing.T) {
+		s := sandboxTestStore(t)
+		if err := s.PutSandbox(dockerSwitchAsset()); err != nil {
+			t.Fatal(err)
+		}
+		incoming := dockerSwitchAsset()
+		incoming.Driver = domain.SandboxDriverMicrosandbox
+		incoming.NetworkDisabled = false
+		incoming.Privileged, incoming.ReadOnlyRootFS = false, false
+		if err := s.PutSandbox(incoming); err != nil {
+			t.Fatalf("omitted/false switches must save: %v", err)
+		}
+		stored, _ := s.Sandbox("switch-box")
+		if stored.Driver != domain.SandboxDriverMicrosandbox || stored.Privileged || stored.ReadOnlyRootFS {
+			t.Fatalf("stored Docker restricted states must be cleared after switch: %+v", stored)
+		}
+	})
+}
+
 // AC-10（原子性）：混合上下文输入整体拒绝，原有上下文不部分写入。
 func TestPutSandboxBuildContextAtomic(t *testing.T) {
 	s := sandboxTestStore(t)

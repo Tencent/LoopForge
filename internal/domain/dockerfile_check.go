@@ -70,12 +70,14 @@ func parseDockerfileInstructions(content string) ([]dockerfileLogicalInstruction
 			continue
 		}
 		// Continuation lines keep comments and blank lines inside the logical
-		// instruction.
+		// instruction. Strip the CR of CRLF endings first so a trailing `\`
+		// before `\r` is still recognized as a continuation.
 		if trimmed == "" {
 			continue
 		}
-		current.content += " " + strings.TrimSpace(strings.TrimSuffix(physical, "\\"))
-		if !strings.HasSuffix(physical, "\\") {
+		raw := strings.TrimSuffix(physical, "\r")
+		current.content += " " + strings.TrimSpace(strings.TrimSuffix(raw, "\\"))
+		if !strings.HasSuffix(raw, "\\") {
 			heredocTerminator = dockerfileHeredocTerminator(*current)
 			out = append(out, *current)
 			current = nil
