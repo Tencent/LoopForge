@@ -26,6 +26,13 @@ func TestValidateDockerfileSyntax(t *testing.T) {
 		{"crlf with continuation", "FROM alpine:3.20\r\nRUN apt-get update && \\\r\n    apt-get install -y curl\r\n", ""},
 		{"crlf with 3+ line continuation", "FROM alpine:3.20\r\nRUN apt-get update && \\\r\n    apt-get install -y curl && \\\r\n    apt-get clean\r\n", ""},
 		{"crlf unclosed continuation at EOF", "FROM alpine:3.20\r\nRUN echo hi \\\r\n", "结构错误"},
+		// M-3 / Q20：Docker 官方文档 Format 示例——续行中的整行注释在解析前被移除，
+		// 不参与续行拼接，注释行自身也不支持续行符。
+		{"comment line inside continuation", "FROM ubuntu:22.04\nRUN apt-get update \\\n# comment\n    && apt-get install -y curl\n", ""},
+		{"indented comment inside multi-line continuation", "FROM alpine:3.20\nRUN echo one \\\n   # first comment \\\n# second comment\n    && echo two \\\n    # trailing comment\n    && echo three\n", ""},
+		{"crlf comment line inside continuation", "FROM alpine:3.20\r\nRUN echo one \\\r\n# comment\r\n    && echo two\r\n", ""},
+		{"unclosed continuation still rejected with comment lines", "FROM alpine\nRUN echo one \\\n# only comment to EOF\n", "结构错误"},
+		{"unknown instruction after commented continuation keeps line number", "FROM alpine\nRUN echo one \\\n# comment\n    && echo two\nRUNN bad\n", "Dockerfile 第 5 行"},
 		// AC-07：空白正文缺少 FROM。
 		{"blank", "   \n\t\n", "缺少有效 FROM"},
 		// AC-08：非法指令，定位到行。

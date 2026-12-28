@@ -69,10 +69,11 @@ func parseDockerfileInstructions(content string) ([]dockerfileLogicalInstruction
 			current = nil
 			continue
 		}
-		// Continuation lines keep comments and blank lines inside the logical
-		// instruction. Strip the CR of CRLF endings first so a trailing `\`
-		// before `\r` is still recognized as a continuation.
-		if trimmed == "" {
+		// Blank and whole-line comment lines are removed by the Dockerfile
+		// parser before continuation joining (comments do not continue even
+		// when ending in `\`). Strip the CR of CRLF endings on content lines
+		// so a trailing `\` before `\r` is still recognized.
+		if trimmed == "" || strings.HasPrefix(trimmed, "#") {
 			continue
 		}
 		raw := strings.TrimSuffix(physical, "\r")
