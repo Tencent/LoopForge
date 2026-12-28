@@ -223,9 +223,10 @@ func dockerfileCopyFromNumeric(args []string) (int, bool) {
 }
 
 // checkDockerfileQuotes rejects an instruction whose double quotes never
-// close; single quotes and heredoc bodies are left alone.
+// close; single quotes, heredoc bodies and escaped quotes (`\"`) are left
+// alone.
 func checkDockerfileQuotes(instr dockerfileLogicalInstruction) error {
-	count := strings.Count(instr.content, `"`)
+	count := strings.Count(strings.ReplaceAll(instr.content, `\"`, ""), `"`)
 	if count%2 != 0 {
 		return fmt.Errorf("Dockerfile 第 %d 行：%s 的引号不成对", instr.line, instr.name)
 	}

@@ -61,10 +61,14 @@ func SwitchSandboxProfile(existing *SandboxProfile, incoming SandboxProfile) (Sa
 		// stored asset: privileged and read-only rootfs are dropped with the
 		// old driver (Q13) and the network stays enabled. Same-driver saves
 		// never reach this branch, so an incoming true there is still rejected
-		// by validation (Q12).
-		out.Privileged = false
-		out.ReadOnlyRootFS = false
+		// by validation (Q12). A new asset (existing == nil) is not a switch:
+		// its incoming values are left for validation so privileged:true is
+		// rejected instead of silently stored as false.
 		out.NetworkDisabled = false
+		if existing != nil {
+			out.Privileged = false
+			out.ReadOnlyRootFS = false
+		}
 	case SandboxDriverDocker:
 		// 切回 Docker：特权与只读默认关闭，由维护者重新打开。
 		if existing != nil && SandboxDriverKey(existing.Driver) == SandboxDriverMicrosandbox {

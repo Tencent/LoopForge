@@ -72,6 +72,42 @@ func TestSandboxMicrosandboxRestrictedSwitchesHTTP(t *testing.T) {
 	}
 }
 
+// AC-03 / Q12 / Q13 on the creation path: a brand-new Microsandbox asset sent
+// with privileged:true or readOnlyRootFS:true is rejected by the API and no
+// record is created (the transition rules must not silently clear the value
+// before validation runs).
+func TestSandboxMicrosandboxNewAssetRejectsRestrictedTrue(t *testing.T) {
+	f := msbHTTPFixture(t)
+	for _, tc := range []struct {
+		name  string
+		id    string
+		field string
+	}{
+		{"privileged true", "msb-new-priv", "privileged"},
+		{"readOnlyRootFS true", "msb-new-ro", "readOnlyRootFS"},
+	} {
+		id, extra := tc.id, map[string]any{tc.field: true}
+		body := map[string]any{"id": id, "name": "New MSB", "projectId": "msb-proj", "driver": "microsandbox", "dockerfile": map[string]any{"content": "FROM alpine:3.20"}}
+		for key, value := range extra {
+			body[key] = value
+		}
+		saved := cvBRequest(t, f, http.MethodPut, "/api/sandboxes", body, true)
+		if saved.Code != http.StatusBadRequest {
+			t.Errorf("%s: new microsandbox asset with true = HTTP %d %s, want 400", tc.name, saved.Code, saved.Body.String())
+		}
+		listed := cvBRequest(t, f, http.MethodGet, "/api/sandboxes?projectId=msb-proj", nil, true)
+		var profiles []domain.SandboxProfile
+		if json.Unmarshal(listed.Body.Bytes(), &profiles) != nil {
+			t.Fatalf("%s: list: %d %s", tc.name, listed.Code, listed.Body.String())
+		}
+		for _, profile := range profiles {
+			if profile.ID == id {
+				t.Errorf("%s: rejected creation must not leave a record behind", tc.name)
+			}
+		}
+	}
+}
+
 // AC-04 / AC-05 / AC-06：配额接口校验（含显式 0、负数、小数与回读）。
 func TestSandboxMicrosandboxQuotasHTTP(t *testing.T) {
 	f := msbHTTPFixture(t)
