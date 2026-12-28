@@ -719,7 +719,7 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 			sb.nodeMu.Unlock()
 		}
 	}()
-	sink := func(event domain.TelemetryEvent) { e.observe(runID, node.ID, event) }
+	sink := e.executionSink(runID, node.ID, executionGeneration, executionAttempt)
 	// gateExec runs a verification-gate command. In cloud mode it executes in
 	// the control-plane sandbox; when the Agent is bound to a CLI Runner
 	// (执行器) it is dispatched to that machine so gates run next to the CLI
@@ -991,7 +991,7 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 				scriptAssets := e.resolveRunScriptMCPAssets(current)
 				if execMachine := e.defaultExecutionRunner(current); execMachine != "" {
 					workspace := runnerWorkspaceRel(current, node.ID)
-					return e.dispatchRunnerScript(ctx, execMachine, current, node.ID, workspace, "shell", bound, target.directory(), outputContracts, sb, sb.credentialSnapshot().GitHTTPCredentials["github.com"].Token, sb.credentialSnapshot().GitUserName, sb.credentialSnapshot().GitUserEmail, scriptAssets, targetSink)
+					return e.dispatchRunnerScript(ctx, execMachine, current, executionGeneration, node.ID, workspace, "shell", bound, target.directory(), outputContracts, sb, sb.credentialSnapshot().GitHTTPCredentials["github.com"].Token, sb.credentialSnapshot().GitUserName, sb.credentialSnapshot().GitUserEmail, scriptAssets, targetSink)
 				}
 				if err := runtime.ProvisionMCPAssets(ctx, sb, sb.Workspace(), scriptAssets, targetSink); err != nil {
 					return "", err
@@ -1005,7 +1005,7 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 			if execMachine := e.defaultExecutionRunner(current); execMachine != "" {
 				workspace := runnerWorkspaceRel(current, node.ID)
 				gateExec = func(command string, target executionTarget, gateSink runtime.EventSink) (string, error) {
-					return e.dispatchRunnerCommand(ctx, execMachine, runID, node.ID, workspace, bindExecutionTarget(command, target), gateSink)
+					return e.dispatchRunnerCommand(ctx, execMachine, runID, executionGeneration, node.ID, workspace, bindExecutionTarget(command, target), gateSink)
 				}
 			}
 			if runErr == nil && node.RunOnWorkspaceRebuild {
@@ -1193,6 +1193,8 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 			if cb := sb.credentialSnapshot().CodeBuddy; ex.Kind == "codebuddy" && cb.Sponsored {
 				ex = e.sponsoredExecutor(runID, ex, cb.SponsoredModels, sink)
 			}
+			agentSink, stopProgress := watchAgentProgress(ctx, lang, ex.Kind, sink)
+			defer stopProgress()
 			if execMachine := e.defaultExecutionRunner(current); execMachine != "" {
 				// 执行机器 mode (bind-cli): the responsible user selected a default
 				// execution machine, so the compiled task book, asset bundle, and
@@ -1201,7 +1203,7 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 				// user's platform API key. Gates follow on the same machine and
 				// workspace. An empty selection keeps the cloud mode below.
 				workspace := runnerWorkspaceRel(current, node.ID)
-				result, dispatchErr := e.dispatchRunnerTask(ctx, execMachine, current, effectiveNode, sb, workspace, ex, agent, assets, prompt, invocationID, options, sink)
+				result, dispatchErr := e.dispatchRunnerTask(ctx, execMachine, current, executionGeneration, effectiveNode, sb, workspace, ex, agent, assets, prompt, invocationID, options, agentSink)
 				if ex.Kind == "codebuddy" && ctx.Err() == nil {
 					dispatchErr = runtime.ExplainCodeBuddyCredentialRejection(sb.credentialSnapshot().CodeBuddy, result, dispatchErr)
 				}
@@ -1210,7 +1212,7 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 						if current.ExecutionContext.IsEvolutionReplay() {
 							return "", fmt.Errorf("进化回放不支持在远程执行机器上运行命令验收门禁（仅支持云端非特权 Docker 沙箱 --network none 隔离执行）")
 						}
-						return e.dispatchRunnerCommand(ctx, execMachine, runID, node.ID, workspace, bindExecutionTarget(command, target), gateSink)
+						return e.dispatchRunnerCommand(ctx, execMachine, runID, executionGeneration, node.ID, workspace, bindExecutionTarget(command, target), gateSink)
 					}
 				}
 				return result, dispatchErr
@@ -1228,7 +1230,7 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 			if bindErr != nil {
 				return "", bindErr
 			}
-			result, runErr := e.runner.Run(ctx, sb, invocationID, ex, agent, boundAssets, prompt, options, sink)
+			result, runErr := e.runner.Run(ctx, sb, invocationID, ex, agent, boundAssets, prompt, options, agentSink)
 			if ex.Kind == "codebuddy" && ctx.Err() == nil {
 				runErr = runtime.ExplainCodeBuddyCredentialRejection(sb.credentialSnapshot().CodeBuddy, result, runErr)
 			}
@@ -1454,6 +1456,11 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 					break
 				}
 			}
+		}
+		if errors.Is(err, errRunnerExitUnconfirmed) || runtime.IsAgentTimeout(err) {
+			// Do not self-correct, reject upstream or start another writer.
+			failNode(err, false)
+			return
 		}
 		if err == nil || iteration == maxIterations || ctx.Err() != nil || isArtifactHandoffFailure(err) {
 			break

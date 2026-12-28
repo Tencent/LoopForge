@@ -203,6 +203,12 @@ func (r *AssistantRepo) generationClock() any {
 // BeginAssistantGeneration may lock a session that does not exist yet; two
 // first messages to new sessions can deadlock on that gap and are retried.
 func (r *AssistantRepo) BeginAssistantGeneration(g domain.AssistantGeneration, pending ...domain.AssistantSession) error {
+	return r.BeginAssistantGenerationAtVersion(g, nil, pending...)
+}
+
+// BeginAssistantGenerationAtVersion admits an automatic follow-up only on
+// the session version that produced it. Ordinary starts have no precondition.
+func (r *AssistantRepo) BeginAssistantGenerationAtVersion(g domain.AssistantGeneration, expected *time.Time, pending ...domain.AssistantSession) error {
 	return r.retryAssistantDeadlock(func() error {
 		return r.DB.Transaction(func(tx *gorm.DB) error {
 			var session assistantSessionRow
@@ -210,6 +216,9 @@ func (r *AssistantRepo) BeginAssistantGeneration(g domain.AssistantGeneration, p
 				return fmt.Errorf("无权访问会话")
 			} else if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
 				return err
+			}
+			if expected != nil && (session.Updated == nil || !session.Updated.Equal(*expected)) {
+				return ErrAssistantSessionVersion
 			}
 			if len(pending) > 0 {
 				next := pending[0]

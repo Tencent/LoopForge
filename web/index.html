@@ -1232,18 +1232,15 @@
       </div>
       <div class="sync-panel-summary" id="syncPanelSummary"></div>
       <div class="sync-panel-config" id="syncPanelConfig">
-        <p class="sync-auth-hint" id="syncScopeHint">按<strong>当前项目已绑定的 GitHub 仓库</strong>拉取 Issue，使用项目 Owner 在个人设置里配置的 GitHub 访问令牌。立即同步和自动同步覆盖平台上所有项目，由平台管理员操作。</p>
+        <p class="sync-auth-hint" id="syncScopeHint">按<strong>当前项目已绑定的仓库与 TAPD 配置</strong>拉取。立即同步和自动同步只作用于当前项目；平台的连接地址与同步间隔由平台管理员在「平台管理 → 外部同步」配置。</p>
         <div id="syncGongfengRepos" class="sync-repo-list"></div>
         <div class="sync-config-grid">
-          <div data-legacy-tracker hidden><label>工蜂 MCP URL（平台）</label><input id="syncGongfengURL" class="input"></div>
-          <div data-legacy-tracker hidden><label>TAPD MCP URL（平台）</label><input id="syncTAPDURL" class="input"></div>
           <div data-legacy-tracker hidden><label>本项目 TAPD 工作空间 ID</label><input id="syncTAPDWorkspace" class="input"></div>
           <div data-legacy-tracker hidden><label>本项目 TAPD 迭代 ID</label><input id="syncTAPDIteration" class="input"></div>
-          <div><label>自动同步间隔（秒，平台）</label><input id="syncInterval" class="input" type="number" min="30"></div>
         </div>
         <div class="sync-config-actions">
-          <label class="toggle-row"><input id="syncAutoEnabled" type="checkbox"> 启用自动同步</label>
-          <button id="saveSyncConfig" class="button dark small">保存配置</button>
+          <label class="toggle-row"><input id="syncAutoEnabled" type="checkbox"> 为本项目启用自动同步</label>
+          <button id="saveSyncConfig" class="button dark small">保存项目同步配置</button>
           <button id="pushToGongfeng" class="button ghost small" data-legacy-tracker hidden>↗ 推送选中项至工蜂</button>
           <button id="pushToTAPD" class="button ghost small" data-legacy-tracker hidden>↗ 推送选中项至 TAPD</button>
           <select id="syncPushIssue" class="select small" data-legacy-tracker hidden aria-label="选择要推送的工作项"></select>
@@ -1543,6 +1540,7 @@
   <script src="/app/run-activation.js"></script>
   <script src="/app/platform-ssh-hosts.js"></script>
   <script src="/app/platform-https-hosts.js"></script>
+  <script src="/app/platform-sync.js"></script>
   <script src="/app/platform-public-url.js"></script>
   <script src="/app/workbench.js?v=20261121settingsrows"></script>
   <script src="/app/git-ssh-keys.js?v=20261121settings"></script>

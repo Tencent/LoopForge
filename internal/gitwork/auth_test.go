@@ -164,7 +164,10 @@ func TestCIncludesOutputOnFailure(t *testing.T) {
 
 func TestGitDiscoveryStopsBeforeParentRepository(t *testing.T) {
 	ctx := context.Background()
-	parent := t.TempDir()
+	parent, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
 	if _, err := C(ctx, parent, "init", "-q"); err != nil {
 		t.Fatal(err)
 	}

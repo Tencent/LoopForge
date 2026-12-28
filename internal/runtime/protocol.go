@@ -41,6 +41,7 @@ type protocolAdapter struct {
 	tools              map[string]*toolUseBuf
 	currentToolID      string
 	translate          func(string) []string
+	openCode           *ClaudeStream
 	codeBuddyStream    *codeBuddyBackgroundStream
 }
 
@@ -79,7 +80,7 @@ func (o *ProtocolObserver) Finalize(success bool) {
 	if o == nil || o.adapter == nil {
 		return
 	}
-	o.adapter.finishCodeBuddyStream()
+	o.adapter.finishProcessStream()
 	if o.adapter.Finished() {
 		return
 	}
@@ -148,7 +149,27 @@ func (a *protocolAdapter) recordResult(result string, failed bool) {
 	a.once.Do(func() { close(a.done) })
 }
 
-func (a *protocolAdapter) finishCodeBuddyStream() {
+// finishProcessStream runs after stdout has drained, both locally and on a Runner.
+func (a *protocolAdapter) finishProcessStream() {
+	// A valid gate can stop OpenCode before its terminal frame. Keep only
+	// counts already reported by completed root steps. Never synthesize a
+	// result or add these counts to a normal cumulative usage.final.
+	if s := a.openCode; s != nil && !a.Finished() {
+		a.openCode = nil
+		reported := make(map[string]any, len(s.usage))
+		for key, n := range s.usage {
+			if n > 0 {
+				reported[key] = n
+			}
+		}
+		if len(reported) > 0 {
+			usage := tokenUsage(reported)
+			a.emit(domain.TelemetryEvent{
+				Category: "usage", Name: "usage.update", Phase: "progress", SessionID: s.SessionID,
+				Usage: &usage, Attributes: map[string]any{"partial": true},
+			})
+		}
+	}
 	if stream := a.codeBuddyStream; stream != nil {
 		stream.stop()
 		if ev := stream.timeoutEvent(); ev.Name != "" {
@@ -277,7 +298,11 @@ func (a *protocolAdapter) Handle(event domain.TelemetryEvent) {
 	}
 	if a.parser == protocolTranslated {
 		if a.translate == nil {
-			a.translate = NewAgentCLITranslator(a.ex.Kind)
+			stream := &ClaudeStream{}
+			a.translate = newAgentCLITranslator(a.ex.Kind, stream)
+			if a.ex.Kind == AgentCLIOpenCode {
+				a.openCode = stream
+			}
 		}
 		for _, line := range a.translate(event.Message) {
 			var raw map[string]any

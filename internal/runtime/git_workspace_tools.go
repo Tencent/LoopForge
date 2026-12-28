@@ -26,7 +26,12 @@ if [ -z "$git" ]; then git=$(command -v git) || exit 0; fi
 execpath="${3:-}"
 if [ -z "$execpath" ]; then execpath=$("$git" --exec-path); fi
 mkdir "$1/exec"
-cp -aL "$execpath/." "$1/exec/"
+if [ "$#" -gt 3 ]; then
+  dest="$1/exec/"
+  (shift 3; cp -aL "$@" "$dest")
+else
+  cp -aL "$execpath/." "$1/exec/"
+fi
 if [ -x "$execpath/git" ]; then git="$execpath/git"; fi
 cp -pL "$git" "$1/git"
 cp -pL "$execpath/git-remote-http" "$1/git-remote-http"`
@@ -161,6 +166,75 @@ func writeWorkspaceGitShim(root, rel, helper, command string) error {
 	return writeManagedFile(root, filepath.Join(root, rel), []byte(script), 0o755)
 }
 
+// Git installs many builtins as links to the same executable. On systems
+// where cp -aL expands those aliases, a single snapshot can approach 1 GiB.
+// Copy everything else as before, including the HTTP helper we replace.
+// An empty selection keeps the original recursive installation path.
+func nativeGitCommands(installed string) (files, aliases []string) {
+	git, err := os.Stat(filepath.Join(installed, "git"))
+	if err != nil || !git.Mode().IsRegular() {
+		return nil, nil
+	}
+	entries, err := os.ReadDir(installed)
+	if err != nil {
+		return nil, nil
+	}
+	bytes := 0
+	for _, entry := range entries {
+		name := entry.Name()
+		path := filepath.Join(installed, name)
+		if name != "git" && name != "git-remote-http" {
+			if info, err := os.Stat(path); err == nil && os.SameFile(git, info) {
+				aliases = append(aliases, name)
+				continue
+			}
+		}
+		// Fall back for unusually large libexec directories rather than
+		// depending on the host's command-line size limit.
+		bytes += len(path) + 1
+		if bytes > 64<<10 {
+			return nil, nil
+		}
+		files = append(files, path)
+	}
+	if len(aliases) == 0 {
+		return nil, nil
+	}
+	return files, aliases
+}
+
+// All links stay inside the private staging directory. Never link a
+// cached command to its installed source or to a different cache.
+func installNativeGitAliases(ctx context.Context, dir string, aliases []string, link func(string, string) error) error {
+	if len(aliases) == 0 {
+		return nil
+	}
+	git := filepath.Join(dir, "git")
+	info, err := os.Lstat(git)
+	if err != nil {
+		return err
+	}
+	if !info.Mode().IsRegular() {
+		return fmt.Errorf("invalid staged Git executable")
+	}
+	for _, name := range aliases {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		dst := filepath.Join(dir, name)
+		if err := link(git, dst); err != nil {
+			if os.IsExist(err) {
+				return err
+			}
+			// Filesystems without hard links still get working commands.
+			if out, err := exec.CommandContext(ctx, "cp", "-pL", git, dst).CombinedOutput(); err != nil {
+				return fmt.Errorf("copy Git builtin %s: %w: %s", name, err, strings.TrimSpace(string(out)))
+			}
+		}
+	}
+	return nil
+}
+
 func prepareNativeGitDistribution(ctx context.Context, root, git string) (string, error) {
 	if git == "" {
 		dir := filepath.Join(root, "credential")
@@ -189,8 +263,13 @@ func prepareNativeGitDistribution(ctx context.Context, root, git string) (string
 	}
 	distribution := filepath.Join(dir, workspaceGitDistribution)
 	if err := publishGitDistribution(distribution, func(stage string) error {
-		if out, err := exec.CommandContext(ctx, "sh", "-ec", copyGitDistribution, "loopforge-git-install", stage, git, installed).CombinedOutput(); err != nil {
+		files, aliases := nativeGitCommands(installed)
+		args := []string{"-ec", copyGitDistribution, "loopforge-git-install", stage, git, installed}
+		if out, err := exec.CommandContext(ctx, "sh", append(args, files...)...).CombinedOutput(); err != nil {
 			return fmt.Errorf("copy installed Git helpers: %w: %s", err, strings.TrimSpace(string(out)))
+		}
+		if err := installNativeGitAliases(ctx, filepath.Join(stage, "exec"), aliases, os.Link); err != nil {
+			return err
 		}
 		return writeWorkspaceGitShim(stage, "exec/git-remote-http", filepath.Join(dir, "bin", "agentflow-helper"), "git-remote-http")
 	}); err != nil {

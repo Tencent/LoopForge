@@ -534,6 +534,8 @@ Object.assign(window.LF_I18N_EN, {
   "配置向量模型": "Configure embedding model",
   "尚未配置向量模型？可直接在此一键添加": "No embedding model yet? Add one inline here",
   "内置向量模型配置（Embedding）": "Built-in Embedding Model Configuration",
+  "默认档位": "Default effort",
+  "选择思考档位": "Choose reasoning effort",
   "模型来源": "Model source",
   "OpenAI 兼容接口（Remote API）": "OpenAI-compatible API (Remote)",
   "本地 Ollama（Local）": "Local Ollama (Local)",
@@ -6204,4 +6206,10 @@ window.LF_I18N_PRODUCT_ONLY = {
   "，需要有权限的成员确认": true,
   "，默认 10 条顶层 LOOP，平台管理员可在「执行机器」调整。个人和共享机器按各自上限计数。": true
 };
-Object.assign(window.LF_I18N_EN,{"默认档位":"Default effort","选择思考档位":"Choose reasoning effort"});
+
+Object.assign(window.LF_I18N_EN,{
+  "当前项目已绑定的仓库与 TAPD 配置":"repositories and TAPD settings bound to this project",
+  "拉取。立即同步和自动同步只作用于当前项目；平台的连接地址与同步间隔由平台管理员在「平台管理 → 外部同步」配置。":". Sync now and auto-sync apply only to this project; platform connection addresses and the sync interval are configured by platform administrators under Platform → External sync.",
+  "为本项目启用自动同步":"Enable auto-sync for this project",
+  "保存项目同步配置":"Save project sync settings"
+});
