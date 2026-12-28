@@ -2102,6 +2102,12 @@ Object.assign(window.LF_I18N_EN, {
   "浅色": "Light",
   "跟随系统": "System default",
   "会话设置": "Conversation settings",
+  "需求拆解": "Requirement breakdown",
+  "父需求": "Parent requirement",
+  "前置需求（必须先完成）": "Prerequisites (must finish first)",
+  "子需求全部完成后，父需求才能启动集成验收 LOOP。": "The parent can start its integration acceptance LOOP only after every child finishes.",
+  "前置需求完成前不能启动 LOOP，定时 LOOP 也会跳过。": "The LOOP cannot start until the prerequisites finish; scheduled LOOPs skip it too.",
+  "前置需求和子需求全部完成后自动启动 LOOP": "Start the LOOP automatically once all prerequisites and children finish",
   "需求状态": "Requirement status",
   "全部需求状态": "All requirement statuses",
   "完成第一次交付": "Complete your first delivery",
@@ -6204,4 +6210,10 @@ window.LF_I18N_PRODUCT_ONLY = {
   "，需要有权限的成员确认": true,
   "，默认 10 条顶层 LOOP，平台管理员可在「执行机器」调整。个人和共享机器按各自上限计数。": true
 };
-Object.assign(window.LF_I18N_EN,{"需求拆解":"Requirement breakdown","父需求":"Parent requirement","前置需求（必须先完成）":"Prerequisites (must finish first)","子需求全部完成后，父需求才能启动集成验收 LOOP。":"The parent can start its integration acceptance LOOP only after every child finishes.","前置需求完成前不能启动 LOOP，定时 LOOP 也会跳过。":"The LOOP cannot start until the prerequisites finish; scheduled LOOPs skip it too.","前置需求和子需求全部完成后自动启动 LOOP":"Start the LOOP automatically once all prerequisites and children finish"});
+
+Object.assign(window.LF_I18N_EN,{
+  "当前项目已绑定的仓库与 TAPD 配置":"repositories and TAPD settings bound to this project",
+  "拉取。立即同步和自动同步只作用于当前项目；平台的连接地址与同步间隔由平台管理员在「平台管理 → 外部同步」配置。":". Sync now and auto-sync apply only to this project; platform connection addresses and the sync interval are configured by platform administrators under Platform → External sync.",
+  "为本项目启用自动同步":"Enable auto-sync for this project",
+  "保存项目同步配置":"Save project sync settings"
+});

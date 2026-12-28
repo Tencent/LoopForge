@@ -68,13 +68,14 @@ func prepareRepositories(ctx context.Context, workspace string, repositories []d
 	if err := runtime.RestoreLegacyWorkspaceAgentConfig(ctx, workspace, repositories); err != nil {
 		return err
 	}
-	for _, rc := range repositories {
+	return gitwork.PrepareCheckouts(ctx, workspace, repositories, func(ctx context.Context, i int) error {
+		rc := repositories[i]
 		dir := repositoryWorkspacePath(workspace, rc)
 		if err := prepare(ctx, dir, rc); err != nil {
 			return fmt.Errorf("repository %s: %w", rc.Name, err)
 		}
-	}
-	return nil
+		return nil
+	})
 }
 
 func repositoryCheckoutRemote(repository domain.RepositoryContext) string {
@@ -251,6 +252,11 @@ func prepareRepository(ctx context.Context, workspace string, repository domain.
 		if retryErr := clone(baseBranch, false); retryErr != nil {
 			if gitwork.UsesSSH(ctx) {
 				return retryErr // An SSH checkout never initializes a remote branch.
+			}
+			// These recovery paths can publish a branch. Keep that side
+			// effect in repository order even when cloning in parallel.
+			if priorErr := gitwork.WaitForPriorCheckouts(ctx); priorErr != nil {
+				return priorErr
 			}
 			if seeded, seedErr := seedEmptyRepository(ctx, workspace, cloneRemoteForGit(ctx, remote), repository.DefaultBranch, baseBranch, reset); seeded {
 				if seedErr != nil {

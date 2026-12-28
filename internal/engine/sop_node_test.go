@@ -19,7 +19,7 @@ func TestSOPNodeRunsChildAndHandsOffArtifacts(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer s.Close()
+	t.Cleanup(s.Close)
 	run := startSOPArtifactHandoff(t, s)
 	waitFor(t, s, run.ID, "succeeded")
 	finished, _ := s.Run(run.ID)
@@ -46,7 +46,7 @@ func TestSOPNodeArtifactWriteFailureKeepsSuccessfulChild(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer s.Close()
+	t.Cleanup(s.Close)
 	if err := s.DB.Exec("CREATE TRIGGER reject_import BEFORE INSERT ON run_artifacts " +
 		"WHEN NEW.node_id = 'prd-sop' BEGIN SELECT RAISE(ABORT, 'artifact write rejected'); END").Error; err != nil {
 		t.Fatal(err)
@@ -103,6 +103,7 @@ func startSOPArtifactHandoff(t *testing.T, s *repo.Store) domain.Run {
 		t.Fatal(err)
 	}
 	e := New(s, runtime.NewManagerWithLimit(t.TempDir(), 2))
+	t.Cleanup(func() { drainTestEngine(t, e) })
 	run, err := e.Start(parent.ID, "做徽章")
 	if err != nil {
 		t.Fatal(err)
@@ -140,6 +141,7 @@ func TestSOPChildSuccessDoesNotDeliverParentIssue(t *testing.T) {
 		}
 	}
 	e := New(s, runtime.NewManagerWithLimit(t.TempDir(), 2))
+	defer drainTestEngine(t, e)
 	run, err := e.StartWithRepositoriesContext(parent.ID, "x", nil, domain.TelemetryContext{IssueID: issue.ID})
 	if err != nil {
 		t.Fatal(err)
@@ -204,6 +206,7 @@ func TestSOPNodeReattachesChildAfterDrain(t *testing.T) {
 	}
 
 	b := New(s, runtime.NewManagerWithLimit(root, 2))
+	defer drainTestEngine(t, b)
 	b.ConfigureExecution("worker-b", "shared-host", 2*time.Second, true)
 	if claimed := b.ResumeInterruptedRuns(); len(claimed) != 2 {
 		t.Fatalf("claimed %v", claimed)
@@ -270,6 +273,7 @@ func TestSOPNodePauseCascadesAndReusesFinishedChild(t *testing.T) {
 		}
 	}
 	e := New(s, runtime.NewManagerWithLimit(t.TempDir(), 2))
+	defer drainTestEngine(t, e)
 	run, err := e.Start(parent.ID, "")
 	if err != nil {
 		t.Fatal(err)
@@ -336,6 +340,7 @@ func TestSOPNodeRepointedWhilePausedStartsNewChild(t *testing.T) {
 		}
 	}
 	e := New(s, runtime.NewManagerWithLimit(t.TempDir(), 2))
+	defer drainTestEngine(t, e)
 	run, err := e.Start(parent.ID, "")
 	if err != nil {
 		t.Fatal(err)
@@ -417,6 +422,7 @@ func pauseParentThen(t *testing.T, cancelInstead bool) {
 		}
 	}
 	e := New(s, runtime.NewManagerWithLimit(t.TempDir(), 2))
+	defer drainTestEngine(t, e)
 	run, err := e.Start(parent.ID, "")
 	if err != nil {
 		t.Fatal(err)
@@ -482,6 +488,7 @@ func TestSOPChildRetryResumesFailedParent(t *testing.T) {
 		}
 	}
 	e := New(s, runtime.NewManagerWithLimit(t.TempDir(), 2))
+	defer drainTestEngine(t, e)
 	run, err := e.Start(parent.ID, "")
 	if err != nil {
 		t.Fatal(err)
@@ -557,6 +564,7 @@ func TestSOPNodeFollowsCancelledChildOnResume(t *testing.T) {
 	}
 	defer s.Close()
 	e := New(s, runtime.NewManagerWithLimit(t.TempDir(), 2))
+	defer drainTestEngine(t, e)
 	parentID, childID, _ := startPausedParentWithChild(t, s, e, "cancelled", false)
 	if err := e.Cancel(childID); err != nil {
 		t.Fatal(err)
@@ -580,6 +588,7 @@ func TestSOPRetryEarlierNodeCancelsLiveChild(t *testing.T) {
 	}
 	defer s.Close()
 	e := New(s, runtime.NewManagerWithLimit(t.TempDir(), 2))
+	defer drainTestEngine(t, e)
 	parentID, oldChild, marker := startPausedParentWithChild(t, s, e, "orphan", true)
 	if err := e.Retry(parentID, "first", "", ""); err != nil {
 		t.Fatal(err)
@@ -620,6 +629,7 @@ func TestSOPChildPassResumesFailedParent(t *testing.T) {
 		}
 	}
 	e := New(s, runtime.NewManagerWithLimit(t.TempDir(), 2))
+	defer drainTestEngine(t, e)
 	run, err := e.Start(parent.ID, "")
 	if err != nil {
 		t.Fatal(err)

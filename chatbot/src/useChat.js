@@ -10,8 +10,9 @@ import {
   canChatInProject,
   restoreStream,
   confirmationCaption,
+  parseReply,
 } from "./api";
-import { reviewedOperation, operationError } from "./operations.js";
+import { reviewedOperation, operationError, sameDraftHistory } from "./operations.js";
 import { displayProjectName, uiText } from "./display-copy.js";
 import { credentialHint, credentialFieldConfigured } from "./credentials.js";
 import { cliFailureSettles, isCLIInstallNotice } from "./cli-install.jsx";
@@ -1220,6 +1221,7 @@ export function useChat() {
     onSessionCreated,
     isDraftActive,
     messagesOverride = null,
+    expectedSessionUpdatedAt,
     fromQueue = false,
   }) {
     if (!text.trim() && !attachments.length) return false;
@@ -1368,6 +1370,7 @@ export function useChat() {
         clientRequestId,
         requireExactModel: true,
         sessionId: s.id,
+        ...(expectedSessionUpdatedAt ? { expectedSessionUpdatedAt } : {}),
         projectId: s.projectId || "",
         runId: s.runId || "",
         executor,
@@ -1527,33 +1530,42 @@ export function useChat() {
     applyingRef.current.add(key);
     let executed = false;
     try {
+      // The first read may already include another client's turn. We can
+      // still record the operation, but must not resume that client's goal.
+      const clicked = sessionRef.current;
       let stored = await readSession(id);
+      let canContinue = sameDraftHistory(clicked, stored);
       let reply = JSON.parse(stored.messages[messageIndex].content);
       let draft = reply.drafts[draftIndex];
       if (draft.saved || draft.inherited || draft.decision === "rejected") return null;
       if (generation?.status === "running")
         throw Error("请等待回复结束后再确认操作。");
+      // A pending card already accepted on another device belongs to that
+      // device's execution. An explicitly retried, already accepted card is different.
+      const acceptedElsewhere = draft.proposal && draft.decision === "accepted" &&
+        parseReply(clicked?.messages?.[messageIndex] || {}).drafts?.[draftIndex]?.decision !== "accepted";
       if (draft.proposal && !draft.decision) {
         // Accept before running it: once the timeout has handed the work to
         // the assistant, the accept fails and the operation must not run.
+        const before = stored;
+        const proposal = { messageIndex, draftIndex, decision: "accepted" };
         try {
-          stored = (
-            await write(`${sessionPath(id)}/proposals`, {
-              messageIndex,
-              draftIndex,
-              decision: "accepted",
-            })
-          ).session;
+          stored = (await write(`${sessionPath(id)}/proposals`, proposal)).session;
         } catch (error) {
           void readSession(id)
             .then((latest) => currentId.current === id && setSession(latest))
             .catch(() => {});
           throw error;
         }
+        canContinue &&= sameDraftHistory(before, stored, proposal);
         reply = JSON.parse(stored.messages[messageIndex].content);
         draft = reply.drafts[draftIndex];
+        if (draft.saved || draft.inherited) {
+          if (currentId.current === id) setSession(stored);
+          return null;
+        }
       }
-      if (draft.proposal && draft.decision !== "accepted") {
+      if (acceptedElsewhere || (draft.proposal && draft.decision !== "accepted")) {
         if (currentId.current === id) setSession(stored);
         throw Error("这条建议已经处理过，不能执行。");
       }
@@ -1605,17 +1617,44 @@ export function useChat() {
             location.origin,
           );
       }
-      stored.messages[messageIndex].content = JSON.stringify(reply);
-      const saved = await write(sessionPath(id), {
-        ...stored, title: undefined, titleEdited: undefined, titleGenerated: undefined,
-      }, "PUT");
+      const original = stored.messages[messageIndex];
+      const saveReceipt = async (session) => {
+        const messages = session.messages.slice();
+        messages[messageIndex] = { ...messages[messageIndex], content: JSON.stringify(reply) };
+        const receipt = {
+          ...session, messages, title: undefined, titleEdited: undefined, titleGenerated: undefined,
+        };
+        const saved = await write(sessionPath(id), receipt, "PUT");
+        // PUT returns a fresh read, possibly including another write.
+        canContinue &&= sameDraftHistory(receipt, saved);
+        return saved;
+      };
+      let saved;
+      try {
+        saved = await saveReceipt(stored);
+      } catch (error) {
+        if (error.status !== 409 || error.code !== "session_version_conflict") throw error;
+        // The tool already ran. Retry only the receipt, once, and only if
+        // the original assistant message is still in the same place.
+        const latest = await readSession(id);
+        const message = latest.messages?.[messageIndex];
+        if (message?.role !== "assistant" || message.content !== original.content ||
+            message.createdAt !== original.createdAt || message.generationId !== original.generationId ||
+            latest.historyRevision !== stored.historyRevision)
+          throw error;
+        canContinue &&= sameDraftHistory(stored, latest);
+        saved = await saveReceipt(latest);
+      }
       if (currentId.current === id) {
+        sessionRef.current = saved;
         setSession(saved);
+        if (!canContinue || !saved.updatedAt) return draft;
         // Confirmation resumes the original goal, while subsequent writes still
         // require their own confirmation. A failed receipt must never be replayed.
         await send({
           text: `已确认并执行 ${draft.tool}。请核对这条草稿的保存回执，继续完成原始请求；不要重复刚才的写入，下一项需要确认时提交草稿，全部完成时总结实际结果。`,
           messagesOverride: saved.messages,
+          expectedSessionUpdatedAt: saved.updatedAt,
           approvalMode: "confirm",
         });
       }
@@ -1653,6 +1692,7 @@ export function useChat() {
         await send({
           text: result.followUp.text,
           messagesOverride: result.session.messages,
+          expectedSessionUpdatedAt: result.session.updatedAt,
           approvalMode,
         });
     } catch (e) {

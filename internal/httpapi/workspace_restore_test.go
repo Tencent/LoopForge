@@ -21,6 +21,7 @@ import (
 	"agentflow/internal/repo"
 	"agentflow/internal/runtime"
 	"github.com/gin-gonic/gin"
+	"gorm.io/gorm"
 )
 
 func TestQueuedActivationLeavesWorkspaceArchivedUntilAdmission(t *testing.T) {
@@ -626,5 +627,43 @@ func TestSharedRunnerWorkspaceRestoreRequiresConnectedRunner(t *testing.T) {
 	connect(domain.RunnerWorkspaceResponse{Status: http.StatusNotFound, Error: "workspace directory missing"})
 	for _, id := range []string{parent.ID, child.ID} {
 		checkInfo(id, false, true, "工作区已回收")
+	}
+}
+
+func TestWorkspaceRestoreStatusDoesNotReadRunHistory(t *testing.T) {
+	f := cvBNewHTTPFixture(t)
+	project := domain.Project{ID: "restore-status", Name: "Restore polling", OwnerID: f.user.ID}
+	if err := f.s.PutProject(project); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{"parent", "child"} {
+		run := domain.Run{ID: id, Status: "succeeded", ExecutionContext: domain.TelemetryContext{
+			ProjectID: project.ID, ResponsibleUserID: f.user.ID, ExecutionMode: domain.ExecutionModeCloud,
+		}}
+		if id == "child" {
+			run.ExecutionContext.WorkspaceRunID = "parent"
+		}
+		if err := f.s.PutRun(run); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var reads atomic.Int64
+	if err := f.s.DB.Callback().Query().After("gorm:query").Register("test:count_restore_reads", func(q *gorm.DB) {
+		switch q.Statement.Table {
+		case "run_nodes", "run_events", "run_logs", "run_telemetry", "run_artifacts":
+			reads.Add(1)
+		}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	req := httptest.NewRequest(http.MethodGet, "/api/runs/child/workspace/restore", nil)
+	rec := httptest.NewRecorder()
+	f.h.ServeHTTP(rec, authedRequest(t, req, f.user))
+	var state domain.WorkspaceRestoreStatus
+	if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &state) != nil || state.Status != "ready" {
+		t.Fatalf("unexpected poll response %d %s", rec.Code, rec.Body)
+	}
+	if n := reads.Load(); n != 0 {
+		t.Fatalf("restore poll read child tables %d times", n)
 	}
 }

@@ -127,6 +127,11 @@ func TestBindRunnerRepositoriesCarriesShallowCloneDecision(t *testing.T) {
 			if invocation.Repository == nil || invocation.Repository.ShallowClone != tt.shallow {
 				t.Fatalf("legacy binding should use shallow = %t: %+v", tt.shallow, invocation.Repository)
 			}
+			for _, target := range []domain.RunnerRepository{*invocation.Repository, invocation.Repositories[0]} {
+				if target.IntegrateBranch != repository.IntegrateBranch || target.PushIntegrate {
+					t.Fatalf("missing or writable inventory upstream: %+v", target)
+				}
+			}
 		})
 	}
 }

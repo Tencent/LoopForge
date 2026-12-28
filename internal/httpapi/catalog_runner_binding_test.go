@@ -218,6 +218,7 @@ func TestIssueExecutionRunnerOverridesStepBinding(t *testing.T) {
 	if err := f.s.PutProject(project); err != nil {
 		t.Fatal(err)
 	}
+	setTestDispatchRepository(t, f.s, project.ID)
 	machine := func(id, name string, shared bool) domain.Runner {
 		runner := domain.Runner{ID: id, Name: name, OwnerUserID: f.user.ID, Status: domain.RunnerStatusOnline, RunnerVersion: "99.0.0", OS: "linux"}
 		if err := f.s.PutRunner(runner); err != nil {

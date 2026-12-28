@@ -6,11 +6,30 @@ import assert from 'node:assert/strict';
 import { createHash, generateKeyPairSync } from 'node:crypto';
 import { api, get, post, put, del, list, track, cleanup, ensureProject, waitFor, waitRun, tokenOwner, tokenBSkip, asB } from '../lib/api.mjs';
 import { cfg, uid } from '../lib/env.mjs';
-import { createWorkflow, script, trackRun } from '../lib/fixtures.mjs';
+import { createWorkflow, createRepository, repoSkip, script, trackRun } from '../lib/fixtures.mjs';
 
 const P = cfg.projectId;
 before(ensureProject);
 after(cleanup);
+
+// Room creation has no repository input; it inherits the project default.
+// Share a temporary default with the scheduled dispatch case and restore it
+// before the fixture repository is deleted.
+let dispatchRepositoryId;
+async function ensureDispatchDefault() {
+  if (dispatchRepositoryId) return dispatchRepositoryId;
+  const project = await get(`/api/projects/${P}`);
+  const repositoryId = await createRepository('platform-dispatch-repo');
+  track(`default repository for ${P}`, async () => {
+    const current = await get(`/api/projects/${P}`);
+    if (current.defaultRepositoryId === repositoryId) {
+      await put('/api/projects', { ...current, defaultRepositoryId: project.defaultRepositoryId || '' });
+    }
+  });
+  await put('/api/projects', { ...project, defaultRepositoryId: repositoryId });
+  dispatchRepositoryId = repositoryId;
+  return repositoryId;
+}
 
 test('knowledge: search and fetch a cited document', async t => {
   const settings = await get('/api/knowledge/settings');
@@ -119,7 +138,8 @@ test('knowledge: personal connector CRUD, secret masking, isolation and check', 
   await api('GET', `/api/knowledge/connectors/${conn.id}`, undefined, { expect: 404 });
 });
 
-test('rooms: create, message, and turn a message into a dispatched requirement', { timeout: 300_000 }, async () => {
+test('rooms: create, message, and turn a message into a dispatched requirement', { skip: repoSkip, timeout: 300_000 }, async () => {
+  const repositoryId = await ensureDispatchDefault();
   await api('GET', '/api/rooms', undefined, { expect: 400 });
   await api('POST', '/api/rooms', { projectId: P }, { expect: 400 });
   // Rooms have no delete endpoint; reuse one fixed room across runs.
@@ -144,10 +164,12 @@ test('rooms: create, message, and turn a message into a dispatched requirement',
   const runId = created.task?.runId || created.tasks?.[0]?.runId;
   assert.ok(runId, 'room dispatch started no run');
   trackRun(runId);
-  await waitRun(runId, r => r.status === 'succeeded', { label: 'room run succeeded' });
+  const run = await waitRun(runId, r => r.status === 'succeeded', { label: 'room run succeeded' });
+  assert.equal(run.repositories?.[0]?.repositoryId, repositoryId);
 });
 
-test('schedule job: a manual trigger dispatches todo requirements of the project', { timeout: 300_000 }, async () => {
+test('schedule job: a manual trigger dispatches todo requirements of the project', { skip: repoSkip, timeout: 300_000 }, async () => {
+  const repositoryId = await ensureDispatchDefault();
   const wf = await createWorkflow('sched-sop', [script('s', 'echo SCHEDULED_OK')]);
   const issue = await post('/api/issues', { projectId: P, title: `E2E 定时触发 ${cfg.runTag}`, status: 'todo', workflowId: wf });
   track(`issue ${issue.id}`, () => post(`/api/issues/${issue.id}/close`, {}, { expect: [200, 404, 409] }));
@@ -170,7 +192,8 @@ test('schedule job: a manual trigger dispatches todo requirements of the project
     return items.length ? items : null;
   }, { timeoutMs: 120_000 });
   trackRun(runs[0].id);
-  await waitRun(runs[0].id, r => r.status === 'succeeded', { label: 'scheduled run succeeded' });
+  const run = await waitRun(runs[0].id, r => r.status === 'succeeded', { label: 'scheduled run succeeded' });
+  assert.equal(run.repositories?.[0]?.repositoryId, repositoryId);
   assert.ok(Array.isArray(list(await get(`/api/schedule-job-executions?projectId=${P}&jobId=${id}`))));
   const after = list(await get('/api/schedule-jobs')).find(j => j.id === id);
   assert.ok(['success', 'waiting', 'running'].includes(after.lastStatus), `job status ${after.lastStatus}: ${after.lastError || ''}`);

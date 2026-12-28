@@ -28,6 +28,28 @@ func runGitTestCmd(t *testing.T, dir string, args ...string) string {
 	return strings.TrimSpace(string(out))
 }
 
+func TestCleanupEmptyBranchWhileSharedCheckoutMoved(t *testing.T) {
+	dir := t.TempDir()
+	git := func(args ...string) string { return runGitTestCmd(t, dir, args...) }
+	git("init", "-q", "-b", "main")
+	git("commit", "--allow-empty", "-qm", "first")
+	git("branch", "unrelated")
+	git("commit", "--allow-empty", "-qm", "base")
+	git("branch", "feature/empty")
+	git("checkout", "-q", "unrelated")
+	head := git("rev-parse", "HEAD")
+	if ok, err := CleanupLocalSOPBranch(t.Context(), dir, "feature/empty", "main"); err != nil || !ok {
+		t.Fatalf("empty branch retained: %v", err)
+	}
+	if git("branch", "--list", "feature/empty") != "" || git("symbolic-ref", "--short", "HEAD") != "unrelated" || git("rev-parse", "HEAD") != head {
+		t.Fatal("unexpected shared checkout state")
+	}
+	git("worktree", "add", "-q", "-b", "in-use", filepath.Join(t.TempDir(), "peer"), "main")
+	if ok, _ := CleanupLocalSOPBranch(t.Context(), dir, "in-use", "main"); ok || git("branch", "--list", "in-use") == "" {
+		t.Fatal("branch checked out elsewhere was removed")
+	}
+}
+
 func TestDeleteRemoteWorkBranchAndCleanupLocalSOPBranch(t *testing.T) {
 	ctx := context.Background()
 	tmp := t.TempDir()

@@ -138,6 +138,100 @@ func TestReleaseCleanedRunAdmissionGuardsAndIdempotency(t *testing.T) {
 	}
 }
 
+func TestReleaseFailedCheckpointRunAdmissionGuardsAndIdempotency(t *testing.T) {
+	s, err := OpenTest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(s.Close)
+	now := time.Now().UTC().Truncate(time.Second)
+	old := now.Add(-2 * time.Hour)
+	future := now.Add(10 * time.Minute)
+	for _, tc := range []struct {
+		id, status, admission string
+		updated               time.Time
+		cleaned, hold, borrow bool
+		hasCP, leased         bool
+		cpErr                 string
+		revArg                int
+		wantRelease           bool
+	}{
+		{"running", "running", "held", old, false, false, false, true, false, "exceeds size limit", 7, false},
+		{"queued", "queued", "queued", old, false, false, false, true, false, "exceeds size limit", 7, false},
+		{"cleaned", "failed", "held", old, true, false, false, true, false, "exceeds size limit", 7, false},
+		{"unstarted", "cancelled", "unstarted", old, false, false, false, true, false, "exceeds size limit", 7, false},
+		{"already-released", "waiting", "released", old, false, false, false, true, false, "exceeds size limit", 7, false},
+		{"no-checkpoint", "cancelled", "held", now, false, false, false, false, false, "", 7, false},
+		{"no-error", "cancelled", "held", now, false, false, false, true, false, "", 7, false},
+		{"active-lease", "cancelled", "held", now, false, false, false, true, true, "exceeds size limit", 7, false},
+		{"fresh-failed", "failed", "held", now.Add(-10 * time.Minute), false, false, false, true, false, "exceeds size limit", 7, false},
+		{"fresh-waiting", "waiting", "held", now.Add(-10 * time.Minute), false, false, false, true, false, "exceeds size limit", 7, false},
+		{"stale-revision", "cancelled", "held", now, false, false, false, true, false, "exceeds size limit", 6, false},
+		{"cleanup-hold", "cancelled", "held", old, false, true, false, true, false, "exceeds size limit", 7, false},
+		{"borrowed", "failed", "held", old, false, false, true, true, false, "exceeds size limit", 7, false},
+		{"idle-failed", "failed", "held", old, false, false, false, true, false, "exceeds size limit", 7, true},
+		{"idle-waiting", "waiting", "held", old, false, false, false, true, false, "exceeds size limit", 7, true},
+		{"fresh-cancelled", "cancelled", "held", now, false, false, false, true, false, "exceeds size limit", 7, true},
+		{"legacy-cancelled", "cancelled", "", now, false, false, false, true, false, "exceeds size limit", 7, true},
+	} {
+		t.Run(tc.id, func(t *testing.T) {
+			ec := domain.TelemetryContext{ProjectID: "p1"}
+			if tc.borrow {
+				ec.WorkspaceRunID = "owner-ws"
+			}
+			row := runRow{ID: tc.id, Status: tc.status, AdmissionState: tc.admission, Revision: 7, Updated: &tc.updated, ExecutionContext: jsonBytes(ec)}
+			if tc.cleaned {
+				row.WorkspaceCleaned = &now
+			}
+			if tc.hold {
+				row.CleanupNotBefore = &future
+			}
+			if err := s.DB.Create(&row).Error; err != nil {
+				t.Fatal(err)
+			}
+			if tc.id == "legacy-cancelled" {
+				if err := s.DB.Model(&row).Update("admission_state", nil).Error; err != nil {
+					t.Fatal(err)
+				}
+			}
+			if tc.hasCP {
+				cp := WorkspaceCheckpoint{RunID: tc.id, Error: tc.cpErr, LastUsedAt: tc.updated, SaveFailures: 1}
+				if tc.leased {
+					cp.LeaseToken = "fg-lease"
+					cp.LeaseUntil = &future
+				}
+				if err := s.DB.Create(&cp).Error; err != nil {
+					t.Fatal(err)
+				}
+			}
+			released, err := s.ReleaseFailedCheckpointRunAdmission(row.ID, tc.revArg, now, time.Hour, "slot released")
+			if err != nil || released != tc.wantRelease {
+				t.Fatalf("released=%v, %v, want %v", released, err, tc.wantRelease)
+			}
+			nextRev := tc.revArg
+			if tc.wantRelease {
+				nextRev++
+			}
+			if released, err := s.ReleaseFailedCheckpointRunAdmission(row.ID, nextRev, now, time.Hour, "duplicate"); err != nil || released {
+				t.Fatalf("second release=%v, %v", released, err)
+			}
+			run, _ := s.RunState(row.ID)
+			if tc.wantRelease {
+				if run.AdmissionState != "released" || !run.WorkspaceCleanedAt.IsZero() || run.Revision != 8 ||
+					len(run.Events) != 1 || run.Events[0].Type != "admission.released" || run.Events[0].Message != "slot released" {
+					t.Fatalf("release snapshot: admission=%s, cleaned=%v, revision=%d, events=%+v", run.AdmissionState, run.WorkspaceCleanedAt, run.Revision, run.Events)
+				}
+			} else if run.AdmissionState != tc.admission || run.Revision != 7 || len(run.Events) != 0 {
+				t.Fatalf("guarded run changed: admission=%s, revision=%d, events=%+v", run.AdmissionState, run.Revision, run.Events)
+			}
+		})
+	}
+	var gates int64
+	if err := s.DB.Model(&runAdmissionLockRow{}).Count(&gates).Error; err != nil || gates != 0 {
+		t.Fatalf("release took a bucket lock: %d, %v", gates, err)
+	}
+}
+
 func admissionRun(id, project string) domain.Run {
 	return domain.Run{ID: id, Status: "running", CreatedAt: time.Now().UTC(), ExecutionContext: domain.TelemetryContext{ProjectID: project}, Nodes: map[string]*domain.NodeRun{}}
 }

@@ -927,6 +927,9 @@ func (s *Server) bootstrap(c *gin.Context) {
 			}
 		}
 		workflows = visibleWorkflows
+		// Global sync diagnostics may name projects or trackers the caller
+		// cannot read; expose them only through each project's own logs.
+		syncConfig.LastSyncError = ""
 	}
 	mcpServers = domain.PublicMCPServers(withMarketIcons(visibleMCPServersForUser(mcpServers, currentUserID, allowedProjects)))
 	sharedModels := s.repo.SharedCodeBuddyModels()
