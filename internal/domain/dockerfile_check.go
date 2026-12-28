@@ -71,12 +71,12 @@ func parseDockerfileInstructions(content string) ([]dockerfileLogicalInstruction
 		}
 		// Blank and whole-line comment lines are removed by the Dockerfile
 		// parser before continuation joining (comments do not continue even
-		// when ending in `\`). Strip the CR of CRLF endings on content lines
-		// so a trailing `\` before `\r` is still recognized.
+		// when ending in `\`). Strip the CR of CRLF endings and trailing
+		// spaces/tabs on content lines so a trailing `\` is still recognized.
 		if trimmed == "" || strings.HasPrefix(trimmed, "#") {
 			continue
 		}
-		raw := strings.TrimSuffix(physical, "\r")
+		raw := strings.TrimRight(strings.TrimSuffix(physical, "\r"), " \t")
 		current.content += " " + strings.TrimSpace(strings.TrimSuffix(raw, "\\"))
 		if !strings.HasSuffix(raw, "\\") {
 			heredocTerminator = dockerfileHeredocTerminator(*current)

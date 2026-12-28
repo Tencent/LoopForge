@@ -33,6 +33,9 @@ func TestValidateDockerfileSyntax(t *testing.T) {
 		{"crlf comment line inside continuation", "FROM alpine:3.20\r\nRUN echo one \\\r\n# comment\r\n    && echo two\r\n", ""},
 		{"unclosed continuation still rejected with comment lines", "FROM alpine\nRUN echo one \\\n# only comment to EOF\n", "结构错误"},
 		{"unknown instruction after commented continuation keeps line number", "FROM alpine\nRUN echo one \\\n# comment\n    && echo two\nRUNN bad\n", "Dockerfile 第 5 行"},
+		// M-4 / Q20 / AC-18：续行行尾 `\` 后的空格或制表符不影响续行识别（与首行分支及 Docker 解析一致）。
+		{"trailing space after backslash on continuation line", "FROM alpine:3.20\nRUN echo one && \\\n    echo two \\ \n    && echo three\n", ""},
+		{"trailing tab after backslash on continuation line", "FROM alpine:3.20\nRUN echo one && \\\n    echo two \\\t\n    && echo three\n", ""},
 		// AC-07：空白正文缺少 FROM。
 		{"blank", "   \n\t\n", "缺少有效 FROM"},
 		// AC-08：非法指令，定位到行。
