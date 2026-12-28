@@ -54,6 +54,55 @@ func TestRunLeaseMutualExclusionAndExpiryTakeover(t *testing.T) {
 	}
 }
 
+func TestRunnerDispatchRequiresOriginalLiveRunLease(t *testing.T) {
+	s, err := OpenTest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	run := putLeaseTestRun(t, s, "dispatch")
+	task := domain.RunnerTask{ID: "late", RunID: run.ID, NodeID: "node", Provider: "terminal"}
+	if err := s.TryAcquireRunLease(run.ID, "a", 0, time.Minute); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.DB.Model(&runRow{}).Where("id = ?", run.ID).Update("lease_until", time.Now().UTC().Add(-time.Minute)).Error; err != nil {
+		t.Fatal(err)
+	}
+	reject := func(owner string, generation int) {
+		t.Helper()
+		if err := s.QueueRunnerTaskAtLease(task, owner, generation); !errors.Is(err, ErrRunLeaseLost) {
+			t.Fatalf("dispatch as %s/%d: %v", owner, generation, err)
+		}
+		if _, ok := s.RunnerTask(task.ID); ok {
+			t.Fatal("stale dispatch reached the runner queue")
+		}
+	}
+	reject("a", 1)
+	// An expired lease is a takeover even when a restarted process has
+	// the same instance ID. A live reacquire must keep the new generation.
+	if err := s.TryAcquireRunLease(run.ID, "a", 1, time.Minute); err != nil {
+		t.Fatal(err)
+	}
+	reject("a", 1)
+	if err := s.TryAcquireRunLease(run.ID, "a", 2, time.Minute); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.ReleaseRunLease(run.ID, "a", 2); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.TryAcquireRunLease(run.ID, "b", 2, time.Minute); err != nil {
+		t.Fatal(err)
+	}
+	reject("a", 3)
+	reject("b", 2)
+	if err := s.QueueRunnerTaskAtLease(task, "b", 3); err != nil {
+		t.Fatal(err)
+	}
+	if active, err := s.ActiveRunnerTasksForRun(run.ID); err != nil || len(active) != 1 || active[0].ID != task.ID {
+		t.Fatalf("valid dispatch: active=%d err=%v", len(active), err)
+	}
+}
+
 func TestParkRunForApprovalRejectsSnapshotBeforeRework(t *testing.T) {
 	s, err := OpenTest()
 	if err != nil {

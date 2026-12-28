@@ -615,13 +615,16 @@ func (h *runnerControlHub) sendControl(runnerID, taskID, desiredState string) {
 	if runnerID == "" || taskID == "" || desiredState == "" {
 		return
 	}
+	h.sendMessage(runnerID, runnerControlMessage{Type: "task.control", TaskID: taskID, DesiredState: desiredState})
+}
+
+func (h *runnerControlHub) sendMessage(runnerID string, msg runnerControlMessage) {
 	h.mu.Lock()
 	c := h.conns[runnerID]
 	h.mu.Unlock()
 	if c == nil {
 		return
 	}
-	msg := runnerControlMessage{Type: "task.control", TaskID: taskID, DesiredState: desiredState}
 	select {
 	case c.send <- msg:
 		return

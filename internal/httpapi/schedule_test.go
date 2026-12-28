@@ -276,6 +276,7 @@ func TestSingleSOPDispatchReplacesStaleBinding(t *testing.T) {
 	if err := st.PutProject(project); err != nil {
 		t.Fatal(err)
 	}
+	setTestDispatchRepository(t, st, project.ID)
 	bound := domain.WorkflowDefinition{ID: "issue-fix-production", Name: "生产闭环", SandboxProfileID: "test-native", Nodes: []domain.WorkflowNode{{ID: "approval", Type: "approval"}}}
 	started := domain.WorkflowDefinition{ID: "sop-sandbox", Name: "沙箱", SandboxProfileID: "test-native", Nodes: []domain.WorkflowNode{{ID: "approval", Type: "approval"}}}
 	for _, wf := range []domain.WorkflowDefinition{bound, started} {

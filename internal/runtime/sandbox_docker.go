@@ -103,7 +103,9 @@ func removeDockerWorkspaceContainers(ctx context.Context, container string) erro
 }
 
 func removeDockerContainer(ctx context.Context, name string) error {
-	out, err := exec.CommandContext(ctx, "docker", "rm", "-f", name).CombinedOutput()
+	// Docker allocates anonymous volumes for Dockerfile VOLUME declarations.
+	// Remove those with their container so old sandboxes do not leave them behind.
+	out, err := exec.CommandContext(ctx, "docker", "rm", "-f", "-v", name).CombinedOutput()
 	if err != nil && !dockerObjectGone(string(out), err) {
 		return fmt.Errorf("remove Docker container %s: %w: %s", name, err, strings.TrimSpace(string(out)))
 	}
@@ -184,6 +186,10 @@ func (s *dockerSandbox) Exec(ctx context.Context, command CommandSpec, sink Even
 }
 
 func (s *dockerSandbox) execOnce(ctx context.Context, command CommandSpec, sink EventSink) (out string, err error) {
+	if command.runnerDockerExit != nil {
+		// A cwd recovery can retry execOnce in a new container.
+		*command.runnerDockerExit = ""
+	}
 	command, err = sandboxCommandEnvironment(ctx, command, s.profile.Environment)
 	if err != nil {
 		return "", fmt.Errorf("%w: %w", errProcessNotStarted, err)
@@ -233,12 +239,17 @@ func (s *dockerSandbox) execOnce(ctx context.Context, command CommandSpec, sink 
 	args = append(args, toolchain...)
 	args = append(args, s.name)
 	argv := dockerProcessArgv(command)
-	processFile := ""
-	if command.OwnProcessGroup && (s.requirements.ConversationRoot != "" || len(toolchain) > 0) {
+	supervise := s.requirements.ConversationRoot != "" || len(toolchain) > 0
+	if command.runnerDockerExit != nil && !supervise {
+		// Built-in images include Python. Keep ordinary scripts working on
+		// minimal custom images, but never attest to stopping them there.
+		supervise = isBuiltInIsolatedDockerfile(s.dockerfile) ||
+			exec.CommandContext(ctx, "docker", "exec", s.name, "python3", "-c", "import ctypes").Run() == nil
+	}
+	if command.OwnProcessGroup && supervise {
+		processFile := "/tmp/agentflow-process-" + rand.Text() + ".pid"
 		if s.requirements.ConversationRoot != "" {
 			processFile = filepath.Join(s.requirements.ConversationRoot, "home", "tmp", fmt.Sprintf("process-%d.pid", time.Now().UnixNano()))
-		} else {
-			processFile = fmt.Sprintf("/tmp/agentflow-process-%d.pid", time.Now().UnixNano())
 		}
 		argv = dockerConversationProcessArgv(processFile, argv)
 		defer func() {
@@ -247,6 +258,11 @@ func (s *dockerSandbox) execOnce(ctx context.Context, command CommandSpec, sink 
 			stopArgs := append(append(append([]string{"exec"}, toolchain...), s.name), dockerConversationStopArgv(processFile)...)
 			if stopErr := exec.CommandContext(stopCtx, "docker", stopArgs...).Run(); stopErr != nil {
 				err = errors.Join(err, fmt.Errorf("停止 CLI 子进程失败: %w", stopErr))
+				if command.runnerDockerExit != nil {
+					*command.runnerDockerExit = domain.RunnerDockerExitUnconfirmed
+				}
+			} else if command.runnerDockerExit != nil {
+				*command.runnerDockerExit = domain.RunnerDockerExitConfirmed
 			}
 		}()
 	}
@@ -1142,19 +1158,19 @@ func (s *dockerSandbox) start(ctx context.Context, mode dockerStartMode) error {
 		}
 	}
 	if out, err := exec.CommandContext(ctx, "docker", "start", name).CombinedOutput(); err != nil {
-		_ = exec.CommandContext(ctx, "docker", "rm", "-f", name).Run()
+		_ = removeDockerContainer(ctx, name)
 		dropEphemeralDockerImage(s.builtImage)
 		s.builtImage = ""
 		return fmt.Errorf("docker start: %w: %s", err, out)
 	}
 	if err := waitDockerWorkspaceReady(ctx, name); err != nil {
-		_ = exec.Command("docker", "rm", "-f", name).Run()
+		_ = removeDockerContainer(context.Background(), name)
 		s.started = false
 		return err
 	}
 	if p.Privileged {
 		if err := preparePrivilegedDockerCgroup(ctx, name); err != nil {
-			_ = exec.Command("docker", "rm", "-f", name).Run()
+			_ = removeDockerContainer(context.Background(), name)
 			dropEphemeralDockerImage(s.builtImage)
 			s.builtImage = ""
 			s.started = false

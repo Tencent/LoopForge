@@ -239,3 +239,50 @@ func TestRunnerReadWorkspaceBaseFileForIntentToAdd(t *testing.T) {
 		}
 	}
 }
+
+func TestRunnerInfoOnlyMarksAnAbsentWorkspaceRoot(t *testing.T) {
+	d := &Daemon{cfg: Config{DefaultWorkspaceRoot: t.TempDir()}}
+	req := domain.RunnerWorkspaceRequest{RunID: "missing", WorkspaceLayout: domain.RunnerWorkspaceLayoutShared, Operation: domain.RunnerWorkspaceOperationInfo}
+	root, err := d.runnerWorkspaceRoot(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, op := range []string{domain.RunnerWorkspaceOperationInfo, domain.RunnerWorkspaceOperationCheckpointStatus} {
+		req.Operation = op
+		got := d.readRunnerWorkspace(t.Context(), req)
+		if got.Status != 404 || got.Code != domain.WorkspaceErrorMissing {
+			t.Fatalf("absent root %s: %+v", op, got)
+		}
+	}
+	if err := os.MkdirAll(root, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	req.Operation = domain.RunnerWorkspaceOperationFile
+	req.Path = "missing.txt"
+	if got := d.readRunnerWorkspace(t.Context(), req); got.Status != 404 || got.Code == domain.WorkspaceErrorMissing {
+		t.Fatalf("absent file in an existing checkout: %+v", got)
+	}
+	req.Operation = domain.RunnerWorkspaceOperationInfo
+	req.Path = ""
+	if got := d.readRunnerWorkspace(t.Context(), req); got.Error != "" || got.Code != "" {
+		t.Fatalf("existing checkout: %+v", got)
+	}
+}
+
+func TestRunnerInfoDoesNotMarkADanglingWorkspaceLinkAsMissing(t *testing.T) {
+	d := &Daemon{cfg: Config{DefaultWorkspaceRoot: t.TempDir()}}
+	req := domain.RunnerWorkspaceRequest{RunID: "link", WorkspaceLayout: domain.RunnerWorkspaceLayoutShared, Operation: domain.RunnerWorkspaceOperationInfo}
+	root, err := d.runnerWorkspaceRoot(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Dir(root), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("missing-target", root); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	if got := d.readRunnerWorkspace(t.Context(), req); got.Error == "" || got.Code == domain.WorkspaceErrorMissing {
+		t.Fatalf("dangling root link: %+v", got)
+	}
+}

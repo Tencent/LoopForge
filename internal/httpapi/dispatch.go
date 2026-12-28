@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"agentflow/internal/apperr"
 	"agentflow/internal/domain"
 	"agentflow/internal/locale"
 	"agentflow/internal/repo"
@@ -135,8 +136,16 @@ func planIssueDispatch(d *deps, req dispatchRequest, issue domain.Issue, respons
 		return issueDispatchPlan{}, HTTPError{http.StatusBadRequest, "该需求尚未运行这条 LOOP，不能使用重新运行"}
 	}
 	repositoryIDs := issue.EffectiveRepositoryIDs()
-	if len(repositoryIDs) == 0 && strings.TrimSpace(project.DefaultRepositoryID) != "" {
-		repositoryIDs = []string{project.DefaultRepositoryID}
+	if len(repositoryIDs) == 0 {
+		if id := strings.TrimSpace(project.DefaultRepositoryID); id != "" {
+			repositoryIDs = []string{id}
+		} else {
+			lang := locale.Language(req.Language)
+			return issueDispatchPlan{workflowID: workflowID}, apperr.New(apperr.Conflict, lang.Text(
+				"派发 LOOP 前，请先为需求绑定代码仓库，或为项目设置默认仓库。",
+				"Link a repository to the issue or set a project default before dispatching the LOOP.",
+			)).With("code", domain.IssueDispatchRepositoryRequiredCode)
+		}
 	}
 	var boundRepositories []domain.Repository
 	for _, id := range repositoryIDs {

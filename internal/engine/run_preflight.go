@@ -136,6 +136,15 @@ func (e *Engine) PreflightSOPDefinition(ctx context.Context, wf domain.WorkflowD
 	if err != nil {
 		return out, err
 	}
+	nestedProject := strings.TrimSpace(ec.ProjectID)
+	if nestedProject == "" {
+		nestedProject = strings.TrimSpace(wf.ProjectID)
+	}
+	if ec.SharedScheduleID == "" {
+		if err := e.validateNestedLOOPVisibility(wf, nestedProject); err != nil {
+			return out, err
+		}
+	}
 	wf = wf.LocalizedTemplate(lang)
 	for _, node := range wf.Nodes {
 		out.Steps = append(out.Steps, SOPPreflightStep{ID: node.ID, Name: node.Name, Type: node.Type})

@@ -101,6 +101,7 @@ func TestBotUsesBoundSenderIdentityAutoModeAndSharedChatContext(t *testing.T) {
 func TestAutoModeStartsRecordTheChat(t *testing.T) {
 	t.Setenv("AGENTFLOW_SESSION_SECRET", "bot-attribution-mcp-session-secret")
 	s, h, bot := botFixture(t)
+	setTestDispatchRepository(t, s, "p")
 	if err := s.PutAgent(domain.AgentDefinition{ID: "dev-agent", Name: "开发"}); err != nil {
 		t.Fatal(err)
 	}

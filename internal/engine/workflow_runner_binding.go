@@ -32,7 +32,53 @@ func (e *Engine) storedGraph() graphView {
 // nestedLOOPVisible follows the project catalog: a LOOP node may run its own
 // project's LOOPs, shared LOOPs and generic templates.
 func nestedLOOPVisible(wf domain.WorkflowDefinition, projectID string) bool {
-	return wf.Generic || wf.Shared || wf.ProjectID == projectID
+	return wf.Generic || wf.Shared || strings.TrimSpace(wf.ProjectID) == strings.TrimSpace(projectID)
+}
+
+// nestedLOOPVisibleFor keeps legacy unscoped LOOPs (empty projectId on both
+// parent and child) working without treating every empty-project LOOP as
+// globally visible to normal projects.
+func nestedLOOPVisibleFor(child, parent domain.WorkflowDefinition, projectID string) bool {
+	if nestedLOOPVisible(child, projectID) {
+		return true
+	}
+	return strings.TrimSpace(child.ProjectID) == "" && strings.TrimSpace(parent.ProjectID) == ""
+}
+
+// validateNestedLOOPVisibility rejects a LOOP graph that references a private
+// LOOP outside the running project. The same rule is checked again when a
+// LOOP node starts, in case sharing changed after admission.
+func (e *Engine) validateNestedLOOPVisibility(wf domain.WorkflowDefinition, projectID string) error {
+	projectID = strings.TrimSpace(projectID)
+	seen := map[string]bool{}
+	var visit func(domain.WorkflowDefinition, int) error
+	visit = func(current domain.WorkflowDefinition, depth int) error {
+		if depth > maxSOPNesting || seen[current.ID] {
+			return nil
+		}
+		seen[current.ID] = true
+		for _, node := range current.Nodes {
+			if node.Type != "sop" {
+				continue
+			}
+			childID := strings.TrimSpace(node.SOPWorkflowID)
+			if childID == "" {
+				continue
+			}
+			child, ok := e.repo.Workflow(childID)
+			if !ok {
+				continue
+			}
+			if !nestedLOOPVisibleFor(child, current, projectID) {
+				return apperr.New(apperr.Forbidden, "只能在当前项目运行其私有 LOOP")
+			}
+			if err := visit(child, depth+1); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	return visit(wf, 0)
 }
 
 // walkWorkflowGraph visits wf and each nested LOOP visible to projectID once,

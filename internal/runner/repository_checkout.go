@@ -13,6 +13,20 @@ import (
 	"agentflow/internal/runtime"
 )
 
+var repositoryCheckoutLocks gitwork.WorkspaceLocks
+
+// lockRepositoryCheckout serializes repository preparation (clone, fetch,
+// branch checkout, baseline recording, and local git identity writes) per
+// canonical target directory so parallel nodes sharing a checkout do not race
+// on .git/index.lock or .git/config.lock. Waiting honors ctx cancellation, and
+// idle entries are removed when the last holder or waiter leaves.
+func lockRepositoryCheckout(ctx context.Context, workspace string) (func(), error) {
+	return repositoryCheckoutLocks.Lock(ctx, workspace)
+}
+
+// checkoutRepositoryForPreparation prepares workspace for repository. Callers
+// must hold lockRepositoryCheckout for workspace; internal helpers such as
+// cloneRepository and refreshCleanRepository must not re-acquire the lock.
 func checkoutRepositoryForPreparation(ctx context.Context, workspace string, repository *domain.RunnerRepository, refresh bool) error {
 	if repository.RequireExistingWorkBranch && strings.TrimSpace(repository.WorkBranch) == "" {
 		return fmt.Errorf("继续已有分支时必须指定工作分支")

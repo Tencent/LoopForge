@@ -141,6 +141,7 @@ type RegisterRequest struct {
 type RegisterResponse struct {
 	RunnerID          string    `json:"runnerId"`
 	SessionToken      string    `json:"sessionToken"`
+	RunLimit          *int      `json:"runLimit,omitempty"`
 	ExpiresAt         time.Time `json:"expiresAt"`
 	HeartbeatInterval int       `json:"heartbeatInterval"`
 	LeaseTTL          int       `json:"leaseTTL"`
@@ -167,7 +168,16 @@ func (c *Client) Register(ctx context.Context, bootstrapToken string, req Regist
 	defer resp.Body.Close()
 	payload, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("register: %s", strings.TrimSpace(string(payload)))
+		// Registration can fail at a reverse proxy. Keep the status for
+		// startup retry decisions without logging an arbitrary response body.
+		detail := fmt.Sprintf("runner registration failed (HTTP %d)", resp.StatusCode)
+		switch resp.StatusCode {
+		case http.StatusUnauthorized:
+			detail += ": check the bootstrap token or rebind with a fresh runner binding code"
+		case http.StatusForbidden:
+			detail += ": check runner registration permissions before rebinding"
+		}
+		return nil, &runnerHTTPError{status: resp.StatusCode, detail: detail}
 	}
 	if err := json.Unmarshal(payload, &out); err != nil {
 		return nil, fmt.Errorf("decode register response: %w", err)
@@ -175,24 +185,25 @@ func (c *Client) Register(ctx context.Context, bootstrapToken string, req Regist
 	return &out, nil
 }
 
-type HeartbeatRequest struct {
-	Status                 string                 `json:"status"`
-	RunningTasks           int                    `json:"runningTasks"`
-	Version                string                 `json:"version,omitempty"`
-	Runtimes               []domain.RunnerRuntime `json:"runtimes,omitempty"`
-	NativeSandboxAvailable bool                   `json:"nativeSandboxAvailable"`
-}
+type HeartbeatRequest = domain.RunnerHeartbeat
 
 type HeartbeatResponse struct {
-	ExpiresAt time.Time `json:"expiresAt"`
+	DiscardCheckpoints []string  `json:"discardCheckpoints,omitempty"`
+	ExpiresAt          time.Time `json:"expiresAt"`
+	RunLimit           *int      `json:"runLimit,omitempty"`
 }
 
 func (c *Client) Heartbeat(ctx context.Context, req HeartbeatRequest) (*HeartbeatResponse, error) {
-	var out HeartbeatResponse
+	var out *HeartbeatResponse
 	if err := c.do(ctx, http.MethodPost, "/runners/heartbeat", req, &out); err != nil {
 		return nil, err
 	}
-	return &out, nil
+	// An empty or null body cannot confirm that the server uses the old
+	// protocol. A legacy heartbeat still returns a JSON object.
+	if out == nil {
+		return nil, errors.New("empty runner heartbeat response")
+	}
+	return out, nil
 }
 
 func (c *Client) privilegedSandboxSetting(ctx context.Context) (bool, error) {
@@ -262,7 +273,11 @@ func (c *Client) Claim(ctx context.Context, req ClaimRequest) (*domain.RunnerTas
 }
 
 func (c *Client) StartTask(ctx context.Context, taskID string) error {
-	return c.do(ctx, http.MethodPost, "/runners/tasks/"+taskID+"/start", map[string]any{}, nil)
+	// Start is idempotent for the lease owner. The server checks cancellation
+	// on every call. A rejected lease or session must stop retries immediately.
+	return retryTaskTransfer(ctx, func() error {
+		return c.do(ctx, http.MethodPost, "/runners/tasks/"+taskID+"/start", map[string]any{}, nil)
+	})
 }
 
 type RenewResponse struct {
