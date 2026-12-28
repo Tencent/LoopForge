@@ -167,6 +167,51 @@ func TestMCPProbeUsesSavedDefinitionAndActor(t *testing.T) {
 	}
 }
 
+// A saved header that references an environment value its definition may not
+// use is a credential problem, reported before the endpoint is contacted.
+func TestMCPProbeRejectsUnscopedHeaderReference(t *testing.T) {
+	_, st := newTestAuthServer(t, nil)
+	t.Setenv(approvalEgressAllowCIDRsEnv, "")
+	t.Setenv("LF_TEST_UNSCOPED_VAR", "test-marker-value")
+	t.Setenv("AGENTFLOW_MCP_TOKEN", "test-marker-value")
+	if err := st.PutUser(domain.User{ID: 81, LoginName: "probe-owner"}); err != nil {
+		t.Fatal(err)
+	}
+	var calls atomic.Int32
+	remote := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		calls.Add(1)
+		w.WriteHeader(http.StatusUnauthorized)
+	}))
+	t.Cleanup(remote.Close)
+	handlers := &mcpHandlers{deps: &deps{repo: st}}
+	route := gin.New()
+	route.POST("/api/mcp-servers/:id/probe", handlers.probeMCPServer)
+	for _, tc := range []struct{ id, value string }{
+		{"arbitrary-name", "Bearer ${secret:LF_TEST_UNSCOPED_VAR}"},
+		{"deployment-token", "Bearer ${secret:AGENTFLOW_MCP_TOKEN}"},
+	} {
+		t.Run(tc.id, func(t *testing.T) {
+			calls.Store(0)
+			if err := st.PutMCPServer(domain.MCPServerDefinition{
+				ID: tc.id, Name: tc.id, Scope: "personal", OwnerUserID: 81,
+				Transport: "http", URL: remote.URL, Headers: map[string]string{"Authorization": tc.value},
+			}); err != nil {
+				t.Fatal(err)
+			}
+			req := httptest.NewRequest(http.MethodPost, "/api/mcp-servers/"+tc.id+"/probe", nil)
+			req = req.WithContext(context.WithValue(req.Context(), requestUserContextKey{}, &auth.User{ID: 81}))
+			out := httptest.NewRecorder()
+			route.ServeHTTP(out, req)
+			if out.Code != http.StatusOK || strings.TrimSpace(out.Body.String()) != `{"code":"credential"}` {
+				t.Errorf("probe = %d %s, want only the credential code", out.Code, out.Body.String())
+			}
+			if got := calls.Load(); got != 0 {
+				t.Errorf("remote calls = %d, want 0", got)
+			}
+		})
+	}
+}
+
 func TestMCPProbeFailureClassifiesWrappedErrors(t *testing.T) {
 	wrapInit := func(err error) error { return fmt.Errorf("%w: %w", mcpclient.ErrInit, err) }
 	for _, tc := range []struct {

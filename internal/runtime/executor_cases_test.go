@@ -250,8 +250,8 @@ func TestEnvironmentIdentityGitAndMCPHeaders(t *testing.T) {
 	if env["GIT_TERMINAL_PROMPT"] != "0" || env[SessionGatewayEnv] != "" {
 		t.Fatal("missing credentials must not create a relay")
 	}
-	t.Setenv("CVR_SECRET", "secret")
-	headers, err := ResolveMCPHeaders(domain.MCPServerDefinition{ID: "m", Headers: map[string]string{"Authorization": "Bearer ${secret:CVR_SECRET}"}})
+	t.Setenv("AGENTFLOW_MCP_TOKEN", "secret")
+	headers, err := ResolveMCPHeaders(domain.MCPServerDefinition{ID: "m", Headers: map[string]string{"Authorization": "Bearer ${secret:AGENTFLOW_MCP_TOKEN}"}})
 	if err != nil || headers["Authorization"] != "Bearer secret" {
 		t.Fatalf("headers=%v err=%v", headers, err)
 	}
