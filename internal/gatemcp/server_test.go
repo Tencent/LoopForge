@@ -62,6 +62,25 @@ func TestWriteResultExclusiveAllowsOneSubmission(t *testing.T) {
 	}
 }
 
+func TestAnswerOptions(t *testing.T) {
+	const start = `{"decision":"human","reason":"choose","actionRequired":"Which?","answerOptions":`
+	got, problem := decodeResult([]byte(start + `[" A ", "B"]}`))
+	if problem != "" || strings.Join(got.AnswerOptions, ",") != "A,B" {
+		t.Fatalf("choices=%v problem=%s", got.AnswerOptions, problem)
+	}
+	for _, raw := range []string{
+		start + `null}`, start + `[]}`, start + `["one"]}`, start + `[" ","B"]}`,
+		start + `["a"," a "]}`, start + `["a","b\nc"]}`, start + `["a",false]}`,
+		start + `["a","b"],"route":"ready"}`, start + `["a","` + strings.Repeat("界", 61) + `"]}`,
+		start + `["0","1","2","3","4","5","6","7","8","9","10"]}`,
+		`{"decision":"pass","reason":"ok","answerOptions":["a","b"]}`,
+	} {
+		if _, problem := decodeResult([]byte(raw)); problem == "" {
+			t.Fatalf("accepted %s", raw)
+		}
+	}
+}
+
 func TestDecodeRouteValues(t *testing.T) {
 	for _, raw := range []string{`{"decision":"pass","reason":"ok","route":"small"}`, `{"decision":"pass","reason":"ok","route":["small","frontend"]}`} {
 		result, problem := decodeResult([]byte(raw))

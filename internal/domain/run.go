@@ -165,6 +165,7 @@ type NodeRun struct {
 	Status          string          `json:"status"`
 	Attempt         int             `json:"attempt"`
 	ReworkCount     int             `json:"reworkCount"`
+	AnswerCount     int             `json:"answerCount,omitempty"`
 	SandboxID       string          `json:"sandboxId,omitempty"`
 	Output          string          `json:"output,omitempty"`
 	OutputTail      string          `json:"outputTail,omitempty"`
@@ -210,7 +211,12 @@ func (n *NodeRun) Question() string {
 	if n.Activity != "等待人工确认" && n.Activity != "Waiting for human confirmation" {
 		return ""
 	}
-	return strings.TrimSpace(n.GateResult.ActionRequired)
+	question := strings.TrimSpace(n.GateResult.ActionRequired)
+	if question != "" && len(n.GateResult.AnswerOptions) > 0 {
+		// Text-only clients must see the same choices as form clients.
+		return question + "\n- " + strings.Join(n.GateResult.AnswerOptions, "\n- ")
+	}
+	return question
 }
 
 // GateResult is the structured terminal decision submitted by an Agent through
@@ -219,6 +225,7 @@ type GateResult struct {
 	Decision       string        `json:"decision"` // pass, rework, fail, human
 	Reason         string        `json:"reason"`
 	ActionRequired string        `json:"actionRequired,omitempty"`
+	AnswerOptions  []string      `json:"answerOptions,omitempty"`
 	Summary        string        `json:"summary,omitempty"`
 	Findings       []GateFinding `json:"findings,omitempty"`
 	Route          RouteValues   `json:"route,omitempty"`

@@ -9,18 +9,21 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 )
 
 const Version = "1.0.0"
 
 const (
-	maxTextLen       = 4000
-	maxTitleLen      = 500
-	maxSeverityLen   = 64
-	maxFindings      = 50
-	maxRouteLabels   = 50
-	maxRouteLabelLen = 128
+	maxTextLen        = 4000
+	maxTitleLen       = 500
+	maxSeverityLen    = 64
+	maxFindings       = 50
+	maxRouteLabels    = 50
+	maxRouteLabelLen  = 128
+	maxAnswerOptions  = 10
+	maxAnswerLabelLen = 60
 )
 
 type request struct {
@@ -40,6 +43,7 @@ type gateResult struct {
 	Decision       string          `json:"decision"`
 	Reason         string          `json:"reason"`
 	ActionRequired string          `json:"actionRequired"`
+	AnswerOptions  []string        `json:"answerOptions,omitempty"`
 	Summary        string          `json:"summary"`
 	Findings       []finding       `json:"findings"`
 	Route          json.RawMessage `json:"route,omitempty"`
@@ -53,8 +57,13 @@ var inputSchema = map[string]any{
 		"decision":       map[string]any{"type": "string", "enum": []string{"pass", "rework", "fail", "human"}},
 		"reason":         map[string]any{"type": "string", "minLength": 1, "maxLength": maxTextLen},
 		"actionRequired": map[string]any{"type": "string", "maxLength": maxTextLen},
-		"summary":        map[string]any{"type": "string", "maxLength": maxTextLen},
-		"route":          map[string]any{"oneOf": []any{map[string]any{"type": "string", "minLength": 1, "maxLength": maxRouteLabelLen}, map[string]any{"type": "array", "maxItems": maxRouteLabels, "items": map[string]any{"type": "string", "minLength": 1, "maxLength": maxRouteLabelLen}}}},
+		"answerOptions": map[string]any{
+			"type": "array", "minItems": 2, "maxItems": maxAnswerOptions, "uniqueItems": true,
+			"items":       map[string]any{"type": "string", "minLength": 1, "maxLength": maxAnswerLabelLen},
+			"description": "Optional, for human questions without a route. Offer mutually exclusive, self-contained answers in display order. The person picks one and may add a note. Keep actionRequired understandable to text-only clients.",
+		},
+		"summary": map[string]any{"type": "string", "maxLength": maxTextLen},
+		"route":   map[string]any{"oneOf": []any{map[string]any{"type": "string", "minLength": 1, "maxLength": maxRouteLabelLen}, map[string]any{"type": "array", "maxItems": maxRouteLabels, "items": map[string]any{"type": "string", "minLength": 1, "maxLength": maxRouteLabelLen}}}},
 		"findings": map[string]any{
 			"type": "array", "maxItems": maxFindings,
 			"items": map[string]any{
@@ -173,7 +182,7 @@ func decodeResult(raw json.RawMessage) (gateResult, string) {
 	if len(raw) == 0 || json.Unmarshal(raw, &fields) != nil || fields == nil {
 		return gateResult{}, "arguments must be an object"
 	}
-	allowed := map[string]bool{"decision": true, "reason": true, "actionRequired": true, "summary": true, "findings": true, "route": true}
+	allowed := map[string]bool{"decision": true, "reason": true, "actionRequired": true, "answerOptions": true, "summary": true, "findings": true, "route": true}
 	var unknown []string
 	for key := range fields {
 		if !allowed[key] {
@@ -202,13 +211,42 @@ func decodeResult(raw json.RawMessage) (gateResult, string) {
 	if err := json.Unmarshal(raw, &result); err != nil {
 		return gateResult{}, "arguments must match the submit_gate_result schema"
 	}
+	if _, present := fields["answerOptions"]; present && result.AnswerOptions == nil {
+		return gateResult{}, "answerOptions must be an array"
+	}
 	if problem := normalizeResult(&result); problem != "" {
 		return gateResult{}, problem
 	}
 	return result, ""
 }
 
+// NormalizeAnswerOptions also checks result files read directly by the engine.
+func NormalizeAnswerOptions(options []string, decision string, hasRoute bool) error {
+	if options == nil {
+		return nil
+	}
+	if decision != "human" || hasRoute {
+		return fmt.Errorf("answerOptions requires a human question without a route")
+	}
+	if len(options) < 2 || len(options) > maxAnswerOptions {
+		return fmt.Errorf("answerOptions requires 2 to %d choices", maxAnswerOptions)
+	}
+	seen := make(map[string]bool)
+	for i, option := range options {
+		label := strings.TrimSpace(option)
+		if label == "" || seen[label] || utf8.RuneCountInString(label) > maxAnswerLabelLen || strings.IndexFunc(label, unicode.IsControl) >= 0 {
+			return fmt.Errorf("answerOptions must be unique, nonempty single lines of at most %d characters", maxAnswerLabelLen)
+		}
+		seen[label] = true
+		options[i] = label
+	}
+	return nil
+}
+
 func normalizeResult(result *gateResult) string {
+	if err := NormalizeAnswerOptions(result.AnswerOptions, result.Decision, len(result.Route) > 0); err != nil {
+		return err.Error()
+	}
 	if len(result.Route) > 0 {
 		var labels []string
 		var label string

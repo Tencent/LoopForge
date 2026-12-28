@@ -106,7 +106,7 @@ func PublicOperations() []Operation {
 		{Name: "runs_approve", Description: "Approve a waiting Run", Method: "POST", Path: "/api/runs/{id}/approve"},
 		{Name: "runs_pass", Description: "Manually pass a failed script node and continue downstream", Method: "POST", Path: "/api/runs/{id}/pass"},
 		{Name: "runs_reject", Description: "Reject a waiting Run back to a node", Method: "POST", Path: "/api/runs/{id}/reject"},
-		{Name: "runs_retry", Description: "Retry a failed or cancelled Run", Method: "POST", Path: "/api/runs/{id}/retry"},
+		{Name: "runs_retry", Description: "Retry a failed or cancelled Run, or answer a waiting agent question with nodeId, nonblank context and the displayed expected attempt. Answering continues the same step, not approval. For answerOptions, put the chosen answer first, then an optional note.", Method: "POST", Path: "/api/runs/{id}/retry"},
 		{Name: "runs_decline_retry", Description: "Decline a requested Run retry", Method: "POST", Path: "/api/runs/{id}/decline-retry"},
 		{Name: "runs_cancel", Description: "Cancel an active Run", Method: "POST", Path: "/api/runs/{id}/cancel"},
 		{Name: "runs_pause", Description: "Pause an active Run at its current node", Method: "POST", Path: "/api/runs/{id}/pause"},

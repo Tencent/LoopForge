@@ -184,6 +184,9 @@ func (e *Engine) Approve(runID, nodeID, humanContext string, expected ...NodeExp
 	}
 	wf := workflowForRun(e.repo, r)
 	var routeDecision *domain.RouteDecision
+	if needsNodeAnswer(r, nodeID) {
+		return fmt.Errorf("%s", lang.Text("请先回答当前节点的问题，不能直接通过。", "Answer the current question instead of approving this step."))
+	}
 	if n.GateResult != nil {
 		if n.RouteDecision != nil {
 			routeDecision = n.RouteDecision
@@ -565,6 +568,13 @@ func (e *Engine) retryContext(ctx context.Context, runID, nodeID, reason, humanC
 	}
 	nodeStatus := r.Nodes[nodeID].Status
 	waitingRetry := r.Status == "waiting" && nodeStatus == "waiting_approval"
+	answering := needsNodeAnswer(r, nodeID)
+	if answering {
+		humanContext = strings.TrimSpace(humanContext)
+		if humanContext == "" || len(humanContext) > maxHumanContextBytes {
+			return fmt.Errorf("%s", locale.Language(r.ExecutionContext.Language).Text("请填写答案，长度不能超过 8000 字节。", "Enter an answer of up to 8000 bytes."))
+		}
+	}
 	replaySucceeded := r.Status == "succeeded"
 	if r.Status == "running" || r.HasActiveNode() {
 		return fmt.Errorf("run is still active")
@@ -624,7 +634,9 @@ func (e *Engine) retryContext(ctx context.Context, runID, nodeID, reason, humanC
 		}
 	}
 	if strings.TrimSpace(reason) == "" {
-		if waitingRetry {
+		if answering {
+			reason = locale.Language(r.ExecutionContext.Language).Text("回答节点问题", "Answer the step question")
+		} else if waitingRetry {
 			reason = "对话轮次用尽后人工确认重试"
 		} else if replaySucceeded || explicitNode {
 			// The chatbot's retry card names the failed node without a
@@ -677,15 +689,22 @@ func (e *Engine) retryContext(ctx context.Context, runID, nodeID, reason, humanC
 			}
 		}
 	}
-	retryLabel := "从中断处继续"
-	if explicitNode {
-		retryLabel = "从指定节点重跑"
+	if answering {
+		r.Nodes[nodeID].AnswerCount++
+		message := locale.Language(r.ExecutionContext.Language).Text("用户已回答，继续处理当前节点", "Answer submitted. Continuing this step.")
+		e.event(&r, nodeID, "node.answered", message)
+		appendControlTelemetry(&r, nodeID, "node.answered", message)
+	} else {
+		retryLabel := "从中断处继续"
+		if explicitNode {
+			retryLabel = "从指定节点重跑"
+		}
+		e.event(&r, nodeID, "node.retry_requested", labelRetryMessage(retryLabel, note))
+		appendControlTelemetry(&r, nodeID, "node.retry_requested", labelRetryMessage(retryLabel, reason))
 	}
-	e.event(&r, nodeID, "node.retry_requested", labelRetryMessage(retryLabel, note))
 	if len(revived) > 0 {
 		e.event(&r, "", "node.retry_requested", "一并恢复被取消的并行分支："+strings.Join(revived, "、"))
 	}
-	appendControlTelemetry(&r, nodeID, "node.retry_requested", labelRetryMessage(retryLabel, reason))
 	r.CancelRequested = false
 	r.PauseRequested = false
 	r.Status = "running"
