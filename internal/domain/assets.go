@@ -280,7 +280,7 @@ func ValidateSandboxAssets(v SandboxProfile) error {
 	}
 	switch {
 	case recipe && (v.Dockerfile == nil || strings.TrimSpace(v.Dockerfile.Content) == ""):
-		return fmt.Errorf("%s 沙箱需要 Dockerfile 内容", sandboxDriverDisplayName(driver))
+		return fmt.Errorf("%s 沙箱需要 Dockerfile 内容", recipeDriverLabel(driver))
 	case !recipe && v.Dockerfile != nil:
 		return fmt.Errorf("只有 Docker 或 Microsandbox 沙箱可以配置 Dockerfile")
 	}
@@ -298,8 +298,10 @@ func ValidateSandboxAssets(v SandboxProfile) error {
 	return ValidateEnvironmentVariables(v.Environment)
 }
 
-// sandboxDriverDisplayName renders a driver value for validation copy.
-func sandboxDriverDisplayName(driver string) string {
+// recipeDriverLabel renders a recipe driver for validation copy; only
+// docker and microsandbox can carry a recipe, and this helper is only
+// called on that branch.
+func recipeDriverLabel(driver string) string {
 	if driver == SandboxDriverMicrosandbox {
 		return "Microsandbox"
 	}

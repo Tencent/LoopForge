@@ -18,7 +18,8 @@ func ValidateSandboxBuildContext(files map[string]string) error {
 			return err
 		}
 		clean := filepath.ToSlash(filepath.Clean(strings.TrimSpace(name)))
-		if strings.EqualFold(clean, "Dockerfile") {
+		if clean == "Dockerfile" {
+			// Linux 构建区分大小写：只有同名条目会覆盖内嵌配方。
 			return fmt.Errorf("构建上下文不能包含根目录 Dockerfile，请把内容写入 Dockerfile 正文")
 		}
 		if previous, conflict := normalized[clean]; conflict {
@@ -29,6 +30,18 @@ func ValidateSandboxBuildContext(files map[string]string) error {
 	return nil
 }
 
+// SandboxDriverKey normalizes a driver value for comparisons: the legacy
+// seatbelt / bwrap / local values read as native. Callers compare drivers
+// through this mapping instead of repeating it.
+func SandboxDriverKey(driver string) string {
+	switch strings.TrimSpace(driver) {
+	case SandboxDriverSeatbelt, SandboxDriverBwrap, SandboxDriverLocal:
+		return SandboxDriverNative
+	default:
+		return strings.TrimSpace(driver)
+	}
+}
+
 // SwitchSandboxProfile transitions a sandbox profile between drivers and
 // returns the profile ready to store. incoming wins for every field the
 // target driver keeps; fields the target driver cannot use are cleared so a
@@ -37,15 +50,9 @@ func ValidateSandboxBuildContext(files map[string]string) error {
 // Validation of the returned profile is the caller's job (PutSandbox).
 func SwitchSandboxProfile(existing *SandboxProfile, incoming SandboxProfile) (SandboxProfile, error) {
 	out := incoming
-	out.Driver = strings.TrimSpace(out.Driver)
-	// seatbelt / bwrap are resolved native values and local is the removed
-	// runtime driver: stored profiles keep reading as native.
-	switch out.Driver {
-	case SandboxDriverLocal, SandboxDriverSeatbelt, SandboxDriverBwrap:
-		out.Driver = SandboxDriverNative
-	}
+	out.Driver = SandboxDriverKey(out.Driver)
 	out.DockerfileID = ""
-	if existing != nil && strings.TrimSpace(existing.Driver) == out.Driver {
+	if existing != nil && SandboxDriverKey(existing.Driver) == out.Driver {
 		return out, nil // same-driver edit: keep the incoming values as-is
 	}
 	switch out.Driver {
@@ -60,7 +67,7 @@ func SwitchSandboxProfile(existing *SandboxProfile, incoming SandboxProfile) (Sa
 		out.NetworkDisabled = false
 	case SandboxDriverDocker:
 		// 切回 Docker：特权与只读默认关闭，由维护者重新打开。
-		if existing != nil && strings.TrimSpace(existing.Driver) == SandboxDriverMicrosandbox {
+		if existing != nil && SandboxDriverKey(existing.Driver) == SandboxDriverMicrosandbox {
 			out.Privileged = false
 			out.ReadOnlyRootFS = false
 		}
@@ -70,7 +77,7 @@ func SwitchSandboxProfile(existing *SandboxProfile, incoming SandboxProfile) (Sa
 		out.Privileged = false
 		out.ReadOnlyRootFS = false
 		out.DependencyCache = false
-		if existing != nil && strings.TrimSpace(existing.Driver) == SandboxDriverMicrosandbox {
+		if existing != nil && SandboxDriverKey(existing.Driver) == SandboxDriverMicrosandbox {
 			// Microsandbox → 系统轻量隔离：确认保存后清理全部不适用字段（Q3）。
 			out.CPUMillicores, out.MemoryMiB, out.StorageMiB = 0, 0, 0
 			out.NetworkDisabled = false

@@ -9,9 +9,13 @@ import (
 // AC-10：构建上下文路径合法性（Q18）。scripts/install.sh 可用；
 // 绝对路径、越界、覆盖根目录 Dockerfile、规范化重复均拒绝。
 func TestValidateSandboxBuildContext(t *testing.T) {
-	valid := map[string]string{"scripts/install.sh": "#!/bin/sh\nset -e\n", "packages.txt": "git\n"}
+	valid := map[string]string{"scripts/install.sh": "#!/bin/sh\nset -e\n", "packages.txt": "git\n", "docs/dockerfile-notes.md": "notes\n"}
 	if err := ValidateSandboxBuildContext(valid); err != nil {
 		t.Fatalf("scripts/install.sh must be accepted: %v", err)
+	}
+	// 仅覆盖根目录 Dockerfile（Linux 构建区分大小写）：小写同名上下文文件不冲突。
+	if err := ValidateSandboxBuildContext(map[string]string{"dockerfile": "notes\n"}); err != nil {
+		t.Fatalf("a lowercase context file must not be treated as the recipe: %v", err)
 	}
 	for name, tc := range map[string]map[string]string{
 		"parent escape":      {"../secret": "x"},

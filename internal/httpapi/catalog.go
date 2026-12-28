@@ -1037,22 +1037,11 @@ type sandboxReferenceItem struct {
 	Name string `json:"name"`
 }
 
-// sandboxDriverKey normalizes a driver value for comparisons: the legacy
-// seatbelt / bwrap / local values read as native.
-func sandboxDriverKey(driver string) string {
-	switch strings.TrimSpace(driver) {
-	case domain.SandboxDriverSeatbelt, domain.SandboxDriverBwrap, domain.SandboxDriverLocal:
-		return domain.SandboxDriverNative
-	default:
-		return strings.TrimSpace(driver)
-	}
-}
-
 // sandboxImpactFieldsChanged reports whether the incoming save touches one of
 // the fields referenced consumers depend on (Q21). Name, description, sharing
 // and the Docker-only switches are catalog copy, not impact fields.
 func sandboxImpactFieldsChanged(existing, incoming domain.SandboxProfile) bool {
-	if sandboxDriverKey(existing.Driver) != sandboxDriverKey(incoming.Driver) {
+	if domain.SandboxDriverKey(existing.Driver) != domain.SandboxDriverKey(incoming.Driver) {
 		return true
 	}
 	if existing.Toolchain != incoming.Toolchain ||
@@ -1187,7 +1176,7 @@ func (h *catalogHandlers) sandboxes(c *gin.Context) {
 				return
 			}
 			// Q15/Q19：切换驱动前须解除全部阻塞依赖，二次确认不能绕过。
-			if sandboxDriverKey(existing.Driver) != sandboxDriverKey(v.Driver) && references.BlockerCount() > 0 {
+			if domain.SandboxDriverKey(existing.Driver) != domain.SandboxDriverKey(v.Driver) && references.BlockerCount() > 0 {
 				blockers := make([]sandboxReferenceItem, 0, references.BlockerCount())
 				for _, loop := range references.Loops {
 					blockers = append(blockers, sandboxReferenceItem{Kind: "loop", ID: loop.ID, Name: loop.Name})
@@ -1201,7 +1190,8 @@ func (h *catalogHandlers) sandboxes(c *gin.Context) {
 			}
 		}
 		if !v.Shared && (reserved || exists && existing.Shared) {
-			if h.sharedWorkflowUsesSandbox(v.ID) {
+			// 内置默认沙箱沿用 dev 的取消共享保护（AC-18）。
+			if reserved || h.sharedWorkflowUsesSandbox(v.ID) {
 				c.JSON(http.StatusConflict, map[string]string{"error": lang.Text("该沙箱仍被共享 LOOP 引用，不能取消共享", "This sandbox is still referenced by a shared LOOP and cannot be unshared.")})
 				return
 			}
