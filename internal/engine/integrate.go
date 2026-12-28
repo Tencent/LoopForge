@@ -52,7 +52,7 @@ func lockIntegration(locks IntegrationLocker, id string) (func(), error) {
 // conflict sent the run back to a repair node.
 func (e *Engine) integrateScheduledRun(id string) (bool, error) {
 	r, ok := e.repo.RunState(id)
-	if !ok || strings.TrimSpace(r.ExecutionContext.ScheduleJobID) == "" {
+	if !ok || r.ExecutionContext.IsEvolutionReplay() || strings.TrimSpace(r.ExecutionContext.ScheduleJobID) == "" {
 		return false, nil
 	}
 	repositories := r.RepositoryContexts()

@@ -95,6 +95,9 @@ const pipelineFailedMessage = "流水线执行失败"
 // run: integrateScheduledRun performs the merge afterwards. Marking the run
 // succeeded in that window deletes the checkout while the push is using it.
 func scheduledIntegratePending(r domain.Run) bool {
+	if r.ExecutionContext.IsEvolutionReplay() {
+		return false
+	}
 	if strings.TrimSpace(r.ExecutionContext.ScheduleJobID) == "" {
 		return false
 	}

@@ -171,7 +171,14 @@ func promptRepositoryLine(run domain.Run) string {
 	if run.Repository.Provider == domain.RepositoryProviderHTTP {
 		identity = "Git HTTP"
 	}
-	return fmt.Sprintf(lang.Text("%s (%s), 最新远端基线 %s, 本次工作分支 %s", "%s (%s), current remote base %s, work branch %s"), run.Repository.Name, identity, run.Repository.BaseBranch, run.Repository.WorkBranch)
+	line := fmt.Sprintf(lang.Text("%s (%s), 最新远端基线 %s, 本次工作分支 %s", "%s (%s), current remote base %s, work branch %s"), run.Repository.Name, identity, run.Repository.BaseBranch, run.Repository.WorkBranch)
+	if run.ExecutionContext.IsEvolutionReplay() {
+		return line + lang.Text(
+			"（离线进化回放副本：已剥离远端 origin 与 Git 凭据，仅在本地修改、提交与验证，勿执行 git push 或创建 MR/PR）",
+			" (offline evolution replay snapshot: origin remote and Git credentials have been stripped; edit, commit, and verify locally only, and do not run git push or create an MR/PR)",
+		)
+	}
+	return line
 }
 
 // upstreamNodeOutputs collects, in edge order, the non-empty outputs of the
@@ -207,6 +214,12 @@ func sshDeliveryHint(run domain.Run) string {
 }
 
 func existingMRBlurb(st *repo.Store, run domain.Run) string {
+	if run.ExecutionContext.IsEvolutionReplay() {
+		return locale.Language(run.ExecutionContext.Language).Text(
+			"当前为离线进化回放沙箱：代码仓库已剥离远端 origin 与全部 Git 凭据，请仅在本地工作区完成代码修改、本地提交与验证，不要尝试 git push 或创建/更新远端 MR/PR。",
+			"This is an offline evolution replay sandbox: all Git remotes and credentials have been stripped. Make, commit, and verify changes locally only; do not run git push or create/update an MR/PR.",
+		)
+	}
 	hint := sshDeliveryHint(run)
 	if hint == "" {
 		return hostedMRBlurb(st, run)

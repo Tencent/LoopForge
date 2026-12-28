@@ -17,6 +17,11 @@ import (
 // Such runs never deliver issues, send notifications or count in analytics.
 const RunPurposeEvolutionReplay = "evolution_replay"
 
+// EvoReplayEventWorkspaceBlocked marks an evolution replay whose offline
+// repository snapshot preparation failed before agent execution, so the
+// evaluator settles the sample as blocked rather than a candidate regression.
+const EvoReplayEventWorkspaceBlocked = "evolution.replay.workspace_blocked"
+
 // Evolvable asset kinds. P1 covers role prompts and rule bodies only.
 const (
 	EvoAssetAgent = "agent"

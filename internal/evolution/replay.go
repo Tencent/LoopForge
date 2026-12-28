@@ -352,6 +352,7 @@ func ReplayRepositories(source domain.Run, replayID string) []domain.RepositoryC
 		}
 		rc.WorkspaceDir = ""
 		rc.IntegrateBranch = ""
+		rc.AlignOnly = false
 		rc.RequireExistingWorkBranch = false
 		// The evo/<replay> name is unique, so the normal "create or resume"
 		// checkout starts from the base branch; CreateNewWorkBranch would

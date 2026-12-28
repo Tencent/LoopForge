@@ -173,8 +173,9 @@ func (h *evolutionHandlers) runProposalJob(p domain.EvoProposal, finding domain.
 		return
 	}
 	plans := h.planReplays(p, finding, asset)
+	replayActor := replayActorExecutionContext(p.ProjectID, user, "")
 	for _, plan := range plans {
-		if err := h.engine.ValidateEvolutionReplay(plan.Run); err != nil {
+		if err := h.engine.ValidateEvolutionReplay(plan.Run, replayActor); err != nil {
 			h.failProposal(p, "样本 "+plan.Run.ID+" 不可回放："+err.Error())
 			return
 		}
@@ -475,10 +476,11 @@ func (h *evolutionHandlers) refineProposalJob(p domain.EvoProposal, prevReplays 
 	var hiddenBeforeTok, hiddenAfterTok int64
 	hiddenTokCount := 0
 
+	replayActor := replayActorExecutionContext(p.ProjectID, user, "")
 	for _, r := range prevReplays {
 		src, loaded := h.repo.RunState(r.SourceRunID)
 		if loaded {
-			if err := h.engine.ValidateEvolutionReplay(src); err == nil {
+			if err := h.engine.ValidateEvolutionReplay(src, replayActor); err == nil {
 				plans = append(plans, evolution.SamplePlan{Group: r.Group, Run: src})
 			}
 		}
@@ -646,13 +648,8 @@ func (h *evolutionHandlers) startReplay(p domain.EvoProposal, plan evolution.Sam
 		log.Printf("evolution replay %s persist: %v", replay.ID, err)
 		return
 	}
-	exec := domain.TelemetryContext{
-		ProjectID:         p.ProjectID,
-		Language:          p.Language,
-		ResponsibleUserID: user.ID,
-		Purpose:           domain.RunPurposeEvolutionReplay,
-		EvolutionReplayID: replay.ID,
-	}
+	exec := replayActorExecutionContext(p.ProjectID, user, replay.ID)
+	exec.Language = p.Language
 	run, reused, err := h.engine.StartEvolutionReplay(source, evolution.ReplayRepositories(source, replay.ID), exec, h.assetNodeIDs(source, asset))
 	if err != nil {
 		replay.Status = "error"
@@ -705,6 +702,59 @@ func (h *evolutionHandlers) sweepReplays(now time.Time) {
 	for _, p := range h.repo.EvoProposals("", 100, domain.EvoProposalValidating) {
 		h.sweepProposal(p, now)
 	}
+}
+
+func replayActorExecutionContext(projectID string, user domain.User, replayID string) domain.TelemetryContext {
+	return domain.TelemetryContext{
+		ProjectID:         projectID,
+		ResponsibleUserID: user.ID,
+		Purpose:           domain.RunPurposeEvolutionReplay,
+		EvolutionReplayID: replayID,
+	}
+}
+
+func evoReplayWorkspaceBlockedError(run domain.Run) (string, bool) {
+	// Only treat a failed replay as workspace-blocked when every terminal failed
+	// node failed during snapshot preparation on its final attempt. If a node
+	// retried after a transient checkout error, succeeded in preparing the
+	// snapshot, and then failed during agent execution, ReplayWorkspaceBlocked
+	// was cleared on the retry so the candidate's actual regression is preserved.
+	var blockedMsg string
+	failedNodes := 0
+	for _, node := range run.WorkflowSnapshot.Nodes {
+		nr := run.Nodes[node.ID]
+		if nr == nil || nr.Status != "failed" {
+			continue
+		}
+		failedNodes++
+		msg := strings.TrimSpace(nr.ReplayWorkspaceBlocked)
+		if msg == "" {
+			return "", false
+		}
+		if blockedMsg == "" {
+			blockedMsg = msg
+		}
+	}
+	if failedNodes > 0 {
+		return blockedMsg, true
+	}
+	for _, nr := range run.Nodes {
+		if nr == nil || nr.Status != "failed" {
+			continue
+		}
+		failedNodes++
+		msg := strings.TrimSpace(nr.ReplayWorkspaceBlocked)
+		if msg == "" {
+			return "", false
+		}
+		if blockedMsg == "" {
+			blockedMsg = msg
+		}
+	}
+	if failedNodes > 0 {
+		return blockedMsg, true
+	}
+	return "", false
 }
 
 func blockReplay(r *domain.EvoReplay, now time.Time, msg string) {
@@ -852,6 +902,12 @@ func (h *evolutionHandlers) sweepProposal(p domain.EvoProposal, now time.Time) d
 				if run.Status == "cancelled" {
 					blockReplay(r, now, firstNonEmpty(r.Error, "回放运行被取消"))
 					break
+				}
+				if run.Status == "failed" {
+					if msg, blocked := evoReplayWorkspaceBlockedError(run); blocked {
+						blockReplay(r, now, "回放历史快照准备失败："+msg)
+						break
+					}
 				}
 				// Layer 2 hard gate: evaluate SOP outcome assertions first.
 				srcRun, okSrc := h.repo.RunState(r.SourceRunID)
