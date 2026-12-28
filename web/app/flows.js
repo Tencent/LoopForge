@@ -1200,6 +1200,7 @@ function renderAgentGateEditors(d){
         title:`验收命令 · ${gate.name||'门禁 '+(idx+1)}`,
         subtitle:'Shell 验证脚本，支持多行控制流（if/for/函数等），整体作为一个脚本执行',
         language:'shell',
+        languages:['shell'],
         value:(gate.commands||[]).join('\n'),
         onSave:(newVal)=>{
           gate.commands=newVal.split('\n').map(s=>s.trim()).filter(Boolean);
@@ -1285,6 +1286,7 @@ function renderAgentHookEditors(d){
         title:`Hook 脚本 · ${hook.name||'Hook '+(idx+1)}`,
         subtitle:`触发事件: ${hook.event} · 语言: ${lang}`,
         language:lang,
+        languages:['shell','python'],
         value:hook.script||'',
         onSave:(newVal, newLang)=>{
           hook.script=newVal;
@@ -1638,6 +1640,7 @@ function bindNodeProperties(host,n){
       title:`步骤脚本 · ${n.name||'脚本节点'}`,
       subtitle:`节点执行脚本 (${lang==='python'?'Python 3':'Shell'})`,
       language:lang,
+      languages:['shell','python'],
       value:n.script||'',
       onSave:(newVal, newLang)=>{
         flowHistory.record();
