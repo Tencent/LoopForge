@@ -408,6 +408,22 @@ func (s *Service) discoverOAuth(ctx context.Context, saved domain.KnowledgeConne
 	return entry, nil
 }
 
+// openOAuthSecret checks the config and any pending token endpoint before
+// decryption, then checks the endpoint stored inside the credential as well.
+func openOAuthSecret(uid int64, conn domain.KnowledgeConnector, tokenURL string) (domain.KnowledgeConnectorSecret, error) {
+	if err := validateOAuthPresetEndpoints(conn.Config, tokenURL); err != nil {
+		return domain.KnowledgeConnectorSecret{}, err
+	}
+	secret, err := OpenSecret(uid, conn.ID, conn.SecretEnc)
+	if err != nil {
+		return domain.KnowledgeConnectorSecret{}, apperr.New(apperr.Unavailable, "读取连接器凭据失败")
+	}
+	if err := validateOAuthPresetEndpoints(conn.Config, secret.OAuthTokenURL); err != nil {
+		return domain.KnowledgeConnectorSecret{}, err
+	}
+	return secret, nil
+}
+
 // StartOAuth prepares an authorization-code + PKCE redirect for one connector.
 func (s *Service) StartOAuth(ctx context.Context, uid int64, connectorID, publicURL string) (authorizeURL, redirectURI string, err error) {
 	saved, ok := s.store.GetKnowledgeConnector(uid, strings.TrimSpace(connectorID))
@@ -421,12 +437,11 @@ func (s *Service) StartOAuth(ctx context.Context, uid int64, connectorID, public
 	// The connector identity is pinned before any network call; every write
 	// after discovery/DCR must still match it.
 	identity := oauthIdentityOf(saved)
-	current, err := OpenSecret(uid, saved.ID, saved.SecretEnc)
+	current, err := openOAuthSecret(uid, saved, "")
 	if err != nil {
-		return "", "", apperr.New(apperr.Unavailable, "读取连接器凭据失败")
+		return "", "", err
 	}
-	preset := resolveOAuthPreset(saved.Config)
-	envApp := EnvOAuthApp(preset.Key)
+	preset, envApp := resolveOAuthPreset(saved.Config)
 
 	base := strings.TrimRight(firstNonEmpty(publicURL, s.publicBaseURL), "/")
 	if base == "" {
@@ -621,9 +636,9 @@ func (s *Service) persistOAuthRegistration(ctx context.Context, uid int64, conne
 		if !ok {
 			return apperr.New(apperr.NotFound, ErrConnectorNotFound.Error())
 		}
-		secret, err := OpenSecret(uid, latest.ID, latest.SecretEnc)
+		secret, err := openOAuthSecret(uid, latest, tokenURL)
 		if err != nil {
-			return apperr.New(apperr.Unavailable, "读取连接器凭据失败")
+			return err
 		}
 		secret.AuthType = domain.ConnectorAuthOAuth
 		secret.OAuthClientID = clientID
@@ -744,9 +759,9 @@ func (s *Service) CompleteOAuthCallback(ctx context.Context, connectorType, stat
 	if code == "" {
 		return connectorID, oauthCallbackError(OAuthCallbackCodeFailed, apperr.New(apperr.Invalid, "授权回调缺少 code"))
 	}
-	current, err := OpenSecret(pending.UID, saved.ID, saved.SecretEnc)
+	current, err := openOAuthSecret(pending.UID, saved, pending.TokenURL)
 	if err != nil {
-		return connectorID, oauthCallbackError(OAuthCallbackCodeFailed, apperr.New(apperr.Unavailable, "读取连接器凭据失败"))
+		return connectorID, oauthCallbackError(OAuthCallbackCodeFailed, err)
 	}
 	token, err := exchangeToken(ctx, tokenRequest{
 		TokenURL:     pending.TokenURL,
@@ -776,9 +791,9 @@ func (s *Service) CompleteOAuthCallback(ctx context.Context, connectorType, stat
 	if !oauthFingerprintMatches(pending, latest) {
 		return connectorID, oauthCallbackError(OAuthCallbackCodeConnectorChanged, changedErr)
 	}
-	latestSecret, err := OpenSecret(pending.UID, latest.ID, latest.SecretEnc)
+	latestSecret, err := openOAuthSecret(pending.UID, latest, pending.TokenURL)
 	if err != nil {
-		return connectorID, oauthCallbackError(OAuthCallbackCodeFailed, apperr.New(apperr.Unavailable, "读取连接器凭据失败"))
+		return connectorID, oauthCallbackError(OAuthCallbackCodeFailed, err)
 	}
 	latestSecret.AuthType = domain.ConnectorAuthOAuth
 	latestSecret.Token = token.AccessToken
@@ -823,9 +838,9 @@ func (s *Service) EnsureValidSecret(ctx context.Context, uid int64, connectorID 
 	if oauthMode(saved.Config) == OAuthModeNone {
 		return OpenSecret(uid, saved.ID, saved.SecretEnc)
 	}
-	current, err := OpenSecret(uid, saved.ID, saved.SecretEnc)
+	current, err := openOAuthSecret(uid, saved, "")
 	if err != nil {
-		return domain.KnowledgeConnectorSecret{}, apperr.New(apperr.Unavailable, "读取连接器凭据失败")
+		return domain.KnowledgeConnectorSecret{}, err
 	}
 	if !forceRefresh && !s.oauthTokenExpired(current) {
 		return current, nil
@@ -841,9 +856,9 @@ func (s *Service) EnsureValidSecret(ctx context.Context, uid int64, connectorID 
 	if !ok {
 		return domain.KnowledgeConnectorSecret{}, apperr.New(apperr.NotFound, ErrConnectorNotFound.Error())
 	}
-	refreshed, err := OpenSecret(uid, latest.ID, latest.SecretEnc)
+	refreshed, err := openOAuthSecret(uid, latest, "")
 	if err != nil {
-		return domain.KnowledgeConnectorSecret{}, apperr.New(apperr.Unavailable, "读取连接器凭据失败")
+		return domain.KnowledgeConnectorSecret{}, err
 	}
 	if forceRefresh && failedToken != "" && refreshed.Token != "" &&
 		refreshed.Token != failedToken && !s.oauthTokenExpired(refreshed) {
@@ -863,11 +878,11 @@ func (s *Service) EnsureValidSecret(ctx context.Context, uid int64, connectorID 
 		return refreshed, apperr.New(apperr.Forbidden, "OAuth 授权已失效，请重新授权")
 	}
 
-	preset := resolveOAuthPreset(latest.Config)
+	preset, envApp := resolveOAuthPreset(latest.Config)
 	tokenURL := firstNonEmpty(refreshed.OAuthTokenURL, latest.Config.Extra["oauthTokenUrl"], preset.TokenURL)
 	authMethod := firstNonEmpty(refreshed.OAuthTokenAuthMethod, preset.AuthMethod, OAuthAuthMethodPost)
-	clientID := firstNonEmpty(refreshed.OAuthClientID, latest.Config.Extra["oauthClientId"], EnvOAuthApp(preset.Key).ClientID)
-	clientSecret := firstNonEmpty(refreshed.OAuthClientSecret, EnvOAuthApp(preset.Key).ClientSecret)
+	clientID := firstNonEmpty(refreshed.OAuthClientID, latest.Config.Extra["oauthClientId"], envApp.ClientID)
+	clientSecret := firstNonEmpty(refreshed.OAuthClientSecret, envApp.ClientSecret)
 	if tokenURL == "" || clientID == "" {
 		return refreshed, apperr.New(apperr.Invalid, "OAuth 配置不完整，请重新授权")
 	}
@@ -921,9 +936,9 @@ func (s *Service) commitRefreshedSecret(ctx context.Context, uid int64, connecto
 		if !ok {
 			return last, apperr.New(apperr.NotFound, ErrConnectorNotFound.Error())
 		}
-		current, err := OpenSecret(uid, latest.ID, latest.SecretEnc)
+		current, err := openOAuthSecret(uid, latest, tokenURL)
 		if err != nil {
-			return last, apperr.New(apperr.Unavailable, "读取连接器凭据失败")
+			return last, err
 		}
 		last = current
 		if attempt > 0 && strings.TrimSpace(current.Token) != "" && current.Token != token.AccessToken && !s.oauthTokenExpired(current) {
@@ -992,7 +1007,7 @@ func (s *Service) decorateOAuth(conn domain.KnowledgeConnector) domain.Knowledge
 		return conn
 	}
 	conn.OAuthMode = mode
-	secret, err := OpenSecret(conn.OwnerUserID, conn.ID, conn.SecretEnc)
+	secret, err := openOAuthSecret(conn.OwnerUserID, conn, "")
 	if err != nil {
 		conn.OAuthStatus = "unauthorized"
 		return conn

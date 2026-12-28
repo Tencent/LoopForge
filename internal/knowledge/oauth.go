@@ -610,11 +610,30 @@ func oauthModeActive(cfg domain.KnowledgeConnectorConfig) bool {
 	return oauthMode(cfg) != OAuthModeNone
 }
 
-func resolveOAuthPreset(cfg domain.KnowledgeConnectorConfig) OAuthProviderPreset {
-	if p, ok := FindOAuthPreset(cfg.Extra["oauthPreset"]); ok {
-		return p
+func resolveOAuthPreset(cfg domain.KnowledgeConnectorConfig) (OAuthProviderPreset, OAuthAppCredentials) {
+	preset, ok := FindOAuthPreset(cfg.Extra["oauthPreset"])
+	if ok && oauthMode(cfg) == OAuthModePreset {
+		return preset, EnvOAuthApp(preset.Key)
 	}
-	return OAuthProviderPreset{}
+	return preset, OAuthAppCredentials{}
+}
+
+// Check each supplied endpoint independently, even when a stored token URL
+// would take precedence over the one in the connector config.
+func validateOAuthPresetEndpoints(cfg domain.KnowledgeConnectorConfig, tokenURL string) error {
+	if oauthMode(cfg) != OAuthModePreset {
+		return nil
+	}
+	preset, ok := FindOAuthPreset(cfg.Extra["oauthPreset"])
+	if !ok {
+		return apperr.New(apperr.Invalid, "OAuth 预设无效")
+	}
+	if firstNonEmpty(cfg.Extra["oauthAuthorizeUrl"], preset.AuthorizeURL) != preset.AuthorizeURL ||
+		firstNonEmpty(cfg.Extra["oauthTokenUrl"], preset.TokenURL) != preset.TokenURL ||
+		firstNonEmpty(tokenURL, preset.TokenURL) != preset.TokenURL {
+		return apperr.New(apperr.Invalid, "OAuth 授权地址或 Token 地址与预设不一致")
+	}
+	return nil
 }
 
 // cimdEnabled reports whether Client ID Metadata Documents may be used as the
