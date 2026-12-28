@@ -505,7 +505,7 @@ func TestCatalogMCPAndGenericHelperBranches(t *testing.T) {
 	c.Request = httptest.NewRequest(http.MethodDelete, "/asset?id=x", nil)
 	h.deleteCatalogAsset(c, "规则", "missing",
 		func(string) (bool, bool) { return false, true },
-		func(string) []string { return nil }, "角色",
+		func(string) ([]string, error) { return nil, nil }, "角色",
 		func(string) error { return context.Canceled })
 	if rec.Code != http.StatusBadRequest {
 		t.Fatalf("delete error status = %d: %s", rec.Code, rec.Body.String())

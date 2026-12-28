@@ -478,8 +478,8 @@ func TestCatalogSmallDirectHelpers(t *testing.T) {
 	if names := h.agentNamesReferencing("skill", "s"); len(names) != 1 {
 		t.Fatalf("skill references = %#v", names)
 	}
-	if len(h.workflowNamesReferencingSandbox("missing")) != 0 {
-		t.Fatal("missing sandbox unexpectedly referenced")
+	if refs, err := h.repo.SandboxReferences("missing"); err != nil || refs.Total() != 0 {
+		t.Fatalf("missing sandbox unexpectedly referenced: %+v %v", refs, err)
 	}
 }
 

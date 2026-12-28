@@ -554,6 +554,7 @@ func newWithNotifications(s *repo.Store, e *engine.Engine, syncSvc *tracker.Serv
 	g.POST("/api/skillhub/update", api.skillhub.update)
 	g.GET("/api/executors", api.catalog.executors)
 	g.GET("/api/sandboxes", api.catalog.sandboxes)
+	g.GET("/api/sandboxes/references", api.catalog.sandboxReferences)
 	g.PUT("/api/sandboxes", api.catalog.sandboxes)
 	g.DELETE("/api/sandboxes", api.catalog.sandboxes)
 	g.GET("/api/workflows", api.catalog.workflows)
