@@ -340,7 +340,7 @@ test('AI branch naming offers only CLIs configured for the user', async (t) => {
   fields.workBranchNamingMode.value = 'ai';
   fields.workBranchNamingMode.dispatchEvent(new app.window.Event('change', { bubbles: true }));
   await settle(6);
-  assert.deepEqual(options(), [['', '选择 CLI', false], ['codebuddy', 'CodeBuddy', false]],
+  assert.deepEqual(options(), [['', '跟随责任人默认执行器', false], ['codebuddy', 'CodeBuddy', false]],
     'CLIs the user cannot run are not offered, as in the role editor');
 
   // A CLI that is not usable cannot be saved as a new choice.
@@ -360,7 +360,7 @@ test('AI branch naming offers only CLIs configured for the user', async (t) => {
     openRepoDrawer('branch-repo');
   `);
   await settle(6);
-  assert.deepEqual(options(), [['', '选择 CLI', false], ['codex', 'Codex（未配置）', true], ['codebuddy', 'CodeBuddy', false]]);
+  assert.deepEqual(options(), [['', '跟随责任人默认执行器', false], ['codex', 'Codex（未配置）', true], ['codebuddy', 'CodeBuddy', false]]);
   assert.equal(fields.workBranchExecutorId.value, 'codex');
   fields.defaultBranch.value = 'trunk';
   form.dispatchEvent(new app.window.Event('submit', { bubbles: true, cancelable: true }));
@@ -368,6 +368,67 @@ test('AI branch naming offers only CLIs configured for the user', async (t) => {
   assert.equal(updates().length, 1);
   assert.equal(updates().at(-1).body.defaultBranch, 'trunk');
   assert.deepEqual(updates().at(-1).body.workBranchNaming, { mode: 'ai', executorId: 'codex', model: 'gpt-5.6-sol', prompt: '' });
+});
+
+test('AI branch naming can follow the owner default executor and requires naming instructions', async (t) => {
+  const app = await loadApp();
+  t.after(app.close);
+  app.router.put('/api/repositories', (call) => call.body);
+  app.router.get('/api/executor-models', {
+    codebuddy: { configured: true, models: [{ id: 'hy4std', name: 'Hy4' }] },
+  });
+  app.evaluate(`
+    state.projectAdminDetailId='project-1';
+    state.projectDraftFor='project-1';
+    state.data.executors=[{id:'codebuddy',kind:'codebuddy',name:'CodeBuddy'}];
+    state.data.repositories=[{
+      id:'branch-repo', projectId:'project-1', provider:'github',
+      name:'payments', cloneUrl:'https://github.com/acme/payments.git', defaultBranch:'main',
+      workBranchNaming:{mode:'prefix',prefix:'feature/'}
+    }];
+    state.data.projects[0].defaultRepositoryId='branch-repo';
+    state.projectDraft=projectDraftFrom(state.data.projects[0]);
+    state.projectDraftBase=clone(state.projectDraft);
+    openRepoDrawer('branch-repo');
+  `);
+  const form = app.document.querySelector('#repoDrawerForm');
+  const fields = form.elements;
+  const updates = () => app.router.calls.filter(c => c.method === 'PUT' && c.path === '/api/repositories');
+  fields.workBranchNamingMode.value = 'ai';
+  fields.workBranchNamingMode.dispatchEvent(new app.window.Event('change', { bubbles: true }));
+  await settle(6);
+  assert.equal(fields.workBranchExecutorId.value, '');
+  assert.equal(fields.workBranchModelChoice.disabled, true);
+  assert.equal(fields.workBranchModelChoice.options[0].text, '跟随责任人默认模型');
+  assert.equal(form.querySelector('#repoDrawerPromptLabel').textContent.trim(), '命名要求 必填');
+
+  // Following the owner's default executor requires naming instructions.
+  form.dispatchEvent(new app.window.Event('submit', { bubbles: true, cancelable: true }));
+  await settle(8);
+  assert.equal(updates().length, 0);
+  assert.match(app.document.body.textContent, /跟随责任人默认执行器时，请填写命名要求/);
+
+  fields.workBranchPrompt.value = '  Use fix/ and lowercase English words  ';
+  form.dispatchEvent(new app.window.Event('submit', { bubbles: true, cancelable: true }));
+  await settle(8);
+  assert.deepEqual(updates().at(-1).body.workBranchNaming, {
+    mode: 'ai', executorId: '', model: '', prompt: 'Use fix/ and lowercase English words',
+  });
+
+  // Choosing a CLI keeps the original behaviour: a concrete model is required
+  // and the naming instructions become optional again.
+  app.evaluate(`openRepoDrawer('branch-repo')`);
+  await settle(6);
+  assert.equal(fields.workBranchExecutorId.value, '');
+  fields.workBranchExecutorId.value = 'codebuddy';
+  fields.workBranchExecutorId.dispatchEvent(new app.window.Event('change', { bubbles: true }));
+  assert.equal(fields.workBranchModelChoice.options[0].text, '选择模型');
+  assert.equal(form.querySelector('#repoDrawerPromptLabel').textContent.trim(), '命名要求 可选');
+  fields.workBranchPrompt.value = '';
+  form.dispatchEvent(new app.window.Event('submit', { bubbles: true, cancelable: true }));
+  await settle(8);
+  assert.equal(updates().length, 1, 'a pinned CLI still requires a model');
+  assert.match(app.document.body.textContent, /请选择 AI 分支命名的 CLI 和模型/);
 });
 
 test('AI branch naming says the CLI list is loading instead of not configured', async (t) => {
@@ -397,16 +458,16 @@ test('AI branch naming says the CLI list is loading instead of not configured', 
   const fields = app.document.querySelector('#repoDrawerForm').elements;
   const options = () => Array.from(fields.workBranchExecutorId.options, option => [option.value, option.text, option.disabled]);
   await settle(2);
-  assert.deepEqual(options(), [['', '选择 CLI', false], ['codebuddy', 'CodeBuddy（检查配置中）', true]],
+  assert.deepEqual(options(), [['', '跟随责任人默认执行器', false], ['codebuddy', 'CodeBuddy（检查配置中）', true]],
     'a saved CLI is not reported as unconfigured before the catalog answers');
   assert.equal(fields.workBranchExecutorId.value, 'codebuddy');
   release();
   await settle(6);
-  assert.deepEqual(options(), [['', '选择 CLI', false], ['codebuddy', 'CodeBuddy', false]]);
+  assert.deepEqual(options(), [['', '跟随责任人默认执行器', false], ['codebuddy', 'CodeBuddy', false]]);
   assert.equal(fields.workBranchExecutorId.value, 'codebuddy');
 
   // Switching a prefix repository to AI while the catalog reloads shows the
-  // checking placeholder rather than "no configured CLI".
+  // checking placeholder until the answer arrives, then the follow-owner choice.
   app.evaluate(`closeRepoDrawer({restoreFocus:false});openRepoDrawer('prefix-repo');`);
   fields.workBranchNamingMode.value = 'ai';
   fields.workBranchNamingMode.dispatchEvent(new app.window.Event('change', { bubbles: true }));
@@ -414,7 +475,7 @@ test('AI branch naming says the CLI list is loading instead of not configured', 
   assert.deepEqual(options(), [['', '检查配置中…', false]]);
   release();
   await settle(6);
-  assert.deepEqual(options(), [['', '选择 CLI', false], ['codebuddy', 'CodeBuddy', false]]);
+  assert.deepEqual(options(), [['', '跟随责任人默认执行器', false], ['codebuddy', 'CodeBuddy', false]]);
 });
 
 test('project owner deletes a project from its danger zone and the list moves on', async (t) => {

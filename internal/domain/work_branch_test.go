@@ -1,9 +1,77 @@
 package domain
 
 import (
+	"strings"
 	"testing"
 	"time"
 )
+
+func TestWorkBranchNamingAINormalize(t *testing.T) {
+	tests := []struct {
+		name    string
+		naming  WorkBranchNaming
+		want    WorkBranchNaming
+		wantErr string
+	}{
+		{
+			name:   "following the owner requires naming instructions",
+			naming: WorkBranchNaming{Mode: WorkBranchNamingAI, Prompt: "  use fix/ and lowercase  "},
+			want:   WorkBranchNaming{Mode: WorkBranchNamingAI, Prompt: "use fix/ and lowercase"},
+		},
+		{
+			name:    "following the owner without instructions is rejected",
+			naming:  WorkBranchNaming{Mode: WorkBranchNamingAI},
+			wantErr: "跟随责任人默认执行器时，请填写命名要求",
+		},
+		{
+			name:    "following the owner cannot pin a model",
+			naming:  WorkBranchNaming{Mode: WorkBranchNamingAI, Model: "hy4std", Prompt: "use fix/"},
+			wantErr: "指定模型时必须同时选择 CLI",
+		},
+		{
+			name:    "a pinned CLI still requires a concrete model",
+			naming:  WorkBranchNaming{Mode: WorkBranchNamingAI, ExecutorID: "codex", Prompt: "use fix/"},
+			wantErr: "请在仓库设置中为 AI 分支命名选择 CLI 和具体模型",
+		},
+		{
+			name:   "a pinned CLI keeps a concrete model",
+			naming: WorkBranchNaming{Mode: WorkBranchNamingAI, ExecutorID: "codebuddy", Model: "hy4std", Prompt: "use fix/"},
+			want:   WorkBranchNaming{Mode: WorkBranchNamingAI, ExecutorID: "codebuddy", Model: "hy4std", Prompt: "use fix/"},
+		},
+		{
+			name:    "the default placeholder is not stored as a model",
+			naming:  WorkBranchNaming{Mode: WorkBranchNamingAI, ExecutorID: "codebuddy", Model: "default", Prompt: "use fix/"},
+			wantErr: "请在仓库设置中为 AI 分支命名选择 CLI 和具体模型",
+		},
+		{
+			name:    "naming instructions stay within 2000 characters",
+			naming:  WorkBranchNaming{Mode: WorkBranchNamingAI, Prompt: strings.Repeat("长", 2001)},
+			wantErr: "分支命名要求最多 2000 个字符",
+		},
+		{
+			name:    "naming instructions stay within 2000 characters with a pinned CLI",
+			naming:  WorkBranchNaming{Mode: WorkBranchNamingAI, ExecutorID: "codex", Model: "personal-model", Prompt: strings.Repeat("长", 2001)},
+			wantErr: "分支命名要求最多 2000 个字符",
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := tc.naming.Normalize()
+			if tc.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+					t.Fatalf("Normalize() error = %v, want %q", err, tc.wantErr)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("Normalize() error = %v", err)
+			}
+			if got != tc.want {
+				t.Fatalf("Normalize() = %+v, want %+v", got, tc.want)
+			}
+		})
+	}
+}
 
 func TestDefaultWorkBranch(t *testing.T) {
 	now := time.Date(2026, 8, 31, 15, 30, 0, 0, time.Local)

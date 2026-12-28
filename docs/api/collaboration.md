@@ -70,6 +70,7 @@ curl -u "$AGENTFLOW_USER:$AGENTFLOW_PASS" -X POST \
 
 - `{"mode":"prefix","prefix":"feat/"}` 为原有分支名主体加上指定前缀。`prefix` 留空时直接使用分支名主体。
 - `{"mode":"ai","executorId":"codebuddy","model":"hy4std","prompt":"用小写英文概括改动，带上需求编号"}` 使用指定的 CLI 和模型生成完整分支名。`executorId` 和 `model` 必填，`prompt` 可留空。调用使用 SOP 责任人的凭据或已授权执行机器的登录。平台能访问远端仓库时，会在遇到同名分支后按原命名要求重新生成。节点重试沿用已保存的分支名。
+- `{"mode":"ai","prompt":"用小写英文概括改动，带上需求编号"}` 省略 `executorId` 时跟随 SOP 责任人的默认执行器和默认模型；此时不能同时指定 `model`，`prompt` 必填。责任人没有可用凭据时本次运行会直接失败，不会回退到其他执行器。
 
 ### `DELETE /api/repositories?id={id}`
 

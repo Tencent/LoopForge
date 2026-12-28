@@ -15,7 +15,8 @@ const (
 
 // WorkBranchNaming controls how a repository names newly generated work
 // branches. An absent setting uses the legacy prefix. In prefix mode an empty
-// Prefix deliberately produces a branch with no prefix.
+// Prefix deliberately produces a branch with no prefix. In AI mode an empty
+// ExecutorID follows the responsible user's default executor and model.
 type WorkBranchNaming struct {
 	Mode       string `json:"mode"`
 	Prefix     string `json:"prefix,omitempty"`
@@ -37,7 +38,23 @@ func (n WorkBranchNaming) Normalize() (WorkBranchNaming, error) {
 		n.Model = strings.TrimSpace(n.Model)
 		n.Prompt = strings.TrimSpace(n.Prompt)
 		n.Prefix = ""
-		if n.ExecutorID == "" || n.Model == "" || n.Model == "default" || n.Model == "default-model" {
+		// An empty ExecutorID follows the responsible user's default executor
+		// and model, so no CLI or model is pinned here; the naming instructions
+		// are required in that mode because the executor and its model are not
+		// known when the repository is configured.
+		if n.ExecutorID == "" {
+			if n.Model != "" {
+				return WorkBranchNaming{}, fmt.Errorf("指定模型时必须同时选择 CLI")
+			}
+			if n.Prompt == "" {
+				return WorkBranchNaming{}, fmt.Errorf("跟随责任人默认执行器时，请填写命名要求")
+			}
+			if utf8.RuneCountInString(n.Prompt) > 2000 {
+				return WorkBranchNaming{}, fmt.Errorf("分支命名要求最多 2000 个字符")
+			}
+			return n, nil
+		}
+		if n.Model == "" || n.Model == "default" || n.Model == "default-model" {
 			return WorkBranchNaming{}, fmt.Errorf("请在仓库设置中为 AI 分支命名选择 CLI 和具体模型")
 		}
 		if strings.HasPrefix(n.Model, "-") {
