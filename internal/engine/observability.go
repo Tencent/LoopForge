@@ -204,6 +204,16 @@ func collectLoopRetroSignals(run domain.Run, nodeID string) loopRetroSignals {
 func buildLoopRetro(run domain.Run, nodeID string, iterations int, lastErr error, onFailure string) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "# Loop 复盘 — `%s`\n\n", nodeID)
+	// The retro is written before waiting_approval. Only an explicit human
+	// decision is a request; a failed check can also have onFailure=human.
+	nr := run.Nodes[nodeID]
+	if lastErr != nil && onFailure == "human" &&
+		nr != nil && nr.GateResult != nil && nr.GateResult.Decision == "human" {
+		b.WriteString("- 当前状态：等待人工确认\n")
+		fmt.Fprintf(&b, "- 第 %d 轮：Agent 主动请求确认，本轮未执行后续校验。\n\n", iterations)
+		fmt.Fprintf(&b, "## 待确认事项\n\n%s\n\n## 确认原因\n\n%s\n", nr.GateResult.ActionRequired, nr.GateResult.Reason)
+		return b.String()
+	}
 	fmt.Fprintf(&b, "- 自修正轮次：%d\n", iterations)
 	if lastErr != nil {
 		fmt.Fprintf(&b, "- 最终结果：未通过\n- 最后错误：`%s`\n\n", strings.ReplaceAll(lastErr.Error(), "\n", " "))
