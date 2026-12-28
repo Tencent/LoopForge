@@ -1,6 +1,7 @@
 package repo
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -1084,6 +1085,14 @@ func (r *RunnersRepo) ExpireRunnerTasks(now time.Time) ([]domain.RunnerTask, err
 		return nil
 	}, r.admissionTxOptions()...)
 	return recovered, err
+}
+
+// RunnerEventDataType checks the deployed MySQL column without reading event rows.
+func (r *RunnersRepo) RunnerEventDataType(ctx context.Context) (string, error) {
+	var columnType string
+	err := r.DB.WithContext(ctx).Raw(`SELECT DATA_TYPE FROM information_schema.COLUMNS
+		WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'runner_task_events' AND COLUMN_NAME = 'data'`).Row().Scan(&columnType)
+	return columnType, err
 }
 
 // AppendRunnerTaskEvents stores batched runner output. (task_id, seq) is the

@@ -171,9 +171,11 @@ func TestRunnerCleanupAcrossObservationFlush(t *testing.T) {
 	for _, tc := range []struct {
 		name              string
 		flushDuringExport bool
+		lateObservation   bool
 	}{
 		{name: "after_finish", flushDuringExport: false},
 		{name: "during_export", flushDuringExport: true},
+		{name: "stale_observation", flushDuringExport: true, lateObservation: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			store, err := repo.OpenTest()
@@ -206,6 +208,10 @@ func TestRunnerCleanupAcrossObservationFlush(t *testing.T) {
 			}
 
 			e.WorkspaceCheckpointTransport = func(_ context.Context, _ domain.Run, _ domain.RunnerWorkspaceRequest) (domain.RunnerWorkspaceResponse, error) {
+				if tc.lateObservation {
+					// The status check before enqueue raced with settlement.
+					e.enqueueObservation(runID, "", domain.TelemetryEvent{Name: "tool.call"})
+				}
 				if tc.flushDuringExport {
 					e.flushAllObservations()
 				}

@@ -20,12 +20,16 @@ type observationExecution struct{ generation, attempt int }
 type observationLoad struct{ count, messageBytes int }
 
 func (p pendingObservation) stale(r domain.Run) bool {
+	// Discard late observations before deciding whether to write the run.
+	// Even an empty write advances its revision during checkpoint export.
+	if domain.TerminalRunStatus(r.Status) && p.event.Name != "sandbox.closed" {
+		return true
+	}
 	if p.execution == nil {
 		return false
 	}
 	node := r.Nodes[p.nodeID]
-	return p.execution.generation != r.Generation || node == nil || node.Attempt != p.execution.attempt ||
-		(domain.TerminalRunStatus(r.Status) && p.event.Name != "sandbox.closed")
+	return p.execution.generation != r.Generation || node == nil || node.Attempt != p.execution.attempt
 }
 
 // Local and Runner execution streams already have a generation and attempt.
