@@ -12,6 +12,23 @@ import (
 
 var ErrWorkspaceTaken = errors.New("工作区已由人工接管，请先交还 LOOP；保护过期后请重新接管")
 
+// ReclaimedHandoffRunIDs protects files recreated after an idle reclaim.
+// Settled history is not loaded into Go; only explicit handback cancellation
+// needs a node check. Ordinary active and restoring runs are already live.
+func (r *RunsRepo) ReclaimedHandoffRunIDs() ([]string, error) {
+	var ids []string
+	err := r.DB.Table("runs").
+		Joins("JOIN run_workspace_checkpoints AS cp ON cp.run_id = runs.id").
+		Where("runs.workspace_cleaned_at IS NOT NULL AND cp.saved_at IS NOT NULL").
+		Where("cp.lease_until IS NULL OR cp.lease_until <= ?", time.Now().UTC()).
+		Where(`(runs.status = 'waiting' AND COALESCE(runs.kind,'') <> ?) OR
+			(runs.status = 'cancelled' AND EXISTS (
+				SELECT 1 FROM run_nodes AS n WHERE n.run_id = runs.id AND n.status = 'cancelled'
+				AND JSON_EXTRACT(n.payload, '$.handbackCancelled') = true))`, domain.RunKindWorkspace).
+		Pluck("runs.id", &ids).Error
+	return ids, err
+}
+
 // Only the holder and deadline are public. Neither the comparison digest nor
 // the short operation lease is ever sent to the browser or MCP.
 type takeoverRecord struct {

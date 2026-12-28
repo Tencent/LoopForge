@@ -1560,7 +1560,7 @@ function bind(){
   enhanceIssueFilters();
   $$('.sync-close').forEach(b=>b.onclick=()=>$('#syncModal').classList.remove('open'));
   $$('.schedule-close').forEach(b=>b.onclick=closeScheduleJobModal);
-  $('#syncAutoEnabledInline').onchange=e=>{$('#syncAutoEnabled').checked=e.target.checked;saveSyncConfig()};
+  $('#syncAutoEnabledInline').onchange=e=>{const auto=$('#syncAutoEnabled');if(auto)auto.checked=e.target.checked;saveSyncConfig()};
   bindArtifactPreview();
   $$('.modal').forEach(modal=>modal.addEventListener('pointerdown',e=>{
     if(e.target!==modal)return;

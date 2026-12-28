@@ -114,22 +114,30 @@ func TestWorkspacePreparationDoesNotBlockTaskControl(t *testing.T) {
 	peer := <-connections
 	defer peer.Close()
 	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	finished := make(chan error, 1)
-	go func() { finished <- d.readControls(ctx, client) }()
+	finished := make(chan struct{})
+	go func() {
+		defer close(finished)
+		_ = d.readControls(ctx, client)
+	}()
+	defer d.closeAllRunSandboxes(context.Background())
+	shutdown := sync.OnceFunc(func() {
+		cancel()
+		select {
+		case <-finished:
+		case <-time.After(4 * time.Second):
+			t.Fatal("control shutdown did not join preparation")
+		}
+	})
+	defer shutdown()
 	if err := peer.WriteJSON(controlMessage{Type: "workspace.request", RequestID: "slow-preparation", WorkspaceRequest: &request}); err != nil {
 		t.Fatal(err)
 	}
-	deadline := time.Now().Add(time.Second)
-	for time.Now().Before(deadline) {
-		if _, err := os.Stat(filepath.Join(root, "preparation-started")); err == nil {
-			break
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
-	if _, err := os.Stat(filepath.Join(root, "preparation-started")); err != nil {
-		t.Fatal("preparation never started", err)
-	}
+	// Allow for native sandbox startup on busy hosts. The cancellation
+	// latency assertion below starts only once the script is running.
+	waitFor(t, 5*time.Second, "preparation to start", func() bool {
+		_, err := os.Stat(filepath.Join(root, "preparation-started"))
+		return err == nil
+	})
 	if err := peer.WriteJSON(controlMessage{Type: "task.control", TaskID: "active-task", DesiredState: domain.RunnerTaskDesiredCancel}); err != nil {
 		t.Fatal(err)
 	}
@@ -155,12 +163,7 @@ func TestWorkspacePreparationDoesNotBlockTaskControl(t *testing.T) {
 	if response.RequestID != "status" || response.WorkspaceResponse == nil || response.WorkspaceResponse.Status != 200 {
 		t.Fatalf("status response: %+v", response)
 	}
-	cancel()
-	select {
-	case <-finished:
-	case <-time.After(4 * time.Second):
-		t.Fatal("control shutdown did not join preparation")
-	}
+	shutdown()
 	if _, active := d.workspacePreparing.Load(request.RunID); active {
 		t.Fatal("control shutdown returned before preparation stopped")
 	}
@@ -169,7 +172,6 @@ func TestWorkspacePreparationDoesNotBlockTaskControl(t *testing.T) {
 		t.Fatal("control shutdown retained workspace preparation fence")
 	}
 	gate.Unlock()
-	d.closeAllRunSandboxes(context.Background())
 }
 
 func TestCheckpointCancellationReleasesRunnerWorkspaceForNextTurn(t *testing.T) {

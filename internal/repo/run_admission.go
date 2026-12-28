@@ -2,6 +2,7 @@ package repo
 
 import (
 	"database/sql"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -492,14 +493,61 @@ func (r *RunsRepo) ReleaseIdleBorrowedSOPAdmission(runID string, revision int, n
 	return released && err == nil, err
 }
 
+// ReleaseFailedCheckpointRunAdmission frees the concurrency slot of a stopped
+// top-level LOOP whose workspace checkpoint could not be saved, while keeping
+// workspace_cleaned_at NULL so unsaved files stay untouched on disk.
+func (r *RunsRepo) ReleaseFailedCheckpointRunAdmission(runID string, revision int, now time.Time, idleTimeout time.Duration, eventMessage string) (bool, error) {
+	released := false
+	err := r.DB.Transaction(func(tx *gorm.DB) error {
+		row, err := r.takeRunForUpdate(tx, runID)
+		if err != nil {
+			return err
+		}
+		run := runFromRow(row)
+		if row.Revision != revision || !isTopLevelSOP(run) || row.WorkspaceCleaned != nil ||
+			(row.Status != "cancelled" && row.Status != "failed" && row.Status != "waiting") ||
+			row.AdmissionState == "unstarted" || row.AdmissionState == "released" ||
+			row.CleanupNotBefore != nil && now.Before(*row.CleanupNotBefore) {
+			return nil
+		}
+		if run.ExecutionContext.WorkspaceRunID != "" && run.ExecutionContext.WorkspaceRunID != run.ID {
+			return nil
+		}
+		var checkpoint WorkspaceCheckpoint
+		if err := tx.Omit("archive").Where("run_id = ?", runID).Take(&checkpoint).Error; err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return nil
+			}
+			return err
+		}
+		if checkpoint.Error == "" || checkpoint.LeaseUntil != nil && checkpoint.LeaseUntil.After(now) {
+			return nil
+		}
+		if (row.Status == "failed" || row.Status == "waiting") && !sopWorkspaceIdleAfter(run, checkpoint, now, idleTimeout) {
+			return nil
+		}
+		active, err := r.hasActiveSOPTree(tx, run)
+		if err != nil || active {
+			return err
+		}
+		released = true
+		return releaseRunAdmissionEvent(tx, runID, "admission.released", eventMessage)
+	}, r.admissionTxOptions()...)
+	return released && err == nil, err
+}
+
 func releaseRunAdmission(tx *gorm.DB, runID, eventMessage string) error {
+	return releaseRunAdmissionEvent(tx, runID, "workspace.reclaimed", eventMessage)
+}
+
+func releaseRunAdmissionEvent(tx *gorm.DB, runID, eventType, eventMessage string) error {
 	if err := tx.Model(&runRow{}).Where("id = ?", runID).Updates(map[string]any{
 		"admission_state": "released", "revision": gorm.Expr("revision + 1"),
 	}).Error; err != nil {
 		return err
 	}
-	if eventMessage != "" {
-		return appendAdmissionRunEvent(tx, runID, "workspace.reclaimed", eventMessage, time.Now().UTC())
+	if eventMessage != "" && eventType != "" {
+		return appendAdmissionRunEvent(tx, runID, eventType, eventMessage, time.Now().UTC())
 	}
 	return nil
 }

@@ -80,6 +80,7 @@ func TestGateExecutionScopeIsExplicit(t *testing.T) {
 		t.Fatal(err)
 	}
 	e := New(s, runtime.NewManager(filepath.Join(root, "workspaces")))
+	defer drainTestEngine(t, e)
 	run, err := e.StartWithContext(wf.ID, "", domain.RepositoryContext{RepositoryID: "source", Name: "source", LocalPath: source, BaseBranch: "master"})
 	if err != nil {
 		t.Fatal(err)
@@ -138,6 +139,7 @@ func TestRunScopedGitGateDoesNotEnterCheckout(t *testing.T) {
 		t.Fatal(err)
 	}
 	e := New(s, runtime.NewManager(filepath.Join(root, "workspaces")))
+	defer drainTestEngine(t, e)
 	run, err := e.StartWithContext(wf.ID, "", domain.RepositoryContext{RepositoryID: "source", Name: "source", LocalPath: source, BaseBranch: "master"})
 	if err != nil {
 		t.Fatal(err)

@@ -114,7 +114,7 @@ func (e *Engine) takeoverFingerprint(ctx context.Context, r domain.Run) (string,
 		}
 		return runtime.WorkspaceContentFingerprint(ctx, root)
 	}
-	response, err := e.requestCheckpointExport(ctx, r, true)
+	response, err := e.requestCheckpointExport(ctx, r, nil, true)
 	if err != nil {
 		return "", err
 	}
@@ -128,8 +128,7 @@ func (e *Engine) takeoverFingerprint(ctx context.Context, r domain.Run) (string,
 		return "", err
 	}
 	if result.Digest != "" {
-		raw, ok := strings.CutPrefix(result.Digest, "content-v1:")
-		if _, err := hex.DecodeString(raw); !ok || err != nil || len(raw) != 64 {
+		if !validWorkspaceFingerprint(result.Digest) {
 			return "", errors.New("执行机器返回无效工作区摘要")
 		}
 		return result.Digest, nil
@@ -154,6 +153,27 @@ func (e *Engine) takeoverFingerprint(ctx context.Context, r domain.Run) (string,
 	return fingerprint, err
 }
 
+func validWorkspaceFingerprint(value string) bool {
+	raw, ok := strings.CutPrefix(value, "content-v1:")
+	if !ok || len(raw) != 64 {
+		return false
+	}
+	_, err := hex.DecodeString(raw)
+	return err == nil
+}
+
+func (e *Engine) storedWorkspaceFingerprint(ctx context.Context, run domain.Run) (string, error) {
+	if meta, ok := e.repo.WorkspaceCheckpoint(run.ID); ok && meta.RunnerLocal() {
+		return e.accessRunnerCheckpoint(ctx, run, meta, domain.RunnerWorkspaceOperationCheckpointRead, true)
+	}
+	source, err := e.repo.OpenWorkspaceCheckpointArchive(run.ID)
+	if err != nil {
+		return "", err
+	}
+	defer source.Close()
+	return runtime.CheckpointContentFingerprint(ctx, workspaceCheckpointContextReader{ctx, source})
+}
+
 // A non-empty directory can be an interrupted restore, or just a file an
 // external editor recreated after reclamation. Never unmark a partial checkout.
 // Existing completed conversation restores still preserve subsequent edits.
@@ -161,12 +181,7 @@ func (e *Engine) verifySurvivingWorkspace(ctx context.Context, r domain.Run) err
 	if (r.Status != "waiting" && !r.RetainsCancelledWorkspace()) || r.IsWorkspace() || sharesWorkspace(r) {
 		return e.verifyStoredCheckpoint(ctx, r.ID)
 	}
-	source, err := e.repo.OpenWorkspaceCheckpointArchive(r.ID)
-	if err != nil {
-		return err
-	}
-	defer source.Close()
-	expected, err := runtime.CheckpointContentFingerprint(ctx, workspaceCheckpointContextReader{ctx, source})
+	expected, err := e.storedWorkspaceFingerprint(ctx, r)
 	if err != nil {
 		return err
 	}

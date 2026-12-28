@@ -18,8 +18,13 @@ func (e *Engine) WorkspaceRestoreStatus(id string) (domain.WorkspaceRestoreStatu
 	// before releasing its lease, so a released lease is never paired with a
 	// stale cleanup mark (which would be reported as "idle" instead of "ready").
 	meta, _ := e.repo.WorkspaceCheckpoint(id)
-	run, ok := e.repo.RunState(id)
-	if !ok {
+	// Polling needs only the workspace owner and cleanup mark. Do not
+	// reload a long run's event log and artifact bodies for each poll.
+	run, err := e.repo.RunHeader(id)
+	if err != nil {
+		return domain.WorkspaceRestoreStatus{}, err
+	}
+	if run.ID == "" {
 		return domain.WorkspaceRestoreStatus{}, fmt.Errorf("run not found")
 	}
 	if sharesWorkspace(run) {
@@ -46,8 +51,11 @@ func (e *Engine) WorkspaceRestoreStatus(id string) (domain.WorkspaceRestoreStatu
 // owns its DB lease until restoration and binding acknowledgement have finished;
 // closing an HTTP request cannot release it while the Runner is still working.
 func (e *Engine) StartWorkspaceRestore(id string) (domain.WorkspaceRestoreStatus, error) {
-	run, ok := e.repo.RunState(id)
-	if !ok {
+	run, err := e.repo.RunHeader(id)
+	if err != nil {
+		return domain.WorkspaceRestoreStatus{}, err
+	}
+	if run.ID == "" {
 		return domain.WorkspaceRestoreStatus{}, fmt.Errorf("run not found")
 	}
 	if sharesWorkspace(run) {

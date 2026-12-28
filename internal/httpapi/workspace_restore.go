@@ -104,8 +104,8 @@ func (h *runsHandlers) prepareWorkspaceRestore(c *gin.Context, id string) bool {
 }
 
 func (h *runsHandlers) workspaceRestoreStatus(c *gin.Context) {
-	run, ok := h.repo.RunState(c.Param("id"))
-	if !ok {
+	run, err := h.repo.RunHeader(c.Param("id"))
+	if err != nil || run.ID == "" {
 		c.JSON(404, gin.H{"error": "运行不存在"})
 		return
 	}

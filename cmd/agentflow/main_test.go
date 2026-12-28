@@ -13,6 +13,23 @@ import (
 	"time"
 )
 
+func TestRunnerEventStorageWarning(t *testing.T) {
+	for _, typ := range []string{"text", "TEXT"} {
+		msg := runnerEventStorageWarning(typ, nil)
+		if !strings.Contains(msg, "runner_task_events.data") || !strings.Contains(msg, "65,535") || !strings.Contains(msg, "058_runner_event_data_mediumtext.sql") {
+			t.Fatalf("missing upgrade guidance for %s: %q", typ, msg)
+		}
+	}
+	for _, typ := range []string{"mediumtext", "LONGTEXT"} {
+		if msg := runnerEventStorageWarning(typ, nil); msg != "" {
+			t.Fatalf("unexpected warning for %s: %q", typ, msg)
+		}
+	}
+	if msg := runnerEventStorageWarning("", context.DeadlineExceeded); !strings.Contains(msg, "runner_task_events.data") || strings.Contains(msg, "058") {
+		t.Fatalf("expected a manual check when the type is unknown: %q", msg)
+	}
+}
+
 func TestManagedCLIShutdown(t *testing.T) {
 	t.Setenv("AGENTFLOW_MANAGED_CLI_CONFIG", "invalid-policy.json")
 	// Never let a startup check reach the public registry in an entrypoint test.

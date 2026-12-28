@@ -69,8 +69,7 @@ test('approval gate: reject reworks upstream in the same workspace, approve comp
 
   const logs = await logsText(id);
   assert.match(logs, /FINISH_DONE/);
-  // BSD wc pads the count with spaces; GNU wc does not.
-  assert.match(logs, /LINES=[ \t]*2\b/, 'rework must reuse the workspace so notes.txt has two lines');
+  assert.match(logs, /^LINES=[ \t]*2\r?$/m, 'rework must reuse the workspace so notes.txt has two lines');
 
   const artifacts = run.artifacts || [];
   const result = artifacts.find(a => a.name === 'result');

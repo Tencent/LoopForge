@@ -75,6 +75,25 @@ func TestTakeoverPartialDirectoryCannotReplaceSnapshot(t *testing.T) {
 	}
 }
 
+func TestTakeoverOrphanSweepOnlyPreservesReclaimedHandbacks(t *testing.T) {
+	e, s := newRecoveryEngine(t)
+	now := time.Now().UTC()
+	for _, id := range []string{"stopped", "ordinary"} {
+		r := domain.Run{ID: id, Status: "cancelled", WorkspaceCleanedAt: now, Nodes: map[string]*domain.NodeRun{
+			"n": {NodeID: "n", Status: "cancelled", HandbackCancelled: id == "stopped"},
+		}}
+		if err := s.PutRun(r); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.DB.Create(&repo.WorkspaceCheckpoint{RunID: id, LastUsedAt: now, SavedAt: &now}).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	if ids := e.liveSandboxRunIDs(); !slices.Contains(ids, "stopped") || slices.Contains(ids, "ordinary") {
+		t.Fatalf("protected IDs: %v", ids)
+	}
+}
+
 func TestTakeoverTimestampOnlyRoundTrip(t *testing.T) {
 	e, r, root := takeoverFixture(t, false)
 	file := filepath.Join(root, "kept.txt")
