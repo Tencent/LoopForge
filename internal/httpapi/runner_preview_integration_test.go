@@ -32,6 +32,23 @@ func TestRunnerNativePreviewStreamsIndependentlyOfWorkspaceControl(t *testing.T)
 	bg := &Background{}
 	engine := engine.New(h.repo, runtime.NewManager(t.TempDir()))
 	platform := httptest.NewServer(newWithNotifications(h.repo, engine, nil, "", "", notification.New(h.repo), bg, nil))
+	// Keep all 208 requests concurrent. Bound only simultaneous TCP handshakes
+	// to avoid overflowing a small host listen backlog before a request reaches
+	// the real preview tunnel. Use one client for data and control requests.
+	transport := &http.Transport{}
+	slots := make(chan struct{}, 8)
+	transport.DialContext = func(ctx context.Context, network, address string) (net.Conn, error) {
+		select {
+		case slots <- struct{}{}:
+			defer func() { <-slots }()
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+		var dialer net.Dialer
+		return dialer.DialContext(ctx, network, address)
+	}
+	t.Cleanup(transport.CloseIdleConnections)
+	platform.Client().Transport = transport
 	t.Cleanup(platform.Close)
 
 	root := t.TempDir()
