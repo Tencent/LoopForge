@@ -285,3 +285,69 @@ func TestComposerClarifyRepositoryBranches(t *testing.T) {
 	payload["repositoryBranches"] = map[string]string{ids[1]: "feature/web~1"}
 	requestJSON[map[string]any](t, h, http.MethodPost, "/api/chat-clarify", payload, http.StatusBadRequest)
 }
+
+func TestIssueRepositoryBaselinesSaveAndDispatch(t *testing.T) {
+	st, err := repo.OpenTest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(st.Close)
+	ids := putIssueBranchRepositories(t, st)
+	if err := st.PutWorkflow(domain.WorkflowDefinition{ID: "baseline-flow", Name: "Approval", SandboxProfileID: "test-native",
+		Nodes: []domain.WorkflowNode{{ID: "approval", Name: "Approval", Type: "approval"}}}); err != nil {
+		t.Fatal(err)
+	}
+	eng := engine.New(st, runtime.NewManager(t.TempDir()))
+	h := New(st, eng, tracker.NewService(), "", "")
+	d := &deps{repo: st, engine: eng, sync: tracker.NewService()}
+	for _, scenario := range []struct {
+		title, selected, scheduledJob, fallback string
+	}{
+		{"A", "release/1.0", "", "release/main-1"},
+		{"B", "release/2.0", "daily", "agentflow/integration-1"},
+		{"C", "", "", "release/main-1"},
+	} {
+		t.Run(scenario.title, func(t *testing.T) {
+			issue := requestJSON[domain.Issue](t, h, http.MethodPost, "/api/issues", map[string]any{
+				"projectId": "platform", "title": scenario.title, "repositoryIds": ids[:2], "workflowId": "baseline-flow",
+				"repositoryBaseBranches": map[string]string{ids[0]: " " + scenario.selected + " "},
+			}, http.StatusOK)
+			edited := requestJSON[domain.Issue](t, h, http.MethodPut, "/api/issues", map[string]any{
+				"id": issue.ID, "title": scenario.title + " edited",
+			}, http.StatusOK)
+			if edited.RepositoryBaseBranches[ids[0]] != scenario.selected {
+				t.Fatalf("baseline not saved across partial edit: %v", edited.RepositoryBaseBranches)
+			}
+			if scenario.selected != "" {
+				requestJSON[map[string]any](t, h, http.MethodPut, "/api/issues", map[string]any{
+					"id": issue.ID, "repositoryBranches": map[string]string{ids[0]: "feature/old"},
+				}, http.StatusBadRequest)
+			}
+			task, err := dispatchIssue(d, dispatchRequest{IssueID: issue.ID, ScheduleJobID: scenario.scheduledJob})
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = eng.Cancel(task.RunID) })
+			run, _ := st.Run(task.RunID)
+			if len(run.Repositories) != 2 {
+				t.Fatalf("repositories: %+v", run.Repositories)
+			}
+			first, second := run.Repositories[0], run.Repositories[1]
+			expected := scenario.selected
+			if expected == "" {
+				expected = "release/main-0"
+			}
+			if first.BaseBranch != expected || first.WorkBranch == "" || first.WorkBranch == expected || first.RequireExistingWorkBranch ||
+				first.CreateNewWorkBranch != (scenario.selected != "") || first.IntegrateBranch != "" ||
+				second.BaseBranch != scenario.fallback || !strings.Contains(run.Input, "merge request target branch: "+expected) {
+				t.Fatalf("wrong baseline, work branch or delivery target: %+v, %+v", first, second)
+			}
+			cleared := requestJSON[domain.Issue](t, h, http.MethodPut, "/api/issues", map[string]any{
+				"id": issue.ID, "repositoryBaseBranches": map[string]string{},
+			}, http.StatusOK)
+			if len(cleared.RepositoryBaseBranches) != 0 {
+				t.Fatalf("clearing baseline did not restore the default: %+v", cleared.RepositoryBaseBranches)
+			}
+		})
+	}
+}

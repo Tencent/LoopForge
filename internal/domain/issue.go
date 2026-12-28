@@ -42,6 +42,8 @@ type Issue struct {
 	// RepositoryBranches selects existing work branches by repository ID. When
 	// provided, it replaces BaseBranch; an unlisted repository creates a new branch.
 	RepositoryBranches map[string]string `json:"repositoryBranches,omitempty"`
+	// RepositoryBaseBranches selects the starting and delivery branch for new work, by repository ID.
+	RepositoryBaseBranches map[string]string `json:"repositoryBaseBranches,omitempty"`
 	// ExecutionRunnerID runs this requirement's LOOPs on a project-shared
 	// machine, ahead of step and role bindings. Empty follows them.
 	ExecutionRunnerID string `json:"executionRunnerId,omitempty"`

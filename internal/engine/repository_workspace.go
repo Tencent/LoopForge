@@ -187,6 +187,9 @@ func prepareRepository(ctx context.Context, workspace string, repository domain.
 		}
 	}
 	if localIsDir && !localIsGit && cloneURL == "" {
+		if repository.ExplicitBaseBranch {
+			return fmt.Errorf("基线分支 %q 需要 Git 仓库", repository.BaseBranch)
+		}
 		return prepareLocalSnapshotRepository(ctx, workspace, localPath, repository)
 	}
 	remote := cloneURL
@@ -249,6 +252,9 @@ func prepareRepository(ctx context.Context, workspace string, repository domain.
 			return clearErr
 		}
 		if retryErr := clone(baseBranch, false); retryErr != nil {
+			if repository.ExplicitBaseBranch {
+				return fmt.Errorf("无法检出基线分支 %q: %w", baseBranch, retryErr)
+			}
 			if gitwork.UsesSSH(ctx) {
 				return retryErr // An SSH checkout never initializes a remote branch.
 			}
@@ -278,6 +284,11 @@ func prepareRepository(ctx context.Context, workspace string, repository domain.
 					}
 				}
 			}
+		}
+	}
+	if repository.ExplicitBaseBranch {
+		if _, ok := gitRevParse(ctx, workspace, "refs/remotes/origin/"+baseBranch); !ok {
+			return fmt.Errorf("不存在远端基线分支 %q", baseBranch)
 		}
 	}
 	if err := applyWorkspaceGitAuth(ctx, workspace); err != nil {
@@ -501,7 +512,14 @@ func resumeRepository(ctx context.Context, workspace string, repository domain.R
 					return err
 				}
 			} else {
-				checkout = func() error { return checkoutNewWorkBranch(ctx, workspace, repository.WorkBranch) }
+				checkout = func() error {
+					if repository.ExplicitBaseBranch {
+						if err := gitwork.CheckoutRemoteBase(ctx, workspace, baseBranch); err != nil {
+							return err
+						}
+					}
+					return checkoutNewWorkBranch(ctx, workspace, repository.WorkBranch)
+				}
 			}
 		}
 		if err := checkout(); err != nil {

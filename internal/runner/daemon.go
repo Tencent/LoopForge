@@ -1542,6 +1542,11 @@ func cloneRepository(ctx context.Context, workspace string, repo *domain.RunnerR
 		cloneCtx, cancel = context.WithTimeout(cloneCtx, watch.Timeout)
 		defer cancel()
 	}
+	if repo.ExplicitBaseBranch {
+		if _, ok := gitwork.RevParse(cloneCtx, workspace, "refs/remotes/origin/"+ref); !ok {
+			return fmt.Errorf("不存在远端基线分支 %q", ref)
+		}
+	}
 	if repo.RequireExistingWorkBranch {
 		return checkoutExistingRepositoryBranch(cloneCtx, workspace, repo)
 	}
@@ -1661,7 +1666,12 @@ func checkoutCreatedRepositoryBranch(ctx context.Context, workspace string, repo
 		return err
 	}
 	base := strings.TrimSpace(repo.Ref)
-	if base == "" {
+	if repo.ExplicitBaseBranch {
+		if err := gitwork.CheckoutRemoteBase(repoCtx, workspace, base); err != nil {
+			return err
+		}
+		base = "HEAD"
+	} else if base == "" {
 		base = "HEAD"
 	} else if _, ok := gitwork.RevParse(repoCtx, workspace, "refs/remotes/origin/"+base); ok {
 		base = "origin/" + base

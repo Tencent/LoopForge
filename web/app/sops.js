@@ -241,11 +241,17 @@ function workflowReadinessDetails(workflow,check){
     ?check.repositories.join(lfT('、',', '))||lfT('无绑定仓库，使用任务工作区','No repository bound. Uses the task workspace.')
     :'';
   const sandbox=check.autoSandbox?lfT(`运行时自动选择，当前可用沙箱为「${check.sandbox}」`,`The run selects a sandbox automatically. ${check.sandbox} is currently available.`):check.sandbox;
+  const repositoryBranches=(check.repositoryBranches||[]).map(repo=>{
+    const start=repo.continue
+      ?lfT(`继续 ${repo.startBranch}`,`Continue ${repo.startBranch}`)
+      :lfT(`从 ${repo.startBranch} 新建`,`Branch from ${repo.startBranch}`);
+    return [repo.name,`${start} · ${lfT(`MR 目标 ${repo.targetBranch}`,`MR target ${repo.targetBranch}`)}`];
+  });
   const rows=[
     [lfT('凭据核验身份','Credentials checked for'),check.responsibleUser||lfT('身份待核验','Identity to verify')],
     [lfT('执行位置','Execution location'),location],
     [lfT('运行沙箱','Run sandbox'),sandbox],
-    [lfT('代码仓库','Repository'),repositories]
+    ...(repositoryBranches.length?repositoryBranches:[[lfT('代码仓库','Repository'),repositories]])
   ].filter(([,value])=>value);
   const warnings=check.warnings||[];
   const requirementKey=row=>`${row.key}:${row.nodeId||''}`;

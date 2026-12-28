@@ -848,13 +848,14 @@ type RunnerInvocation struct {
 // GitToken is only set for private remotes and is cleared from the stored
 // payload once the task completes.
 type RunnerRepository struct {
-	RepositoryID string `json:"repositoryId,omitempty"`
-	Name         string `json:"name,omitempty"`
-	CloneURL     string `json:"cloneUrl,omitempty"`
-	Ref          string `json:"ref,omitempty"`
-	WorkBranch   string `json:"workBranch,omitempty"`
-	GitToken     string `json:"gitToken,omitempty"`
-	UseSSH       bool   `json:"useSsh,omitempty"`
+	RepositoryID       string `json:"repositoryId,omitempty"`
+	Name               string `json:"name,omitempty"`
+	CloneURL           string `json:"cloneUrl,omitempty"`
+	Ref                string `json:"ref,omitempty"`
+	ExplicitBaseBranch bool   `json:"explicitBaseBranch,omitempty"`
+	WorkBranch         string `json:"workBranch,omitempty"`
+	GitToken           string `json:"gitToken,omitempty"`
+	UseSSH             bool   `json:"useSsh,omitempty"`
 	// RequireExistingWorkBranch keeps explicit continuation on an existing
 	// remote head. Missing/deleted heads are errors, never branch creation.
 	RequireExistingWorkBranch bool `json:"requireExistingWorkBranch,omitempty"`

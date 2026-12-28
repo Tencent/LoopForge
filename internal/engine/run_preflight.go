@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"agentflow/internal/apperr"
 	"agentflow/internal/domain"
@@ -16,19 +17,27 @@ import (
 )
 
 type SOPRunPreflight struct {
-	WorkflowID        string                   `json:"workflowId"`
-	ResponsibleUser   string                   `json:"responsibleUser,omitempty"`
-	Steps             []SOPPreflightStep       `json:"steps,omitempty"`
-	Edges             []SOPPreflightEdge       `json:"edges,omitempty"`
-	Target            string                   `json:"target,omitempty"`
-	Machine           string                   `json:"machine,omitempty"`
-	Sandbox           string                   `json:"sandbox,omitempty"`
-	AutoSandbox       bool                     `json:"autoSandbox,omitempty"`
-	Executors         []SOPExecutorRequirement `json:"executors,omitempty"`
-	Repositories      []string                 `json:"repositories"`
-	RequirementChecks []SOPRequirementCheck    `json:"requirementChecks,omitempty"`
-	Warnings          []string                 `json:"warnings,omitempty"`
-	Blocker           string                   `json:"blocker,omitempty"`
+	WorkflowID         string                         `json:"workflowId"`
+	ResponsibleUser    string                         `json:"responsibleUser,omitempty"`
+	Steps              []SOPPreflightStep             `json:"steps,omitempty"`
+	Edges              []SOPPreflightEdge             `json:"edges,omitempty"`
+	Target             string                         `json:"target,omitempty"`
+	Machine            string                         `json:"machine,omitempty"`
+	Sandbox            string                         `json:"sandbox,omitempty"`
+	AutoSandbox        bool                           `json:"autoSandbox,omitempty"`
+	Executors          []SOPExecutorRequirement       `json:"executors,omitempty"`
+	RepositoryBranches []SOPPreflightRepositoryBranch `json:"repositoryBranches,omitempty"`
+	Repositories       []string                       `json:"repositories"`
+	RequirementChecks  []SOPRequirementCheck          `json:"requirementChecks,omitempty"`
+	Warnings           []string                       `json:"warnings,omitempty"`
+	Blocker            string                         `json:"blocker,omitempty"`
+}
+
+type SOPPreflightRepositoryBranch struct {
+	Name         string `json:"name"`
+	StartBranch  string `json:"startBranch"`
+	TargetBranch string `json:"targetBranch"`
+	Continue     bool   `json:"continue,omitempty"`
 }
 
 type SOPPreflightStep struct {
@@ -48,6 +57,17 @@ type SOPRequirementCheck struct {
 	Key    string `json:"key"`
 	NodeID string `json:"nodeId,omitempty"`
 	Status string `json:"status"` // configured, missing, pending
+}
+
+func (e *Engine) checkSOPBaseBranch(ctx context.Context, userID int64, repository domain.RepositoryContext) error {
+	remote := repositoryCheckoutRemote(repository)
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	ctx, allowed := e.sopRepositoryProbeContext(ctx, userID, repository, remote)
+	if !allowed {
+		return errors.New("repository host is not authorized")
+	}
+	return gitwork.CheckRemoteBaseBranch(ctx, remote, repository.BaseBranch)
 }
 
 func (e *Engine) prepareWorkflowForRun(wf domain.WorkflowDefinition) (domain.WorkflowDefinition, error) {
@@ -155,7 +175,25 @@ func (e *Engine) PreflightSOPDefinition(ctx context.Context, wf domain.WorkflowD
 	repositories = normalizeRepositories(repositories)
 	out.Repositories = make([]string, 0, len(repositories))
 	for _, repository := range repositories {
-		out.Repositories = append(out.Repositories, cmp.Or(repository.Name, repository.RepositoryID, lang.Text("代码仓库", "Repository")))
+		name := cmp.Or(repository.Name, repository.RepositoryID, lang.Text("代码仓库", "Repository"))
+		out.Repositories = append(out.Repositories, name)
+		if ec.IssueID == "" {
+			continue
+		}
+		base := repositoryBaseBranch(repository)
+		out.RepositoryBranches = append(out.RepositoryBranches, SOPPreflightRepositoryBranch{
+			Name: name, StartBranch: cmp.Or(repository.WorkBranch, base), TargetBranch: base,
+			Continue: repository.RequireExistingWorkBranch,
+		})
+		if repository.ExplicitBaseBranch {
+			err := e.checkSOPBaseBranch(ctx, ec.ResponsibleUserID, repository)
+			if errors.Is(err, gitwork.ErrBaseBranchMissing) {
+				return out, fmt.Errorf(lang.Text("仓库 %s 不存在基线分支 %q", "Repository %s has no base branch %q."), name, base)
+			}
+			if err != nil {
+				out.Warnings = append(out.Warnings, fmt.Sprintf(lang.Text("平台无法核验仓库 %s 的基线分支 %q，执行机器将检出该分支。", "The platform could not verify the %s base branch %q. The runner will check it out."), name, base))
+			}
+		}
 	}
 	if len(repositories) == 0 {
 		unconditional := unconditionalSOPSteps(wf)

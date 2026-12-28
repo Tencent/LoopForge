@@ -162,14 +162,23 @@ func planIssueDispatch(d *deps, req dispatchRequest, issue domain.Issue, respons
 	if err := normalizeIssueRepositoryBranches(&branchSelection, boundRepositories); err != nil {
 		return issueDispatchPlan{}, HTTPError{http.StatusBadRequest, err.Error()}
 	}
+	if err := normalizeIssueRepositoryBaselines(&branchSelection, boundRepositories); err != nil {
+		return issueDispatchPlan{}, HTTPError{http.StatusBadRequest, err.Error()}
+	}
+	workspaceRunID := req.WorkspaceRunID
 	var repositories []domain.RepositoryContext
 	for _, repo := range boundRepositories {
 		rc := repositoryRunContext(repo)
 		if selectedWorkBranch := branchSelection.WorkBranchForRepository(repo.ID); selectedWorkBranch != "" {
 			rc.WorkBranch = selectedWorkBranch
 			rc.RequireExistingWorkBranch = true
-		}
-		if scheduled && !rc.RequireExistingWorkBranch {
+		} else if baseline := branchSelection.RepositoryBaseBranches[repo.ID]; baseline != "" {
+			rc.BaseBranch = baseline
+			rc.ExplicitBaseBranch = true
+			// A borrowed checkout starts at conversation HEAD. A baseline selection
+			// opts into a fresh checkout while retaining the clarified requirement.
+			workspaceRunID = ""
+		} else if scheduled {
 			if integ := domain.NormalizeIntegrateBranch(repo.IntegrateBranch); integ != "" {
 				rc.IntegrateBranch = integ
 				rc.BaseBranch = integ
@@ -180,7 +189,7 @@ func planIssueDispatch(d *deps, req dispatchRequest, issue domain.Issue, respons
 	execution := domain.TelemetryContext{
 		Language:  req.Language,
 		ProjectID: issue.ProjectID, IssueID: issue.ID, TAPDID: issue.RequirementTAPDID(), ResponsibleUserID: runUserID, IssueNumber: issue.Number,
-		ScheduleJobID: strings.TrimSpace(req.ScheduleJobID), WorkspaceRunID: req.WorkspaceRunID,
+		ScheduleJobID: strings.TrimSpace(req.ScheduleJobID), WorkspaceRunID: workspaceRunID,
 		IssueRunnerID: strings.TrimSpace(issue.ExecutionRunnerID),
 	}
 	return issueDispatchPlan{
@@ -266,7 +275,7 @@ func dispatchIssue(d *deps, req dispatchRequest) (domain.Task, error) {
 	// sees the real per-repository directories. The engine re-assigns the
 	// same values.
 	domain.AssignRepositoryDirs(repositories)
-	if len(repositories) > 0 && req.WorkspaceRunID == "" {
+	if len(repositories) > 0 && plan.execution.WorkspaceRunID == "" {
 		if len(repositories) == 1 {
 			input += "\n\nRepository context (frozen): the repository is checked out in a first-level subdirectory; LOOP deliverables stay at the workspace root"
 		} else {
@@ -320,7 +329,7 @@ func dispatchIssue(d *deps, req dispatchRequest) (domain.Task, error) {
 		}
 		return domain.Task{}, HTTPError{http.StatusConflict, "该需求的这条 LOOP 正在创建或已经完成首次执行，请选择重新运行"}
 	}
-	if req.WorkspaceRunID == "" {
+	if plan.execution.WorkspaceRunID == "" {
 		if _, err := d.repo.PatchIssue(issue.ID, func(current *domain.Issue) error {
 			current.LatestTaskID = stored.ID
 			current.Status = "in_progress"
@@ -345,7 +354,7 @@ func dispatchIssue(d *deps, req dispatchRequest) (domain.Task, error) {
 	}
 	run, err := d.engine.StartWithRepositoriesContext(workflowID, input, repositories, exec)
 	if err != nil {
-		if req.WorkspaceRunID != "" {
+		if plan.execution.WorkspaceRunID != "" {
 			if releaseErr := d.repo.ReleaseTaskReservation(task.ID); releaseErr != nil {
 				return domain.Task{}, errors.Join(err, releaseErr)
 			}
@@ -375,7 +384,7 @@ func dispatchIssue(d *deps, req dispatchRequest) (domain.Task, error) {
 	// A failed start returns above and does not reach this write.
 	alreadyStarted := strings.TrimSpace(issue.WorkflowID) != "" && issue.WorkflowID != workflowID && d.repo.IssueHasTaskForWorkflow(issue.ID, issue.WorkflowID)
 	if _, err := d.repo.PatchIssue(issue.ID, func(current *domain.Issue) error {
-		if req.WorkspaceRunID != "" {
+		if plan.execution.WorkspaceRunID != "" {
 			current.LatestTaskID = stored.ID
 			current.Status = "in_progress"
 		}

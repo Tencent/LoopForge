@@ -564,6 +564,9 @@ func (h *streamHandlers) executeClarify(ctx context.Context, issue domain.Issue,
 			continue
 		}
 		baseBranch := issue.WorkBranchForRepository(id)
+		if baseBranch == "" {
+			baseBranch = issue.RepositoryBaseBranches[id]
+		}
 		repo, useLocalSnapshot := clarifyRepositorySource(repo, baseBranch)
 		resolvedBranch := baseBranch
 		if resolvedBranch == "" {

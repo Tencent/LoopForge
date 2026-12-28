@@ -145,6 +145,8 @@ func (h issuesHandlers) applyTAPDImportRepositories(issue *domain.Issue, previou
 	}
 	issue.RepositoryIDs = probe.RepositoryIDs
 	issue.RepositoryID = probe.RepositoryID
+	issue.RepositoryBaseBranches = nil
+	inheritIssueRepositoryBaselines(issue, previous, probe.RepositoryIDs)
 	if explicitBranches {
 		issue.RepositoryBranches = probe.RepositoryBranches
 	} else {
@@ -454,6 +456,7 @@ func mergeIssueEdit(v, existing domain.Issue) domain.Issue {
 	if v.BaseBranch == "" {
 		v.BaseBranch = existing.BaseBranch
 	}
+	inheritIssueRepositoryBaselines(&v, existing, v.EffectiveRepositoryIDs())
 	if v.Kind == "" {
 		v.Kind = existing.Kind
 	}
@@ -859,6 +862,9 @@ func (h issuesHandlers) bindIssueRepositories(v *domain.Issue) error {
 		repositories = append(repositories, repository)
 	}
 	if err := normalizeIssueRepositoryBranches(v, repositories); err != nil {
+		return err
+	}
+	if err := normalizeIssueRepositoryBaselines(v, repositories); err != nil {
 		return err
 	}
 	if len(ids) > 0 {
