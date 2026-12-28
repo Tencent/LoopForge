@@ -111,18 +111,30 @@ function onReqDescriptionPaste(event){
   if(text)input.setRangeText(text,input.selectionStart,input.selectionEnd,'end');
   addReqAttachments(picked);
 }
+function trackerMCPMatchesKind(server,kind){
+  const market=String(server?.marketId||'').toLowerCase();
+  if(kind==='tapd')return market==='70'||market==='tapd'||market==='tapd-delivery'||/tapd/i.test(`${server?.id||''} ${server?.name||''} ${server?.url||''}`);
+  if(kind==='gongfeng')return market==='gongfeng'||market==='gongfeng-delivery'||/gongfeng/i.test(`${server?.id||''} ${server?.name||''} ${server?.url||''}`);
+  return false;
+}
+function projectTrackerMCP(project,kind){
+  if(!project?.id)return null;
+  return (state.data.mcpServers||[]).find(server=>server.scope==='project'&&server.projectId===project.id&&trackerMCPMatchesKind(server,kind))||null;
+}
+function mcpHasAuthorization(server){
+  return Object.keys(server?.headers||{}).some(key=>key.toLowerCase()==='authorization'&&String(server.headers[key]||'').trim());
+}
 function projectTAPDReady(project){
   project=project||currentProject();
   if(!project)return false;
   if(!(project.tapdWorkspaceId||'').trim()||!(project.tapdIterationId||'').trim())return false;
-  const cfg=state.data.syncConfig||{};
-  if((cfg.tapdMcpUrl||'').trim())return true;
-  return (state.data.mcpServers||[]).some(s=>{
-    if(s.scope==='project'&&s.projectId&&s.projectId!==project.id)return false;
-    const market=String(s.marketId||'');
-    if(market==='70'||market==='tapd')return true;
-    return /tapd/i.test(`${s.id||''} ${s.name||''} ${s.url||''}`);
-  });
+  // Tracker sync resolves a project-scoped MCP asset and requires its
+  // Authorization header. A platform URL alone (or another project's MCP) is
+  // not enough, so do not present the project as ready in that case.
+  const server=projectTrackerMCP(project,'tapd');
+  if(!server||!mcpHasAuthorization(server))return false;
+  const url=(server.url||'').trim()||String(state.data.syncConfig?.tapdMcpUrl||'').trim();
+  return !!url;
 }
 function issueCanPushTAPD(issue){
   if(!issue||trackerRefOf(issue)||(issue.tapdId||'').trim())return false;

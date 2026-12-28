@@ -122,10 +122,44 @@ fi
 docker_access compose version >/dev/null 2>&1 || install_compose
 docker_access compose version >/dev/null 2>&1 || fail 'Docker Compose is still unavailable. Check the Docker CLI plugin configuration and rerun.'
 
+# Only the stock, first-time installer should choose a retention policy. A
+# missing .env can be a reinstallation over an old volume. Never shorten that
+# volume's recovery window, even if the Docker inspection is inconclusive.
+configure_new_mysql_logs() {
+  local volume names name
+  [[ -z "${LOOPFORGE_MYSQL_BINLOG_EXPIRE_SECONDS+x}${LOOPFORGE_MYSQL_MAX_BINLOG_SIZE+x}" ]] || return 0
+  [[ -z "${COMPOSE_FILE:-}${LOOPFORGE_MYSQL_IMAGE:-}" ]] || return 0
+  [[ ! -e "${LOOPFORGE_DATA_DIR:-.data}" ]] || return 0
+  volume="$(docker_access compose --profile platform config --format json mysql 2>/dev/null |
+    python3 -c '
+import json, re, sys
+config = json.load(sys.stdin)
+service = config["services"]["mysql"]
+mount, = service["volumes"]
+volume = config["volumes"]["mysql-data"]
+name = config["name"] + "_mysql-data"
+if (service["image"] != "mysql:8.4" or mount["type"] != "volume"
+    or mount["target"] != "/var/lib/mysql" or mount["source"] != "mysql-data"
+    or volume != {"name": name} or not re.fullmatch("[a-z0-9][a-z0-9_-]*", name)):
+    sys.exit(1)
+print(name)
+' 2>/dev/null)" || return 0
+  [[ -n "$volume" ]] || return 0
+  names="$(docker_access volume ls --format '{{.Name}}' 2>/dev/null)" || return 0
+  while IFS= read -r name; do
+    [[ "$name" != "$volume" ]] || return 0
+  done <<< "$names"
+  printf '%s\n' 'LOOPFORGE_MYSQL_BINLOG_EXPIRE_SECONDS=259200' 'LOOPFORGE_MYSQL_MAX_BINLOG_SIZE=67108864' >> .env
+  step 'New bundled MySQL: binary log retention 3 days, rotation 64 MiB. Review .env for backups and replication.'
+}
+
 requested_public_url="${LOOPFORGE_PUBLIC_URL:-}"
 [[ ! -e .env || -r .env ]] || fail 'The existing .env is not readable by this user. Use the installation owner or ask an administrator to correct its ownership.'
+new_install=0
+if [[ ! -e .env ]]; then new_install=1; fi
 bash scripts/configure.sh
 [[ -r .env ]] || fail 'The existing .env is not readable by this user. Use the installation owner or ask an administrator to correct its ownership.'
+if [[ "$new_install" == 1 ]]; then configure_new_mysql_logs; fi
 preserve_workspace_hostname
 set -a; source .env; set +a
 export LOOPFORGE_BIND="${LOOPFORGE_BIND:-0.0.0.0}"

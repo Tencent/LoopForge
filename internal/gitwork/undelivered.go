@@ -5,7 +5,6 @@ import (
 	"context"
 	"fmt"
 	"os"
-	"strconv"
 	"strings"
 )
 
@@ -37,7 +36,10 @@ func DetectUndeliveredWork(workspace string) (UndeliveredWork, error) {
 }
 
 func DetectUndeliveredWorkContext(ctx context.Context, workspace string) (UndeliveredWork, error) {
-	unlock := lockPatchWorkspace(workspace)
+	unlock, err := lockPatchWorkspace(ctx, workspace)
+	if err != nil {
+		return UndeliveredWork{}, err
+	}
 	defer unlock()
 	inspection, err := openWorkspaceInspection(ctx, workspace)
 	if err != nil {
@@ -48,26 +50,16 @@ func DetectUndeliveredWorkContext(ctx context.Context, workspace string) (Undeli
 	}
 	defer inspection.root.Close()
 	var work UndeliveredWork
-	if _, err := inspection.git(nil, "rev-parse", "--verify", "HEAD^{commit}"); err == nil {
-		unpushed, err := inspection.git(nil, "rev-list", "--count", "HEAD", "--not", "--remotes")
+	if out, err := inspection.git(nil, "rev-parse", "--verify", "HEAD^{commit}"); err == nil {
+		work, err = inspection.deliveryStatus(strings.TrimSpace(string(out)))
 		if err != nil {
 			return UndeliveredWork{}, err
-		}
-		work.UnpushedCommits, _ = strconv.Atoi(string(bytes.TrimSpace(unpushed)))
-		if work.UnpushedCommits > 0 {
-			work.Base, work.BaseCommit = inspection.deliveredBase()
-		} else if head, err := inspection.git(nil, "rev-parse", "HEAD"); err == nil {
-			work.Base = strings.TrimSpace(string(head))
-			work.BaseCommit = work.Base
 		}
 	} else {
 		work.Base = inspection.emptyTree()
 	}
 	if work.Base == "" {
 		return UndeliveredWork{}, fmt.Errorf("resolve delivered base of %s", workspace)
-	}
-	if work.BaseCommit != "" {
-		work.BaseRef = inspection.remoteRefContaining(work.BaseCommit)
 	}
 	if err := inspection.stageUntracked(); err != nil {
 		return UndeliveredWork{}, err
@@ -84,6 +76,9 @@ func DetectUndeliveredWorkContext(ctx context.Context, workspace string) (Undeli
 	if work.Empty() {
 		return UndeliveredWork{}, nil
 	}
+	if work.BaseCommit != "" && work.BaseRef == "" {
+		work.BaseRef = inspection.remoteRefContaining(work.BaseCommit)
+	}
 	args := append([]string{"diff", "--binary", work.Base, "--", "."}, ExcludePathspecs...)
 	if work.Diff, err = inspection.git(nil, args...); err != nil {
 		return UndeliveredWork{}, fmt.Errorf("git diff undelivered work: %w", err)
@@ -91,23 +86,64 @@ func DetectUndeliveredWorkContext(ctx context.Context, workspace string) (Undeli
 	return work, nil
 }
 
-// deliveredBase is a remote-known commit under HEAD that the patch is cut
-// against: a boundary of the unpushed commits, returned as both the diff base
-// and the commit to check out. HEAD sharing no history with any remote gives
-// the empty tree and no commit.
-func (w *workspaceInspection) deliveredBase() (base, commit string) {
-	out, err := w.git(nil, "rev-list", "--boundary", "HEAD", "--not", "--remotes")
-	if err != nil {
+// Only remote-tracking refs count as delivery evidence. A checkout can
+// track a purely local branch via remote ".".
+func (w *workspaceInspection) remoteUpstream() (ref, tip string) {
+	out, err := w.git(nil, "rev-parse", "--verify", "--quiet", "--symbolic-full-name", "@{upstream}")
+	full := strings.TrimSpace(string(out))
+	if err != nil || strings.HasSuffix(full, "/HEAD") {
 		return "", ""
 	}
-	var boundary []string
-	for _, line := range strings.Split(string(out), "\n") {
-		if sha, ok := strings.CutPrefix(strings.TrimSpace(line), "-"); ok && sha != "" {
-			boundary = append(boundary, sha)
+	if tip := w.remoteTip(full); tip != "" {
+		return strings.TrimPrefix(full, "refs/remotes/"), tip
+	}
+	return "", ""
+}
+
+// An exact tracking tip proves HEAD is covered by --remotes. A missing or
+// stale upstream proves nothing: another branch may contain the work.
+// Uncommitted edits are always checked separately by the caller.
+func (w *workspaceInspection) deliveryStatus(head string) (UndeliveredWork, error) {
+	work := UndeliveredWork{Base: head, BaseCommit: head}
+	upstream, tip := w.remoteUpstream()
+	if tip != "" && tip == head {
+		work.BaseRef = upstream
+		return work, nil
+	}
+	if out, err := w.git(nil, "symbolic-ref", "--quiet", "HEAD"); err == nil {
+		if branch, ok := strings.CutPrefix(strings.TrimSpace(string(out)), "refs/heads/"); ok && branch != "HEAD" {
+			ref := "origin/" + branch
+			if ref != upstream && w.remoteTip("refs/remotes/"+ref) == head {
+				work.BaseRef = ref
+				return work, nil
+			}
 		}
 	}
+
+	// Get the unpublished count and the possible patch bases in one walk.
+	// Git marks the excluded boundary commits with a leading minus.
+	out, err := w.git(nil, "rev-list", "--boundary", head, "--not", "--remotes")
+	if err != nil {
+		return UndeliveredWork{}, err
+	}
+	var boundary []string
+	for line := range bytes.Lines(out) {
+		line = bytes.TrimSpace(line)
+		if len(line) == 0 {
+			continue
+		}
+		if line[0] == '-' {
+			boundary = append(boundary, string(line[1:]))
+		} else {
+			work.UnpushedCommits++
+		}
+	}
+	if work.UnpushedCommits == 0 {
+		return work, nil
+	}
 	if len(boundary) == 0 {
-		return w.emptyTree(), ""
+		work.Base, work.BaseCommit = w.emptyTree(), ""
+		return work, nil
 	}
 	// After merging a newer remote tip, the old fork point is also a boundary.
 	// Basing the patch on it would carry changes the remote already has.
@@ -122,16 +158,19 @@ func (w *workspaceInspection) deliveredBase() (base, commit string) {
 	// point, and a patch against that fork point fails on every remote branch
 	// that moved on. Cut it against one boundary a checkout can reproduce
 	// instead, preferring the branch's own upstream.
-	b := w.preferredBoundary(boundary)
-	return b, b
+	work.Base = w.preferredBoundary(boundary, tip)
+	work.BaseCommit = work.Base
+	if work.Base == tip {
+		work.BaseRef = upstream
+	}
+	return work, nil
 }
 
-func (w *workspaceInspection) preferredBoundary(boundary []string) string {
+func (w *workspaceInspection) preferredBoundary(boundary []string, tip string) string {
 	if len(boundary) == 1 {
 		return boundary[0]
 	}
-	if upstream, err := w.git(nil, "rev-parse", "--verify", "--quiet", "@{upstream}"); err == nil {
-		tip := strings.TrimSpace(string(upstream))
+	if tip != "" {
 		for _, b := range boundary {
 			if _, err := w.git(nil, "merge-base", "--is-ancestor", b, tip); err == nil {
 				return b
@@ -150,9 +189,8 @@ func (w *workspaceInspection) preferredBoundary(boundary []string) string {
 // remoteRefContaining names a remote-tracking branch that contains commit,
 // preferring the checkout's upstream.
 func (w *workspaceInspection) remoteRefContaining(commit string) string {
-	if out, err := w.git(nil, "rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}"); err == nil {
-		upstream := strings.TrimSpace(string(out))
-		if _, err := w.git(nil, "merge-base", "--is-ancestor", commit, upstream); err == nil {
+	if upstream, tip := w.remoteUpstream(); tip != "" {
+		if _, err := w.git(nil, "merge-base", "--is-ancestor", commit, tip); err == nil {
 			return upstream
 		}
 	}

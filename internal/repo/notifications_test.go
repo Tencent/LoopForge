@@ -185,12 +185,22 @@ func TestMySQLNotificationConcurrentClaims(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer s.Close()
+	t.Cleanup(s.Close)
 	bot, run := notificationFixture(t, s, fmt.Sprint(time.Now().UnixNano()))
 	t.Cleanup(func() {
-		_ = s.DeleteNotificationBot(bot.ID)
-		_ = s.DB.Where("project_id = ?", bot.ProjectID).Delete(&domain.NotificationDelivery{}).Error
+		if err := s.DeleteNotificationBot(bot.ID); err != nil {
+			t.Error(err)
+		}
+		if err := s.DB.Where("project_id = ?", bot.ProjectID).Delete(&domain.NotificationDelivery{}).Error; err != nil {
+			t.Error(err)
+		}
+		if err := s.DB.Where("id = ?", bot.ProjectID).Delete(&projectRow{}).Error; err != nil {
+			t.Error(err)
+		}
 	})
+	// This outbox fixture holds a platform slot while it is running.
+	// Remove it before closing the store so later admission tests start clean.
+	admissionMySQLCleanup(t, s, []string{run.ID})
 	if err = s.PutRun(run); err != nil {
 		t.Fatal(err)
 	}

@@ -107,8 +107,10 @@ func TestRetryOnDeadBoundHostIsTakenOverByLiveWorker(t *testing.T) {
 	api := leaseEngine(t, s, "api")
 	api.ConfigureExecution("api", "api-host", 30*time.Second, false)
 	workerA := leaseEngine(t, s, "worker-a")
+	defer drainTestEngine(t, workerA)
 	workerA.ConfigureExecution("worker-a", "worker-a-host", 30*time.Second, true)
 	workerB := leaseEngine(t, s, "worker-b")
+	defer drainTestEngine(t, workerB)
 	workerB.ConfigureExecution("worker-b", "worker-b-host", 30*time.Second, true)
 	heartbeatHost(t, s, "worker-b", "worker-b-host")
 
