@@ -33,7 +33,7 @@ test('a question requires a real answer and is not a single or batch approval',a
   field.value='   \n';
   field.dispatchEvent(new app.window.Event('input'));
   submit.click();
-  assert.equal(app.router.calls.some(c=>c.method==='POST'),false);
+  assert.equal(app.router.calls.some(c=>c.method==='POST'&&c.path.startsWith('/api/runs/')),false);
   field.value='  处理这一项  ';
   field.dispatchEvent(new app.window.Event('input'));
   assert.equal(submit.disabled,false);
@@ -42,7 +42,7 @@ test('a question requires a real answer and is not a single or batch approval',a
   await settle(5);
   assert.equal(field.value.trim(),'处理这一项');
   assert.equal(submit.disabled,false);
-  assert.equal(app.router.calls.find(c=>c.method==='POST').body.context,'处理这一项');
+  assert.equal(app.router.calls.find(c=>c.method==='POST'&&c.path==='/api/runs/run-question/retry').body.context,'处理这一项');
 });
 
 test('single choice has no default, keeps the note across refresh and submits only once for the rendered attempt',async t=>{
@@ -70,8 +70,9 @@ test('single choice has no default, keeps the note across refresh and submits on
   submit.click();
   submit.click();
   assert.match(card.textContent,/正在提交答案/);
-  const calls=app.router.calls.filter(c=>c.method==='POST');
+  const calls=app.router.calls.filter(c=>c.method==='POST'&&c.path.startsWith('/api/runs/'));
   assert.equal(calls.length,1);
+  assert.equal(calls[0].path,'/api/runs/run-question/retry');
   assert.deepEqual(calls[0].body.expected,{status:'waiting_approval',attempt:2,reworkCount:1});
   assert.equal(calls[0].body.context,'Both\n0.2.18');
   assert.equal(calls[0].body.reason,'回答节点问题');
