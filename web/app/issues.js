@@ -817,8 +817,9 @@ function openIssue(issue=null){
   let workflowTouched=Boolean(v.workflowId);
   f.elements.workflowId.onchange=()=>{workflowTouched=true};
   delete f.elements.baseBranch.dataset.repositoryIds;
-  renderIssueRepositoryBranchInputs(f.elements.baseBranch,$('#issueBaseBranchHint'),$('#issueRepositoryBranches'),selectedIssueRepositoryIds(),v.repositoryBranches||{[v.repositoryId]:storedIssueWorkBranch(v)});
-  renderIssueRepositoryBaselines(selectedIssueRepositoryIds(),v.repositoryBaseBranches||{});
+  const selectedRepositories=selectedIssueRepositoryIds();
+  renderIssueRepositoryBranchInputs(f.elements.baseBranch,$('#issueBaseBranchHint'),$('#issueRepositoryBranches'),selectedRepositories,v.repositoryBranches||{[selectedRepositories[0]]:storedIssueWorkBranch(v)});
+  renderIssueRepositoryBaselines(selectedRepositories,v.repositoryBaseBranches||{});
   f.elements.projectId.onchange=()=>{
     fillIssueRepositories(f.elements.projectId.value);
     fillIssueAssignees(f.elements.projectId.value,'');
