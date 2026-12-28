@@ -3,7 +3,7 @@
 const flowViewport=(()=>{
   const MIN=.05,MAX=2,MIN_READABLE=.7,GRID=18,NODE_W=244,NODE_H=132,PAL_W=256,PAL_MINI=48,MINIMAP_KEY='agentflow.flowMinimap';
   const vp={x:40,y:40,zoom:1};
-  let fittedId=null,autoCollapsed=false,animTimer=0,bound=false,onBlankClick=null,minimapRaf=0,drawerFitRaf=0,beforeAIDrawer=null;
+  let fittedId=null,autoCollapsed=false,keepExpanded=false,animTimer=0,bound=false,onBlankClick=null,minimapRaf=0,drawerFitRaf=0,beforeAIDrawer=null;
   const byId=id=>document.getElementById(id);
   const canvas=()=>byId('canvas');
   const aiDrawerOpen=()=>byId('flowStageWrap')?.classList.contains('ai-open');
@@ -138,18 +138,20 @@ const flowViewport=(()=>{
     return {x:Math.round(c.x/10)*10,y:Math.round(c.y/10)*10};
   }
   // Collapse the palette and hide minimap/legend when an open drawer leaves
-  // too little canvas; restore whatever was collapsed automatically.
+  // too little canvas; restore whatever was collapsed automatically. A palette
+  // the user expands in that state stays open until there is room again.
   function layoutTight(){
     const body=byId('flowBody'),pal=byId('flowPalette'),wrap=byId('flowStageWrap');if(!body||!pal||!wrap)return;
     const drawer=drawerWidth(),total=body.clientWidth;if(!total)return;
     const manual=localStorage.getItem('agentflow.flowPaletteCollapsed')==='1';
     const need=drawer>0&&total-(manual?PAL_MINI:PAL_W)-drawer<480;
-    if(need&&!pal.classList.contains('collapsed')){pal.classList.add('collapsed');autoCollapsed=true}
+    if(!need)keepExpanded=false;
+    if(need&&!keepExpanded&&!pal.classList.contains('collapsed')){pal.classList.add('collapsed');autoCollapsed=true}
     else if(!need&&autoCollapsed){pal.classList.remove('collapsed');autoCollapsed=false}
     const free=total-(pal.classList.contains('collapsed')?PAL_MINI:PAL_W)-drawer;
     wrap.classList.toggle('tight',free<700);
   }
-  function paletteToggled(){autoCollapsed=false}
+  function paletteToggled(collapsed){autoCollapsed=false;keepExpanded=!collapsed}
   function minimapOn(){return localStorage.getItem(MINIMAP_KEY)!=='0'}
   // Pan and wheel fire faster than frames; redraw the minimap at most once per frame.
   function scheduleMinimap(){

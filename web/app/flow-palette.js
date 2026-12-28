@@ -98,7 +98,7 @@ const flowPalette=(()=>{
     pal.classList.toggle('collapsed',on);
     localStorage.setItem(COLLAPSE_KEY,on?'1':'0');
     const btn=document.getElementById('flowPaletteCollapse');if(btn)btn.dataset.tip=on?'展开节点库':'收起节点库';
-    flowViewport.paletteToggled();
+    flowViewport.paletteToggled(on);
     setTimeout(()=>flowViewport.layoutTight(),220);
   }
   function bindDrop(){

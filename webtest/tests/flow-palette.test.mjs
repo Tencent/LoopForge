@@ -91,6 +91,49 @@ test('flow palette collapses, adds nodes by click, keyboard and drag-and-drop', 
   await settle(4);
 });
 
+test('flow palette stays open when expanded beside a drawer on a narrow canvas', async (t) => {
+  const app = await loadApp();
+  t.after(app.close);
+  editableFlow(app);
+  const doc = app.document;
+  const palette = doc.getElementById('flowPalette');
+  const collapse = doc.getElementById('flowPaletteCollapse');
+  const collapsed = () => palette.classList.contains('collapsed');
+  // setCollapsed() re-checks the layout once the width transition ends.
+  const transition = () => new Promise((resolve) => setTimeout(resolve, 260));
+  // The width left for the designer while the settings sidebar is open.
+  let bodyWidth = 990;
+  Object.defineProperty(doc.getElementById('flowBody'), 'clientWidth', { get: () => bodyWidth });
+  Object.defineProperty(doc.getElementById('properties'), 'offsetWidth', { get: () => 368 });
+
+  app.evaluate(`openNodeDrawer('plan')`);
+  assert.equal(collapsed(), true, 'the drawer collapses the palette when the canvas is narrow');
+
+  collapse.click();
+  assert.equal(collapsed(), false);
+  await transition();
+  assert.equal(collapsed(), false, 'the layout check must not undo the expansion');
+  app.evaluate(`flowViewport.layoutTight()`);
+  assert.equal(collapsed(), false, 'later resizes keep the expanded palette');
+
+  collapse.click();
+  await transition();
+  assert.equal(collapsed(), true, 'the palette can still be collapsed by hand');
+  collapse.click();
+  await transition();
+  assert.equal(collapsed(), false);
+
+  // Closing the drawer frees the space, so the next drawer collapses it again.
+  app.evaluate(`closeNodeDrawer()`);
+  assert.equal(collapsed(), false);
+  app.evaluate(`openNodeDrawer('plan')`);
+  assert.equal(collapsed(), true);
+
+  bodyWidth = 1280;
+  app.evaluate(`flowViewport.layoutTight()`);
+  assert.equal(collapsed(), false, 'an automatic collapse is undone once there is room');
+});
+
 test('LOOP switcher lists, filters, switches and opens the template wizard', async (t) => {
   const app = await loadApp();
   t.after(app.close);
