@@ -199,6 +199,10 @@ const RunnerVersionRunLimitConcurrency = "0.13.7"
 // stopped, independently of the host-side docker exec client's exit status.
 const RunnerVersionDockerExit = "0.13.8"
 
+// RunnerVersionExplicitBaseBranch is the first Runner that requires an exact
+// remote branch head for an explicitly selected base, including on resume.
+const RunnerVersionExplicitBaseBranch = "0.13.9"
+
 const (
 	RunnerDockerExitConfirmed   = "confirmed"
 	RunnerDockerExitUnconfirmed = "unconfirmed"
@@ -403,6 +407,11 @@ func (r Runner) SupportsExistingWorkBranch() bool {
 // CreateNewWorkBranch can refuse an existing same-named branch.
 func (r Runner) SupportsCreateNewWorkBranch() bool {
 	return versionAtLeast(r.RunnerVersion, RunnerVersionCreateNewWorkBranch)
+}
+
+// SupportsExplicitBaseBranch excludes daemons that ignore ExplicitBaseBranch.
+func (r Runner) SupportsExplicitBaseBranch() bool {
+	return versionAtLeast(r.RunnerVersion, RunnerVersionExplicitBaseBranch)
 }
 
 // SupportsWorkspacePreparation guards the transient control protocol: older

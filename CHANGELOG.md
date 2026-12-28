@@ -2,6 +2,10 @@
 
 Platform releases use `vX.Y.Z` tags and publish `ghcr.io/tencent/loopforge`. LoopForge Local packages use `local-vX.Y.Z` tags and are published by manually running the `release-local` workflow.
 
+## Unreleased
+
+- Select a base branch for each repository in a requirement. New work branches start there and target the same branch in their PRs. Execution machines need Runner 0.13.9 or later for an explicitly selected base.
+
 ## 0.4.6 — Requirement dependencies, Main Bot memory and Runner recovery
 
 - Split requirements into dependent steps and start a LOOP when its prerequisites are complete. Assign approvers by user or role, select execution machines for requirements, roles and LOOP steps, and preview interactive HTML prototypes in requirements and deliverables.

@@ -143,7 +143,10 @@ func runnerRepositoryCapabilityError(runner domain.Runner, repositories []domain
 		if repository.Provider == domain.RepositoryProviderHTTP && !runner.SupportsGitPlainHTTP() {
 			return errors.New(domain.RunnerGitPlainHTTPUpgradeMessage)
 		}
-		if repository.CreateNewWorkBranch || repository.ExplicitBaseBranch {
+		if repository.ExplicitBaseBranch && !runner.SupportsExplicitBaseBranch() {
+			return fmt.Errorf("指定仓库基线分支需要执行机器升级至 %s 或更新版本，请先更新 Runner", domain.RunnerVersionExplicitBaseBranch)
+		}
+		if repository.CreateNewWorkBranch {
 			if !runner.SupportsCreateNewWorkBranch() {
 				return fmt.Errorf("按指定名字新建分支需要执行机器升级至 %s 或更新版本，请先更新 Runner", domain.RunnerVersionCreateNewWorkBranch)
 			}
