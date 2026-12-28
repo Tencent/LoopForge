@@ -4,6 +4,7 @@ import (
 	"agentflow/internal/domain"
 	"agentflow/internal/locale"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -483,20 +484,32 @@ func mcpConfigEntries(servers []domain.MCPServerDefinition) (map[string]any, err
 	return out, nil
 }
 
-// ResolveMCPHeaders expands ${secret:} placeholders in an HTTP MCP's Headers.
+// ErrMCPHeaderSecretEmpty marks an allowed reference without a usable value.
+var ErrMCPHeaderSecretEmpty = errors.New("${secret:} is empty")
+
+// ResolveMCPHeaders expands permitted ${secret:} placeholders in an HTTP MCP's Headers.
 func ResolveMCPHeaders(m domain.MCPServerDefinition) (map[string]string, error) {
 	return httpMCPHeaders(m)
 }
 
 func httpMCPHeaders(m domain.MCPServerDefinition) (map[string]string, error) {
+	// Check every reference before expansion so an unset token cannot mask a
+	// forbidden or incomplete reference in another header and trigger fallback.
+	shared := m.Scope == "" && m.ProjectID == "" && m.OwnerUserID == 0 && m.AuthType == ""
 	for k, v := range m.Headers {
-		if strings.Contains(v, "${secret:") {
-			if _, ok := resolveSecretString(v); !ok {
-				return nil, fmt.Errorf("MCP %s header %s: ${secret:} is empty (put the Bearer token in this MCP's Headers JSON)", m.ID, k)
-			}
+		refs := strings.Count(v, "${secret:")
+		if refs > 0 && (!shared || strings.Count(v, "${secret:AGENTFLOW_MCP_TOKEN}") != refs) {
+			return nil, fmt.Errorf("MCP %s header %s: ${secret:} is not allowed", m.ID, k)
 		}
 	}
-	out := resolveMap(m.Headers)
+	out := make(map[string]string, len(m.Headers))
+	for k, v := range m.Headers {
+		resolved, ok := resolveSecretString(v)
+		if !ok {
+			return nil, fmt.Errorf("MCP %s header %s: %w (put the Bearer token in this MCP's Headers JSON)", m.ID, k, ErrMCPHeaderSecretEmpty)
+		}
+		out[k] = resolved
+	}
 	if _, ok := headerLookup(out, "X-Username"); !ok {
 		if user := strings.TrimSpace(os.Getenv("AGENTFLOW_MCP_USERNAME")); user != "" {
 			if out == nil {
