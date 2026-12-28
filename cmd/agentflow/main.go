@@ -76,6 +76,18 @@ func loadDotEnv() {
 	}
 }
 
+func runnerEventStorageWarning(columnType string, err error) string {
+	if err == nil {
+		switch strings.ToLower(columnType) {
+		case "mediumtext", "longtext":
+			return ""
+		case "text":
+			return "WARNING: runner_task_events.data is TEXT. Events above 65,535 bytes can be silently truncated. Back up MySQL, stop writers and apply migrations/058_runner_event_data_mediumtext.sql during maintenance."
+		}
+	}
+	return "WARNING: could not verify runner_task_events.data capacity. Check for MEDIUMTEXT or LONGTEXT before sending large Runner events."
+}
+
 func main() {
 	if runtime.RunMCPCallCLI(os.Args[1:]) {
 		return
@@ -164,6 +176,12 @@ func main() {
 		log.Printf("bot credential keyring current_kid=%s", keyring.CurrentKID())
 	}
 	log.Printf("storage driver=%v database=%v role=%s", s.StorageInfo()["driver"], s.StorageInfo()["database"], role)
+	checkCtx, cancelCheck := context.WithTimeout(context.Background(), 2*time.Second)
+	columnType, checkErr := s.RunnerEventDataType(checkCtx)
+	cancelCheck()
+	if warning := runnerEventStorageWarning(columnType, checkErr); warning != "" {
+		log.Print(warning)
+	}
 	database, err := mysql.ParseDSN(dsn)
 	if err != nil {
 		log.Fatal(err)
@@ -255,9 +273,7 @@ func main() {
 		gin.SetMode(gin.ReleaseMode)
 		cfg := s.SyncConfig()
 		syncSvc.ConfigureWithStore(cfg, s)
-		if cfg.AutoSyncEnabled {
-			syncSvc.StartAutoSync(s)
-		}
+		syncSvc.StartAutoSync(s)
 		syncSvc.StartMRStateSync(s)
 		notifications := notification.New(s)
 		opts := httpapi.BackgroundOptions{}

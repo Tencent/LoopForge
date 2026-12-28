@@ -112,7 +112,7 @@ exit 0
 		t.Fatalf("user manager was not started before enable: %s", logText)
 	}
 	unit, err := os.ReadFile(filepath.Join(home, ".config/systemd/user/agentflow-runner.service"))
-	if err != nil || !strings.Contains(string(unit), "Restart=always") {
+	if err != nil || !strings.Contains(string(unit), "Restart=always") || !strings.Contains(string(unit), "Environment=AGENTFLOW_RUNNER_SERVICE=1") {
 		t.Fatalf("user unit missing: %q %v", unit, err)
 	}
 	if want := `"--workspace" "` + home + `/LoopForge Data %%i $$CACHE \"one\"\\repo"`; !strings.Contains(string(unit), want) {
@@ -121,6 +121,23 @@ exit 0
 	info, err := os.Stat(workspace)
 	if err != nil || !info.IsDir() || info.Mode().Perm() != 0o700 {
 		t.Fatalf("private workspace root was not created: %v, %v", info, err)
+	}
+	// An existing unit predating the marker must keep all arguments on upgrade.
+	path := filepath.Join(home, ".config/systemd/user/agentflow-runner.service")
+	old := strings.Replace(string(unit), "Environment=AGENTFLOW_RUNNER_SERVICE=1\n", "", 1)
+	if err := os.WriteFile(path, []byte(old), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(home, ".agentflow-runner", "state.json"), []byte("{}"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	upgrade := exec.Command("/bin/bash", "bind-cli.sh", "--upgrade", "--from", runner, "--bin-dir", binDir)
+	upgrade.Env = env
+	if out, err := upgrade.CombinedOutput(); err != nil {
+		t.Fatalf("upgrade: %s %v", out, err)
+	}
+	if got, err := os.ReadFile(path); err != nil || string(got) != string(unit) {
+		t.Fatal("upgrade did not restore only the service marker")
 	}
 }
 
@@ -239,6 +256,10 @@ func TestBindCLIServiceRunsInBackgroundWithoutSystemd(t *testing.T) {
 	cron, err := os.ReadFile(cronFile)
 	if err != nil || !strings.Contains(string(cron), "@reboot") || !strings.Contains(string(cron), "run-service.sh") {
 		t.Fatalf("reboot hook missing: %q %v", cron, err)
+	}
+	script, err := os.ReadFile(filepath.Join(filepath.Dir(cronFile), ".agentflow-runner", "run-service.sh"))
+	if err != nil || !strings.Contains(string(script), "export AGENTFLOW_RUNNER_SERVICE=1") {
+		t.Fatal("background service must pause on rejected registration")
 	}
 }
 

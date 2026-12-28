@@ -1,10 +1,13 @@
 package httpapi
 
 import (
+	"errors"
 	"net/http"
 	"strings"
+	"time"
 
 	"agentflow/internal/domain"
+	"agentflow/internal/tracker"
 
 	"github.com/gin-gonic/gin"
 )
@@ -16,7 +19,11 @@ type syncHandlers struct {
 
 func (h *syncHandlers) syncConfig(c *gin.Context) {
 	if c.Request.Method == http.MethodGet {
-		c.JSON(200, h.repo.SyncConfig())
+		cfg := h.repo.SyncConfig()
+		if _, restricted := h.visibleProjectIDSet(c.Request); restricted {
+			cfg.LastSyncError = ""
+		}
+		c.JSON(200, cfg)
 		return
 	}
 	if c.Request.Method == http.MethodPut || c.Request.Method == http.MethodPost {
@@ -32,38 +39,119 @@ func (h *syncHandlers) syncConfig(c *gin.Context) {
 		cfg.LastSyncStatus = current.LastSyncStatus
 		cfg.LastSyncError = current.LastSyncError
 		cfg.PlaybookSeedRev = current.PlaybookSeedRev
-		// TAPD workspace/iteration live on projects; sync_config keeps platform MCP + auto-sync only.
+		// TAPD workspace/iteration and auto-sync enablement live on projects;
+		// sync_config keeps platform MCP addresses + the pull interval.
 		cfg.TAPDWorkspaceID = ""
 		cfg.TAPDIterationID = ""
-		h.configureSync(cfg)
-		h.sync.StartAutoSync(h.repo)
 		if err := h.repo.PutSyncConfig(cfg); err != nil {
 			respond(c, err)
 			return
 		}
+		h.configureSync(cfg)
+		h.sync.StartAutoSync(h.repo)
 		c.JSON(200, h.repo.SyncConfig())
 		return
 	}
 }
 
 func (h *syncHandlers) syncNow(c *gin.Context) {
-	// Reload MCP auth tokens from ~/.codebuddy/mcp.json in case they refreshed
-	cfg := h.repo.SyncConfig()
-	h.configureSync(cfg)
-	go func() {
-		if err := h.sync.PullAll(h.repo); err != nil {
-			_ = err // logged in sync service
+	projectID := strings.TrimSpace(c.GetString(syncProjectIDContextKey))
+	if projectID == "" {
+		projectID = strings.TrimSpace(c.Query("projectId"))
+	}
+	if projectID == "" && c.Request.Body != nil {
+		var body struct {
+			ProjectID string `json:"projectId"`
 		}
-	}()
-	c.JSON(200, map[string]any{"status": "started", "syncing": true})
+		if !decodeOptional(c, &body) {
+			return
+		}
+		projectID = strings.TrimSpace(body.ProjectID)
+	}
+	if projectID != "" {
+		if _, ok := h.repo.Project(projectID); !ok {
+			c.JSON(http.StatusNotFound, map[string]string{"error": "project not found"})
+			return
+		}
+	}
+	// Reload MCP auth tokens from ~/.codebuddy/mcp.json in case they refreshed.
+	// Refresh the shared client configuration only after this request owns the
+	// sync slot, so rejected concurrent requests cannot race the active pull.
+	cfg := h.repo.SyncConfig()
+	if err := h.sync.StartPull(h.repo, projectID, func() { h.configureSync(cfg) }); err != nil {
+		if errors.Is(err, tracker.ErrSyncInProgress) {
+			c.JSON(http.StatusConflict, map[string]string{"error": err.Error()})
+			return
+		}
+		respond(c, err)
+		return
+	}
+	c.JSON(200, map[string]any{"status": "started", "syncing": true, "projectId": projectID})
+}
+
+func (h *syncHandlers) visibleSyncLogs(c *gin.Context, projectID string) ([]domain.SyncLog, bool) {
+	projectID = strings.TrimSpace(projectID)
+	if projectID != "" {
+		if !h.requireProjectReader(c, projectID) {
+			return nil, false
+		}
+		return h.sync.LogsForProject(projectID), true
+	}
+	logs := h.sync.Logs()
+	allowed, restricted := h.visibleProjectIDSet(c.Request)
+	if !restricted {
+		return logs, true
+	}
+	out := make([]domain.SyncLog, 0, len(logs))
+	for _, entry := range logs {
+		pid := strings.TrimSpace(entry.ProjectID)
+		if pid == "" || allowed[pid] {
+			out = append(out, entry)
+		}
+	}
+	return out, true
 }
 
 func (h *syncHandlers) syncLogs(c *gin.Context) {
-	c.JSON(200, h.sync.Logs())
+	logs, ok := h.visibleSyncLogs(c, c.Query("projectId"))
+	if !ok {
+		return
+	}
+	c.JSON(200, logs)
 }
 
 func (h *syncHandlers) syncStatus(c *gin.Context) {
-	c.JSON(200, map[string]any{"syncing": h.sync.IsSyncing(), "config": h.repo.SyncConfig(), "logs": h.sync.Logs()})
+	projectID := strings.TrimSpace(c.Query("projectId"))
+	logs, ok := h.visibleSyncLogs(c, projectID)
+	if !ok {
+		return
+	}
+	c.JSON(200, map[string]any{"syncing": h.sync.IsSyncing(), "config": h.visibleSyncConfig(c, projectID, logs), "logs": logs})
+}
+
+// visibleSyncConfig scopes the last-sync summary to the requested project and
+// keeps global diagnostics out of configuration readable by restricted users.
+func (h *syncHandlers) visibleSyncConfig(c *gin.Context, projectID string, logs []domain.SyncLog) domain.SyncConfig {
+	cfg := h.repo.SyncConfig()
+	projectID = strings.TrimSpace(projectID)
+	if projectID != "" {
+		if at, status, message, ok := h.sync.ProjectSyncResult(projectID); ok {
+			cfg.LastSyncAt, cfg.LastSyncStatus, cfg.LastSyncError = at, status, message
+		} else {
+			cfg.LastSyncAt, cfg.LastSyncStatus, cfg.LastSyncError = summarizeSyncLogs(logs)
+		}
+		return cfg
+	}
+	if _, restricted := h.visibleProjectIDSet(c.Request); restricted {
+		cfg.LastSyncError = ""
+	}
+	return cfg
+}
+
+// summarizeSyncLogs reports one project's latest sync round: any failed source
+// marks the round failed and its messages become the project-scoped error.
+func summarizeSyncLogs(logs []domain.SyncLog) (time.Time, string, string) {
+	return tracker.SummarizeSyncLogs(logs)
 }
 
 func (h *syncHandlers) syncCreate(c *gin.Context) {

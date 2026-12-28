@@ -176,6 +176,7 @@ func TestControlPlaneEnqueuesWithoutExecute(t *testing.T) {
 		t.Fatalf("control plane executed the run: owner=%q status=%s active=%d", run.OwnerInstanceID, run.Status, api.ActiveRunCount())
 	}
 	worker := leaseEngine(t, s, "worker")
+	defer drainTestEngine(t, worker)
 	worker.ConfigureExecution("worker", "worker-host", time.Second, true)
 	claimed := worker.ResumeInterruptedRuns()
 	if len(claimed) != 1 || claimed[0] != run.ID {
@@ -184,7 +185,7 @@ func TestControlPlaneEnqueuesWithoutExecute(t *testing.T) {
 	if worker.ActiveRunCount() != 1 {
 		t.Fatalf("worker active=%d", worker.ActiveRunCount())
 	}
-	t.Cleanup(func() { _ = worker.Cancel(run.ID) })
+	defer func() { _ = worker.Cancel(run.ID) }()
 }
 
 func TestControlPlaneCancelRequestsRunningWorker(t *testing.T) {
@@ -204,6 +205,7 @@ func TestControlPlaneCancelRequestsRunningWorker(t *testing.T) {
 		t.Fatal(err)
 	}
 	worker := leaseEngine(t, s, "worker")
+	defer drainTestEngine(t, worker)
 	// The worker stops renewing once it sees the cancel and must still own the
 	// run when it settles it; a one-second lease expires first on slow runners.
 	worker.ConfigureExecution("worker", "host", 5*time.Second, true)
@@ -253,6 +255,7 @@ func TestControlPlaneCancelNotifiesWorkerOverHTTP(t *testing.T) {
 		t.Fatal(err)
 	}
 	worker := leaseEngine(t, s, "worker")
+	defer drainTestEngine(t, worker)
 	worker.ConfigureExecution("worker", "host", 30*time.Second, true)
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /internal/runs/{id}/interrupt", worker.HandleRunInterrupt)
@@ -353,6 +356,7 @@ func TestControlPlaneCancelRoutesToOwningWorker(t *testing.T) {
 	api := leaseEngine(t, s, "api")
 	api.ConfigureExecution("api", "host", 30*time.Second, false)
 	workerA := leaseEngine(t, s, "worker-a")
+	defer drainTestEngine(t, workerA)
 	workerA.ConfigureExecution("worker-a", "host-a", 30*time.Second, true)
 	workerB := leaseEngine(t, s, "worker-b")
 	workerB.ConfigureExecution("worker-b", "host-b", 30*time.Second, true)

@@ -9,39 +9,41 @@ let scheduleSharedPrompt='';
 function sourceBadge(issue){if(!issue.source||issue.source==='local')return '<span class="sync-badge local">本地</span>';if(issue.source==='github')return '<span class="sync-badge local">GitHub</span>';if(issue.source==='gongfeng')return '<span class="sync-badge gongfeng">工蜂</span>';if(issue.source==='tapd')return '<span class="sync-badge tapd">TAPD</span>';return ''}
 function externalLink(issue){if(!issue.externalRef)return '';return `<a href="${escapeHTML(safeURL(issue.externalRef.externalUrl))}" target="_blank" rel="noopener noreferrer" class="ext-link" title="${escapeHTML(issue.externalRef.externalUrl)}">↗</a>`}
 function renderSync(){
-  const cfg=state.data.syncConfig||{};const logs=state.data.syncLogs||[];
+  const logs=state.data.syncLogs||[];
   const syncing=state.data.syncing;
   const projectIssues=(state.data.issues||[]).filter(i=>!state.projectFilter||i.projectId===state.projectFilter);
   const gfCount=projectIssues.filter(i=>i.source==='gongfeng').length;
   const tapdCount=projectIssues.filter(i=>i.source==='tapd').length;
   const githubCount=projectIssues.filter(i=>i.source==='github').length;
-  const lastSync=knownTime(cfg.lastSyncAt)?.toLocaleString()||'从未同步';
   // Scope logs to the current project (legacy entries without projectId stay
   // visible everywhere); diagnostics only reflect what the user can act on.
   const scopedLogs=logs.filter(l=>!state.projectFilter||!l.projectId||l.projectId===state.projectFilter);
+  const latestLog=scopedLogs[0];
+  const lastSync=knownTime(latestLog?.startedAt||latestLog?.createdAt)?.toLocaleString()||lfT('从未同步','Never synced');
   // Only the most recent sync round counts for status: stale failures from
   // older rounds (or legacy unscoped entries) must not keep the badge red.
-  const recentLogs=scopedLogs.filter(l=>!knownTime(cfg.lastSyncAt)||new Date(l.startedAt).getTime()>=new Date(cfg.lastSyncAt).getTime()-15*60*1000);
+  const latestAt=knownTime(latestLog?.startedAt||latestLog?.createdAt);
+  const recentLogs=scopedLogs.filter(l=>!latestAt||new Date(l.startedAt).getTime()>=latestAt.getTime()-15*60*1000);
   const recentBySource=['github','gongfeng','tapd'].map(source=>recentLogs.find(l=>l.source===source)).filter(Boolean);
   const scopedFails=recentBySource.filter(l=>l.status==='failed');
   const badge=$('#syncBadge');
-  if(syncing){badge.className='sync-badge live';badge.textContent='同步中'}
-  else if(scopedFails.length){badge.className='sync-badge failed';badge.textContent='同步失败'}
-  else if(scopedLogs.some(l=>l.status==='success')||cfg.lastSyncStatus==='success'){badge.className='sync-badge success';badge.textContent='已同步'}
-  else{badge.className='sync-badge live';badge.textContent='未配置'}
+  if(syncing){badge.className='sync-badge live';badge.textContent=lfT('同步中','Syncing')}
+  else if(scopedFails.length){badge.className='sync-badge failed';badge.textContent=lfT('同步失败','Sync failed')}
+  else if(scopedLogs.some(l=>l.status==='success')){badge.className='sync-badge success';badge.textContent=lfT('已同步','Synced')}
+  else{badge.className='sync-badge live';badge.textContent=lfT('未配置','Not configured')}
   const more=$('#issueHeadingMore');
-  if(more){const failed=!syncing&&scopedFails.length>0;more.classList.toggle('has-alert',failed);more.title=failed?'外部同步失败':''}
+  if(more){const failed=!syncing&&scopedFails.length>0;more.classList.toggle('has-alert',failed);more.title=failed?lfT('外部同步失败','External sync failed'):''}
   const latestBySource=['github','gongfeng','tapd'].map(source=>scopedLogs.find(l=>l.source===source)).filter(Boolean);
   const diag=[...new Set(scopedFails.flatMap(l=>String(l.message||'').split(/[；;]/)).map(s=>s.trim()).filter(Boolean))];
   const diagText=diag.join('；');
   $('#syncPanelSummary').innerHTML=`<span class="sync-stat"><b>${githubCount}</b>GitHub</span>${gfCount?`<span class="sync-stat"><b>${gfCount}</b>工蜂</span>`:''}${tapdCount?`<span class="sync-stat"><b>${tapdCount}</b>TAPD</span>`:''}<span class="sync-stat">最近：${lastSync}</span>${latestBySource.map(l=>`<span class="sync-stat ${l.status==='failed'?'danger':'success'}"><b>${l.status==='failed'?'!':'✓'}</b>${l.source==='github'?'GitHub':l.source==='gongfeng'?'工蜂':'TAPD'} ${l.status==='failed'?'异常':'正常'}</span>`).join('')}${diagText?`<span class="sync-stat danger sync-error-detail" title="${escapeHTML(diagText)}"><b>诊断</b>${escapeHTML(diagText)}</span>`:''}`;
   const project=currentProject();
-  // POST /api/sync/now and PUT /api/sync/config are platform-wide (every
-  // project's repositories), so only platform admins may use them once login
-  // is required; without login the server lets everyone through.
-  const canSync=!state.authRequired||isPlatformAdmin(),adminOnly=canSync?'':'只有平台管理员可以同步外部工作项或修改同步配置';
-  const githubButton=document.querySelector("#importGitHubIssues");if(githubButton){githubButton.disabled=!!syncing||!canSync;githubButton.title=adminOnly}
-  for(const id of ['#syncAutoEnabledInline','#syncAutoEnabled','#syncInterval','#saveSyncConfig']){const el=$(id);if(el){el.disabled=!canSync;el.title=adminOnly}}
+  const canManageProject=!state.authRequired||isPlatformAdmin()||(project&&Number(project.ownerId)>0&&Number(project.ownerId)===Number(state.currentUser?.id));
+  const canSyncProject=!state.authRequired||issueProjectWritable(state.projectFilter);
+  const manageHint=canManageProject?'':lfT('只有项目 Owner 或平台管理员可以修改本项目同步配置',"Only the project owner or a platform administrator can change this project's sync settings");
+  const syncHint=canSyncProject?'':lfT('只有项目成员或平台管理员可以同步当前项目','Only project members or platform administrators can sync this project');
+  const githubButton=document.querySelector("#importGitHubIssues");if(githubButton){githubButton.disabled=!!syncing||!canSyncProject;githubButton.title=syncHint}
+  for(const id of ['#syncAutoEnabledInline','#syncAutoEnabled','#syncTAPDWorkspace','#syncTAPDIteration','#saveSyncConfig']){const el=$(id);if(el){el.disabled=!canManageProject;el.title=manageHint}}
   const repos=(state.data.repositories||[]).filter(r=>r.projectId===state.projectFilter&&r.provider==='github');
   const repoHost=$('#syncGongfengRepos');
   if(repoHost){
@@ -51,18 +53,19 @@ function renderSync(){
   }
   const configPanel=$('#syncPanelConfig'),editing=configPanel&&configPanel.contains(document.activeElement);
   if(!editing){
-    $('#syncGongfengURL').value=cfg.gongfengMcpUrl||'';
-    $('#syncTAPDWorkspace').value=project?.tapdWorkspaceId||'';
-    $('#syncTAPDIteration').value=project?.tapdIterationId||'';
-    $('#syncTAPDURL').value=cfg.tapdMcpUrl||'';
-    $('#syncInterval').value=cfg.autoSyncIntervalSec||300;
-    $('#syncAutoEnabled').checked=cfg.autoSyncEnabled||false;
+    const workspaceInput=$('#syncTAPDWorkspace'),iterationInput=$('#syncTAPDIteration');
+    if(workspaceInput)workspaceInput.value=project?.tapdWorkspaceId||'';
+    if(iterationInput)iterationInput.value=project?.tapdIterationId||'';
+    const autoInput=$('#syncAutoEnabled');
+    if(autoInput)autoInput.checked=!!project?.autoSyncEnabled;
   }
-  $('#syncAutoEnabledInline').checked=cfg.autoSyncEnabled||false;
+  const inlineAuto=$('#syncAutoEnabledInline');
+  if(inlineAuto)inlineAuto.checked=!!project?.autoSyncEnabled;
   const repoNameOf=id=>{const r=(state.data.repositories||[]).find(x=>x.id===id);return r?r.name:''};
-  $('#syncPushIssue').innerHTML=projectIssues.filter(i=>!i.externalRef||i.source==='local').map(i=>{const rn=repoNameOf(i.repositoryId||(i.repositoryIds||[])[0]);return `<option value="${i.id}">${rn?escapeHTML(rn)+' · ':''}${escapeHTML((i.title||'').slice(0,40))}</option>`}).join('')||'<option value="">当前项目暂无可推送项</option>';
-  if(syncing){$('#syncNowBtn').textContent='⟳ 同步中…';$('#syncNowBtn').disabled=true}else{$('#syncNowBtn').textContent='⟳ 立即同步';$('#syncNowBtn').disabled=!canSync}
-  $('#syncNowBtn').title=adminOnly;
+  const pushIssue=$('#syncPushIssue');
+  if(pushIssue)pushIssue.innerHTML=projectIssues.filter(i=>!i.externalRef||i.source==='local').map(i=>{const rn=repoNameOf(i.repositoryId||(i.repositoryIds||[])[0]);return `<option value="${i.id}">${rn?escapeHTML(rn)+' · ':''}${escapeHTML((i.title||'').slice(0,40))}</option>`}).join('')||'<option value="">当前项目暂无可推送项</option>';
+  if(syncing){$('#syncNowBtn').textContent='⟳ 同步中…';$('#syncNowBtn').disabled=true}else{$('#syncNowBtn').textContent=lfT('⟳ 立即同步','⟳ Sync now');$('#syncNowBtn').disabled=!canSyncProject}
+  $('#syncNowBtn').title=syncHint;
   $('#syncLogList').innerHTML=scopedLogs.length?scopedLogs.slice(0,20).map(l=>`<div class="sync-log-item"><span class="sync-log-direction ${l.direction}">${l.direction==='pull'?'拉取':'推送'}</span><span class="sync-log-source">${l.source}</span><span class="sync-log-message">${escapeHTML(l.message||l.action)}</span><span class="sync-log-status ${l.status}">${l.status==='success'?'成功':'失败'}</span><span class="sync-log-time">${new Date(l.startedAt).toLocaleTimeString()}</span></div>`).join(''):'<div class="sync-empty">暂无同步记录</div>';
   renderScheduleJobs();
 }
@@ -1131,29 +1134,23 @@ async function deleteScheduleJob(id){
     resetScheduleJobForm();renderScheduleJobs();toast(assistant?lfT('AI 定时任务已删除','Scheduled AI task deleted'):lfT('触发配置已删除','Trigger configuration deleted'));
   }catch(err){toast(err.message)}
 }
-async function refreshSyncStatus(){try{const wasSyncing=!!state.data.syncing,[status,jobs]=await Promise.all([api('/api/sync/status',{silent:true}),api('/api/schedule-jobs',{silent:true})]);state.data.syncLogs=status.logs||[];state.data.syncing=status.syncing||false;state.data.syncConfig=status.config||state.data.syncConfig;state.data.scheduleJobs=jobs||[];renderSync();if(wasSyncing&&!state.data.syncing)await refreshIssues()}catch(e){if(!state.data.syncing)$('#syncBadge').textContent='连接异常'}}
-async function syncNow(){try{$('#syncNowBtn').textContent='⟳ 同步中…';$('#syncNowBtn').disabled=true;state.data.syncing=true;renderSync();await api('/api/sync/now',{method:'POST',body:'{}'});toast('同步已启动…');let attempts=0,checking=false;const poll=setInterval(async()=>{if(checking)return;checking=true;attempts++;try{const status=await api('/api/sync/status');state.data.syncLogs=status.logs||[];state.data.syncing=status.syncing||false;state.data.syncConfig=status.config||state.data.syncConfig;if(!state.data.syncing){clearInterval(poll);await refreshIssues();renderSync();const listError=state.issueSnapshotError;const scoped=state.data.syncLogs.filter(l=>!state.projectFilter||!l.projectId||l.projectId===state.projectFilter);const failed=['github','gongfeng','tapd'].map(source=>scoped.find(l=>l.source===source)).filter(l=>l&&l.status==='failed');if(failed.length)toast(lfT(`同步未完全成功：${failed.map(l=>l.source==='github'?'GitHub':l.source==='gongfeng'?'工蜂':'TAPD').join('、')}，详见诊断`,`Sync completed with errors: ${failed.map(l=>l.source==='github'?'GitHub':l.source==='gongfeng'?'Gongfeng':'TAPD').join(', ')}. See diagnostics.`));if(listError)toast(lfT(`同步已结束，但需求列表刷新失败：${listError}`,`Sync finished, but the requirement list could not be refreshed: ${listError}`),'err');else if(!failed.length)toast(lfT('同步完成：已刷新外部工作项','Sync complete: external work items refreshed'))}else if(attempts>=80){clearInterval(poll);renderSync();toast('同步仍在后台执行，可稍后查看结果')}}catch(e){if(attempts>=80){clearInterval(poll);state.data.syncing=false;renderSync();toast(lfT(`同步状态检查失败：${e.message}`,`Sync status check failed: ${e.message}`))}}finally{checking=false}},1500)}catch(e){toast(e.message);state.data.syncing=false;renderSync()}}
+function syncStatusPath(projectId){return projectId?`/api/sync/status?projectId=${encodeURIComponent(projectId)}`:'/api/sync/status'}
+async function refreshSyncStatus(){const path=syncStatusPath(state.projectFilter||'');try{const wasSyncing=!!state.data.syncing,[status,jobs]=await Promise.all([api(path,{silent:true}),api('/api/schedule-jobs',{silent:true})]);state.data.syncLogs=status.logs||[];state.data.syncing=status.syncing||false;state.data.syncConfig=status.config||state.data.syncConfig;state.data.scheduleJobs=jobs||[];renderSync();if(wasSyncing&&!state.data.syncing)await refreshIssues()}catch(e){if(!state.data.syncing)$('#syncBadge').textContent=lfT('连接异常','Connection failed')}}
+async function syncNow(){const projectId=state.projectFilter||'';if(!projectId)return toast(lfT('请先选择项目','Select a project first'));const statusPath=syncStatusPath(projectId);try{$('#syncNowBtn').textContent='⟳ 同步中…';$('#syncNowBtn').disabled=true;state.data.syncing=true;renderSync();await api(`/api/sync/now?projectId=${encodeURIComponent(projectId)}`,{method:'POST',body:'{}'});toast(lfT('同步已启动…','Sync started…'));let attempts=0,checking=false;const poll=setInterval(async()=>{if(checking)return;checking=true;attempts++;try{const status=await api(statusPath);state.data.syncLogs=status.logs||[];state.data.syncing=status.syncing||false;state.data.syncConfig=status.config||state.data.syncConfig;if(!state.data.syncing){clearInterval(poll);await refreshIssues();renderSync();const listError=state.issueSnapshotError;const scoped=state.data.syncLogs.filter(l=>!state.projectFilter||!l.projectId||l.projectId===state.projectFilter);const failed=['github','gongfeng','tapd'].map(source=>scoped.find(l=>l.source===source)).filter(l=>l&&l.status==='failed');if(failed.length)toast(lfT(`同步未完全成功：${failed.map(l=>l.source==='github'?'GitHub':l.source==='gongfeng'?'工蜂':'TAPD').join('、')}，详见诊断`,`Sync completed with errors: ${failed.map(l=>l.source==='github'?'GitHub':l.source==='gongfeng'?'Gongfeng':'TAPD').join(', ')}. See diagnostics.`));if(listError)toast(lfT(`同步已结束，但需求列表刷新失败：${listError}`,`Sync finished, but the requirement list could not be refreshed: ${listError}`),'err');else if(!failed.length)toast(lfT('同步完成：已刷新外部工作项','Sync complete: external work items refreshed'))}else if(attempts>=80){clearInterval(poll);renderSync();toast(lfT('同步仍在后台执行，可稍后查看结果','Sync is still running in the background; check back later.'))}}catch(e){if(attempts>=80){clearInterval(poll);state.data.syncing=false;renderSync();toast(lfT(`同步状态检查失败：${e.message}`,`Sync status check failed: ${e.message}`))}}finally{checking=false}},1500)}catch(e){toast(e.message);state.data.syncing=false;renderSync()}}
 async function saveSyncConfig(){
   const project=currentProject();
-  const tapdWs=$('#syncTAPDWorkspace').value.trim(),tapdIt=$('#syncTAPDIteration').value.trim();
-  const cfg={
-    gongfengProjectId:state.data.syncConfig?.gongfengProjectId||'',
-    gongfengMcpUrl:$('#syncGongfengURL').value.trim(),
-    tapdMcpUrl:$('#syncTAPDURL').value.trim(),
-    autoSyncIntervalSec:Number($('#syncInterval').value)||300,
-    autoSyncEnabled:$('#syncAutoEnabled').checked
-  };
+  if(!project||!state.projectFilter)return toast(lfT('请先选择项目','Select a project first'));
+  const tapdWs=($('#syncTAPDWorkspace')?.value??project.tapdWorkspaceId??'').trim();
+  const tapdIt=($('#syncTAPDIteration')?.value??project.tapdIterationId??'').trim();
+  const autoSyncEnabled=$('#syncAutoEnabled')?.checked??!!project.autoSyncEnabled;
   try{
-    const saved=await api('/api/sync/config',{method:'PUT',body:JSON.stringify(cfg)});
-    state.data.syncConfig=saved;
-    $('#syncAutoEnabledInline').checked=saved.autoSyncEnabled;
-    if(project){
-      const updated=await api('/api/projects',{method:'PUT',body:JSON.stringify({...project,tapdWorkspaceId:tapdWs,tapdIterationId:tapdIt})});
-      const idx=(state.data.projects||[]).findIndex(p=>p.id===updated.id);
-      if(idx>=0)state.data.projects[idx]=updated;
-    }
+    const updated=await api('/api/projects',{method:'PUT',body:JSON.stringify({...project,tapdWorkspaceId:tapdWs,tapdIterationId:tapdIt,autoSyncEnabled})});
+    const idx=(state.data.projects||[]).findIndex(p=>p.id===updated.id);
+    if(idx>=0)state.data.projects[idx]=updated;
+    const inlineAuto=$('#syncAutoEnabledInline');
+    if(inlineAuto)inlineAuto.checked=!!updated.autoSyncEnabled;
     renderSync();
-    toast('同步配置已保存');
+    toast(lfT('项目同步配置已保存','Project sync settings saved'));
   }catch(e){toast(e.message)}
 }
 async function pushIssue(target){const issueId=$('#syncPushIssue').value;if(!issueId)return toast('请先选择一个本地工作项');try{const updated=await api('/api/sync/create',{method:'POST',body:JSON.stringify({issueId,target})});const idx=state.data.issues.findIndex(i=>i.id===issueId);if(idx>=0)state.data.issues[idx]=updated;renderIssues();toast(target==='gongfeng'?lfT(`已在工蜂创建 Issue #${updated.externalRef?.externalIid}`,`Created Gongfeng issue #${updated.externalRef?.externalIid}`):lfT(`已在 TAPD 创建需求 ${updated.externalRef?.externalId}`,`Created TAPD requirement ${updated.externalRef?.externalId}`))}catch(e){toast(e.message)}}

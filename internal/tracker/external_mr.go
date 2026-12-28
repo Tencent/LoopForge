@@ -35,7 +35,7 @@ func (s *Service) refreshExternalDelivery(store MRDeliveryStore, row domain.MRDe
 	if !valid || row.MRIID <= 0 {
 		return false, fmt.Errorf("invalid MR project %q", row.MRProject)
 	}
-	creds, _ := s.projectAuth.(GitHTTPCredentialStore)
+	creds, _ := s.projectAuthStore().(GitHTTPCredentialStore)
 	if creds == nil || row.RegisteredBy <= 0 {
 		return false, nil
 	}

@@ -69,7 +69,7 @@ New installations save generated secrets, data paths and explicit overrides in `
 
 Run it as the installation owner, including an ordinary Linux user. If that user cannot access Docker directly, the installer validates sudo and uses `sudo -n docker` consistently for Compose, schema installation and seeds. Before each operation it checks whether sudo credentials expired during a long build, prompting again in a terminal or failing with instructions in unattended mode. It does not require adding the user to the Docker group or logging out. For unattended installations run `sudo -v` first; `LOOPFORGE_YES=1` accepts installation prompts but does not bypass operating-system permissions. Without sudo or Docker access it fails immediately with instructions. Rootless Docker uses its active context's Unix socket; remote Docker contexts need a separately configured deployment because sandbox workspaces are local bind mounts.
 
-`compose.yaml` is the published-image stack and never builds: `./start.sh`, `scripts/install.sh` and a plain `docker compose --profile platform up` all pull the GHCR release pinned there (currently `ghcr.io/tencent/loopforge:0.4.6`). The pin matches the checkout's migrations and seeds, so check out a release tag when you install. Set `LOOPFORGE_IMAGE` (for example to an `@sha256:` digest) only to override it; a value saved in `.env` takes precedence over later pin changes.
+`compose.yaml` is the published-image stack and never builds: `./start.sh`, `scripts/install.sh` and a plain `docker compose --profile platform up` all pull the GHCR release pinned there (currently `ghcr.io/tencent/loopforge:0.4.7`). The pin matches the checkout's migrations and seeds, so check out a release tag when you install. Set `LOOPFORGE_IMAGE` (for example to an `@sha256:` digest) only to override it; a value saved in `.env` takes precedence over later pin changes.
 
 To upgrade, update the checkout first, apply any manual migrations required by the release, then refresh the containers. The Compose upgrade applies sandbox migration 041 before starting the platform when needed. See [Migrating existing sandboxes to inline assets](#migrating-existing-sandboxes-to-inline-assets).
 
@@ -94,6 +94,25 @@ MIRROR=ghcr.nju.edu.cn ./start.sh pull
 
 `./start.sh dev` (or `LOOPFORGE_BUILD_FROM_SOURCE=1 bash scripts/install.sh`) builds this checkout as `loopforge-platform:local` from `compose.dev.yaml`. It saves `COMPOSE_FILE=compose.yaml:compose.dev.yaml` in `.env`, so later runs and plain `docker compose` commands keep using the source build until `./start.sh release`. Source builds reuse npm, Go module and Go compiler caches.
 
+### MySQL binary log retention
+
+On a fresh installation, `./start.sh` sets a three-day expiration period and a 64 MiB rotation target for the bundled MySQL 8.4 database. It writes the two settings to the new `.env`. Review the example below before the first start if this database will supply replicas or point-in-time recovery.
+
+Existing installations keep their current policy on upgrade. The installer leaves both settings alone if an environment file, a data directory, an existing MySQL volume, custom storage, or either explicit variable is present. If the installer cannot confirm a new stock volume, it leaves the server defaults in place. Direct use of Compose or `scripts/configure.sh` also keeps the server settings unless you provide explicit values.
+
+To adopt the fresh-install policy on an existing bundled instance after checking your recovery requirements, add these settings to `.env`.
+
+```dotenv
+LOOPFORGE_MYSQL_BINLOG_EXPIRE_SECONDS=259200
+LOOPFORGE_MYSQL_MAX_BINLOG_SIZE=67108864
+```
+
+Check the live values using `SELECT @@log_bin, @@binlog_expire_logs_seconds, @@binlog_expire_logs_auto_purge, @@max_binlog_size` and a privileged account for `SHOW BINARY LOGS`. A zero expiration value or disabled automatic purge prevents expiration. Keep a verified backup and leave enough logs for all recovery and replication consumers.
+
+Review backups, the point-in-time recovery window and the maximum outage or lag of every replica before reducing retention. Explicit values take precedence over MySQL option files. Applying the change recreates the MySQL container and can expire older logs at startup or rotation. Schedule a maintenance window and use the normal Compose upgrade procedure. Removing a variable restores the corresponding server setting on recreation. It cannot restore deleted logs.
+
+Rotation limits the target size of an individual log. Large transactions can exceed it and total disk use depends on the write rate, retention and purge settings. These options apply only to the bundled MySQL service. See [MySQL binary log options](https://dev.mysql.com/doc/refman/8.4/en/replication-options-binary-log.html).
+
 ### Offline installation and private registries
 
 Check out the same platform release on a connected machine and the target. Use Docker daemons of the same CPU architecture. On the connected machine, create a portable archive with the platform image, MySQL image and the release browser sidecar where available.
@@ -113,11 +132,38 @@ The target creates its own credentials and database. To upgrade, repeat the expo
 
 For a private registry, mirror the matching platform, MySQL and browser images and set their tagged references in `.env` using `LOOPFORGE_IMAGE`, `LOOPFORGE_MYSQL_IMAGE`, and `AGENTFLOW_BROWSER_IMAGE`. Older platform releases without a published browser image need a separately built sidecar, or `AGENTFLOW_BROWSER=off`. Prepare images and packages for optional CLIs, custom Dockerfiles and stdio MCPs in advance. In private deployments, use models, repositories and MCP services that the selected execution machine can reach.
 
+### Runner checkpoint storage
+
+Upgrade all API and worker instances before rolling out Runner 0.13.9. A run pinned to a compatible Runner stores its compressed workspace in `.loopforge-checkpoints` under the Runner's original workspace root. By default this is `~/.agentflow-runner/workspace/.loopforge-checkpoints`. Changing the workspace location for new runs leaves this location unchanged. Keep it on a persistent, private filesystem that supports file locks and hard links.
+
+The platform keeps the machine binding, archive key, byte count, SHA-256 and save status. It can restore the files only through the original Runner. Back up its identity, workspace bindings and checkpoint directory together with MySQL while writers are paused. An offline, missing or damaged Runner can prevent recovery. Reinstalling a Runner under the same display name does not restore its identity.
+
+| Setting | Where to set it | Default | Effect |
+| --- | --- | --- | --- |
+| `LOOPFORGE_RUNNER_CHECKPOINT_MAX_MIB` | Runner process environment, e.g. systemd `Environment=` or launchd `EnvironmentVariables` | 20480 | Compressed files and staging data share the limit in this root. Set 0 for future saves to MySQL. Local reads remain available. |
+| `AGENTFLOW_RUNNER_CHECKPOINT_RETENTION_DAYS` | Platform API, or Compose `.env` | 0 | Keep referenced snapshots indefinitely. A value from 1 to 36500 enables irreversible expiry of eligible history. |
+
+Restart the affected processes after changing settings. The quota covers checkpoint files only. Reserve space for live checkouts, caches, temporary restore files and both generations during replacement. Each checkpoint still allows up to 512 MiB compressed, 2 GiB expanded and 100,000 entries. If saving fails or a changed archive will not fit, the workspace and previous checkpoint stay in place. Free space or increase the limit for the next retry. Identical content reuses the verified file.
+
+Every sweep checks up to 64 directory entries per heartbeat and pauses for an hour after a full pass. An interrupted staging file can be removed after an hour. For completed files at least an hour old the platform must confirm that the generation is unused. With expiry enabled, only reclaimed, successful standalone runs past the configured inactivity window qualify. Workspaces, follow-up conversations, shared sessions, waiting or failed runs and active leases are protected. Expired history reports an explicit restore error. Keep expiry disabled if you need unlimited history.
+
+Older Runners, platform execution and runs without a fixed machine keep using the database. Existing inline and chunked archives remain readable. A successful local save replaces that run's previous database payload. There is no bulk migration.
+
+The checkpoint limit applies to the whole workspace root across rebindings. Only the owning Runner can ask the platform to release its files. If a quota error reports bytes from other identities, keep the original state and archive directory together. Restore the original binding and migrate the required history before retiring it. If that identity is unavailable, preserve its files and use a separate root for the new Runner on a volume with adequate free space. Do not delete old archives based on age alone.
+
+Before retiring a Runner or reverting the platform, set its limit to 0, restart the compatible Runner, restore each required workspace and let it save again. Check for remaining references with `SELECT run_id, archive_bytes FROM run_workspace_checkpoints WHERE archive_id LIKE 'rc1%'`. A setting change alone does not convert idle history. Wait for garbage collection before uninstalling. Leave the compatible Runner and platform in place while any required local-only references remain.
+
+Uninstall checks both the installation tree and the configured custom workspace. If the platform cannot confirm deregistration, the script keeps the Runner identity, binaries and configuration. Verify the canonical platform address and connectivity, restart the service if needed and retry. The script does not forward the session token through redirects.
+
 ### Reusing checkout and image preparation
 
 The Docker sandbox reuses images for identical Dockerfiles and build-context files. Host-side Git preparation for new runs uses a private repository cache where available. Each checkout authenticates to its remote and is independent of the cache after preparation. Repository settings can select a preferred sandbox for LOOPs configured to choose a sandbox automatically. All repositories in one run share that run’s sandbox.
 
-Set `AGENTFLOW_WORKSPACE_IDLE_TIMEOUT` to a Go duration such as `4h` when eligible workspaces should stay available longer between runs. The default is `1h`. Keep this setting consistent across API and worker instances. Checkpoint restores still recreate dependencies excluded from the checkpoint archive.
+Use self-contained checkouts in workspaces that need to survive reclamation. Linked Git worktrees point to metadata outside the checkout. The checkpoint writer rejects those pointers. A shallow cache can save the history download for an eligible new development branch. Existing full caches still refresh their branches and tags. Each checkout needs space for the files at the selected commit.
+
+A repository's `.gitignore` does not authorize deleting local work. Checkpoints include ordinary build directories such as `build`, `dist` and `target`, even when ignored. Keep irreplaceable files out of the reserved `.agentflow` tree and the dependency or cache directories `node_modules`, `.cache`, `__pycache__`, `.zvec-grep` and `.next`. The latter directories normally retain only Git-tracked files. If Git cannot check the index, the archive can be larger. The platform keeps the original directory when capture exceeds a limit (512 MiB compressed, 2 GiB expanded or 100,000 entries). Releasing a run slot does not free that space.
+
+Set `AGENTFLOW_WORKSPACE_IDLE_TIMEOUT` to a Go duration such as `4h` when eligible workspaces should stay available longer between runs, or a shorter one such as `15m` to reclaim them sooner. The default is `1h`. The same window decides when a failed or waiting LOOP gives back its run slot. Keep this setting consistent across API and worker instances. Checkpoint restores still recreate dependencies excluded from the checkpoint archive.
 
 Enable **Keep dependency download cache** on a platform-hosted Docker sandbox profile to let the same run reuse package downloads when its workspace is restored on the same host. The cache belongs to that workspace, sandbox profile and Docker image. npm, pnpm, Yarn Berry, pip and Go can use it through their cache settings. Yarn Berry uses the mount for its global cache or download mirror and honors the project's local cache settings, including committed zero-install cache files. Environment setup runs again when Docker recreates the sandbox and can reinstall dependencies from the cached downloads. Caches live beside the workspaces and final cleanup removes them. Abandoned caches become eligible for removal after seven days. Runner-hosted tasks, remote Docker daemons, privileged, read-only and offline sandboxes, and containers with a configured storage limit use normal package downloads.
 
@@ -219,6 +265,12 @@ image store. Other creation errors are reported normally.
 
 Image builds and browser sidecars run separately from the workspace container.
 
+### Preparing multiple repositories
+
+New, independent remote checkouts in separate first-level directories on the same host can run two at a time per workspace. Set `AGENTFLOW_REPOSITORY_CLONE_CONCURRENCY=1` for serial preparation on a constrained host. Values above four are capped at four. Configure each external Runner service separately from the Compose platform.
+
+Local sources, existing targets, duplicate directories or repositories, ambiguous paths, shared sandbox Git and explicit Runner refreshes stay sequential. A failure stops new work. In-flight checkouts finish before the caller receives the error. Repository initialization that may publish a branch waits for earlier checkouts to succeed.
+
 ### Slow networks: clone and image build limits
 
 Cloning a repository and building a custom sandbox image report progress while they work, and their errors keep the last lines of Git or Docker output. Conversations show the current Docker build step on the platform and on connected runners. A long, quiet Dockerfile step can continue until its caller or a configured limit stops the build. All settings take Go durations such as `90s` or `20m`. `0` turns a limit off. Set the variables on the platform process or execution machine that runs the command.
@@ -309,6 +361,12 @@ Use `-admin` only when granting platform administration. Running the command aga
 
 The upstream process roles remain `-role api`, `-role worker` and `-role all`. API and worker instances must share the MySQL database and configuration appropriate to their deployment. Set `AGENTFLOW_CONTROL_TOKEN`, `AGENTFLOW_CONTROL_URL` and `AGENTFLOW_WORKER_URL` when separating control and execution. Set `AGENTFLOW_PLATFORM_MCP_URL` to the actual platform URL reachable from execution containers.
 
+After a gated LOOP Agent submits a valid result, its CLI has 15 seconds to exit before the executor stops it. Rewriting the same decision leaves that grace period unchanged. The engine still applies the submitted decision and verification checks. Set `AGENTFLOW_GATE_SUBMIT_GRACE=0` to disable this fallback. Set `AGENTFLOW_AGENT_TIMEOUT` to a duration such as `2h` to cap total runtime, including the grace period. This deadline still applies when the fallback is disabled. It is disabled by default and separate from the silence timeout. An explicit timeout or an unconfirmed Docker exit requires manual review before retrying.
+
+If OpenCode exits without a final usage report, LoopForge records the token counts it received for completed steps as a partial usage update. The in-flight step may be missing.
+
+Set these variables on the machine running the CLI. The bundled Compose platform reads them from `.env`. A personal Runner reads its own service environment.
+
 Personal runners are connected from the execution-machine page with a short-lived binding code. The installer is served at `/runners/install.sh`. `AGENTFLOW_RUNNER_BINARY` can point to binaries with `{os}` and `{arch}` substitutions. Container images bundle Linux/macOS amd64/arm64 runner and gate binaries. Native source installations can build on demand with Go.
 
 With Runner 0.13.7 or later and a matching server, **Max concurrent runs** on a personal machine also sets the number of tasks its Runner can execute at once. For example, a limit of 5 allows up to 5 top-level LOOPs and up to 5 concurrent tasks across their workspaces. One LOOP can issue multiple tasks. The default is 10. Entering 0 or leaving the field blank removes both limits, so choose a finite value to cap resource use.
@@ -343,11 +401,27 @@ Configure provider credentials in the platform UI, not the host's global CLI con
 
 After upgrading, the machine owner can resume a conversation already bound to their machine in a project where they have write access. To let other writable members continue that conversation on the same machine, the owner can grant access to the project under **Shared projects** (共享项目). Those members run with their own credentials or an applicable platform credential.
 
+### Diagnosing a quiet LOOP agent
+
+The worker logs `agent.progress.quiet` after 2, 5 and 15 minutes without a new execution milestone during an agent invocation. Check the last known stage (dispatch, workspace setup, process startup, session, model, tool, output or cleanup). A recent event with an older milestone can indicate background activity. Delayed delivery can also cause a notice. A notice does not stop, retry or extend the task.
+
+The attributes give elapsed time, time since the last milestone and last received event, and time to first observed text output in milliseconds (`firstOutputMs` is -1 while no text has arrived). Times are measured at the worker. No extra output content is included.
+
+The independent process inactivity limit `AGENTFLOW_SOP_NODE_STALL_TIMEOUT` defaults to `30m` and accepts `0` to disable it. It tracks raw process activity, including stderr. Set it on the machine running the executor. Compose configures the platform only. Configure remote Runner services separately. Allow for long-running silent tools before shortening it.
+
 ## Observability schema
 
 After the base tables have been created, run `bash scripts/install-schema-extensions.sh` for the Compose database. It installs absent `run_telemetry.adapter` and `run_logs.level` columns and their indexes from upstream migration `001_run_obs_generated_columns.sql`, then replays the `INSERT IGNORE` starter catalog and the built-in catalog updates in `033_generic_sop_mr_node.sql`, `038_generic_sop_host_credentials.sql`, `043_loop_terminology.sql` and `044_product_delivery_review_rework.sql`, in that order. The rewrites are repeatable and apply only to matching defaults. The installer runs it before printing the address, and `./start.sh pull` runs it again after recreating containers, so an older data volume upgraded to a newer image picks up the columns the new code reads and the built-in LOOP graphs the new code ships. Application startup does not run data migrations.
 
 For an external MySQL deployment, review that migration and check column existence before applying its corresponding statements. Stored generated columns can rebuild large existing tables; schedule the operation accordingly.
+
+### Large Runner events
+
+New MySQL installations store Runner event data as `MEDIUMTEXT`. At startup, the platform checks the type of `runner_task_events.data` once and logs a warning if the column is still `TEXT` or its capacity cannot be verified. Startup continues without altering the column.
+
+A legacy `TEXT` column can silently truncate individual JSON records above 65,535 bytes. In a maintenance window, back up the database, stop writers and apply `migrations/058_runner_event_data_mediumtext.sql` to support larger records. Allow temporary disk space for a possible table rebuild. The script preserves existing rows, skips already widened columns and cannot recover previously truncated events.
+
+The Runner sends at most 500 events and 2 MiB of encoded JSON per request. A single event that cannot fit in one request is represented by a system event with the same sequence number, so later output can still arrive. Upgrade the Runner for batching and the platform for faster ingestion.
 
 ### Which migrations an upgrade needs
 
@@ -370,6 +444,22 @@ For a deployment using an external MySQL server and no Compose startup, run this
 SQL file in the deployment's database upgrade step before starting the new binary.
 If the Compose migration fails, review `docker compose --profile platform logs
 artifact-migration`, resolve the database error and rerun the upgrade.
+
+### Optional workspace sweep indexes
+
+For **MySQL 8 / InnoDB** installations where most runs have been reclaimed, review [060_workspace_sweep_indexes.sql](../migrations/060_workspace_sweep_indexes.sql) if the background sweeps still examine many rows. The indexes allow separate lookups for workspaces on disk, live restore leases and runs still holding admission. They are optional and are never installed on startup. Existing indexes with a matching leading column can already serve these lookups. Check the query plan and how many rows actually match before adding each index. A site with few historical runs may see no benefit.
+
+Allow space for the indexes, temporary files and replicated changes. Each index adds work to writes, particularly lease renewals. Test on a copy first. Back up, use a maintenance window and set a short session `lock_wait_timeout` to avoid a long metadata lock queue. Each statement requests an online build and can fail independently. Check `SHOW INDEX` and retry after resolving errors. Compare rows examined, I/O, write latency and replica lag with the previous workload. To revert, drop only the indexes confirmed to have been created by this migration. No run state, retention or cleanup schedule changes.
+
+### Upgrading from v0.4.6 to v0.4.7
+
+1. Pause dispatch, drain in-flight work and stop other processes writing to the same database. Back up the database, data directory and `.env`. Check free space and test that the backup restores.
+2. Inspect [Runner event storage](#large-runner-events) before resuming high-volume output. If the existing `runner_task_events.data` type is `TEXT`, schedule migration 058 in a maintenance window for events above 65,535 bytes. The [workspace indexes](#optional-workspace-sweep-indexes) in 060 are optional. Neither script is required to start the platform. Retain your existing [binary log policy](#mysql-binary-log-retention) until you have checked recovery and replication needs.
+3. Once the images are published, check out `v0.4.7`. Review any `LOOPFORGE_IMAGE` and `AGENTFLOW_BROWSER_IMAGE` overrides, then run `./start.sh pull`. Check `/api/health?ready=1`. Update [connected execution machines](conversation-native-cli.md) to Runner 0.13.9. Older Runners can still connect but do not include the new checkout and event delivery fixes.
+4. Check a previous conversation, a restored workspace and a small LOOP through completion before resuming dispatch. If a client requires full payloads for large tasks, see the [Runner task list](api/orchestration.md) and opt in with `?includePayload=true`.
+5. Before rolling back, complete the [Runner checkpoint migration](#runner-checkpoint-storage). Drain work again, restore the previous checkout, image overrides and Runner binaries, then run `./start.sh pull` and repeat the checks. Keep any widened event column. Narrowing it could truncate new events. Restore a backup only as a coordinated recovery procedure.
+
+To keep repository preparation serial, set `AGENTFLOW_REPOSITORY_CLONE_CONCURRENCY=1` where checkouts run. By default up to two independent fresh checkouts can run at once. Existing or shared paths keep their ordering. A quiet executor has a 30-minute inactivity limit (`AGENTFLOW_SOP_NODE_STALL_TIMEOUT`). Set it to `0` if long silent commands are expected. A separate 15-second grace period applies after a valid new gate submission. Use `AGENTFLOW_GATE_SUBMIT_GRACE=0` to disable it. The total agent runtime limit (`AGENTFLOW_AGENT_TIMEOUT`) is disabled by default.
 
 ### Upgrading from v0.4.5 to v0.4.6
 

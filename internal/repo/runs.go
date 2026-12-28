@@ -119,6 +119,88 @@ func (r *RunsRepo) Runs() []domain.Run {
 	return out
 }
 
+// RecoverableRuns returns non-workspace runs in live states ("running" or
+// "waiting") for the engine recovery loop without scanning settled history or
+// hydrating artifacts. Node statuses are batch-loaded only for align-only
+// waiting runs that inspect waiting_approval nodes.
+func (r *RunsRepo) RecoverableRuns() []domain.Run {
+	var rows []runRow
+	if err := r.DB.Where("status IN ? AND (kind IS NULL OR kind <> ?)", []string{"running", "waiting"}, domain.RunKindWorkspace).Find(&rows).Error; err != nil {
+		return []domain.Run{}
+	}
+	out := make([]domain.Run, 0, len(rows))
+	var waitingAlignIDs []string
+	waitingIndex := make(map[string]int)
+	for _, row := range rows {
+		run := runFromRow(row)
+		if run.HistoricalGroup() {
+			continue
+		}
+		if run.Status == "waiting" && !run.CancelRequested && isAlignOnlyHeader(run) {
+			waitingIndex[run.ID] = len(out)
+			waitingAlignIDs = append(waitingAlignIDs, run.ID)
+		}
+		out = append(out, run)
+	}
+	if len(waitingAlignIDs) > 0 {
+		for start := 0; start < len(waitingAlignIDs); start += 500 {
+			batch := waitingAlignIDs[start:min(start+500, len(waitingAlignIDs))]
+			var nodeRows []runNodeRow
+			if err := r.DB.Select("run_id, node_id, status").Where("run_id IN ?", batch).Find(&nodeRows).Error; err != nil {
+				continue
+			}
+			for _, nr := range nodeRows {
+				idx, ok := waitingIndex[nr.RunID]
+				if !ok {
+					continue
+				}
+				if out[idx].Nodes == nil {
+					out[idx].Nodes = map[string]*domain.NodeRun{}
+				}
+				out[idx].Nodes[nr.NodeID] = &domain.NodeRun{NodeID: nr.NodeID, Status: nr.Status}
+			}
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].CreatedAt.After(out[j].CreatedAt) })
+	return out
+}
+
+func isAlignOnlyHeader(run domain.Run) bool {
+	if run.WorkflowID == domain.BaselineAlignWorkflowID || run.WorkflowSnapshot.ID == domain.BaselineAlignWorkflowID {
+		return true
+	}
+	if run.Repository.AlignOnly {
+		return true
+	}
+	for _, rc := range run.Repositories {
+		if rc.AlignOnly {
+			return true
+		}
+	}
+	return false
+}
+
+// ActiveWorkflowRuns returns lightweight headers for runs of workflowID in
+// "running" or "waiting" states without hydrating nodes or artifacts.
+func (r *RunsRepo) ActiveWorkflowRuns(workflowID string) []domain.Run {
+	var rows []runRow
+	if err := r.DB.Where("workflow_id = ? AND status IN ?", workflowID, []string{"running", "waiting"}).Find(&rows).Error; err != nil {
+		return []domain.Run{}
+	}
+	out := make([]domain.Run, 0, len(rows))
+	for _, row := range rows {
+		out = append(out, runFromRow(row))
+	}
+	// Sorting full headers in MySQL can exhaust sort_buffer_size.
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].CreatedAt.Equal(out[j].CreatedAt) {
+			return out[i].ID > out[j].ID
+		}
+		return out[i].CreatedAt.After(out[j].CreatedAt)
+	})
+	return out
+}
+
 // RunSummaries returns list-safe Run data. The database removes large node
 // output and workflow snapshots before transfer instead of loading them just to
 // discard them in the HTTP layer.
@@ -187,9 +269,10 @@ func (r *RunsRepo) runSummariesFor(filter domain.AnalyticsFilter, issueID string
 			'collaborationMode', JSON_UNQUOTE(JSON_EXTRACT(snapshot, '$.collaborationMode')), 'status', JSON_UNQUOTE(JSON_EXTRACT(snapshot, '$.status')),
 			'version', JSON_EXTRACT(snapshot, '$.version'), 'publishedRevision', JSON_EXTRACT(snapshot, '$.publishedRevision')) AS snapshot`
 	}
-	if err := q.Select("id", "kind", "workflow_id", "status", "admission_state", "queue_entered_at", "quota_exempt", "cancel_requested", "pause_requested", "human_context", "revision", "SUBSTR(input, 1, 500) AS input", "repository", "repositories", snapshotExpr, "execution_context", "usage_json", "tool_calls", "telemetry_sequence", "log_sequence", "owner_instance_id", "lease_until", "execution_generation", "workspace_host", "workspace_root", "workspace_cleaned_at", "created_at", "updated_at").
-		Order("created_at DESC, id DESC").
-		Find(&rows).Error; err != nil {
+	// Read each filtered header once. The final in-memory sort below
+	// preserves newest-first ordering and its ID tie-breaker without a
+	// MySQL filesort over JSON/TEXT columns or a second header fetch.
+	if err := q.Select("id", "kind", "workflow_id", "status", "admission_state", "queue_entered_at", "quota_exempt", "cancel_requested", "pause_requested", "human_context", "revision", "SUBSTR(input, 1, 500) AS input", "repository", "repositories", snapshotExpr, "execution_context", "usage_json", "tool_calls", "telemetry_sequence", "log_sequence", "owner_instance_id", "lease_until", "execution_generation", "workspace_host", "workspace_root", "workspace_cleaned_at", "created_at", "updated_at").Find(&rows).Error; err != nil {
 		return nil, nil, err
 	}
 	candidates := make([]domain.Run, 0, len(rows))
@@ -242,8 +325,9 @@ func (r *RunsRepo) runSummariesFor(filter domain.AnalyticsFilter, issueID string
 		return nil, nil, err
 	}
 	now := time.Now().UTC()
-	out := make([]domain.Run, 0, len(candidates))
-	for _, run := range candidates {
+	out := candidates
+	for i := range out {
+		run := &out[i]
 		// Keep only the summary fields of each node (drop heavy output).
 		for nodeID, node := range nodes[run.ID] {
 			if run.Nodes == nil {
@@ -255,9 +339,8 @@ func (r *RunsRepo) runSummariesFor(filter domain.AnalyticsFilter, issueID string
 			run.Nodes = map[string]*domain.NodeRun{}
 		}
 		run.ArtifactCount = artifactCounts[run.ID]
-		timing := domain.ComputeRunTiming(run, timingEvents[run.ID], now)
+		timing := domain.ComputeRunTiming(*run, timingEvents[run.ID], now)
 		run.Timing = &timing
-		out = append(out, run)
 	}
 	sort.Slice(out, func(i, j int) bool {
 		if out[i].CreatedAt.Equal(out[j].CreatedAt) {
@@ -558,18 +641,33 @@ func (r *RunsRepo) SupersededIssueRunIDs(issueID, keepRunID string) []string {
 }
 
 // LiveSandboxRunIDs protects existing workspaces and those being restored
-// before the restoration can clear the cleanup marker.
+// before the restoration can clear the cleanup marker. A nil result means
+// the lookup failed and no sandbox may safely be reclaimed.
 func (r *RunsRepo) LiveSandboxRunIDs() []string {
-	var ids []string
-	if err := r.liveSandboxRuns().Pluck("id", &ids).Error; err != nil {
+	ids := make([]string, 0)
+	if err := r.liveSandboxRuns("runs.id", "").Scan(&ids).Error; err != nil {
 		return nil
 	}
 	return ids
 }
 
-func (r *RunsRepo) liveSandboxRuns() *gorm.DB {
-	leased := r.DB.Model(&WorkspaceCheckpoint{}).Select("run_id").Where("lease_until > ?", time.Now().UTC())
-	return r.DB.Model(&runRow{}).Where("(workspace_cleaned_at IS NULL OR id IN (?))", leased)
+// Keep both sets in the same read snapshot. Separating the predicates lets
+// MySQL use indexes on workspace_cleaned_at and lease_until independently.
+// The sets are disjoint and there is only one checkpoint row per run.
+// Only pass constant SQL expressions to projection and filter.
+func (r *RunsRepo) liveSandboxRuns(projection, filter string) *gorm.DB {
+	selectRuns := func() *gorm.DB {
+		q := r.DB.Model(&runRow{}).Select(projection)
+		if filter != "" {
+			q = q.Where(filter)
+		}
+		return q
+	}
+	active := selectRuns().Where("runs.workspace_cleaned_at IS NULL")
+	restoring := selectRuns().
+		Joins("JOIN run_workspace_checkpoints AS cp ON cp.run_id = runs.id").
+		Where("runs.workspace_cleaned_at IS NOT NULL AND cp.lease_until > ?", time.Now().UTC())
+	return r.DB.Raw("? UNION ALL ?", active, restoring)
 }
 
 // LiveSandboxDockerfiles returns the Dockerfiles frozen into runs that still
@@ -586,7 +684,7 @@ func (r *RunsRepo) LiveSandboxDockerfiles() ([]domain.DockerfileDefinition, erro
 		ID         string
 		Dockerfile []byte
 	}
-	if err := r.liveSandboxRuns().Select("id, " + expr + " AS dockerfile").Where(expr + " IS NOT NULL").Find(&rows).Error; err != nil {
+	if err := r.liveSandboxRuns("runs.id, "+expr+" AS dockerfile", expr+" IS NOT NULL").Scan(&rows).Error; err != nil {
 		return nil, err
 	}
 	out := make([]domain.DockerfileDefinition, 0, len(rows))
@@ -616,11 +714,11 @@ func (r *RunsRepo) IdleSandboxRunIDs(terminalBefore, waitingBefore time.Time) []
 	return ids
 }
 
-// TerminalWorkspaceCleanupRuns returns every successful and cancelled run for
-// immediate cleanup or cleanup reconciliation.
+// TerminalWorkspaceCleanupRuns returns uncleaned successful and cancelled runs
+// for immediate cleanup or preview finalization recovery.
 func (r *RunsRepo) TerminalWorkspaceCleanupRuns() []domain.Run {
 	var rows []runRow
-	err := r.DB.Where("status IN ?", []string{"succeeded", "cancelled"}).Find(&rows).Error
+	err := r.DB.Where("status IN ? AND workspace_cleaned_at IS NULL", []string{"succeeded", "cancelled"}).Find(&rows).Error
 	if err != nil {
 		return nil
 	}
@@ -629,6 +727,29 @@ func (r *RunsRepo) TerminalWorkspaceCleanupRuns() []domain.Run {
 		result = append(result, runFromRow(row))
 	}
 	return result
+}
+
+// FailedRunnerCleanupRunIDs returns run IDs whose durable Runner workspace
+// cleanup task failed or was canceled so a later sweep can reset and retry it
+// without scanning already-cleaned historical runs.
+func (r *RunsRepo) FailedRunnerCleanupRunIDs() []string {
+	var rows []runnerTaskRow
+	if err := r.DB.Select("id", "payload").
+		Where("status IN ? AND id LIKE ?", []string{domain.RunnerTaskFailed, domain.RunnerTaskCanceled}, "rt-cleanup-%").
+		Find(&rows).Error; err != nil {
+		return nil
+	}
+	seen := make(map[string]bool, len(rows))
+	ids := make([]string, 0, len(rows))
+	for _, row := range rows {
+		task := runnerTaskFromRow(row)
+		runID := strings.TrimSpace(task.RunID)
+		if task.Action == domain.RunnerTaskActionCleanupRun && runID != "" && !seen[runID] {
+			seen[runID] = true
+			ids = append(ids, runID)
+		}
+	}
+	return ids
 }
 
 func isTopLevelSOP(run domain.Run) bool {
@@ -1243,18 +1364,26 @@ func (r *RunsRepo) writeRunOnce(run domain.Run, lockKey string, guard ...runWrit
 }
 
 func (r *RunsRepo) persistRun(tx *gorm.DB, run domain.Run, current runRow) error {
+	// Scan into exported fields. Otherwise GORM leaves all cursors zero
+	// and replays historical events and their notification work on each save.
 	var cur struct {
-		logs      int64
-		telemetry int64
-		events    int64
+		Logs, Telemetry, Events int64
+		LastEventID             string
 	}
 	if current.ID != "" {
 		if err := tx.Raw(`SELECT
 		COALESCE((SELECT MAX(seq) FROM run_logs WHERE run_id=?), 0) AS logs,
 		COALESCE((SELECT MAX(seq) FROM run_telemetry WHERE run_id=?), 0) AS telemetry,
-		COALESCE((SELECT MAX(seq) FROM run_events WHERE run_id=?), -1) + 1 AS events`,
-			run.ID, run.ID, run.ID).Scan(&cur).Error; err != nil {
+		COALESCE((SELECT MAX(seq) FROM run_events WHERE run_id=? AND seq<?), -1) + 1 AS events,
+        COALESCE((SELECT event_id FROM run_events WHERE run_id=? AND seq<? ORDER BY seq DESC LIMIT 1), '') AS last_event_id`,
+			run.ID, run.ID, run.ID, len(run.Events), run.ID, len(run.Events)).Scan(&cur).Error; err != nil {
 			return err
+		}
+		// A full snapshot may replace a waiting event with a different
+		// outcome at the same index. Only skip a matching history prefix.
+		// The replacement must still go through the notification outbox.
+		if cur.Events > 0 && (cur.LastEventID == "" || run.Events[cur.Events-1].ID != cur.LastEventID) {
+			cur.Events = 0
 		}
 	}
 	// On conflict only the run header is refreshed. Lease fields
@@ -1294,8 +1423,8 @@ func (r *RunsRepo) persistRun(tx *gorm.DB, run domain.Run, current runRow) error
 		}
 	}
 	// Events: append-only by index.
-	if int64(len(run.Events)) > cur.events {
-		for i := cur.events; i < int64(len(run.Events)); i++ {
+	if int64(len(run.Events)) > cur.Events {
+		for i := cur.Events; i < int64(len(run.Events)); i++ {
 			ev := run.Events[i]
 			if err := r.notifications.enqueueRunNotifications(tx, run, ev, i); err != nil {
 				return err
@@ -1313,25 +1442,11 @@ func (r *RunsRepo) persistRun(tx *gorm.DB, run domain.Run, current runRow) error
 			return err
 		}
 	}
-	for _, ev := range run.Telemetry {
-		if ev.Sequence == 0 || ev.Sequence <= cur.telemetry {
-			continue
-		}
-		if err := upsert(tx, "run_telemetry", map[string]any{
-			"run_id": run.ID, "seq": ev.Sequence, "payload": mustJSON(ev),
-		}); err != nil {
-			return err
-		}
+	if err := writeProgressRows(tx, "run_telemetry", run.ID, cur.Telemetry, run.Telemetry, func(ev *domain.TelemetryEvent) int64 { return ev.Sequence }); err != nil {
+		return err
 	}
-	for _, rec := range run.Logs {
-		if rec.Sequence == 0 || rec.Sequence <= cur.logs {
-			continue
-		}
-		if err := upsert(tx, "run_logs", map[string]any{
-			"run_id": run.ID, "seq": rec.Sequence, "payload": mustJSON(rec),
-		}); err != nil {
-			return err
-		}
+	if err := writeProgressRows(tx, "run_logs", run.ID, cur.Logs, run.Logs, func(rec *domain.LogRecord) int64 { return rec.Sequence }); err != nil {
+		return err
 	}
 	return writeRunArtifacts(tx, run)
 }
