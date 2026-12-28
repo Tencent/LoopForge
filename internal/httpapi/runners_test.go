@@ -664,6 +664,92 @@ func TestRunnerTaskClaimLongPollWaitsForNewTask(t *testing.T) {
 	}
 }
 
+func TestRunnerTaskListStatusView(t *testing.T) {
+	f := cvBNewHTTPFixture(t)
+	created := time.Now().UTC().Truncate(time.Second)
+	until := created.Add(time.Minute)
+	for _, id := range []string{"a", "b"} {
+		task := domain.RunnerTask{ID: id, RunnerID: "worker", Provider: "mock", Status: domain.RunnerTaskLeased,
+			CreatedAt: created, LeaseOwner: "worker", LeaseUntil: &until, Attempt: 2, MaxAttempts: 3,
+			DesiredState: "cancel", Prompt: "private prompt", RunID: "run", NodeID: "node", Result: "private result"}
+		if id == "b" {
+			task.Artifacts = map[string]string{"build": strings.Repeat("x", 40000)}
+		}
+		if err := f.s.PutRunnerTask(task); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, suffix := range []string{"?view=status", "?includePayload=true&view=status"} {
+		rec := cvBRequest(t, f, http.MethodGet, "/api/runners/tasks"+suffix, nil, true)
+		var items []repo.RunnerTaskListItem
+		if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &items) != nil || len(items) != 2 {
+			t.Fatalf("status view: code=%d, rows=%d", rec.Code, len(items))
+		}
+		for i, id := range []string{"b", "a"} {
+			v := items[i]
+			if v.ID != id || v.Status != domain.RunnerTaskLeased || v.Provider != "mock" || v.RunnerID != "worker" ||
+				v.LeaseOwner != "worker" || v.LeaseUntil == nil || !v.LeaseUntil.Equal(until) || v.DesiredState != "cancel" ||
+				v.Attempt != 2 || v.MaxAttempts != 3 || !v.CreatedAt.Equal(created) || v.UpdatedAt.IsZero() {
+				t.Fatalf("lost status, lease or order for %s", id)
+			}
+			if !v.PayloadOmitted || v.Prompt != "" || v.RunID != "" || v.NodeID != "" || v.Result != "" || v.Artifacts != nil {
+				t.Fatalf("status view read the payload of %s", id)
+			}
+		}
+	}
+	rec := cvBRequest(t, f, http.MethodGet, "/api/runners/tasks", nil, true)
+	var items []repo.RunnerTaskListItem
+	if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &items) != nil || len(items) != 2 ||
+		!items[0].PayloadOmitted || items[1].PayloadOmitted || items[1].Result != "private result" || items[0].RunID != "run" {
+		t.Fatal("default task list changed after polling status")
+	}
+}
+
+func TestRunnerTaskListBoundsLargePayloadsAndPreservesClaims(t *testing.T) {
+	f := cvBNewHTTPFixture(t)
+	started := time.Now().UTC().Truncate(time.Second)
+	exit := 0
+	body := strings.Repeat("fixture", 12000)
+	task := domain.RunnerTask{ID: "large", Provider: "mock", Status: domain.RunnerTaskQueued,
+		Prompt: strings.Repeat("界", 210), RunID: "run", NodeID: "node", Workspace: "dir", Action: "test",
+		ExitCode: &exit, StartedAt: &started, CompletedAt: &started, Error: "diagnostic", Result: body,
+		Invocation: &domain.RunnerInvocation{CodexAPIKey: "not-for-the-list"},
+		Artifacts:  map[string]string{"large.txt": body},
+	}
+	if err := f.s.PutRunnerTask(task); err != nil {
+		t.Fatal(err)
+	}
+	for _, full := range []bool{false, true} {
+		path := "/api/runners/tasks"
+		if full {
+			path += "?includePayload=true"
+		}
+		rec := cvBRequest(t, f, http.MethodGet, path, nil, true)
+		var items []repo.RunnerTaskListItem
+		if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &items) != nil || len(items) != 1 || strings.Contains(rec.Body.String(), "not-for-the-list") {
+			t.Fatalf("full=%v: status=%d bytes=%d items=%d", full, rec.Code, rec.Body.Len(), len(items))
+		}
+		item := items[0]
+		if item.ID != task.ID || item.Status != task.Status || item.RunID != task.RunID || item.NodeID != task.NodeID ||
+			item.Workspace != task.Workspace || item.Action != task.Action || item.ExitCode == nil || *item.ExitCode != 0 ||
+			item.StartedAt == nil || !item.StartedAt.Equal(started) || item.CompletedAt == nil || !item.CompletedAt.Equal(started) ||
+			item.Prompt != strings.Repeat("界", 170)+"..." || item.Error != task.Error || item.PayloadOmitted == full {
+			t.Fatalf("full=%v: task identity, preview, omission flag or timing lost", full)
+		}
+		if full {
+			if item.Artifacts["large.txt"] != body || item.Result != body || item.Invocation == nil {
+				t.Fatal("explicit payload lost content")
+			}
+		} else if item.Artifacts != nil || item.Invocation != nil || rec.Body.Len() > 4096 || item.Result != body[:512]+"..." {
+			t.Fatalf("unexpected management summary (%d bytes)", rec.Body.Len())
+		}
+	}
+	claimed, ok, err := f.s.ClaimRunnerTask("runner", []string{"mock"}, time.Now().UTC(), time.Minute)
+	if err != nil || !ok || claimed.Artifacts["large.txt"] != body || claimed.Prompt != task.Prompt || claimed.Invocation == nil {
+		t.Fatalf("claim lost original task, ok=%v err=%v", ok, err)
+	}
+}
+
 func TestRunnerTaskPreflightLeavesTaskQueued(t *testing.T) {
 	h := newRunnerTestServer(t)
 	runnerID, session := registerTestRunner(t, h)
@@ -878,6 +964,8 @@ func TestRunnerTaskManagementRequiresAdminAndOwnership(t *testing.T) {
 	alice := map[string]string{"Authorization": "Bearer " + raw}
 	for _, tc := range []struct{ method, path string }{
 		{http.MethodGet, "/api/runners/tasks"},
+		{http.MethodGet, "/api/runners/tasks?includePayload=true"},
+		{http.MethodGet, "/api/runners/tasks?view=status"},
 		{http.MethodPost, "/api/runners/tasks"},
 		{http.MethodPost, "/api/runners/tasks/rt-x/cancel"},
 	} {

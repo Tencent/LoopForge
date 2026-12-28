@@ -1,7 +1,6 @@
 package engine
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -10,7 +9,6 @@ import (
 	"strings"
 
 	"agentflow/internal/domain"
-	"agentflow/internal/gatemcp"
 	"agentflow/internal/locale"
 )
 
@@ -51,40 +49,7 @@ func readGateResultFrom(outputs nodeOutputs, path string) (*domain.GateResult, e
 		}
 		return nil, err
 	}
-	var result domain.GateResult
-	if err := json.Unmarshal(raw, &result); err != nil {
-		return nil, fmt.Errorf("submit_gate_result payload is invalid: %w", err)
-	}
-	result.Decision = strings.ToLower(strings.TrimSpace(result.Decision))
-	result.Reason = strings.TrimSpace(result.Reason)
-	result.ActionRequired = strings.TrimSpace(result.ActionRequired)
-	result.Summary = strings.TrimSpace(result.Summary)
-	switch result.Decision {
-	case "pass", "rework", "fail", "human":
-	default:
-		return nil, fmt.Errorf("submit_gate_result decision %q is invalid", result.Decision)
-	}
-	if result.Reason == "" {
-		return nil, fmt.Errorf("submit_gate_result reason is required")
-	}
-	if result.Decision == "human" && result.ActionRequired == "" {
-		return nil, fmt.Errorf("submit_gate_result actionRequired is required for human decisions")
-	}
-	if err := gatemcp.NormalizeAnswerOptions(result.AnswerOptions, result.Decision, len(result.Route) > 0); err != nil {
-		return nil, err
-	}
-	if len(result.Route) > 0 && result.Decision != "pass" && result.Decision != "human" {
-		return nil, fmt.Errorf("submit_gate_result route is only valid with pass or human decisions")
-	}
-	if len(result.Reason) > 4000 || len(result.ActionRequired) > 4000 || len(result.Summary) > 4000 || len(result.Findings) > 50 {
-		return nil, fmt.Errorf("submit_gate_result exceeds size limits")
-	}
-	for _, finding := range result.Findings {
-		if strings.TrimSpace(finding.Title) == "" || len(finding.Title) > 500 || len(finding.Severity) > 64 || len(finding.Evidence) > 4000 {
-			return nil, fmt.Errorf("submit_gate_result contains an invalid finding")
-		}
-	}
-	return &result, nil
+	return domain.ParseGateResult(raw)
 }
 
 // applyGateResult maps an Agent terminal decision onto the engine's failure
@@ -131,7 +96,7 @@ func appendSubmitGateInstruction(lang locale.Language, prompt, rejectTarget stri
 - pass: the task completed successfully. Include a route when applicable.
 %s
 - fail: the task cannot be completed or encountered an unrecoverable error. The run stops without upstream rework.
-- human: a person must make a decision or verify the result. State what they need to confirm in actionRequired. For a single choice, if supported, supply 2–10 distinct short answers in answerOptions instead of a route. An optional route takes effect after approval and is discarded if the task is sent back for rework.
+- human: a person must make a decision or verify the result. State what they need to confirm in actionRequired. An optional route takes effect after approval and is discarded if the task is sent back for rework.
 
 Base the decision on what actually happened. Provide a factual reason in English. For rework, use actionRequired to describe the required changes. Include findings and evidence where relevant. A successful tool call is required even when you also provide a report. If there is no custom deliverable file and the result cites the knowledge base, give the full conclusion with its [[knowledge:<id>]] citations in the final reply.
 `, tool, rework)
@@ -153,7 +118,7 @@ Base the decision on what actually happened. Provide a factual reason in English
 - pass：任务正常完成；平台会按 route（如有）自动流转到下游节点；
 %s
 - fail：本节点无法完成或出现不可恢复错误；平台会直接标记失败，不打回上游；
-- human：无法可靠自动判断，或必须由人决策；平台会暂停并等待人工确认，此时 actionRequired 必填，必须明确说明需要人确认或决定什么。单选提问时，若工具支持，可用 answerOptions 提供 2～10 个互斥、完整的简短答案，用户可另附说明；不与 route 同用。若需人工批准预定路由，可提交 route；人工批准后才会按该 route 流转，打回上游则丢弃该 route。
+- human：无法可靠自动判断，或必须由人决策；平台会暂停并等待人工确认，此时 actionRequired 必填，必须明确说明需要人确认或决定什么。可以同时提交 route；人工批准后才会按该 route 流转，打回上游则丢弃该 route。
 
 必须根据当前真实情况选择，不要把 fail 当成 rework，也不要用 human 掩盖明确失败。reason 必须解释作出该终态的事实依据；rework 可用 actionRequired 写清返工要求；可附带 findings 和 evidence。不要用报告文本或最终回复代替工具调用。若节点未配置自定义交付物文件且结论引用了知识库，请将含 [[knowledge:<id>]] 标记的完整结论作为最终回复输出，不要在提交终态后仅回复简短确认语覆盖前文。只有该工具调用成功，本节点才算完成。`, reworkInstruction)
 }

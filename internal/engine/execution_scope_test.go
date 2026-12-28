@@ -77,6 +77,7 @@ func TestRepositoryScopedRoleGateAndScriptArtifacts(t *testing.T) {
 		t.Fatal(err)
 	}
 	e := New(s, runtime.NewManager(filepath.Join(root, "workspaces")))
+	defer drainTestEngine(t, e)
 	run, err := e.StartWithRepositoriesContext(wf.ID, "", repositories, domain.TelemetryContext{})
 	if err != nil {
 		t.Fatal(err)

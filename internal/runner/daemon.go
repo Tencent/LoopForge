@@ -5,7 +5,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log"
+	"net"
 	"net/http"
 	"os"
 	"os/exec"
@@ -16,6 +18,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"time"
 
 	"agentflow/internal/domain"
@@ -64,6 +67,7 @@ type Daemon struct {
 	workspacePreparation sync.Map
 	workspaceTerminals   runtime.TerminalPool
 	checkpointTransfers  runtime.CheckpointTransfers
+	checkpointGC         runtime.CheckpointSweep
 	workspaceGates       sync.Map // run ID -> *sync.RWMutex; fences manual writes locally
 	workspaceRequests    runtime.WorkspaceRequestSlots
 	workspaceRoots       *workspaceRoots
@@ -179,7 +183,7 @@ func trimTrailingSlash(s string) string {
 func (d *Daemon) Run(ctx context.Context) error {
 	ctx, stop := context.WithCancel(ctx)
 	defer stop()
-	if err := d.ensureRegistered(ctx); err != nil {
+	if err := d.registerUntilReady(ctx); err != nil {
 		return err
 	}
 	d.refreshRuntimes(ctx)
@@ -316,6 +320,54 @@ func (d *Daemon) refreshSessionExpiry(expires time.Time) {
 }
 
 // ---------- registration ----------
+
+// LaunchAgents may initially get EHOSTUNREACH until macOS grants Local
+// Network access. Keep the process alive across transient startup failures.
+func (d *Daemon) registerUntilReady(ctx context.Context) error {
+	return d.registerWithBackoff(ctx, 3*time.Second)
+}
+
+func (d *Daemon) registerWithBackoff(ctx context.Context, delay time.Duration) error {
+	for ctx.Err() == nil {
+		err := d.ensureRegistered(ctx)
+		if err == nil {
+			return nil
+		}
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		var response *runnerHTTPError
+		if errors.As(err, &response) && (response.status == http.StatusUnauthorized || response.status == http.StatusForbidden) &&
+			os.Getenv("AGENTFLOW_RUNNER_SERVICE") == "1" {
+			// KeepAlive/Restart=always would immediately replay a rejected
+			// credential. Rebinding replaces the service and stops this one.
+			log.Printf("%v; registration paused until the service is reconfigured", err)
+			<-ctx.Done()
+			return ctx.Err()
+		}
+		if !retryRegistration(err) {
+			return err
+		}
+		log.Printf("runner registration temporarily unavailable, retrying in %s", delay)
+		if !waitContext(ctx, delay) {
+			return ctx.Err()
+		}
+		delay = min(2*delay, time.Minute)
+	}
+	return ctx.Err()
+}
+
+func retryRegistration(err error) bool {
+	var response *runnerHTTPError
+	if errors.As(err, &response) {
+		return response.status == http.StatusRequestTimeout || response.status == http.StatusTooManyRequests ||
+			(response.status >= 500 && response.status < 600)
+	}
+	var op *net.OpError
+	var network net.Error
+	return errors.As(err, &op) || errors.Is(err, syscall.EHOSTUNREACH) ||
+		(errors.As(err, &network) && network.Timeout()) || errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF)
+}
 
 func (d *Daemon) ensureRegistered(ctx context.Context) error {
 	d.registerMu.Lock()
@@ -470,6 +522,7 @@ func (d *Daemon) startHeartbeats(ctx context.Context) <-chan struct{} {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
+		defer d.checkpointGC.Close()
 		ticker := time.NewTicker(d.cfg.HeartbeatInterval)
 		defer ticker.Stop()
 		backoff := time.Second
@@ -516,6 +569,7 @@ func (d *Daemon) heartbeat(ctx context.Context) {
 	if req.RunningTasks > 0 {
 		req.Status = "busy"
 	}
+	req.CheckpointCandidates = d.checkpointGC.Candidates(d.cfg.DefaultWorkspaceRoot, d.runnerID(), time.Now())
 	hbCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
 	response, err := d.client.Heartbeat(hbCtx, req)
@@ -532,6 +586,7 @@ func (d *Daemon) heartbeat(ctx context.Context) {
 		log.Printf("heartbeat: %v", err)
 	} else {
 		d.refreshSessionExpiry(response.ExpiresAt)
+		d.checkpointGC.Discard(d.cfg.DefaultWorkspaceRoot, d.runnerID(), req.CheckpointCandidates, response.DiscardCheckpoints)
 		if d.applyRunLimit(response.RunLimit) {
 			d.wakeHeartbeat() // report the applied limit without waiting a full interval
 		}
@@ -880,7 +935,7 @@ func cleanupDockerWorkspace(ctx context.Context, workspace string) error {
 		}
 		imageOut, _ := exec.CommandContext(ctx, "docker", "inspect", "-f", "{{.Config.Image}}", id).Output()
 		image := strings.TrimSpace(string(imageOut))
-		if removeOut, removeErr := exec.CommandContext(ctx, "docker", "rm", "-f", id).CombinedOutput(); removeErr != nil {
+		if removeOut, removeErr := exec.CommandContext(ctx, "docker", "rm", "-f", "-v", id).CombinedOutput(); removeErr != nil {
 			if dockerObjectGone(string(removeOut), removeErr) {
 				continue
 			}
@@ -1425,6 +1480,18 @@ func bindInvocationCredentials(inv *domain.RunnerInvocation, bindings []runtime.
 // workspace root. Later invocations and gates reuse the existing checkout
 // (once per workspace).
 func checkoutInvocationRepositories(ctx context.Context, workspace string, inv *domain.RunnerInvocation, refreshClean ...bool) error {
+	repos := invocationRepositories(inv)
+	if len(repos) < 2 || (len(refreshClean) > 0 && refreshClean[0]) {
+		return checkoutRepositoryGroup(ctx, workspace, inv, refreshClean...)
+	}
+	return gitwork.PrepareCheckouts(ctx, workspace, invocationRepositoryContexts(inv), func(ctx context.Context, i int) error {
+		one := *inv
+		one.Repositories = repos[i : i+1 : i+1]
+		return checkoutRepositoryGroup(ctx, workspace, &one)
+	})
+}
+
+func checkoutRepositoryGroup(ctx context.Context, workspace string, inv *domain.RunnerInvocation, refreshClean ...bool) error {
 	if inv == nil {
 		return nil
 	}
@@ -1432,6 +1499,7 @@ func checkoutInvocationRepositories(ctx context.Context, workspace string, inv *
 	ctx = invocationGitHTTPContext(ctx, inv)
 	ctx = gitwork.WithWorkspaceCheckoutRoot(ctx, workspace)
 	repos := invocationRepositories(inv)
+	refresh := len(refreshClean) > 0 && refreshClean[0]
 	for i := range repos {
 		repo := repos[i]
 		if strings.TrimSpace(repo.CloneURL) == "" {
@@ -1444,37 +1512,30 @@ func checkoutInvocationRepositories(ctx context.Context, workspace string, inv *
 				return fmt.Errorf("create repository directory %s: %w", dir, err)
 			}
 		}
-		refresh := len(refreshClean) > 0 && refreshClean[0]
-		if err := checkoutRepositoryForPreparation(ctx, target, &repo, refresh); err != nil {
-			return err
-		}
-		if err := gitwork.RecordBaselineContext(ctx, target, repo.Ref); err != nil {
-			return err
-		}
-		if err := configureRepositoryGitIdentity(ctx, target, inv.GitUserName, inv.GitUserEmail); err != nil {
+		if err := prepareInvocationRepository(ctx, target, &repo, refresh, inv.GitUserName, inv.GitUserEmail); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
+func prepareInvocationRepository(ctx context.Context, target string, repo *domain.RunnerRepository, refresh bool, gitUserName, gitUserEmail string) error {
+	unlock, err := lockRepositoryCheckout(ctx, target)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	if err := checkoutRepositoryForPreparation(ctx, target, repo, refresh); err != nil {
+		return err
+	}
+	if err := gitwork.RecordBaselineContext(ctx, target, repo.Ref); err != nil {
+		return err
+	}
+	return configureRepositoryGitIdentity(ctx, target, gitUserName, gitUserEmail)
+}
+
 func configureRepositoryGitIdentity(ctx context.Context, workspace, name, email string) error {
-	name = strings.TrimSpace(name)
-	email = strings.TrimSpace(email)
-	if name == "" || email == "" {
-		return nil
-	}
-	for _, item := range []struct {
-		key, value string
-	}{
-		{key: "user.name", value: name},
-		{key: "user.email", value: email},
-	} {
-		if _, err := gitwork.C(ctx, workspace, "config", "--local", item.key, item.value); err != nil {
-			return fmt.Errorf("configure git %s: %w", item.key, err)
-		}
-	}
-	return nil
+	return gitwork.EnsureLocalIdentity(ctx, workspace, name, email)
 }
 
 func runnerTaskSandboxDriver(task domain.RunnerTask) string {
@@ -1498,6 +1559,11 @@ func safeRunnerRepoDir(dir string) string {
 // (once per workspace; later invocations and gates reuse the checkout). The
 // token, when present, authenticates private HTTPS remotes.
 func checkoutRepository(ctx context.Context, workspace string, repo *domain.RunnerRepository) error {
+	unlock, err := lockRepositoryCheckout(ctx, workspace)
+	if err != nil {
+		return err
+	}
+	defer unlock()
 	return checkoutRepositoryForPreparation(ctx, workspace, repo, false)
 }
 
@@ -1731,7 +1797,7 @@ func (d *Daemon) defaultWorkspace(taskID string) string {
 }
 
 // runnerVersion is reported at registration; it matches the module build.
-var runnerVersion = domain.RunnerVersionDockerExit
+var runnerVersion = domain.RunnerVersionEventBatches
 
 // Version returns the runner build version reported at registration.
 func Version() string { return runnerVersion }

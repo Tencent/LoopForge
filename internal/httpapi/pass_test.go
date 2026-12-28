@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"context"
 	"fmt"
 	"net/http"
 	"os"
@@ -71,7 +72,15 @@ func TestPassFailedScriptContinuesDownstreamHTTP(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = e.Cancel(run.ID) })
+	// The succeeded status is visible before the scheduler finishes cleaning
+	// its workspace. Wait for it before closing the store and removing TempDir.
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		if err := e.Drain(ctx); err != nil {
+			t.Errorf("drain pass workflow: %v", err)
+		}
+	})
 	waitRunStatus(t, s, run.ID, "failed")
 	resp := requestJSON[map[string]any](t, h, http.MethodPost, "/api/runs/"+run.ID+"/pass", map[string]any{"nodeId": "hard", "context": "脚本误报"}, http.StatusOK)
 	if ok, _ := resp["ok"].(bool); !ok {

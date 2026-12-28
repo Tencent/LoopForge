@@ -9,21 +9,20 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
-	"unicode"
 	"unicode/utf8"
+
+	"agentflow/internal/domain"
 )
 
 const Version = "1.0.0"
 
 const (
-	maxTextLen        = 4000
-	maxTitleLen       = 500
-	maxSeverityLen    = 64
-	maxFindings       = 50
-	maxRouteLabels    = 50
-	maxRouteLabelLen  = 128
-	maxAnswerOptions  = 10
-	maxAnswerLabelLen = 60
+	maxTextLen       = 4000
+	maxTitleLen      = 500
+	maxSeverityLen   = 64
+	maxFindings      = 50
+	maxRouteLabels   = 50
+	maxRouteLabelLen = 128
 )
 
 type request struct {
@@ -58,8 +57,8 @@ var inputSchema = map[string]any{
 		"reason":         map[string]any{"type": "string", "minLength": 1, "maxLength": maxTextLen},
 		"actionRequired": map[string]any{"type": "string", "maxLength": maxTextLen},
 		"answerOptions": map[string]any{
-			"type": "array", "minItems": 2, "maxItems": maxAnswerOptions, "uniqueItems": true,
-			"items":       map[string]any{"type": "string", "minLength": 1, "maxLength": maxAnswerLabelLen},
+			"type": "array", "minItems": 2, "maxItems": domain.MaxAnswerOptions, "uniqueItems": true,
+			"items":       map[string]any{"type": "string", "minLength": 1, "maxLength": domain.MaxAnswerLabelLen},
 			"description": "Optional, for human questions without a route. Offer mutually exclusive, self-contained answers in display order. The person picks one and may add a note. Keep actionRequired understandable to text-only clients.",
 		},
 		"summary": map[string]any{"type": "string", "maxLength": maxTextLen},
@@ -220,31 +219,8 @@ func decodeResult(raw json.RawMessage) (gateResult, string) {
 	return result, ""
 }
 
-// NormalizeAnswerOptions also checks result files read directly by the engine.
-func NormalizeAnswerOptions(options []string, decision string, hasRoute bool) error {
-	if options == nil {
-		return nil
-	}
-	if decision != "human" || hasRoute {
-		return fmt.Errorf("answerOptions requires a human question without a route")
-	}
-	if len(options) < 2 || len(options) > maxAnswerOptions {
-		return fmt.Errorf("answerOptions requires 2 to %d choices", maxAnswerOptions)
-	}
-	seen := make(map[string]bool)
-	for i, option := range options {
-		label := strings.TrimSpace(option)
-		if label == "" || seen[label] || utf8.RuneCountInString(label) > maxAnswerLabelLen || strings.IndexFunc(label, unicode.IsControl) >= 0 {
-			return fmt.Errorf("answerOptions must be unique, nonempty single lines of at most %d characters", maxAnswerLabelLen)
-		}
-		seen[label] = true
-		options[i] = label
-	}
-	return nil
-}
-
 func normalizeResult(result *gateResult) string {
-	if err := NormalizeAnswerOptions(result.AnswerOptions, result.Decision, len(result.Route) > 0); err != nil {
+	if err := domain.NormalizeAnswerOptions(result.AnswerOptions, result.Decision, len(result.Route) > 0); err != nil {
 		return err.Error()
 	}
 	if len(result.Route) > 0 {

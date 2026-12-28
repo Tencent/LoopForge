@@ -587,7 +587,7 @@ type runnerTaskEventRow struct {
 	TaskID string     `gorm:"column:task_id;primaryKey;size:64"`
 	Seq    int64      `gorm:"column:seq;primaryKey"`
 	Type   string     `gorm:"column:type;size:32"`
-	Data   string     `gorm:"column:data;type:text"`
+	Data   string     `gorm:"column:data;type:mediumtext"`
 	Ts     *time.Time `gorm:"column:ts"`
 }
 

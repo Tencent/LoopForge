@@ -199,6 +199,9 @@ const RunnerVersionRunLimitConcurrency = "0.13.7"
 // stopped, independently of the host-side docker exec client's exit status.
 const RunnerVersionDockerExit = "0.13.8"
 
+// RunnerVersionEventBatches delivers burst output in bounded batches.
+const RunnerVersionEventBatches = "0.13.9"
+
 const (
 	RunnerDockerExitConfirmed   = "confirmed"
 	RunnerDockerExitUnconfirmed = "unconfirmed"
@@ -333,12 +336,13 @@ const RunnerVersionCreateNewWorkBranch = "0.9.1"
 // RunnerHeartbeat reports the applied task limit separately from the owner's
 // setting. Older daemons omit MaxConcurrency. Zero means unlimited.
 type RunnerHeartbeat struct {
-	Status                 string          `json:"status"`
-	RunningTasks           int             `json:"runningTasks"`
-	MaxConcurrency         *int            `json:"maxConcurrency,omitempty"`
-	Version                string          `json:"version,omitempty"`
-	Runtimes               []RunnerRuntime `json:"runtimes,omitempty"`
-	NativeSandboxAvailable bool            `json:"nativeSandboxAvailable"`
+	CheckpointCandidates   []RunnerCheckpointCandidate `json:"checkpointCandidates,omitempty"`
+	Status                 string                      `json:"status"`
+	RunningTasks           int                         `json:"runningTasks"`
+	MaxConcurrency         *int                        `json:"maxConcurrency,omitempty"`
+	Version                string                      `json:"version,omitempty"`
+	Runtimes               []RunnerRuntime             `json:"runtimes,omitempty"`
+	NativeSandboxAvailable bool                        `json:"nativeSandboxAvailable"`
 }
 
 type Runner struct {
@@ -874,9 +878,9 @@ type RunnerRepository struct {
 	// receive intermediate node commits (it is not a shared base/integration
 	// branch). Only such repositories are touched by the work-branch actions.
 	SyncWorkBranch bool `json:"syncWorkBranch,omitempty"`
-	// IntegrateBranch is set only on integrate actions: the branch whose
-	// latest state is merged into WorkBranch. PushIntegrate additionally
-	// pushes the merged result to it (no Gongfeng MR is used).
+	// IntegrateBranch identifies a possible upstream for the read-only
+	// patch inventory. Only an integrate action merges it into WorkBranch.
+	// PushIntegrate additionally pushes the merged result to that branch.
 	IntegrateBranch string `json:"integrateBranch,omitempty"`
 	PushIntegrate   bool   `json:"pushIntegrate,omitempty"`
 	// SharedPushTarget is set on a work-branch push action when the caller asked

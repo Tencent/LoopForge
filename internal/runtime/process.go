@@ -80,6 +80,14 @@ func runCommand(cmd *exec.Cmd, sink EventSink, commands ...CommandSpec) (string,
 	// at 100ms a busy host (CI running Go and JS tests together) dropped the
 	// tail of a 50KB failure log, which is the part users need.
 	cmd.WaitDelay = processWaitDelay
+	// Give a gated CLI and its MCP children a chance to close their pipes.
+	// WaitDelay bounds an ignored TERM. The group cleanup after Wait still
+	// kills any children left behind.
+	if command.gracefulAgentStop && cmd.Cancel != nil && cmd.SysProcAttr != nil && cmd.SysProcAttr.Setpgid {
+		cmd.Cancel = func() error {
+			return syscall.Kill(-cmd.Process.Pid, syscall.SIGTERM)
+		}
+	}
 	// Start launches the stdout/stderr copy goroutines. Hold the writers' lock
 	// until process.started is delivered so the sink stays serialized and the
 	// event always precedes the first output line.
