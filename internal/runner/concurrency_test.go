@@ -65,6 +65,12 @@ func TestPersonalRunnerFollowsWorkspaceLimit(t *testing.T) {
 		gate := d.workspaceGate(runID)
 		gate.Lock()
 		gates = append(gates, gate)
+		if err := s.PutRun(domain.Run{
+			ID: runID, Status: "running",
+			ExecutionContext: domain.TelemetryContext{ExecutionMode: domain.ExecutionModeRunner, ExecutionRunnerID: id, ResponsibleUserID: 1},
+		}); err != nil {
+			t.Fatal(err)
+		}
 		if err := s.PutRunnerTask(domain.RunnerTask{
 			ID: fmt.Sprintf("task-%d", i), RunID: runID, RunnerID: id, Workspace: "runs/" + runID,
 			Provider: mockProviderKind, CreatedAt: time.Now().Add(time.Duration(i) * time.Second),
