@@ -358,8 +358,15 @@ function issueOutcome(i){
   return{key:'idle',short:'未开始',title:'尚未执行',body:'触发后会按 LOOP 执行。未绑定仓库时会先确认绑定。'};
 }
 function issueIdForRun(runId){
-  const run=(state.data.runs||[]).find(r=>r.id===runId)||(state.activeRun?.id===runId?state.activeRun:null);
-  return run?.executionContext?.issueId||(state.data.tasks||[]).find(t=>t.runId===runId)?.issueId||null
+  const runs=new Map((state.data.runs||[]).map(r=>[r.id,r]));
+  if(state.activeRun?.id&&!runs.has(state.activeRun.id))runs.set(state.activeRun.id,state.activeRun);
+  const seen=new Set(), tasks=state.data.tasks||[];
+  let id=runId;
+  while(id&&!seen.has(id)){seen.add(id);const run=runs.get(id);if(!run)break;
+    const issueId=run.executionContext?.issueId||(tasks.find(t=>t.runId===id)?.issueId);if(issueId)return issueId;
+    id=run.executionContext?.parentRunId;
+  }
+  return null;
 }
 function gongfengIssueClosed(i){
   return String(i?.source||'').toLowerCase()==='gongfeng' && String(i?.externalRef?.externalState||'').toLowerCase()==='closed';

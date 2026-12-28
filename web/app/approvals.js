@@ -901,7 +901,7 @@ function bindApprovalBatch(){
 // only the card shell changes here; #approvalsView CSS reorders their buttons.
 function approvalCardHTML(r){
   const nodeId=waitingNodeId(r),node=r.workflowSnapshot?.nodes?.find(n=>n.id===nodeId);
-  const task=(state.data.tasks||[]).find(t=>t.runId===r.id),issue=task&&(state.data.issues||[]).find(i=>i.id===task.issueId);
+  const issue=(state.data.issues||[]).find(i=>i.id===issueIdForRun(r.id));
   const alignRun=r.workflowId==='scheduled-baseline-align'||r.workflowSnapshot?.id==='scheduled-baseline-align';
   const repoName=r.repository?.name;
   const title=alignRun
