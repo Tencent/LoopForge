@@ -69,6 +69,13 @@ func TestIssueSaveContractOffersSOPMode(t *testing.T) {
 		}
 	}
 	body := contractObject(contractObject(ToolInputSchema(save)["properties"])["body"])
+	// Some CLI tool adapters read the outer type without resolving allOf.
+	if body["type"] != "object" {
+		t.Fatalf("issues_save must advertise an object body, got %v", body["type"])
+	}
+	if err := ValidateToolInput(save, map[string]any{"body": `{"projectId":"p","title":"t"}`}); err == nil {
+		t.Fatal("issues_save accepted a stringified body")
+	}
 	found := false
 	for _, part := range body["allOf"].([]any) {
 		if mode, ok := contractObject(contractObject(part)["properties"])["sopMode"]; ok {
