@@ -130,7 +130,9 @@ func inheritIssueRepositoryBaselines(issue *domain.Issue, previous domain.Issue,
 	}
 	issue.RepositoryBaseBranches = make(map[string]string)
 	for _, id := range ids {
-		if baseline := previous.RepositoryBaseBranches[id]; baseline != "" {
+		// An explicit continued branch replaces a saved baseline for this
+		// repository. An explicit baseline map is validated separately.
+		if baseline := previous.RepositoryBaseBranches[id]; baseline != "" && issue.WorkBranchForRepository(id) == "" {
 			issue.RepositoryBaseBranches[id] = baseline
 		}
 	}

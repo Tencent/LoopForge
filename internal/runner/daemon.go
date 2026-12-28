@@ -1329,6 +1329,7 @@ func invocationRepositoryContexts(inv *domain.RunnerInvocation) []domain.Reposit
 			WorkspaceDir:              repository.Dir,
 			CloneURL:                  repository.CloneURL,
 			BaseBranch:                repository.Ref,
+			ExplicitBaseBranch:        repository.ExplicitBaseBranch,
 			WorkBranch:                repository.WorkBranch,
 			RequireExistingWorkBranch: repository.RequireExistingWorkBranch,
 			CreateNewWorkBranch:       repository.CreateNewWorkBranch,
