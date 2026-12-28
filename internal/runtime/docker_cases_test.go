@@ -327,8 +327,8 @@ esac
 		if readErr != nil {
 			t.Fatal(readErr)
 		}
-		if !strings.Contains(string(data), "rm -f box") {
-			t.Fatalf("expected failed container cleanup, calls:\n%s", data)
+		if !strings.Contains(string(data), "rm -f -v box\n") {
+			t.Fatalf("expected failed container cleanup including anonymous volumes, calls:\n%s", data)
 		}
 	})
 }

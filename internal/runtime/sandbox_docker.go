@@ -1170,7 +1170,7 @@ func (s *dockerSandbox) start(ctx context.Context, mode dockerStartMode) error {
 	}
 	if p.Privileged {
 		if err := preparePrivilegedDockerCgroup(ctx, name); err != nil {
-			_ = exec.Command("docker", "rm", "-f", name).Run()
+			_ = removeDockerContainer(context.Background(), name)
 			dropEphemeralDockerImage(s.builtImage)
 			s.builtImage = ""
 			s.started = false
