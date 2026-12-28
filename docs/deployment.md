@@ -132,6 +132,25 @@ The target creates its own credentials and database. To upgrade, repeat the expo
 
 For a private registry, mirror the matching platform, MySQL and browser images and set their tagged references in `.env` using `LOOPFORGE_IMAGE`, `LOOPFORGE_MYSQL_IMAGE`, and `AGENTFLOW_BROWSER_IMAGE`. Older platform releases without a published browser image need a separately built sidecar, or `AGENTFLOW_BROWSER=off`. Prepare images and packages for optional CLIs, custom Dockerfiles and stdio MCPs in advance. In private deployments, use models, repositories and MCP services that the selected execution machine can reach.
 
+### Runner checkpoint storage
+
+Upgrade all API and worker instances before rolling out Runner 0.13.9. A run pinned to a compatible Runner stores its compressed workspace in `.loopforge-checkpoints` under the Runner's original workspace root. By default this is `~/.agentflow-runner/workspace/.loopforge-checkpoints`. Changing the workspace location for new runs leaves this location unchanged. Keep it on a persistent, private filesystem that supports file locks and hard links.
+
+The platform keeps the machine binding, archive key, byte count, SHA-256 and save status. It can restore the files only through the original Runner. Back up its identity, workspace bindings and checkpoint directory together with MySQL while writers are paused. An offline, missing or damaged Runner can prevent recovery. Reinstalling a Runner under the same display name does not restore its identity.
+
+| Setting | Where to set it | Default | Effect |
+| --- | --- | --- | --- |
+| `LOOPFORGE_RUNNER_CHECKPOINT_MAX_MIB` | Runner process environment, e.g. systemd `Environment=` or launchd `EnvironmentVariables` | 20480 | Compressed files and staging data share the limit in this root. Set 0 for future saves to MySQL. Local reads remain available. |
+| `AGENTFLOW_RUNNER_CHECKPOINT_RETENTION_DAYS` | Platform API, or Compose `.env` | 0 | Keep referenced snapshots indefinitely. A value from 1 to 36500 enables irreversible expiry of eligible history. |
+
+Restart the affected processes after changing settings. The quota covers checkpoint files only. Reserve space for live checkouts, caches, temporary restore files and both generations during replacement. Each checkpoint still allows up to 512 MiB compressed, 2 GiB expanded and 100,000 entries. If saving fails or a changed archive will not fit, the workspace and previous checkpoint stay in place. Free space or increase the limit for the next retry. Identical content reuses the verified file.
+
+Every sweep checks up to 64 directory entries per heartbeat and pauses for an hour after a full pass. An interrupted staging file can be removed after an hour. For completed files at least an hour old the platform must confirm that the generation is unused. With expiry enabled, only reclaimed, successful standalone runs past the configured inactivity window qualify. Workspaces, follow-up conversations, shared sessions, waiting or failed runs and active leases are protected. Expired history reports an explicit restore error. Keep expiry disabled if you need unlimited history.
+
+Older Runners, platform execution and runs without a fixed machine keep using the database. Existing inline and chunked archives remain readable. A successful local save replaces that run's previous database payload. There is no bulk migration.
+
+Before retiring a Runner or reverting the platform, set its limit to 0, restart the compatible Runner, restore each required workspace and let it save again. Check for remaining references with `SELECT run_id, archive_bytes FROM run_workspace_checkpoints WHERE archive_id LIKE 'rc1%'`. A setting change alone does not convert idle history. Wait for garbage collection before uninstalling. Leave the compatible Runner and platform in place while any required local-only references remain.
+
 ### Reusing checkout and image preparation
 
 The Docker sandbox reuses images for identical Dockerfiles and build-context files. Host-side Git preparation for new runs uses a private repository cache where available. Each checkout authenticates to its remote and is independent of the cache after preparation. Repository settings can select a preferred sandbox for LOOPs configured to choose a sandbox automatically. All repositories in one run share that run’s sandbox.
@@ -430,7 +449,7 @@ Allow space for the indexes, temporary files and replicated changes. Each index 
 2. Inspect [Runner event storage](#large-runner-events) before resuming high-volume output. If the existing `runner_task_events.data` type is `TEXT`, schedule migration 058 in a maintenance window for events above 65,535 bytes. The [workspace indexes](#optional-workspace-sweep-indexes) in 060 are optional. Neither script is required to start the platform. Retain your existing [binary log policy](#mysql-binary-log-retention) until you have checked recovery and replication needs.
 3. Once the images are published, check out `v0.4.7`. Review any `LOOPFORGE_IMAGE` and `AGENTFLOW_BROWSER_IMAGE` overrides, then run `./start.sh pull`. Check `/api/health?ready=1`. Update [connected execution machines](conversation-native-cli.md) to Runner 0.13.9. Older Runners can still connect but do not include the new checkout and event delivery fixes.
 4. Check a previous conversation, a restored workspace and a small LOOP through completion before resuming dispatch. If a client requires full payloads for large tasks, see the [Runner task list](api/orchestration.md) and opt in with `?includePayload=true`.
-5. To roll back, drain work again, restore the previous checkout, image overrides and Runner binaries, then run `./start.sh pull` and repeat the checks. Keep any widened event column. Narrowing it could truncate new events. Restore a backup only as a coordinated recovery procedure.
+5. Before rolling back, complete the [Runner checkpoint migration](#runner-checkpoint-storage). Drain work again, restore the previous checkout, image overrides and Runner binaries, then run `./start.sh pull` and repeat the checks. Keep any widened event column. Narrowing it could truncate new events. Restore a backup only as a coordinated recovery procedure.
 
 To keep repository preparation serial, set `AGENTFLOW_REPOSITORY_CLONE_CONCURRENCY=1` where checkouts run. By default up to two independent fresh checkouts can run at once. Existing or shared paths keep their ordering. A quiet executor has a 30-minute inactivity limit (`AGENTFLOW_SOP_NODE_STALL_TIMEOUT`). Set it to `0` if long silent commands are expected. A separate 15-second grace period applies after a valid new gate submission. Use `AGENTFLOW_GATE_SUBMIT_GRACE=0` to disable it. The total agent runtime limit (`AGENTFLOW_AGENT_TIMEOUT`) is disabled by default.
 

@@ -188,8 +188,9 @@ func (c *Client) Register(ctx context.Context, bootstrapToken string, req Regist
 type HeartbeatRequest = domain.RunnerHeartbeat
 
 type HeartbeatResponse struct {
-	ExpiresAt time.Time `json:"expiresAt"`
-	RunLimit  *int      `json:"runLimit,omitempty"`
+	DiscardCheckpoints []string  `json:"discardCheckpoints,omitempty"`
+	ExpiresAt          time.Time `json:"expiresAt"`
+	RunLimit           *int      `json:"runLimit,omitempty"`
 }
 
 func (c *Client) Heartbeat(ctx context.Context, req HeartbeatRequest) (*HeartbeatResponse, error) {

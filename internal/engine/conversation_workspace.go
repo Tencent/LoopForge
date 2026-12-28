@@ -266,6 +266,9 @@ func (e *Engine) ensureConversationWorkspace(ctx context.Context, id, token stri
 		return repo.ErrWorkspaceInUse
 	}
 	ctx = WithConversationWorkspaceToken(ctx, token, id)
+	if meta.Expired() {
+		return repo.ErrCheckpointExpired
+	}
 	if err := e.repo.MarkWorkspaceFollowUp(id, token, time.Now().UTC()); err != nil {
 		return err
 	}

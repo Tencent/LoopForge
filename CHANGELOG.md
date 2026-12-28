@@ -5,6 +5,7 @@ Platform releases use `vX.Y.Z` tags and publish `ghcr.io/tencent/loopforge`. Loo
 ## 0.4.7 — Self-hosted scheduling, storage and Runner reliability
 
 - Runner task claims and expiration skip busy work. Scheduler recovery and run lists read less history, and completed work releases capacity more reliably.
+- Runner 0.13.9 can keep compressed checkpoints on the execution machine. Back up the original Runner directory with the database. Review [capacity, retention and downgrade instructions](docs/deployment.md#runner-checkpoint-storage) before upgrading.
 - Unchanged workspace checkpoints avoid duplicate writes. Cleanup preserves recoverable work and retries failed Runner cleanup. New bundled MySQL installations use a three-day binary log retention period and a 64 MiB rotation target. Upgrades preserve the current policy.
 - Independent repositories can be prepared in parallel. Shared checkouts serialize Git writes, and branch checks avoid enumerating unrelated history when the required refs are known.
 - Runner 0.13.9 batches bursts of output. Agent execution distinguishes inactivity from a valid gate submission. The administration task list omits large payloads unless requested with `?includePayload=true`.

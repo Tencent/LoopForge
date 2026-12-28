@@ -1163,6 +1163,13 @@ func (r *RunnersRepo) DeregisterRunner(id string, now time.Time) error {
 		if _, err := r.lockRunner(tx, id); err != nil {
 			return err
 		}
+		var refs int64
+		if err := tx.Model(&WorkspaceCheckpoint{}).Where("archive_id LIKE ?", domain.RunnerCheckpointPrefix(id)+"%").Limit(1).Count(&refs).Error; err != nil {
+			return err
+		}
+		if refs != 0 {
+			return ErrRunnerHasCheckpoints
+		}
 		var rows []runnerTaskRow
 		if err := tx.Where("runner_id = ? AND status = ?", id, domain.RunnerTaskQueued).Find(&rows).Error; err != nil {
 			return err

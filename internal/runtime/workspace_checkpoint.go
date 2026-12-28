@@ -715,6 +715,7 @@ func (w *checkpointBoundedWriter) Write(p []byte) (int, error) {
 // retrying unchanged files cannot resolve on its own.
 func IsPermanentWorkspaceCheckpointError(message string) bool {
 	for _, needle := range []string{
+		"runner checkpoint quota exceeded",
 		"workspace checkpoint exceeds size limit",
 		"workspace checkpoint exceeds expanded size limit",
 		"workspace checkpoint exceeds file count limit",

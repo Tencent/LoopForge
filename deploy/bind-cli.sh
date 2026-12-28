@@ -417,6 +417,19 @@ fi
 
 # ---------- 卸载 ----------
 if [[ "$UNINSTALL" == "1" ]]; then
+  # A local archive can be the only remaining copy. Do not stop the
+  # service if it still needs a heartbeat to confirm garbage collection.
+  protect_runner_checkpoints() {
+    [[ -d "$RUNNER_HOME" ]] || return 0
+    local entry
+    # A custom workspace can be nested anywhere inside the tree removed below.
+    entry=$(find "$RUNNER_HOME" -path '*/.loopforge-checkpoints/*.tgz*' -print -quit) ||
+      fail "无法检查本地快照，已保留配置和数据。"
+    if [[ -n "$entry" ]]; then
+      fail "执行机器仍有本地快照。请先迁移快照或删除对应运行，等待清理完成后再卸载。"
+    fi
+  }
+  protect_runner_checkpoints
   info "停止并移除 agentflow-runner..."
 
   # 先停止 daemon，避免注销 API 返回后存活进程立即用 bootstrap token
@@ -430,6 +443,7 @@ if [[ "$UNINSTALL" == "1" ]]; then
   fi
   pkill -f 'agentflow-runner -server' >/dev/null 2>&1 || true
 
+  protect_runner_checkpoints
   # 先从 state.json 读取 server URL 和 session token，直接调 API 注销机器。
   # 这样不依赖 daemon 二进制版本：即使 daemon 是旧版（没有主动注销逻辑），
   # 服务端也能立即感知并删除机器记录。
@@ -443,11 +457,14 @@ if [[ "$UNINSTALL" == "1" ]]; then
       fi
       if [[ -n "$SERVER_FROM_STATE" ]]; then
         info "通知平台注销机器..."
-        curl -fsSL -X POST -H "Authorization: Bearer $SESSION_TOKEN" \
+        status=$(curl -sS -o /dev/null -w '%{http_code}' -X POST -H "Authorization: Bearer $SESSION_TOKEN" \
           -H "Content-Type: application/json" -d '{}' \
-          "$SERVER_FROM_STATE/runners/deregister" >/dev/null 2>&1 \
-          && info "平台已注销机器" \
-          || info "通知平台失败（可能是网络问题，服务端会通过心跳超时自动清理）"
+          "$SERVER_FROM_STATE/runners/deregister" 2>/dev/null || true)
+        case "$status" in
+          2??) info "平台已注销机器" ;;
+          409) fail "平台仍有受保护的执行机器快照，已保留配置和数据，请重新启动 Runner 后处理。" ;;
+          *) info "通知平台失败，请稍后确认机器状态" ;;
+        esac
       fi
     fi
   fi

@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"os"
 	"slices"
+	"strconv"
 	"strings"
 	stdsync "sync"
 	"time"
@@ -438,6 +439,10 @@ func (h *runnersHandlers) runnerRemove(c *gin.Context) {
 		return
 	}
 	if err := h.repo.DeregisterRunner(runner.ID, time.Now().UTC()); err != nil && err != repo.ErrRunnerNotFound {
+		if errors.Is(err, repo.ErrRunnerHasCheckpoints) {
+			c.JSON(http.StatusConflict, map[string]string{"error": err.Error()})
+			return
+		}
 		c.JSON(http.StatusInternalServerError, map[string]string{"error": err.Error()})
 		return
 	}
@@ -806,6 +811,10 @@ func (h *runnersHandlers) runnerDeregister(c *gin.Context) {
 		return
 	}
 	if err := h.repo.DeregisterRunner(runner.ID, time.Now().UTC()); err != nil {
+		if errors.Is(err, repo.ErrRunnerHasCheckpoints) {
+			c.JSON(http.StatusConflict, map[string]string{"error": err.Error()})
+			return
+		}
 		if err == repo.ErrRunnerNotFound {
 			c.JSON(http.StatusOK, map[string]bool{"ok": true})
 			return
@@ -968,6 +977,18 @@ func (h *runnersHandlers) runnerHeartbeat(c *gin.Context) {
 		return
 	}
 	response := map[string]any{"ok": true, "serverTime": now, "expiresAt": expires}
+	if len(input.CheckpointCandidates) > 0 {
+		var retention time.Duration
+		if days, err := strconv.Atoi(os.Getenv("AGENTFLOW_RUNNER_CHECKPOINT_RETENTION_DAYS")); err == nil && days > 0 && days <= 36500 {
+			retention = time.Duration(days) * 24 * time.Hour
+		}
+		// Collection is best effort. A busy row must not stall liveness.
+		ctx, cancel := context.WithTimeout(c.Request.Context(), time.Second)
+		defer cancel()
+		if keys, err := h.repo.RunnerCheckpointGarbage(ctx, runner.ID, input.CheckpointCandidates, now, retention); err == nil && len(keys) > 0 {
+			response["discardCheckpoints"] = keys
+		}
+	}
 	if runner.OwnerUserID > 0 {
 		response["runLimit"] = runner.RunLimit
 	}

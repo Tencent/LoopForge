@@ -67,6 +67,7 @@ type Daemon struct {
 	workspacePreparation sync.Map
 	workspaceTerminals   runtime.TerminalPool
 	checkpointTransfers  runtime.CheckpointTransfers
+	checkpointGC         runtime.CheckpointSweep
 	workspaceGates       sync.Map // run ID -> *sync.RWMutex; fences manual writes locally
 	workspaceRequests    runtime.WorkspaceRequestSlots
 	workspaceRoots       *workspaceRoots
@@ -521,6 +522,7 @@ func (d *Daemon) startHeartbeats(ctx context.Context) <-chan struct{} {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
+		defer d.checkpointGC.Close()
 		ticker := time.NewTicker(d.cfg.HeartbeatInterval)
 		defer ticker.Stop()
 		backoff := time.Second
@@ -567,6 +569,7 @@ func (d *Daemon) heartbeat(ctx context.Context) {
 	if req.RunningTasks > 0 {
 		req.Status = "busy"
 	}
+	req.CheckpointCandidates = d.checkpointGC.Candidates(d.cfg.DefaultWorkspaceRoot, d.runnerID(), time.Now())
 	hbCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
 	response, err := d.client.Heartbeat(hbCtx, req)
@@ -583,6 +586,7 @@ func (d *Daemon) heartbeat(ctx context.Context) {
 		log.Printf("heartbeat: %v", err)
 	} else {
 		d.refreshSessionExpiry(response.ExpiresAt)
+		d.checkpointGC.Discard(d.cfg.DefaultWorkspaceRoot, d.runnerID(), req.CheckpointCandidates, response.DiscardCheckpoints)
 		if d.applyRunLimit(response.RunLimit) {
 			d.wakeHeartbeat() // report the applied limit without waiting a full interval
 		}

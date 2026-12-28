@@ -170,6 +170,9 @@ func (d *Daemon) readRunnerWorkspace(ctx context.Context, request domain.RunnerW
 				}
 			}
 		}
+		if request.CheckpointTransfer != nil && request.CheckpointTransfer.LocalKey != "" {
+			return d.localCheckpoint(ctx, root, request)
+		}
 		return d.checkpointTransfers.Handle(ctx, root, request)
 	}
 	if (request.Operation == domain.RunnerWorkspaceOperationRestore || request.Operation == domain.RunnerWorkspaceOperationCheckpoint) && d.workspaceTerminals.HasRunScope(request.RunID) {

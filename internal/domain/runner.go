@@ -336,12 +336,13 @@ const RunnerVersionCreateNewWorkBranch = "0.9.1"
 // RunnerHeartbeat reports the applied task limit separately from the owner's
 // setting. Older daemons omit MaxConcurrency. Zero means unlimited.
 type RunnerHeartbeat struct {
-	Status                 string          `json:"status"`
-	RunningTasks           int             `json:"runningTasks"`
-	MaxConcurrency         *int            `json:"maxConcurrency,omitempty"`
-	Version                string          `json:"version,omitempty"`
-	Runtimes               []RunnerRuntime `json:"runtimes,omitempty"`
-	NativeSandboxAvailable bool            `json:"nativeSandboxAvailable"`
+	CheckpointCandidates   []RunnerCheckpointCandidate `json:"checkpointCandidates,omitempty"`
+	Status                 string                      `json:"status"`
+	RunningTasks           int                         `json:"runningTasks"`
+	MaxConcurrency         *int                        `json:"maxConcurrency,omitempty"`
+	Version                string                      `json:"version,omitempty"`
+	Runtimes               []RunnerRuntime             `json:"runtimes,omitempty"`
+	NativeSandboxAvailable bool                        `json:"nativeSandboxAvailable"`
 }
 
 type Runner struct {

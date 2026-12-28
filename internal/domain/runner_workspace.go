@@ -168,11 +168,15 @@ type WorkspaceImageBuildProgress struct {
 }
 
 type WorkspaceCheckpointTransfer struct {
-	ID     string `json:"id,omitempty"`
-	Size   int64  `json:"size,omitempty"`
-	SHA256 string `json:"sha256,omitempty"`
-	Offset int64  `json:"offset,omitempty"`
-	Data   []byte `json:"data,omitempty"`
+	// An optional offer on export. Older peers ignore these fields and
+	// return their usual transfer ID. No body accompanies a local receipt.
+	LocalKey    string `json:"localKey,omitempty"`
+	PreviousKey string `json:"previousKey,omitempty"`
+	ID          string `json:"id,omitempty"`
+	Size        int64  `json:"size,omitempty"`
+	SHA256      string `json:"sha256,omitempty"`
+	Offset      int64  `json:"offset,omitempty"`
+	Data        []byte `json:"data,omitempty"`
 }
 
 func (r RunnerWorkspaceRequest) IsBrowserPreview() bool {
