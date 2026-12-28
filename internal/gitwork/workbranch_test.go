@@ -266,10 +266,11 @@ func TestExistingWorkBranchLeaseRejectsConcurrentDeletion(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(checkout, "local.txt"), []byte("local work\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	// Git invokes pre-push after discovering the remote. Removing the ref
-	// here simulates a deletion between the strict preflight and update.
+	// The remote runs its update hook just before moving the ref. Removing
+	// the ref here simulates a deletion between the strict preflight and
+	// update without relying on hooks in the checkout.
 	hook := "#!/bin/sh\ngit --git-dir='" + strings.ReplaceAll(remote, "'", "'\\''") + "' update-ref -d refs/heads/feature/existing\n"
-	if err := os.WriteFile(filepath.Join(checkout, ".git", "hooks", "pre-push"), []byte(hook), 0o700); err != nil {
+	if err := os.WriteFile(filepath.Join(remote, "hooks", "update"), []byte(hook), 0o700); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := PushExistingWorkBranch(context.Background(), checkout, "feature/existing", "local work"); err == nil {
