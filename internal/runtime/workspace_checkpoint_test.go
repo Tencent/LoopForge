@@ -408,7 +408,7 @@ func TestRestoreWorkspaceCheckpointReplacesEmptyAndRuntimeOnlyDirectoryAtomicall
 	})
 }
 
-func TestCheckpointGitTrackerTimeoutsDegradeToUntracked(t *testing.T) {
+func TestCheckpointGitTrackerTimeoutKeepsPotentiallyTrackedEdits(t *testing.T) {
 	root := t.TempDir()
 	repo := filepath.Join(root, "repo")
 	if err := os.MkdirAll(filepath.Join(repo, ".git"), 0o700); err != nil {
@@ -451,8 +451,8 @@ func TestCheckpointGitTrackerTimeoutsDegradeToUntracked(t *testing.T) {
 	if got, err := os.ReadFile(filepath.Join(dest, "repo", "app.txt")); err != nil || string(got) != "app" {
 		t.Fatalf("expected repo/app.txt restored, got %q (%v)", got, err)
 	}
-	if _, err := os.Lstat(filepath.Join(dest, "repo", "node_modules", "pkg", "index.js")); !os.IsNotExist(err) {
-		t.Fatalf("expected timed-out git index lookup to degrade and skip node_modules, err=%v", err)
+	if got, err := os.ReadFile(filepath.Join(dest, "repo", "node_modules", "pkg", "index.js")); err != nil || string(got) != "tracked" {
+		t.Fatalf("lost a potentially tracked file after a Git timeout: %q (%v)", got, err)
 	}
 }
 
@@ -499,5 +499,33 @@ func TestReplaceRestoredWorkspaceRollsBackOnConcurrentWrite(t *testing.T) {
 	}
 	if _, snapErr := os.Lstat(filepath.Join(root, "from-snapshot.txt")); !os.IsNotExist(snapErr) {
 		t.Fatalf("stage snapshot leaked into target after rollback: %v", snapErr)
+	}
+}
+
+func TestIsPermanentWorkspaceCheckpointError(t *testing.T) {
+	for _, msg := range []string{
+		"workspace checkpoint exceeds size limit; keep original workspace",
+		"workspace checkpoint request failed (HTTP 409): workspace checkpoint exceeds size limit; keep original workspace",
+		"workspace checkpoint request failed (HTTP 409): workspace checkpoint exceeds expanded size limit",
+		"workspace checkpoint request failed (HTTP 409): workspace checkpoint exceeds file count limit",
+		"workspace checkpoint request failed (HTTP 409): external Git worktree metadata cannot be checkpointed: work/repo/.git",
+		"unsupported checkpoint file: work/sock",
+		"git output exceeds limit",
+	} {
+		if !IsPermanentWorkspaceCheckpointError(msg) {
+			t.Fatalf("expected permanent checkpoint error: %q", msg)
+		}
+	}
+	for _, msg := range []string{
+		"",
+		"runner offline",
+		"workspace checkpoint request failed (HTTP 503): runner workspace unavailable",
+		"file does not exist: a file disappeared during export",
+		"workspace is in use",
+		"workspace terminal is still active",
+	} {
+		if IsPermanentWorkspaceCheckpointError(msg) {
+			t.Fatalf("unexpected permanent checkpoint error: %q", msg)
+		}
 	}
 }

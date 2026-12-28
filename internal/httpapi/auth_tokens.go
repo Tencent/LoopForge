@@ -53,7 +53,12 @@ type tokenHandlers struct {
 // sign-in flow. Token-management handlers always enforce interactive login.
 func (h *tokenHandlers) userAccessAuth() gin.HandlerFunc {
 	return func(c *gin.Context) {
-		if c.Request.Method == http.MethodOptions {
+		// These GET routes are already public and never consume a user.
+		// A cookie lookup here would make liveness depend on SQL and
+		// could block readiness before its bounded PingContext.
+		probe := c.Request.Method == http.MethodGet &&
+			(c.FullPath() == "/api/health" || c.FullPath() == "/runners/health")
+		if c.Request.Method == http.MethodOptions || probe {
 			c.Next()
 			return
 		}
@@ -133,6 +138,11 @@ func (d deps) requestUser(r *http.Request, allowBearer bool) (*auth.User, bool) 
 	}
 	if allowBearer {
 		if raw, ok := bearerToken(r); ok {
+			// Runner sessions are not user API tokens. Return no user and
+			// let the machine handler verify the session and task ownership.
+			if strings.HasPrefix(raw, runnerSessionTokenPrefix) && isRunnerAgentPath(r.URL.Path) {
+				return nil, false
+			}
 			sum := sha256.Sum256([]byte(raw))
 			token, valid := d.repo.ActiveAPITokenByHash(hex.EncodeToString(sum[:]), time.Now().UTC())
 			if valid {

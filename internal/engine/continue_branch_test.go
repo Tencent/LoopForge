@@ -178,13 +178,13 @@ func TestGitHTTPRepositoryRequiresCompatibleRunner(t *testing.T) {
 
 func TestExplicitBaseBranchRequiresCompatibleRunner(t *testing.T) {
 	repositories := []domain.RepositoryContext{{RepositoryID: "repo", BaseBranch: "release/1.0", ExplicitBaseBranch: true}}
-	for _, version := range []string{"0.9.1", "0.13.8"} {
+	for _, version := range []string{"0.9.1", "0.13.8", "0.13.9"} {
 		err := runnerRepositoryCapabilityError(domain.Runner{RunnerVersion: version}, repositories)
-		if err == nil || !strings.Contains(err.Error(), "0.13.9") {
-			t.Fatalf("Runner %s should require an upgrade to 0.13.9: %v", version, err)
+		if err == nil || !strings.Contains(err.Error(), "0.13.10") {
+			t.Fatalf("Runner %s should require an upgrade to 0.13.10: %v", version, err)
 		}
 	}
-	if err := runnerRepositoryCapabilityError(domain.Runner{RunnerVersion: "0.13.9"}, repositories); err != nil {
+	if err := runnerRepositoryCapabilityError(domain.Runner{RunnerVersion: "0.13.10"}, repositories); err != nil {
 		t.Fatal(err)
 	}
 }

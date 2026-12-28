@@ -12,6 +12,7 @@ import (
 	"agentflow/internal/domain"
 
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 // EvolutionRepo owns asset evolution state: autonomy policies, findings,
@@ -56,7 +57,11 @@ func (r *EvolutionRepo) assetTx(kind, id string, fn func(*EvolutionRepo) error) 
 	}
 	return r.DB.Transaction(func(tx *gorm.DB) error {
 		row := evoAssetGateRow{AssetKind: kind, AssetID: id}
-		if _, err := insertIgnore(tx, "evo_asset_gates", map[string]any{"asset_kind": kind, "asset_id": id}); err != nil {
+		// Match lockAdmissionGate. On MySQL the duplicate branch of this
+		// upsert acquires an exclusive record lock. INSERT IGNORE would give
+		// concurrent callers shared locks that deadlock on the FOR UPDATE
+		// below. SQLite retains ON CONFLICT DO NOTHING.
+		if err := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&row).Error; err != nil {
 			return err
 		}
 		if err := r.locking(tx.Where("asset_kind = ? AND asset_id = ?", kind, id)).Take(&row).Error; err != nil {

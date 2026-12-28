@@ -172,8 +172,51 @@ func (r *ExecutorRunner) Run(ctx context.Context, sb Sandbox, invocationID strin
 		lastActivity.Store(time.Now().UnixNano())
 		adapter.Handle(event)
 	}
+	var gateResult chan *AgentStop
+	var dockerExit string
+	gateCtx, stopGate := context.WithCancel(execCtx)
+	defer stopGate()
+	if stop := WatchAgentGate(gateCtx, sb.Workspace(), options.GateResultPath); stop != nil {
+		gateResult = make(chan *AgentStop, 1)
+		command.gracefulAgentStop = true
+		if driver == domain.SandboxDriverDocker {
+			command.runnerDockerExit = &dockerExit
+		}
+		go func() {
+			select {
+			case reason := <-stop:
+				cancel()
+				gateResult <- &reason
+			case <-gateCtx.Done():
+				gateResult <- PendingAgentStop(stop)
+			}
+		}()
+	}
 	raw, err := sb.Exec(execCtx, command, handleEvent)
-	adapter.finishCodeBuddyStream()
+	stopGate()
+	var stopped *AgentStop
+	if gateResult != nil {
+		stopped = <-gateResult
+	}
+	adapter.finishProcessStream()
+	// A valid gate cannot acknowledge process exit.
+	// A failed supervisor stop or an interrupted unsupervised Docker exec
+	// must block all automatic retries, including protocol-drain races.
+	if command.runnerDockerExit != nil && (dockerExit == domain.RunnerDockerExitUnconfirmed ||
+		execCtx.Err() != nil && dockerExit != domain.RunnerDockerExitConfirmed) {
+		return clipExecutorOutput(strings.TrimSpace(adapter.VisibleOutput())), ErrAgentExitUnconfirmed
+	}
+	if stopped != nil {
+		output := clipExecutorOutput(strings.TrimSpace(adapter.VisibleOutput()))
+		if ctx.Err() != nil {
+			return output, ctx.Err()
+		}
+		stopped.Report(adapter.emit)
+		if stopped.Err != nil {
+			return output, stopped.Err
+		}
+		stoppedAfterDrain.Store(true)
+	}
 	if stalledOut.Load() && ctx.Err() == nil {
 		return clipExecutorOutput(strings.TrimSpace(adapter.VisibleOutput())), fmt.Errorf("executor produced no output for %s (stall timeout)", stallTimeout)
 	}
@@ -302,6 +345,7 @@ func (r *ExecutorRunner) PrepareRemote(workspace string, inv RemoteInvocation) (
 		command.HookOutput = compiled.HookOutput
 	}
 	command = WithCommandEnvironment(command, hookExecutionEnvironment(inv.Options.Repositories))
+	command.gracefulAgentStop = inv.Options.GateResultPath != ""
 	return &PreparedRemote{Command: withBwrapManagedCLI(command, driver)}, nil
 }
 

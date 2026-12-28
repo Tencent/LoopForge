@@ -66,8 +66,12 @@ func (c *Client) taskArtifactRequest(ctx context.Context, method, taskID, action
 
 // Retrying the transfer leaves the already executed workload untouched.
 func retryTaskTransfer(ctx context.Context, transfer func() error) error {
+	return retryFailedTransfer(ctx, transfer(), transfer)
+}
+
+// Accept the first error separately so the caller can bound only retries.
+func retryFailedTransfer(ctx context.Context, err error, transfer func() error) error {
 	for attempt := 0; ; attempt++ {
-		err := transfer()
 		if err == nil || attempt == 2 || ctx.Err() != nil || errors.Is(err, ErrUnauthorized) || errors.Is(err, ErrTaskLeaseLost) {
 			return err
 		}
@@ -82,5 +86,6 @@ func retryTaskTransfer(ctx context.Context, transfer func() error) error {
 			return ctx.Err()
 		case <-timer.C:
 		}
+		err = transfer()
 	}
 }

@@ -356,8 +356,8 @@ func (h *assistantHandlers) workflowDeleteWarnings(id string) []string {
 		out = append(out, "通用模板不可删除，如需修改请直接保存新版本")
 	}
 	running := 0
-	for _, run := range h.repo.Runs() {
-		if run.WorkflowID == id && (run.Status == "running" || run.Status == "waiting") {
+	for _, run := range h.repo.ActiveWorkflowRuns(id) {
+		if run.Status == "running" || run.Status == "waiting" {
 			running++
 		}
 	}
