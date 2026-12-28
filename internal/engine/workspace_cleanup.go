@@ -322,7 +322,8 @@ func (e *Engine) cleanupCancelledRunBranches(run domain.Run) {
 	defer cancel()
 	for _, rc := range run.RepositoryContexts() {
 		branch := strings.TrimSpace(rc.WorkBranch)
-		if branch == "" || !rc.CreateNewWorkBranch || rc.ReadOnly || rc.RequireExistingWorkBranch || branch == strings.TrimSpace(rc.BaseBranch) {
+		base := repositoryBaseBranch(rc)
+		if branch == "" || !rc.CreateNewWorkBranch || rc.ReadOnly || rc.RequireExistingWorkBranch || branch == base {
 			continue
 		}
 		dir, ok := workspaceRepoDir(ownerRoot, rc.WorkspaceDir)
@@ -333,7 +334,7 @@ func (e *Engine) cleanupCancelledRunBranches(run domain.Run) {
 		if _, err := os.Stat(filepath.Join(dir, ".git")); err != nil {
 			continue
 		}
-		if deleted, err := gitwork.CleanupLocalSOPBranch(ctx, dir, branch, rc.BaseBranch); err != nil {
+		if deleted, err := gitwork.CleanupLocalSOPBranch(ctx, dir, branch, base); err != nil {
 			log.Printf("cleanup cancelled local branch %s in %s: %v", branch, dir, err)
 		} else if deleted {
 			log.Printf("cleaned cancelled local branch %s in %s", branch, dir)

@@ -225,7 +225,7 @@ func (w *workspaceInspection) patchBaseline(recorded string, repo domain.Reposit
 	// Move forward only, never sideways to a different line of history.
 	best := recorded
 	for i, name := range []string{integration, base} {
-		if (i > 0 && name == integration) || !domain.ValidGitBranchName(name) || domain.SameGitBranch(name, repo.WorkBranch) {
+		if (i > 0 && name == integration) || !domain.ValidGitBranchName(name) || domain.NormalizeBranchName(name) == domain.NormalizeBranchName(repo.WorkBranch) {
 			continue
 		}
 		sha := w.remoteTip("refs/remotes/origin/" + name)

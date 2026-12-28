@@ -47,6 +47,17 @@ type AgentStop struct {
 	submitted time.Time
 }
 
+// PendingAgentStop preserves a stop already issued when process exit wins
+// the select. Never wait for a future deadline after the process has exited.
+func PendingAgentStop(stop <-chan AgentStop) *AgentStop {
+	select {
+	case reason := <-stop:
+		return &reason
+	default:
+		return nil
+	}
+}
+
 // Report records the reason for the requested stop on the event sink.
 func (s AgentStop) Report(emit EventSink) {
 	if emit == nil {
@@ -96,22 +107,28 @@ func sameGateFile(a, b os.FileInfo) bool {
 func WatchAgentGate(ctx context.Context, workspace, rel string) <-chan AgentStop {
 	grace := procwatch.DurationEnv("AGENTFLOW_GATE_SUBMIT_GRACE", 15*time.Second)
 	timeout := procwatch.DurationEnv(AgentTimeoutEnv, 0)
-	if (grace == 0 && timeout == 0) || workspace == "" || !domain.SafeWorkspaceRelPath(rel) {
+	if (grace == 0 && timeout == 0) || !domain.SafeWorkspaceRelPath(rel) {
 		return nil
 	}
-	root, err := os.OpenRoot(workspace)
-	if err != nil {
-		return nil
-	}
-	path := filepath.FromSlash(rel)
-	initial, _ := root.Lstat(path)
-	stop := make(chan AgentStop, 1)
 	start := time.Now()
+	var root *os.Root
+	var initial os.FileInfo
+	path := filepath.FromSlash(rel)
+	if grace > 0 && workspace != "" {
+		root, _ = os.OpenRoot(workspace)
+		if root != nil {
+			initial, _ = root.Lstat(path)
+		}
+	}
+	if root == nil && timeout == 0 {
+		return nil
+	}
+	stop := make(chan AgentStop, 1)
 	go func() {
-		defer root.Close()
-		interval := min(time.Second, max(25*time.Millisecond, grace/2))
-		if grace == 0 {
-			interval = time.Second
+		interval := timeout
+		if root != nil {
+			defer root.Close()
+			interval = min(time.Second, max(25*time.Millisecond, grace/2))
 		}
 		timer := time.NewTimer(interval)
 		defer timer.Stop()
@@ -120,7 +137,7 @@ func WatchAgentGate(ctx context.Context, workspace, rel string) <-chan AgentStop
 		for {
 			now := time.Now()
 			wait := interval
-			if timeout > 0 && pending.decision == "" {
+			if timeout > 0 {
 				wait = min(wait, timeout-now.Sub(start))
 			}
 			if pending.decision != "" {
@@ -133,17 +150,25 @@ func WatchAgentGate(ctx context.Context, workspace, rel string) <-chan AgentStop
 			case <-timer.C:
 			}
 			now = time.Now()
+			if timeout > 0 && now.Sub(start) >= timeout {
+				stop <- AgentStop{Err: fmt.Errorf("%w after %s (%s)", ErrAgentTimeout, timeout, AgentTimeoutEnv)}
+				return
+			}
+			if root == nil {
+				continue
+			}
 			info, _ := root.Lstat(path)
 			if !sameGateFile(info, observed) {
 				observed = info
-				pending = AgentStop{}
+				var decision string
 				if !sameGateFile(info, initial) {
 					if result := readAgentGate(root, path, info); result != nil {
-						if grace == 0 {
-							return
-						}
-						pending = AgentStop{decision: result.Decision, submitted: now}
+						decision = result.Decision
 					}
+				}
+				// Rewriting the same decision must not extend the grace period.
+				if decision != pending.decision {
+					pending = AgentStop{decision: decision, submitted: now}
 				}
 			}
 			if pending.decision != "" {
@@ -156,10 +181,6 @@ func WatchAgentGate(ctx context.Context, workspace, rel string) <-chan AgentStop
 				}
 				observed = nil
 				pending = AgentStop{}
-			}
-			if timeout > 0 && now.Sub(start) >= timeout {
-				stop <- AgentStop{Err: fmt.Errorf("%w after %s (%s)", ErrAgentTimeout, timeout, AgentTimeoutEnv)}
-				return
 			}
 		}
 	}()

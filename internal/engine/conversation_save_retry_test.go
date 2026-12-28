@@ -90,7 +90,8 @@ func TestWorkspaceSaveLeaseChecksOwnerAndExpiry(t *testing.T) {
 		name      string
 		remaining time.Duration
 	}{
-		{"expired", -time.Minute}, {"near expiry", time.Second}, {"long lease", time.Hour},
+		{"expired", -time.Minute}, {"near expiry", time.Second},
+		{"publication margin", conversationSaveTimeout + 5*time.Second}, {"long lease", time.Hour},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			e, id := checkpointFixture(t)
@@ -112,7 +113,7 @@ func TestWorkspaceSaveLeaseChecksOwnerAndExpiry(t *testing.T) {
 				t.Fatal(err)
 			}
 			meta, _ := e.repo.WorkspaceCheckpoint(id)
-			if meta.SavedAt == nil || meta.LeaseUntil == nil || meta.LeaseUntil.Before(now.Add(conversationSaveTimeout)) || meta.LeaseUntil.Before(expiry) {
+			if meta.SavedAt == nil || meta.LeaseUntil == nil || meta.LeaseUntil.Before(now.Add(conversationSaveTimeout+30*time.Second)) || meta.LeaseUntil.Before(expiry) {
 				t.Fatal("lease unavailable for publication or shortened")
 			}
 			next, _, err := e.repo.BeginWorkspaceUsePreemptingSave(id, time.Now().UTC())

@@ -129,5 +129,8 @@ func PrepareCheckouts(ctx context.Context, root string, repos []domain.Repositor
 			return err
 		}
 	}
-	return ctx.Err()
+	if next < len(repos) {
+		return ctx.Err()
+	}
+	return nil
 }

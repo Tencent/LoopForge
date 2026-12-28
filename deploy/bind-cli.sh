@@ -321,6 +321,7 @@ start_background_runner() {
     echo 'child=0'
     echo 'trap '\''if [[ "$child" != 0 ]]; then kill "$child" 2>/dev/null || true; fi; exit 0'\'' TERM INT'
     echo "export PATH=$(shell_quote "$USER_PATH")"
+    echo 'export AGENTFLOW_RUNNER_SERVICE=1'
     echo "export AGENTFLOW_GATE_MCP_BINARY=$(shell_quote "$GATE_BINARY_PATTERN")"
     echo 'while true; do'
     printf '  %s' "$(shell_quote "$BINARY")"
@@ -339,9 +340,24 @@ start_background_runner() {
   info "安装完成，已在后台运行。日志: ${RUNNER_HOME}/runner.log"
 }
 
+# Keep the installed arguments (including the workspace path) on upgrade.
+add_service_marker() {
+  local file="$1" marker="$2" address="$3"
+  grep -qxF "$marker" "$file" && return 0
+  TEMP_BINARY=$(mktemp "${file}.XXXXXX")
+  sed "${address}a\\
+$marker
+" "$file" > "$TEMP_BINARY"
+  grep -qxF "$marker" "$TEMP_BINARY" || fail "无法更新服务标识，已保留原配置"
+  if [[ "$file" == "$BACKGROUND_SCRIPT" ]]; then chmod 700 "$TEMP_BINARY"; fi
+  mv -f "$TEMP_BINARY" "$file"
+  TEMP_BINARY=""
+}
+
 restart_background_runner() {
   [[ -x "$BACKGROUND_SCRIPT" ]] || fail "未找到后台启动脚本，无法原地升级"
   stop_background_runner
+  add_service_marker "$BACKGROUND_SCRIPT" 'export AGENTFLOW_RUNNER_SERVICE=1' '1'
   launch_background_wrapper
   install_background_reboot_hook
   info "已原地升级并重启后台进程；机器绑定和工作区保持不变"
@@ -421,7 +437,21 @@ if [[ "$UNINSTALL" == "1" ]]; then
   # service if it still needs a heartbeat to confirm garbage collection.
   protect_runner_checkpoints() {
     [[ -d "$RUNNER_HOME" ]] || return 0
-    local entry
+    local entry workspace=""
+    if [[ -f "$ENV_FILE" ]]; then
+      workspace=$(sed -n 's/^AGENTFLOW_RUNNER_WORKSPACE=//p' "$ENV_FILE") ||
+        fail "无法检查工作区配置，已保留配置和数据。"
+    fi
+    if [[ -n "$workspace" ]]; then
+      [[ ! -L "$workspace/.loopforge-checkpoints" ]] || fail "无法安全检查本地快照，已保留配置和数据。"
+      [[ "$workspace" == /* && -d "$workspace" && -x "$workspace" ]] ||
+        fail "无法访问自定义工作区，已保留配置和数据。请确认挂载后重试。"
+      if [[ -d "$workspace/.loopforge-checkpoints" ]]; then
+        entry=$(find "$workspace/.loopforge-checkpoints" -name '*.tgz*' -print -quit) ||
+          fail "无法检查自定义工作区的本地快照，已保留配置和数据。"
+        [[ -z "$entry" ]] || fail "自定义工作区仍有本地快照。请先迁移快照或删除对应运行，等待清理完成后再卸载。"
+      fi
+    fi
     # A custom workspace can be nested anywhere inside the tree removed below.
     entry=$(find "$RUNNER_HOME" -path '*/.loopforge-checkpoints/*.tgz*' -print -quit) ||
       fail "无法检查本地快照，已保留配置和数据。"
@@ -448,25 +478,23 @@ if [[ "$UNINSTALL" == "1" ]]; then
   # 这样不依赖 daemon 二进制版本：即使 daemon 是旧版（没有主动注销逻辑），
   # 服务端也能立即感知并删除机器记录。
   if [[ -f "$STATE_FILE" ]]; then
-    SERVER_FROM_STATE=$(sed -n 's/.*"serverUrl"\s*:\s*"\([^"]*\)".*/\1/p' "$STATE_FILE" 2>/dev/null || true)
-    SESSION_TOKEN=$(sed -n 's/.*"sessionToken"\s*:\s*"\([^"]*\)".*/\1/p' "$STATE_FILE" 2>/dev/null || true)
-    if [[ -n "$SESSION_TOKEN" ]]; then
-      # 从 env 文件读取 server URL（state.json 里可能没有 serverUrl）
-      if [[ -z "$SERVER_FROM_STATE" ]] && [[ -f "$ENV_FILE" ]]; then
-        SERVER_FROM_STATE=$(sed -n 's/^AGENTFLOW_SERVER_URL=//p' "$ENV_FILE" 2>/dev/null | head -1 || true)
-      fi
-      if [[ -n "$SERVER_FROM_STATE" ]]; then
-        info "通知平台注销机器..."
-        status=$(curl -sS -o /dev/null -w '%{http_code}' -X POST -H "Authorization: Bearer $SESSION_TOKEN" \
-          -H "Content-Type: application/json" -d '{}' \
-          "$SERVER_FROM_STATE/runners/deregister" 2>/dev/null || true)
-        case "$status" in
-          2??) info "平台已注销机器" ;;
-          409) fail "平台仍有受保护的执行机器快照，已保留配置和数据，请重新启动 Runner 后处理。" ;;
-          *) info "通知平台失败，请稍后确认机器状态" ;;
-        esac
-      fi
+    SERVER_FROM_STATE=$(sed -n 's/.*"serverUrl"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$STATE_FILE" 2>/dev/null || true)
+    SESSION_TOKEN=$(sed -n 's/.*"sessionToken"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$STATE_FILE" 2>/dev/null || true)
+    [[ -n "$SESSION_TOKEN" ]] || fail "无法读取执行机器身份，已保留配置和数据。"
+    # 从 env 文件读取 server URL（state.json 里可能没有 serverUrl）
+    if [[ -z "$SERVER_FROM_STATE" ]] && [[ -f "$ENV_FILE" ]]; then
+      SERVER_FROM_STATE=$(sed -n 's/^AGENTFLOW_SERVER_URL=//p' "$ENV_FILE" 2>/dev/null | head -1 || true)
     fi
+    [[ -n "$SERVER_FROM_STATE" ]] || fail "无法确定平台地址，已保留配置和数据。"
+    info "通知平台注销机器..."
+    status=$(curl -sS --max-time 30 -o /dev/null -w '%{http_code}' -X POST -H "Authorization: Bearer $SESSION_TOKEN" \
+      -H "Content-Type: application/json" -d '{}' \
+      "$SERVER_FROM_STATE/runners/deregister" 2>/dev/null) || status=000
+    case "$status" in
+      2??) info "平台已注销机器" ;;
+      409) fail "平台仍有受保护的执行机器快照，已保留配置和数据，请重新启动 Runner 后处理。" ;;
+      *) fail "无法确认平台注销（HTTP $status），已保留执行机器身份、配置和数据。请检查平台地址和连接后重试。" ;;
+    esac
   fi
 
   if [[ "$OS" == "darwin" ]]; then
@@ -942,6 +970,8 @@ if [[ "$UPGRADE" == "1" ]]; then
     info "已原地升级并重启 launchd 服务；机器绑定和工作区保持不变"
   elif [[ "$OS" == "linux" && -f "$UNIT" ]] && linux_has_systemd; then
     require_systemd_user_bus
+    add_service_marker "$UNIT" 'Environment=AGENTFLOW_RUNNER_SERVICE=1' '/^\[Service\]$/'
+    systemctl --user daemon-reload
     systemctl --user restart agentflow-runner.service
     info "已原地升级并重启 systemd 服务；机器绑定和工作区保持不变"
   elif [[ "$OS" == "linux" && -x "$BACKGROUND_SCRIPT" ]]; then

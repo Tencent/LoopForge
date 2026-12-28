@@ -70,6 +70,22 @@ func TestCheckoutWorkersOnlyForNewIndependentSiblings(t *testing.T) {
 	}
 }
 
+func TestCheckoutCancellationAfterLastSuccess(t *testing.T) {
+	t.Setenv(cloneConcurrencyEnv, "2")
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	var finished atomic.Int32
+	err := PrepareCheckouts(ctx, t.TempDir(), freshRepositories(2), func(context.Context, int) error {
+		if finished.Add(1) == 2 {
+			cancel()
+		}
+		return nil
+	})
+	if err != nil || finished.Load() != 2 {
+		t.Fatalf("completed checkouts: %v", err)
+	}
+}
+
 func TestCheckoutWorkersBoundAndJoin(t *testing.T) {
 	t.Setenv(cloneConcurrencyEnv, "2")
 	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)

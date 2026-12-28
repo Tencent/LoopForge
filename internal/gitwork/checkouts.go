@@ -213,12 +213,18 @@ func CleanupLocalSOPBranch(ctx context.Context, dir, branch, fallbackBranch stri
 		return false, nil
 	}
 	current, _ := checkoutGit(ctx, dir, "symbolic-ref", "--quiet", "HEAD")
+	args := []string{"branch", "-d", "--", branch}
 	if current == "refs/heads/"+branch {
 		if _, err := checkoutGit(ctx, dir, "checkout", "--quiet", fallbackBranch, "--"); err != nil {
 			return false, err
 		}
+	} else if current != "refs/heads/"+fallbackBranch && !strings.Contains(branch, "=") {
+		// Check merged status against the verified base for this command only.
+		// Keep Git's protection for branches checked out in another worktree.
+		args = append([]string{"-c", "branch." + branch + ".remote=.",
+			"-c", "branch." + branch + ".merge=refs/heads/" + fallbackBranch}, args...)
 	}
-	if _, err := checkoutGit(ctx, dir, "branch", "-d", "--", branch); err != nil {
+	if _, err := checkoutGit(ctx, dir, args...); err != nil {
 		return false, err
 	}
 	return true, nil

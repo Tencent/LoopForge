@@ -96,6 +96,63 @@ func TestAgentTimeoutIsExplicitAndSpecific(t *testing.T) {
 	})
 }
 
+func TestAgentDeadlineSurvivesGateChanges(t *testing.T) {
+	for _, grace := range []string{"0", "5s", "unavailable", "touch"} {
+		t.Run(grace, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				dir := t.TempDir()
+				delay := grace
+				if grace == "unavailable" {
+					dir, delay = filepath.Join(dir, "missing"), "1s"
+				} else if grace == "touch" {
+					delay = "200ms"
+				}
+				t.Setenv("AGENTFLOW_GATE_SUBMIT_GRACE", delay)
+				t.Setenv(AgentTimeoutEnv, "2s")
+				stop := WatchAgentGate(t.Context(), dir, "gate.json")
+				for i := range 22 {
+					if grace != "unavailable" {
+						p := filepath.Join(dir, "gate.json")
+						if err := os.WriteFile(p, []byte(`{"decision":"pass","reason":"done"}`), 0600); err != nil {
+							t.Fatal(err)
+						}
+						ts := time.Unix(100+int64(i), 0)
+						if err := os.Chtimes(p, ts, ts); err != nil {
+							t.Fatal(err)
+						}
+					}
+					time.Sleep(100 * time.Millisecond)
+					synctest.Wait()
+					select {
+					case got := <-stop:
+						if grace == "touch" {
+							if got.decision != "pass" || i > 3 {
+								t.Fatalf("unchanged decision did not settle: %+v", got)
+							}
+						} else if !IsAgentTimeout(got.Err) || i != 19 {
+							t.Fatalf("deadline at tick %d: %+v", i, got)
+						}
+						return
+					default:
+					}
+				}
+				t.Fatal("no stop within the configured limit")
+			})
+		})
+	}
+}
+
+func TestPendingAgentStopPreservesDeadlineOnProcessExit(t *testing.T) {
+	stop := make(chan AgentStop, 1)
+	stop <- AgentStop{Err: ErrAgentTimeout}
+	if got := PendingAgentStop(stop); got == nil || !IsAgentTimeout(got.Err) {
+		t.Fatalf("lost deadline on exit: %v", got)
+	}
+	if PendingAgentStop(stop) != nil || PendingAgentStop(nil) != nil {
+		t.Fatal("replayed a consumed or disabled deadline")
+	}
+}
+
 func TestAgentGateParserPreservesValidation(t *testing.T) {
 	for _, raw := range []string{
 		`{"decision":"pass","reason":" "}`,

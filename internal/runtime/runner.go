@@ -172,9 +172,12 @@ func (r *ExecutorRunner) Run(ctx context.Context, sb Sandbox, invocationID strin
 		lastActivity.Store(time.Now().UnixNano())
 		adapter.Handle(event)
 	}
-	var gateStop atomic.Pointer[AgentStop]
+	var gateResult chan *AgentStop
 	var dockerExit string
-	if stop := WatchAgentGate(execCtx, sb.Workspace(), options.GateResultPath); stop != nil {
+	gateCtx, stopGate := context.WithCancel(execCtx)
+	defer stopGate()
+	if stop := WatchAgentGate(gateCtx, sb.Workspace(), options.GateResultPath); stop != nil {
+		gateResult = make(chan *AgentStop, 1)
 		command.gracefulAgentStop = true
 		if driver == domain.SandboxDriverDocker {
 			command.runnerDockerExit = &dockerExit
@@ -182,13 +185,19 @@ func (r *ExecutorRunner) Run(ctx context.Context, sb Sandbox, invocationID strin
 		go func() {
 			select {
 			case reason := <-stop:
-				gateStop.Store(&reason)
 				cancel()
-			case <-execCtx.Done():
+				gateResult <- &reason
+			case <-gateCtx.Done():
+				gateResult <- PendingAgentStop(stop)
 			}
 		}()
 	}
 	raw, err := sb.Exec(execCtx, command, handleEvent)
+	stopGate()
+	var stopped *AgentStop
+	if gateResult != nil {
+		stopped = <-gateResult
+	}
 	adapter.finishProcessStream()
 	// A valid gate cannot acknowledge process exit.
 	// A failed supervisor stop or an interrupted unsupervised Docker exec
@@ -197,7 +206,7 @@ func (r *ExecutorRunner) Run(ctx context.Context, sb Sandbox, invocationID strin
 		execCtx.Err() != nil && dockerExit != domain.RunnerDockerExitConfirmed) {
 		return clipExecutorOutput(strings.TrimSpace(adapter.VisibleOutput())), ErrAgentExitUnconfirmed
 	}
-	if stopped := gateStop.Load(); stopped != nil {
+	if stopped != nil {
 		output := clipExecutorOutput(strings.TrimSpace(adapter.VisibleOutput()))
 		if ctx.Err() != nil {
 			return output, ctx.Err()

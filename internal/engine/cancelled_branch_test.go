@@ -77,4 +77,11 @@ func TestCancellationPreservesExistingBranchInSharedCheckout(t *testing.T) {
 	if got := git("rev-parse", "--verify", "refs/heads/feature/existing"); got != want {
 		t.Fatalf("local tip=%s want %s", got, want)
 	}
+	git("checkout", "-qb", "feature/empty", "main")
+	rc := &run.Repositories[0]
+	rc.BaseBranch, rc.DefaultBranch, rc.WorkBranch = "", "main", "feature/empty"
+	e.cleanupCancelledRunBranches(run)
+	if got := git("branch", "--list", rc.WorkBranch); got != "" {
+		t.Fatalf("empty branch based on default not reclaimed: %s", got)
+	}
 }

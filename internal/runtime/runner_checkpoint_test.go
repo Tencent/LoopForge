@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -151,5 +152,13 @@ func TestRunnerCheckpointSweepFences(t *testing.T) {
 	sweep.Discard(base, owner, batch, []string{ref.Key})
 	if _, err := os.Stat(filepath.Join(dir, old)); !os.IsNotExist(err) {
 		t.Fatal("confirmed garbage retained")
+	}
+	offer := domain.WorkspaceCheckpointTransfer{LocalKey: domain.NewRunnerCheckpointKey(owner)}
+	_, err = SaveRunnerCheckpoint(t.Context(), base, t.TempDir(), owner, "new", offer, 8)
+	if !errors.Is(err, ErrRunnerCheckpointQuota) || !strings.Contains(err.Error(), "4 bytes from other Runner identities") {
+		t.Fatalf("missing rebind diagnostic: %v", err)
+	}
+	if b, err := os.ReadFile(filepath.Join(dir, other)); err != nil || string(b) != "file" {
+		t.Fatal("quota recovery lost another Runner's copy")
 	}
 }

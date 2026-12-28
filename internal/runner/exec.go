@@ -124,6 +124,10 @@ func (d *Daemon) executeSandboxProcess(ctx context.Context, task domain.RunnerTa
 			stoppedAfterDrain = true
 			cancel()
 		case completed := <-done:
+			if reason := flowruntime.PendingAgentStop(gateStop); reason != nil && !canceled && !stalledOut {
+				reason.Report(batcher.addObservation)
+				gateErr = reason.Err
+			}
 			err := batcher.protocolProcessError(completed.err, stoppedAfterDrain)
 			if gateErr != nil {
 				err = gateErr
@@ -448,6 +452,10 @@ func (d *Daemon) executeHostCommand(ctx context.Context, task domain.RunnerTask,
 				terminateProcessGroup(cmd, processDone)
 			}
 		case <-processDone:
+			if reason := flowruntime.PendingAgentStop(gateStop); reason != nil && !canceled && !stalledOut {
+				reason.Report(batcher.addObservation)
+				gateErr = reason.Err
+			}
 			err := batcher.protocolProcessError(processErr, stoppedAfterDrain)
 			if gateErr != nil {
 				err = gateErr

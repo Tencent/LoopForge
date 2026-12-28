@@ -29,7 +29,8 @@ func (e *Engine) saveConversationWorkspace(ctx context.Context, run domain.Run, 
 			return err
 		}
 		now := time.Now().UTC()
-		if until.Before(now.Add(conversationSaveTimeout)) {
+		// Leave time for publication and the final ownership check after export.
+		if until.Before(now.Add(conversationSaveTimeout + 30*time.Second)) {
 			if err := e.repo.RenewWorkspaceUse(run.ID, token, now); err != nil {
 				return fmt.Errorf("renew workspace save lease: %w", err)
 			}

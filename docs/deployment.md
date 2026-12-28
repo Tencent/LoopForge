@@ -149,7 +149,11 @@ Every sweep checks up to 64 directory entries per heartbeat and pauses for an ho
 
 Older Runners, platform execution and runs without a fixed machine keep using the database. Existing inline and chunked archives remain readable. A successful local save replaces that run's previous database payload. There is no bulk migration.
 
+The checkpoint limit applies to the whole workspace root across rebindings. Only the owning Runner can ask the platform to release its files. If a quota error reports bytes from other identities, keep the original state and archive directory together. Restore the original binding and migrate the required history before retiring it. If that identity is unavailable, preserve its files and use a separate root for the new Runner on a volume with adequate free space. Do not delete old archives based on age alone.
+
 Before retiring a Runner or reverting the platform, set its limit to 0, restart the compatible Runner, restore each required workspace and let it save again. Check for remaining references with `SELECT run_id, archive_bytes FROM run_workspace_checkpoints WHERE archive_id LIKE 'rc1%'`. A setting change alone does not convert idle history. Wait for garbage collection before uninstalling. Leave the compatible Runner and platform in place while any required local-only references remain.
+
+Uninstall checks both the installation tree and the configured custom workspace. If the platform cannot confirm deregistration, the script keeps the Runner identity, binaries and configuration. Verify the canonical platform address and connectivity, restart the service if needed and retry. The script does not forward the session token through redirects.
 
 ### Reusing checkout and image preparation
 
@@ -357,7 +361,9 @@ Use `-admin` only when granting platform administration. Running the command aga
 
 The upstream process roles remain `-role api`, `-role worker` and `-role all`. API and worker instances must share the MySQL database and configuration appropriate to their deployment. Set `AGENTFLOW_CONTROL_TOKEN`, `AGENTFLOW_CONTROL_URL` and `AGENTFLOW_WORKER_URL` when separating control and execution. Set `AGENTFLOW_PLATFORM_MCP_URL` to the actual platform URL reachable from execution containers.
 
-After a gated LOOP Agent submits a valid result, its CLI has 15 seconds to exit before the executor stops it. The engine still applies the submitted decision and verification checks. If OpenCode exits without a final usage report, LoopForge records the token counts it received for completed steps as a partial usage update. The in-flight step may be missing. Set `AGENTFLOW_GATE_SUBMIT_GRACE=0` to disable this fallback. To limit a gated Agent that never submits a result, set `AGENTFLOW_AGENT_TIMEOUT` to a duration such as `2h`. The total deadline is disabled by default and is separate from the silence timeout. An explicit timeout or an unconfirmed Docker exit requires manual review before retrying.
+After a gated LOOP Agent submits a valid result, its CLI has 15 seconds to exit before the executor stops it. Rewriting the same decision leaves that grace period unchanged. The engine still applies the submitted decision and verification checks. Set `AGENTFLOW_GATE_SUBMIT_GRACE=0` to disable this fallback. Set `AGENTFLOW_AGENT_TIMEOUT` to a duration such as `2h` to cap total runtime, including the grace period. This deadline still applies when the fallback is disabled. It is disabled by default and separate from the silence timeout. An explicit timeout or an unconfirmed Docker exit requires manual review before retrying.
+
+If OpenCode exits without a final usage report, LoopForge records the token counts it received for completed steps as a partial usage update. The in-flight step may be missing.
 
 Set these variables on the machine running the CLI. The bundled Compose platform reads them from `.env`. A personal Runner reads its own service environment.
 

@@ -135,6 +135,7 @@ func TestPatchBaselineUsesOnlyIntegratedUpstream(t *testing.T) {
 	target := domain.RepositoryContext{BaseBranch: "main", IntegrateBranch: "integrate", WorkBranch: "work"}
 	want(target, f.integrate)
 	want(domain.RepositoryContext{DefaultBranch: "integrate"}, f.integrate)
+	want(domain.RepositoryContext{BaseBranch: "integrate", WorkBranch: "Integrate"}, f.integrate)
 	want(domain.RepositoryContext{BaseBranch: "integrate", IntegrateBranch: "integrate"}, f.integrate)
 	want(domain.RepositoryContext{BaseBranch: "main"}, f.recorded)
 	want(domain.RepositoryContext{BaseBranch: "missing"}, f.recorded)

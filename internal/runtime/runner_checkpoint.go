@@ -90,22 +90,29 @@ func (w *checkpointBudget) Write(p []byte) (int, error) {
 	return w.file.Write(p)
 }
 
-func checkpointRemaining(ctx context.Context, dir *os.File, limit int64) (int64, error) {
+func checkpointRemaining(ctx context.Context, dir *os.File, limit int64, runnerID string) (int64, int64, error) {
+	// The limit belongs to the physical directory. A rebind must neither
+	// reset that limit nor grant permission to discard the previous files.
+	prefix := domain.RunnerCheckpointPrefix(runnerID)
+	var otherBytes int64
 	for {
 		if err := ctx.Err(); err != nil {
-			return 0, err
+			return 0, 0, err
 		}
 		entries, err := dir.Readdir(256)
 		for _, entry := range entries {
 			if entry.Mode().IsRegular() {
 				limit -= entry.Size()
+				if _, key, ok := strings.Cut(entry.Name(), "."); ok && strings.HasPrefix(key, "rc1") && !strings.HasPrefix(key, prefix) {
+					otherBytes += entry.Size()
+				}
 			}
 		}
 		if err == io.EOF {
-			return limit, nil
+			return limit, otherBytes, nil
 		}
 		if err != nil {
-			return 0, err
+			return 0, 0, err
 		}
 	}
 }
@@ -128,7 +135,7 @@ func SaveRunnerCheckpoint(ctx context.Context, base, workspace, runnerID, runID 
 	if err = flockExclusive(ctx, lock); err != nil {
 		return zero, err
 	}
-	left, err := checkpointRemaining(ctx, lock, limit)
+	left, otherBytes, err := checkpointRemaining(ctx, lock, limit, runnerID)
 	if err != nil {
 		return zero, err
 	}
@@ -153,6 +160,9 @@ func SaveRunnerCheckpoint(ctx context.Context, base, workspace, runnerID, runID 
 		}
 	}
 	if budget.left < 0 {
+		if otherBytes > 0 {
+			return zero, fmt.Errorf("%w (%d bytes from other Runner identities, check .loopforge-checkpoints and restore the original binding before cleanup)", ErrRunnerCheckpointQuota, otherBytes)
+		}
 		return zero, ErrRunnerCheckpointQuota
 	}
 	if err = f.Sync(); err != nil {
