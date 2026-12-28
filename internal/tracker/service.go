@@ -2,6 +2,7 @@ package tracker
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"maps"
@@ -14,6 +15,9 @@ import (
 
 	"agentflow/internal/domain"
 )
+
+// ErrSyncInProgress reports that another tracker pull owns the sync lock.
+var ErrSyncInProgress = errors.New("sync already in progress")
 
 // Service orchestrates bidirectional sync between the local store and external
 // issue trackers (Gongfeng issues + TAPD stories).
@@ -29,6 +33,9 @@ type Service struct {
 	mrCache               sync.Map
 	landedOnDefault       sync.Map
 	logs                  []domain.SyncLog
+	projectLogs           map[string][]domain.SyncLog
+	roundProjectLogs      map[string][]domain.SyncLog
+	projectResults        map[string]projectSyncResult
 	logsMu                sync.Mutex
 	syncing               bool
 	syncMu                sync.Mutex
@@ -39,6 +46,16 @@ type Service struct {
 	mrStopCh              chan struct{}
 	deliveryReconcileOnce sync.Once
 	projectAuth           ProjectAuthStore
+	// configMu makes the configured MCP clients, sources and project auth
+	// store atomic with respect to concurrent sync requests.
+	configMu  sync.RWMutex
+	syncRound string
+}
+
+type projectSyncResult struct {
+	at      time.Time
+	status  string
+	message string
 }
 
 type syncConfigHolder struct {
@@ -98,6 +115,12 @@ func (s *Service) Configure(cfg domain.SyncConfig) {
 
 // ConfigureWithCatalog binds Gongfeng/TAPD clients from catalog MCP assets.
 func (s *Service) ConfigureWithCatalog(cfg domain.SyncConfig, servers []domain.MCPServerDefinition) {
+	s.configMu.Lock()
+	defer s.configMu.Unlock()
+	s.configureWithCatalogLocked(cfg, servers)
+}
+
+func (s *Service) configureWithCatalogLocked(cfg domain.SyncConfig, servers []domain.MCPServerDefinition) {
 	s.cfg.Set(cfg)
 	gf := bindTrackerMCP("gongfeng", cfg, servers, s.authToken)
 	tapd := bindTrackerMCP("tapd", cfg, servers, s.authToken)
@@ -117,39 +140,60 @@ func (s *Service) ConfigureWithCatalog(cfg domain.SyncConfig, servers []domain.M
 // ConfigureWithStore enables project-aware authentication. Tracker calls then
 // resolve the target project's MCP asset and call it as its Owner.
 func (s *Service) ConfigureWithStore(cfg domain.SyncConfig, store ProjectAuthStore) {
+	s.configMu.Lock()
+	defer s.configMu.Unlock()
 	s.projectAuth = store
 	servers := []domain.MCPServerDefinition(nil)
 	if store != nil {
 		servers = store.MCPServers()
 	}
-	s.ConfigureWithCatalog(cfg, servers)
+	s.configureWithCatalogLocked(cfg, servers)
+}
+
+func (s *Service) configSnapshot() (auth ProjectAuthStore, gongfeng, tapd *MCPClient, gfSource, tapdSource string) {
+	s.configMu.RLock()
+	defer s.configMu.RUnlock()
+	return s.projectAuth, s.gongfeng, s.tapd, s.gfSource, s.tapdSource
+}
+
+func (s *Service) projectAuthStore() ProjectAuthStore {
+	s.configMu.RLock()
+	defer s.configMu.RUnlock()
+	return s.projectAuth
+}
+
+func (s *Service) standaloneGongfengClient() *MCPClient {
+	s.configMu.RLock()
+	defer s.configMu.RUnlock()
+	return s.gongfeng
 }
 
 func (s *Service) trackerClientForProject(kind, projectID string) (*MCPClient, string, error) {
-	if s.projectAuth == nil {
+	auth, gongfeng, tapd, gfSource, tapdSource := s.configSnapshot()
+	if auth == nil {
 		if strings.EqualFold(strings.TrimSpace(kind), "tapd") {
-			if s.tapd == nil {
-				return nil, s.tapdSource, fmt.Errorf("tapd client not configured")
+			if tapd == nil {
+				return nil, tapdSource, fmt.Errorf("tapd client not configured")
 			}
-			return s.tapd, s.tapdSource, nil
+			return tapd, tapdSource, nil
 		}
-		if s.gongfeng == nil {
-			return nil, s.gfSource, fmt.Errorf("gongfeng client not configured")
+		if gongfeng == nil {
+			return nil, gfSource, fmt.Errorf("gongfeng client not configured")
 		}
-		return s.gongfeng, s.gfSource, nil
+		return gongfeng, gfSource, nil
 	}
-	project, ok := s.projectAuth.Project(strings.TrimSpace(projectID))
+	project, ok := auth.Project(strings.TrimSpace(projectID))
 	if !ok {
 		return nil, "none", fmt.Errorf("项目 %s 不存在", projectID)
 	}
 	if project.OwnerID <= 0 {
 		return nil, "none", fmt.Errorf("项目 %s 未设置 Owner", project.ID)
 	}
-	owner, ok := s.projectAuth.User(project.OwnerID)
+	owner, ok := auth.User(project.OwnerID)
 	if !ok {
 		return nil, "none", fmt.Errorf("项目 %s 的 Owner 不存在", project.ID)
 	}
-	binding, err := bindProjectOwnerTrackerMCP(kind, s.cfg.Get(), s.projectAuth.MCPServers(), project.ID, owner)
+	binding, err := bindProjectOwnerTrackerMCP(kind, s.cfg.Get(), auth.MCPServers(), project.ID, owner)
 	if err != nil {
 		return nil, binding.Source, err
 	}
@@ -157,19 +201,20 @@ func (s *Service) trackerClientForProject(kind, projectID string) (*MCPClient, s
 }
 
 func (s *Service) trackerClientForWriteBack(kind, projectID string, issue domain.Issue) (*MCPClient, string, error) {
-	if s.projectAuth == nil {
+	auth := s.projectAuthStore()
+	if auth == nil {
 		return s.trackerClientForProject(kind, projectID)
 	}
-	project, ok := s.projectAuth.Project(strings.TrimSpace(projectID))
+	project, ok := auth.Project(strings.TrimSpace(projectID))
 	if !ok {
 		return nil, "none", fmt.Errorf("项目 %s 不存在", projectID)
 	}
 	if issue.AssigneeUserID > 0 {
-		user, ok := s.projectAuth.User(issue.AssigneeUserID)
+		user, ok := auth.User(issue.AssigneeUserID)
 		if !ok {
 			return nil, "none", fmt.Errorf("需求责任人未关联有效用户，无法写回原单")
 		}
-		binding, err := bindProjectUserTrackerMCP(kind, s.cfg.Get(), s.projectAuth.MCPServers(), project.ID, user, "责任人")
+		binding, err := bindProjectUserTrackerMCP(kind, s.cfg.Get(), auth.MCPServers(), project.ID, user, "责任人")
 		if err != nil {
 			return nil, binding.Source, err
 		}
@@ -179,9 +224,9 @@ func (s *Service) trackerClientForWriteBack(kind, projectID string, issue domain
 }
 
 func (s *Service) gongfengClientForRemoteProject(remoteProject string) (*MCPClient, string, error) {
-	if s.projectAuth != nil {
+	if auth := s.projectAuthStore(); auth != nil {
 		remoteProject = strings.TrimSpace(remoteProject)
-		for _, repo := range s.projectAuth.Repositories() {
+		for _, repo := range auth.Repositories() {
 			if strings.TrimSpace(repo.GongfengProjectID) == remoteProject {
 				return s.trackerClientForProject("gongfeng", repo.ProjectID)
 			}
@@ -194,19 +239,23 @@ func (s *Service) gongfengClientForRemoteProject(remoteProject string) (*MCPClie
 // SetAuthToken sets the bearer token used for MCP gateway authentication.
 // The token should NOT include the "Bearer " prefix.
 func (s *Service) SetAuthToken(token string) {
+	s.configMu.Lock()
+	defer s.configMu.Unlock()
 	s.authToken = token
 }
 
-// StartAutoSync launches a background goroutine that periodically pulls.
+// StartAutoSync launches a background goroutine that periodically pulls the
+// projects with AutoSyncEnabled. The interval is platform-wide; each project
+// decides whether it participates.
 func (s *Service) StartAutoSync(store IssueStoreAdapter) {
 	s.autoMu.Lock()
 	defer s.autoMu.Unlock()
 	s.stopAutoSyncLocked()
-	cfg := s.cfg.Get()
-	if !cfg.AutoSyncEnabled || cfg.AutoSyncIntervalSec <= 0 {
-		return
+	intervalSec := s.cfg.Get().AutoSyncIntervalSec
+	if intervalSec <= 0 {
+		intervalSec = 300
 	}
-	interval := time.Duration(cfg.AutoSyncIntervalSec) * time.Second
+	interval := time.Duration(intervalSec) * time.Second
 	if interval < 30*time.Second {
 		interval = 30 * time.Second
 	}
@@ -219,7 +268,7 @@ func (s *Service) StartAutoSync(store IssueStoreAdapter) {
 			case <-stopCh:
 				return
 			case <-ticker.C:
-				if err := s.PullAll(store); err != nil {
+				if err := s.PullAuto(store); err != nil {
 					log.Printf("auto-sync error: %v", err)
 				}
 			}
@@ -260,12 +309,146 @@ func (s *Service) Logs() []domain.SyncLog {
 	return out
 }
 
+// LogsForProject returns recent logs for one project, or all logs when
+// projectID is empty. Project logs are filtered and capped independently so a
+// noisy platform-wide round cannot hide failures from another project.
+func (s *Service) LogsForProject(projectID string) []domain.SyncLog {
+	projectID = strings.TrimSpace(projectID)
+	s.logsMu.Lock()
+	source := s.logs
+	if projectID != "" {
+		source = s.projectLogs[projectID]
+	}
+	out := make([]domain.SyncLog, 0, len(source))
+	out = append(out, source...)
+	s.logsMu.Unlock()
+	for i, j := 0, len(out)-1; i < j; i, j = i+1, j-1 {
+		out[i], out[j] = out[j], out[i]
+	}
+	if len(out) > 100 {
+		out = out[:100]
+	}
+	return out
+}
+
+// ProjectSyncResult returns the saved result of a project's latest completed
+// pull round. It is independent of the truncated log list.
+func (s *Service) ProjectSyncResult(projectID string) (time.Time, string, string, bool) {
+	projectID = strings.TrimSpace(projectID)
+	if projectID == "" {
+		return time.Time{}, "", "", false
+	}
+	s.logsMu.Lock()
+	result, ok := s.projectResults[projectID]
+	s.logsMu.Unlock()
+	if !ok {
+		return time.Time{}, "", "", false
+	}
+	return result.at, result.status, result.message, true
+}
+
+// SummarizeSyncLogs reports the latest pull round represented by logs: any
+// failed source in that round marks it failed and its messages become the
+// error. Logs without a batch ID are treated as a single-entry legacy round.
+func SummarizeSyncLogs(logs []domain.SyncLog) (time.Time, string, string) {
+	if len(logs) == 0 {
+		return time.Time{}, "", ""
+	}
+	logTime := func(entry domain.SyncLog) time.Time {
+		if !entry.FinishedAt.IsZero() {
+			return entry.FinishedAt
+		}
+		return entry.StartedAt
+	}
+	latest := logs[0]
+	at := logTime(latest)
+	for _, entry := range logs[1:] {
+		if candidate := logTime(entry); candidate.After(at) {
+			latest, at = entry, candidate
+		}
+	}
+	status := latest.Status
+	var round []domain.SyncLog
+	if latest.BatchID == "" {
+		round = []domain.SyncLog{latest}
+	} else {
+		for _, entry := range logs {
+			if entry.BatchID == latest.BatchID {
+				round = append(round, entry)
+			}
+		}
+	}
+	var failures []string
+	seen := map[string]bool{}
+	for _, entry := range round {
+		if entry.Status != "failed" {
+			continue
+		}
+		status = "failed"
+		if message := strings.TrimSpace(entry.Message); message != "" && !seen[message] {
+			seen[message] = true
+			failures = append(failures, message)
+		}
+	}
+	if status == "failed" {
+		return at, status, strings.Join(failures, "；")
+	}
+	return at, status, ""
+}
+
+func (s *Service) startSyncRound() string {
+	round := fmt.Sprintf("round-%d", time.Now().UnixNano())
+	s.logsMu.Lock()
+	s.syncRound = round
+	s.roundProjectLogs = map[string][]domain.SyncLog{}
+	s.logsMu.Unlock()
+	return round
+}
+
+func (s *Service) endSyncRound(round string) {
+	s.logsMu.Lock()
+	defer s.logsMu.Unlock()
+	if s.syncRound != round {
+		return
+	}
+	if s.projectResults == nil {
+		s.projectResults = map[string]projectSyncResult{}
+	}
+	for projectID, entries := range s.roundProjectLogs {
+		if len(entries) == 0 {
+			continue
+		}
+		at, status, message := SummarizeSyncLogs(entries)
+		s.projectResults[projectID] = projectSyncResult{at: at, status: status, message: message}
+	}
+	s.syncRound = ""
+	s.roundProjectLogs = nil
+}
+
 func (s *Service) addLog(l domain.SyncLog) {
 	s.logsMu.Lock()
 	defer s.logsMu.Unlock()
+	if l.BatchID == "" && (l.Action == "sync_issues" || l.Action == "sync_stories") {
+		l.BatchID = s.syncRound
+	}
 	s.logs = append(s.logs, l)
 	if len(s.logs) > 200 {
 		s.logs = s.logs[len(s.logs)-200:]
+	}
+	projectID := strings.TrimSpace(l.ProjectID)
+	if projectID == "" {
+		return
+	}
+	if s.projectLogs == nil {
+		s.projectLogs = map[string][]domain.SyncLog{}
+	}
+	projectEntries := append(s.projectLogs[projectID], l)
+	if len(projectEntries) > 200 {
+		projectEntries = projectEntries[len(projectEntries)-200:]
+	}
+	s.projectLogs[projectID] = projectEntries
+	if s.syncRound != "" && l.BatchID == s.syncRound && s.roundProjectLogs != nil {
+		s.roundProjectLogs[projectID] = append(s.roundProjectLogs[projectID], l)
 	}
 }
 
@@ -291,19 +474,85 @@ func (s *Service) IsSyncing() bool {
 	return s.syncing
 }
 
-// PullAll pulls both Gongfeng issues and TAPD stories into the store.
+// PullAll pulls both Gongfeng issues and TAPD stories for every project.
 func (s *Service) PullAll(store IssueStoreAdapter) error {
+	return s.pullProjects(store, nil)
+}
+
+// PullAuto pulls only the projects that opted into automatic sync.
+func (s *Service) PullAuto(store IssueStoreAdapter) error {
+	enabled := map[string]bool{}
+	for _, project := range store.Projects() {
+		if project.AutoSyncEnabled {
+			enabled[project.ID] = true
+		}
+	}
+	if len(enabled) == 0 {
+		return nil
+	}
+	return s.pullProjects(store, enabled)
+}
+
+// PullProject pulls only one project's repositories and TAPD pool.
+func (s *Service) PullProject(store IssueStoreAdapter, projectID string) error {
+	projectID = strings.TrimSpace(projectID)
+	if projectID == "" {
+		return fmt.Errorf("projectId is required")
+	}
+	if _, ok := store.Project(projectID); !ok {
+		return fmt.Errorf("项目 %s 不存在", projectID)
+	}
+	return s.pullProjects(store, map[string]bool{projectID: true})
+}
+
+// pullProjects pulls the repositories and TAPD pools whose projects are in
+// allowed. A nil allowed map means every project (explicit platform sync).
+func (s *Service) pullProjects(store IssueStoreAdapter, allowed map[string]bool) error {
 	if !s.beginSync() {
-		return fmt.Errorf("sync already in progress")
+		return ErrSyncInProgress
 	}
 	defer s.endSync()
+	return s.pullProjectsLocked(store, allowed)
+}
 
-	cfg := s.cfg.Get()
+// StartPull reserves the sync lock before returning and runs the requested
+// pull in the background. Callers can report a busy conflict instead of
+// accepting a request that would be discarded.
+func (s *Service) StartPull(store IssueStoreAdapter, projectID string, prepare ...func()) error {
+	projectID = strings.TrimSpace(projectID)
+	var allowed map[string]bool
+	if projectID != "" {
+		if _, ok := store.Project(projectID); !ok {
+			return fmt.Errorf("项目 %s 不存在", projectID)
+		}
+		allowed = map[string]bool{projectID: true}
+	}
+	if !s.beginSync() {
+		return ErrSyncInProgress
+	}
+	if len(prepare) > 0 && prepare[0] != nil {
+		prepare[0]()
+	}
+	go func() {
+		defer s.endSync()
+		if err := s.pullProjectsLocked(store, allowed); err != nil {
+			log.Printf("pull sync: %v", err)
+		}
+	}()
+	return nil
+}
+
+func (s *Service) pullProjectsLocked(store IssueStoreAdapter, allowed map[string]bool) error {
+	round := s.startSyncRound()
+	defer s.endSyncRound(round)
 	var lastErr error
 	syncCount := 0
 
 	repositories := store.Repositories()
 	for _, repo := range repositories {
+		if allowed != nil && !allowed[strings.TrimSpace(repo.ProjectID)] {
+			continue
+		}
 		if repo.Provider == "github" {
 			started := time.Now().UTC()
 			n, err := s.pullGitHubIssues(store, repo)
@@ -325,6 +574,13 @@ func (s *Service) PullAll(store IssueStoreAdapter) error {
 		client, source, err := s.trackerClientForProject("gongfeng", repo.ProjectID)
 		if err != nil {
 			lastErr = err
+			started := time.Now().UTC()
+			s.addLog(domain.SyncLog{
+				ID: fmt.Sprintf("sync-%d", started.UnixNano()), Direction: "pull", Source: "gongfeng",
+				Action: "sync_issues", Status: "failed", Message: actionableAuthError("工蜂", err),
+				ProjectID: repo.ProjectID,
+				StartedAt: started, FinishedAt: time.Now().UTC(),
+			})
 			continue
 		}
 		n, err := s.pullGongfengIssues(client, store, repo)
@@ -334,7 +590,7 @@ func (s *Service) PullAll(store IssueStoreAdapter) error {
 		syncCount += n
 	}
 
-	n, err := s.pullTAPDStories(store)
+	n, err := s.pullTAPDStories(store, allowed)
 	if err != nil {
 		if lastErr == nil {
 			lastErr = err
@@ -344,11 +600,11 @@ func (s *Service) PullAll(store IssueStoreAdapter) error {
 	}
 	syncCount += n
 
-	pruneDuplicateExternalIssues(store)
+	pruneDuplicateExternalIssues(store, allowed)
 	// Delivery transitions belong to the independent MR state sync. A tracker
 	// pull must not change local lifecycle via post-pull reconciliation either.
 
-	cfg = s.cfg.Get()
+	cfg := s.cfg.Get()
 	cfg.LastSyncAt = time.Now().UTC()
 	if lastErr != nil {
 		cfg.LastSyncStatus = "failed"
@@ -365,9 +621,11 @@ func (s *Service) PullAll(store IssueStoreAdapter) error {
 
 func (s *Service) PullScheduleJob(store IssueStoreAdapter, job domain.ScheduleJob) (int, []string, error) {
 	if !s.beginSync() {
-		return 0, nil, fmt.Errorf("sync already in progress")
+		return 0, nil, ErrSyncInProgress
 	}
 	defer s.endSync()
+	round := s.startSyncRound()
+	defer s.endSyncRound(round)
 	switch strings.ToLower(strings.TrimSpace(job.Source)) {
 	case "github":
 		count := 0
@@ -451,6 +709,7 @@ func (s *Service) pullGongfengIssues(client *MCPClient, store IssueStoreAdapter,
 			}
 			pageIssues, err := parseGongfengIssues(raw)
 			if err != nil {
+				s.addLog(domain.SyncLog{ID: fmt.Sprintf("sync-%d", started.UnixNano()), Direction: "pull", Source: "gongfeng", Action: "sync_issues", Status: "failed", Message: err.Error(), ProjectID: repo.ProjectID, StartedAt: started, FinishedAt: time.Now().UTC()})
 				return 0, err
 			}
 			for _, issue := range pageIssues {
@@ -479,6 +738,14 @@ func (s *Service) pullGongfengIssues(client *MCPClient, store IssueStoreAdapter,
 	for _, gi := range issues {
 		existing, found := findGongfengIssue(store, repo, gi)
 		issue := gongfengSyncedIssue(repo, gi, existing, found)
+		if !found {
+			id := gongfengIssueID(store, repo, gi)
+			if id == "" {
+				log.Printf("sync gongfeng issue %d: no free local ID", gi.IID)
+				continue
+			}
+			issue.ID = id
+		}
 		if err := store.PutSyncedIssue(issue); err != nil {
 			log.Printf("sync gongfeng issue %d: %v", gi.IID, err)
 			continue
@@ -494,6 +761,30 @@ func (s *Service) pullGongfengIssues(client *MCPClient, store IssueStoreAdapter,
 		StartedAt: started, FinishedAt: time.Now().UTC(),
 	})
 	return count, nil
+}
+
+// gongfengIssueID picks a local ID for a newly pulled Gongfeng issue. It keeps
+// the historic repository-scoped ID when free, and allocates project-scoped
+// variants when a rebound or recreated repository ID already belongs to
+// another project.
+func gongfengIssueID(store IssueStoreAdapter, repo domain.Repository, gi gongfengIssue) string {
+	projectID := strings.TrimSpace(repo.ProjectID)
+	candidates := []string{
+		fmt.Sprintf("gf-%s-%d", repo.ID, gi.IID),
+		fmt.Sprintf("gf-%s-%s-%d", projectID, repo.ID, gi.IID),
+	}
+	if gi.ID != 0 {
+		candidates = append(candidates,
+			fmt.Sprintf("gf-%s-%s-%d", projectID, repo.ID, gi.ID),
+			fmt.Sprintf("gf-%s-%s-%d-%d", projectID, repo.ID, gi.ID, gi.IID),
+		)
+	}
+	for _, id := range candidates {
+		if _, occupied := store.Issue(id); !occupied {
+			return id
+		}
+	}
+	return ""
 }
 
 // gongfengSyncedIssue maps one Gongfeng issue onto the local work item that
@@ -580,6 +871,7 @@ func (s *Service) CreateGongfengIssue(store IssueStoreAdapter, issue domain.Issu
 		s.addLog(domain.SyncLog{
 			ID: fmt.Sprintf("sync-%d", started.UnixNano()), Direction: "push", Source: "gongfeng",
 			Action: "create_issue", Status: "failed", Message: actionableAuthError("工蜂", err),
+			ProjectID: issue.ProjectID,
 			StartedAt: started, FinishedAt: time.Now().UTC(),
 		})
 		return issue, err
@@ -738,8 +1030,9 @@ type tapdPool struct {
 }
 
 // tapdPools collects the set of TAPD pools to sync: one per project that has
-// workspace+iteration configured on the project row.
-func (s *Service) tapdPools(store IssueStoreAdapter) []tapdPool {
+// workspace+iteration configured on the project row. A non-nil allowed map
+// limits the pools to those projects.
+func (s *Service) tapdPools(store IssueStoreAdapter, allowed map[string]bool) []tapdPool {
 	var pools []tapdPool
 	seenKey := map[string]bool{}
 	add := func(projectID, ws, it string) {
@@ -748,7 +1041,7 @@ func (s *Service) tapdPools(store IssueStoreAdapter) []tapdPool {
 		if ws == "" || it == "" {
 			return
 		}
-		key := ws + "|" + it
+		key := strings.TrimSpace(projectID) + "|" + ws + "|" + it
 		if seenKey[key] {
 			return
 		}
@@ -756,22 +1049,30 @@ func (s *Service) tapdPools(store IssueStoreAdapter) []tapdPool {
 		pools = append(pools, tapdPool{ProjectID: projectID, WorkspaceID: ws, IterationID: it})
 	}
 	for _, p := range store.Projects() {
+		if allowed != nil && !allowed[p.ID] {
+			continue
+		}
 		add(p.ID, p.TAPDWorkspaceID, p.TAPDIterationID)
 	}
 	return pools
 }
 
-func (s *Service) pullTAPDStories(store IssueStoreAdapter) (int, error) {
+func (s *Service) pullTAPDStories(store IssueStoreAdapter, allowed map[string]bool) (int, error) {
 	started := time.Now().UTC()
-	pools := s.tapdPools(store)
+	pools := s.tapdPools(store, allowed)
 	if len(pools) == 0 {
-		// No TAPD pool configured anywhere; do not reconcile (would delete all).
+		// No TAPD pool configured in scope; do not reconcile (would delete all).
 		return 0, nil
 	}
-	seen := map[string]bool{}
+	seenByProject := map[string]map[string]bool{}
 	total := 0
+	poolCounts := map[string]int{}
+	poolOrder := make([]string, 0, len(pools))
 	var lastErr error
 	for _, pool := range pools {
+		if seenByProject[pool.ProjectID] == nil {
+			seenByProject[pool.ProjectID] = map[string]bool{}
+		}
 		client, source, err := s.trackerClientForProject("tapd", pool.ProjectID)
 		if err != nil {
 			lastErr = err
@@ -784,13 +1085,11 @@ func (s *Service) pullTAPDStories(store IssueStoreAdapter) (int, error) {
 			})
 			continue
 		}
-		n, err := s.pullTAPDPool(client, store, pool, seen)
+		n, err := s.pullTAPDPool(client, store, pool, seenByProject[pool.ProjectID])
 		total += n
 		if err != nil {
 			// Log each failing pool immediately with its project owner so the
-			// failure is only visible in that project's sync panel (an
-			// unscoped aggregate would leak one project's misconfiguration
-			// into every other project's diagnostics).
+			// failure is only visible in that project's sync panel.
 			lastErr = fmt.Errorf("项目 %s：%s", pool.ProjectID, s.authError("TAPD", source, err))
 			s.addLog(domain.SyncLog{
 				ID: fmt.Sprintf("sync-%d", started.UnixNano()), Direction: "pull", Source: "tapd",
@@ -799,14 +1098,48 @@ func (s *Service) pullTAPDStories(store IssueStoreAdapter) (int, error) {
 				ProjectID: pool.ProjectID,
 				StartedAt: started, FinishedAt: time.Now().UTC(),
 			})
+			continue
 		}
+		if _, ok := poolCounts[pool.ProjectID]; !ok {
+			poolOrder = append(poolOrder, pool.ProjectID)
+		}
+		poolCounts[pool.ProjectID] += n
 	}
 
-	// Reconcile once across all pools: a local TAPD issue is stale only if it
-	// is absent from every pool we successfully queried.
-	removed := 0
+	// Reconcile each project against the IDs its own pools returned. A scoped
+	// pull must leave other projects' issues untouched. Platform-wide pulls
+	// reconcile only projects whose pools were queried; legacy unscoped TAPD
+	// issues still use the union of every queried pool.
+	removedByProject := map[string]int{}
 	if lastErr == nil {
-		removed = reconcileTAPDIssues(store, seen)
+		for projectID, seen := range seenByProject {
+			removed := reconcileTAPDIssues(store, seen, map[string]bool{projectID: true})
+			for pid, count := range removed {
+				removedByProject[pid] += count
+			}
+		}
+		if allowed == nil {
+			allSeen := map[string]bool{}
+			for _, seen := range seenByProject {
+				for id := range seen {
+					allSeen[id] = true
+				}
+			}
+			removed := reconcileTAPDIssues(store, allSeen, map[string]bool{"": true})
+			for pid, count := range removed {
+				removedByProject[pid] += count
+			}
+		}
+	}
+	for _, projectID := range poolOrder {
+		count := poolCounts[projectID]
+		s.addLog(domain.SyncLog{
+			ID: fmt.Sprintf("sync-%d", started.UnixNano()), Direction: "pull", Source: "tapd",
+			Action: "sync_stories", Status: "success", Count: count,
+			Message:   fmt.Sprintf("同步 TAPD 需求池：拉取 %d 条（需求+缺陷），清理 %d 条", count, removedByProject[projectID]),
+			ProjectID: projectID,
+			StartedAt: started, FinishedAt: time.Now().UTC(),
+		})
 	}
 
 	if lastErr != nil {
@@ -815,13 +1148,6 @@ func (s *Service) pullTAPDStories(store IssueStoreAdapter) (int, error) {
 		// unscoped diagnostics entry.
 		return total, lastErr
 	}
-
-	s.addLog(domain.SyncLog{
-		ID: fmt.Sprintf("sync-%d", started.UnixNano()), Direction: "pull", Source: "tapd",
-		Action: "sync_stories", Status: "success", Count: total,
-		Message:   fmt.Sprintf("同步 %d 个需求池：拉取 %d 条（需求+缺陷），清理 %d 条", len(pools), total, removed),
-		StartedAt: started, FinishedAt: time.Now().UTC(),
-	})
 	return total, nil
 }
 
@@ -851,7 +1177,7 @@ func (s *Service) pullScheduledTAPDPool(store IssueStoreAdapter, job domain.Sche
 func scheduledTAPDIssueIDs(store IssueStoreAdapter, projectID string, seen map[string]bool) []string {
 	issueIDs := make([]string, 0, len(seen))
 	for storyID := range seen {
-		if issue, ok := findTAPDIssue(store, storyID); ok && issue.ProjectID == projectID {
+		if issue, ok := findTAPDIssue(store, projectID, storyID); ok {
 			issueIDs = append(issueIDs, issue.ID)
 		}
 	}
@@ -1165,7 +1491,7 @@ func (s *Service) upsertTAPDRecord(store IssueStoreAdapter, projectID, workspace
 		status = tapdTaskStatusToStatus(st.Status)
 		priority = tapdTaskPriority(st.PriorityLabel)
 	}
-	existing, found := findTAPDRecord(store, st.ID, externalType, workspaceID)
+	existing, found := findTAPDRecord(store, projectID, st.ID, externalType, workspaceID)
 	issueID := fmt.Sprintf("tapd-%s", st.ID)
 	if externalType == "task" {
 		issueID = "tapd-task-" + st.ID
@@ -1173,9 +1499,12 @@ func (s *Service) upsertTAPDRecord(store IssueStoreAdapter, projectID, workspace
 	if found {
 		issueID = existing.ID
 	} else if _, occupied := store.Issue(issueID); occupied {
-		// Preserve historic IDs while allowing another workspace or record
-		// type to use the same numeric TAPD ID without overwriting it.
+		// Preserve historic IDs while allowing another workspace, project or
+		// record type to use the same numeric TAPD ID without overwriting it.
 		issueID = fmt.Sprintf("tapd-%s-%s-%s", workspaceID, externalType, st.ID)
+		if _, occupied := store.Issue(issueID); occupied {
+			issueID = fmt.Sprintf("tapd-%s-%s-%s-%s", strings.TrimSpace(projectID), workspaceID, externalType, st.ID)
+		}
 		if _, occupied := store.Issue(issueID); occupied {
 			return domain.Issue{}, fmt.Errorf("TAPD 工作项 %s 的本地 ID 已被占用", st.ID)
 		}
@@ -1232,7 +1561,7 @@ func (s *Service) tapdUserDirectory(store IssueStoreAdapter) tapdUserDirectory {
 	if dir, ok := store.(tapdUserDirectory); ok {
 		return dir
 	}
-	if dir, ok := s.projectAuth.(tapdUserDirectory); ok {
+	if dir, ok := s.projectAuthStore().(tapdUserDirectory); ok {
 		return dir
 	}
 	return nil
@@ -1476,10 +1805,13 @@ func retainImportedTAPDIssue(issue domain.Issue) bool {
 	return issue.Clarification.Gated
 }
 
-func reconcileTAPDIssues(store IssueStoreAdapter, remoteIDs map[string]bool) int {
-	removed := 0
+func reconcileTAPDIssues(store IssueStoreAdapter, remoteIDs map[string]bool, projectScope map[string]bool) map[string]int {
+	removed := map[string]int{}
 	for _, issue := range store.Issues() {
 		if issue.Source != "tapd" {
+			continue
+		}
+		if projectScope != nil && !projectScope[strings.TrimSpace(issue.ProjectID)] {
 			continue
 		}
 		if retainImportedTAPDIssue(issue) {
@@ -1492,7 +1824,7 @@ func reconcileTAPDIssues(store IssueStoreAdapter, remoteIDs map[string]bool) int
 			log.Printf("remove stale tapd issue %s: %v", issue.ID, err)
 			continue
 		}
-		removed++
+		removed[issue.ProjectID]++
 	}
 	return removed
 }
@@ -1735,8 +2067,9 @@ func actionableAuthError(source string, err error) string {
 func findGongfengIssue(store IssueStoreAdapter, repo domain.Repository, gi gongfengIssue) (domain.Issue, bool) {
 	var matches []domain.Issue
 	seen := map[string]bool{}
+	repoProjectID := strings.TrimSpace(repo.ProjectID)
 	add := func(issue domain.Issue) {
-		if issue.ID == "" || seen[issue.ID] || !sameGongfengRepo(issue, repo, gi.IID) {
+		if issue.ID == "" || seen[issue.ID] || strings.TrimSpace(issue.ProjectID) != repoProjectID || !sameGongfengRepo(issue, repo, gi.IID) {
 			return
 		}
 		seen[issue.ID] = true
@@ -1813,17 +2146,18 @@ func tapdIssueIsTask(issue domain.Issue) bool {
 	return tapdExternalType(issue) == "task"
 }
 
-func findTAPDIssue(store IssueStoreAdapter, storyID string) (domain.Issue, bool) {
-	return findTAPDRecord(store, storyID, "", "")
+func findTAPDIssue(store IssueStoreAdapter, projectID, storyID string) (domain.Issue, bool) {
+	return findTAPDRecord(store, projectID, storyID, "", "")
 }
 
-func findTAPDRecord(store IssueStoreAdapter, recordID, kind, workspaceID string) (domain.Issue, bool) {
+func findTAPDRecord(store IssueStoreAdapter, projectID, recordID, kind, workspaceID string) (domain.Issue, bool) {
+	projectID = strings.TrimSpace(projectID)
 	stableID := "tapd-" + recordID
 	if kind == "task" {
 		stableID = "tapd-task-" + recordID
 	}
 	matches := func(issue domain.Issue) bool {
-		if issue.Source != "tapd" || tapdExternalID(issue) != recordID {
+		if issue.Source != "tapd" || strings.TrimSpace(issue.ProjectID) != projectID || tapdExternalID(issue) != recordID {
 			return false
 		}
 		if kind != "" && tapdExternalType(issue) != kind {
@@ -1908,9 +2242,12 @@ func applyExistingIssue(dst *domain.Issue, existing domain.Issue) {
 	dst.ExecutionRunnerID = existing.ExecutionRunnerID
 }
 
-func pruneDuplicateExternalIssues(store IssueStoreAdapter) {
+func pruneDuplicateExternalIssues(store IssueStoreAdapter, allowed map[string]bool) {
 	groups := map[string][]domain.Issue{}
 	for _, issue := range store.Issues() {
+		if allowed != nil && !allowed[strings.TrimSpace(issue.ProjectID)] {
+			continue
+		}
 		key := externalIssueKey(issue)
 		if key == "" {
 			continue
@@ -1934,6 +2271,7 @@ func pruneDuplicateExternalIssues(store IssueStoreAdapter) {
 }
 
 func externalIssueKey(issue domain.Issue) string {
+	projectID := strings.TrimSpace(issue.ProjectID)
 	if issue.Source == "gongfeng" {
 		iid := 0
 		if issue.ExternalRef != nil {
@@ -1949,7 +2287,7 @@ func externalIssueKey(issue domain.Issue) string {
 		if scope == "" {
 			return ""
 		}
-		return fmt.Sprintf("gongfeng:%s:%d", scope, iid)
+		return fmt.Sprintf("gongfeng:%s:%s:%d", projectID, scope, iid)
 	}
 	if issue.Source == "tapd" {
 		id := tapdExternalID(issue)
@@ -1960,7 +2298,7 @@ func externalIssueKey(issue domain.Issue) string {
 		if issue.ExternalRef != nil {
 			workspaceID = tapdWorkspaceFromURL(issue.ExternalRef.ExternalURL)
 		}
-		return fmt.Sprintf("tapd:%s:%s:%s", workspaceID, tapdExternalType(issue), id)
+		return fmt.Sprintf("tapd:%s:%s:%s:%s", projectID, workspaceID, tapdExternalType(issue), id)
 	}
 	return ""
 }

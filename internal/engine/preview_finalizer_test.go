@@ -90,6 +90,7 @@ func TestReadyPreviewReleasesWorkspaceCleanup(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(workspace, "dist", "index.html"), []byte("<html>ok</html>"), 0o644); err != nil {
 		t.Fatal(err)
 	}
+	released := watchPreviewRelease(svc, engine)
 	if !svc.BeginFinalization(run) {
 		t.Fatal("expected preview finalization to hold cleanup")
 	}
@@ -118,8 +119,12 @@ func TestReadyPreviewReleasesWorkspaceCleanup(t *testing.T) {
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
+	waitForPreviewRelease(t, released, run.ID)
 	if cleaned.WorkspaceCleanedAt.IsZero() {
 		t.Fatal("ready preview should release workspace cleanup")
+	}
+	if _, err := os.Lstat(workspace); !os.IsNotExist(err) {
+		t.Fatalf("ready preview workspace still present or inaccessible: %v", err)
 	}
 }
 
@@ -251,7 +256,7 @@ func TestRecoverMissingPreviewFinalizerHoldsWorkspace(t *testing.T) {
 	}
 	t.Cleanup(store.Close)
 	engine := New(store, runtime.NewManager(root))
-	enablePreview(t, engine, store)
+	svc := enablePreview(t, engine, store)
 	run := domain.Run{
 		ID: "preview-crash-gap", Status: "succeeded",
 		WorkflowSnapshot: domain.WorkflowDefinition{Preview: &domain.PreviewContract{Enabled: true, Kind: "static", SourcePath: "dist", IndexFile: "index.html"}},
@@ -260,6 +265,7 @@ func TestRecoverMissingPreviewFinalizerHoldsWorkspace(t *testing.T) {
 	if err := store.PutRun(run); err != nil {
 		t.Fatal(err)
 	}
+	defer waitForPreviewRelease(t, watchPreviewRelease(svc, engine), run.ID)
 	workspace := engine.sandboxes.RunWorkspace(run.ID)
 	if err := os.MkdirAll(filepath.Join(workspace, "dist"), 0o755); err != nil {
 		t.Fatal(err)
@@ -351,6 +357,7 @@ func TestDeleteRunRevokesPreviewSession(t *testing.T) {
 	if err := store.PutRun(run); err != nil {
 		t.Fatal(err)
 	}
+	defer waitForPreviewRelease(t, watchPreviewRelease(svc, engine), run.ID)
 	workspace := engine.sandboxes.RunWorkspace(run.ID)
 	if err := os.MkdirAll(filepath.Join(workspace, "dist"), 0o755); err != nil {
 		t.Fatal(err)
@@ -421,6 +428,7 @@ func TestWaitingRunArchivesPreviewAfterBuild(t *testing.T) {
 	if err := store.PutRun(run); err != nil {
 		t.Fatal(err)
 	}
+	defer waitForPreviewRelease(t, watchPreviewRelease(svc, engine), run.ID)
 	workspace := engine.sandboxes.RunWorkspace(run.ID)
 	if err := os.MkdirAll(filepath.Join(workspace, "dist"), 0o755); err != nil {
 		t.Fatal(err)
@@ -457,6 +465,39 @@ func TestWaitingRunArchivesPreviewAfterBuild(t *testing.T) {
 	}
 }
 
+type previewReleaseObserver struct {
+	preview.Host
+	released chan string
+}
+
+func (o *previewReleaseObserver) ReleaseWorkspace(id string) {
+	o.Host.ReleaseWorkspace(id)
+	select {
+	case o.released <- id:
+	default:
+	}
+}
+
+func watchPreviewRelease(svc *preview.Service, engine *Engine) <-chan string {
+	released := make(chan string, 1)
+	svc.SetHost(&previewReleaseObserver{Host: engine, released: released})
+	return released
+}
+
+func waitForPreviewRelease(t *testing.T, released <-chan string, runID string) {
+	t.Helper()
+	// A ready archive is visible before its background publisher releases
+	// the workspace. Drain waits for the scheduler, not for this callback.
+	select {
+	case id := <-released:
+		if id != runID {
+			t.Errorf("released %s instead of %s", id, runID)
+		}
+	case <-time.After(5 * time.Second):
+		t.Error("preview did not complete workspace release")
+	}
+}
+
 func TestMultiRepositoryPreviewBuildArchivesItsAttempt(t *testing.T) {
 	store, err := repo.OpenTest()
 	if err != nil {
@@ -472,7 +513,8 @@ func TestMultiRepositoryPreviewBuildArchivesItsAttempt(t *testing.T) {
 		t.Fatal(err)
 	}
 	engine := New(store, runtime.NewManager(t.TempDir()))
-	enablePreview(t, engine, store)
+	defer drainTestEngine(t, engine)
+	released := watchPreviewRelease(enablePreview(t, engine, store), engine)
 	var repositories []domain.RepositoryContext
 	for _, name := range []string{"shop", "admin"} {
 		source := t.TempDir()
@@ -515,6 +557,7 @@ func TestMultiRepositoryPreviewBuildArchivesItsAttempt(t *testing.T) {
 	if archived.Status != domain.PreviewReady || archived.SourcePath != plan.SourcePath || archived.FileCount != 3 {
 		t.Fatalf("archive did not include both sites and their index: %+v", archived)
 	}
+	waitForPreviewRelease(t, released, run.ID)
 }
 
 func TestWaitingRunnerPreviewDoesNotSkipEmptyControlPlane(t *testing.T) {

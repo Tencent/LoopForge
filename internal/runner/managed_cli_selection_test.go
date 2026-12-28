@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"agentflow/internal/domain"
@@ -58,17 +59,19 @@ func TestManagedEmptyRunPinNeverFallsBackToCurrentInventory(t *testing.T) {
 	t.Setenv("PATH", host)
 	tasks := []domain.RunnerTask{{ID: "one", RunID: "old", Provider: "claude-code"}, {ID: "two", RunID: "old", Provider: "claude-code"}}
 	d, _, _ := managedTestDaemon(t, root, tasks, nil, nil)
-	task, _, err := d.claimTask(context.Background(), []string{"claude-code"}, 1)
-	if err != nil {
-		t.Fatal(err)
+	task, found, err := d.claimTask(context.Background(), []string{"claude-code"}, 1)
+	if err != nil || !found {
+		t.Fatalf("first claim: found=%v err=%v", found, err)
 	}
+	// This test skips executeTask, so release both the pin and the task slot.
 	d.releaseManagedTask(task.ID)
+	atomic.AddInt32(&d.running, -1)
 	binary := managedTestBinary(t, root, "claude-code", "1.0.0")
 	writeManagedTestInventory(t, root, managedcli.Inventory{"claude-code": {Version: "1.0.0", Binary: binary}})
 	d.runtimes = []domain.RunnerRuntime{{Provider: "claude-code", BinaryPath: binary}}
-	task, _, err = d.claimTask(context.Background(), []string{"claude-code"}, 1)
-	if err != nil {
-		t.Fatal(err)
+	task, found, err = d.claimTask(context.Background(), []string{"claude-code"}, 1)
+	if err != nil || !found {
+		t.Fatalf("second claim: found=%v err=%v", found, err)
 	}
 	defer d.releaseManagedTask(task.ID)
 	if got, ok := d.taskProviderBinary(*task); !ok || got != hostBinary || len(d.taskManagedEnvironment(*task)) != 0 {

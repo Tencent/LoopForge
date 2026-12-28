@@ -2,6 +2,27 @@
 
 Platform releases use `vX.Y.Z` tags and publish `ghcr.io/tencent/loopforge`. LoopForge Local packages use `local-vX.Y.Z` tags and are published by manually running the `release-local` workflow.
 
+## 0.4.7 — Self-hosted scheduling, storage and Runner reliability
+
+- Runner task claims and expiration skip busy work. Scheduler recovery and run lists read less history, and completed work releases capacity more reliably.
+- Runner 0.13.9 can keep compressed checkpoints on the execution machine. Back up the original Runner directory with the database. Review [capacity, retention and downgrade instructions](docs/deployment.md#runner-checkpoint-storage) before upgrading.
+- Unchanged workspace checkpoints avoid duplicate writes. Cleanup preserves recoverable work and retries failed Runner cleanup. New bundled MySQL installations use a three-day binary log retention period and a 64 MiB rotation target. Upgrades preserve the current policy.
+- Independent repositories can be prepared in parallel. Shared checkouts serialize Git writes, and branch checks avoid enumerating unrelated history when the required refs are known.
+- Runner 0.13.9 batches bursts of output. Agent execution distinguishes inactivity from a valid gate submission. The administration task list omits large payloads unless requested with `?includePayload=true`.
+
+**Upgrading from v0.4.6.** Drain work, back up the database and data directory, and review the [upgrade procedure](docs/deployment.md#upgrading-from-v046-to-v047). Check the existing Runner event column before sending large events. Review replica lag and point-in-time recovery needs before shortening binary log retention.
+
+## 0.4.6 — Requirement dependencies, Main Bot memory and Runner recovery
+
+- Split requirements into dependent steps and start a LOOP when its prerequisites are complete. Assign approvers by user or role, select execution machines for requirements, roles and LOOP steps, and preview interactive HTML prototypes in requirements and deliverables.
+- Bind skills to Main Bot and optionally keep memory across conversations. Large inline `SKILL.md` files now follow the same size limit as uploaded files. Confirming a draft no longer overwrites messages added by another client: the workbench retries only the receipt, not the tool call.
+- A replacement scheduler waits for old Runner tasks to stop, including when a parallel step is approved. A scheduler that lost its lease can no longer queue late work. Runner 0.13.8 stops the task's process tree inside shared Docker containers. If exit is uncertain, check the execution machine before retrying manually. The personal machine's concurrency limit now applies to tasks as well.
+- Preserve the last complete workspace checkpoint when reclamation fails. LOOP results retain the full diff and warn when a successful run leaves code unpushed. The built-in product review can send the design back for revision.
+- Add CodeBuddy enterprise-domain keys and WeCom group robot notifications with member mentions. Model selectors load paginated catalogs, and unpinned CodeBuddy roles honor the saved model.
+- The external workflow usage reporter now accepts RFC3339 timestamps with variable fractional seconds on Python 3.9 and 3.10.
+
+**Upgrading from v0.4.5.** Drain active work and back up the database and data directory. Check out `v0.4.6`, update saved image overrides and run `./start.sh pull`. See the [upgrade checklist](docs/deployment.md#upgrading-from-v045-to-v046) for Runner updates, additive schema changes and the built-in template update.
+
 ## 0.4.5 — English interface fixes and child LOOP status
 
 - Translate additional labels, actions, statuses, and errors across the workbench, run details, and settings. English mode now respects saved requirement titles and custom role and sandbox names.

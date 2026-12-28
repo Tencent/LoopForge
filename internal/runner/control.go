@@ -166,6 +166,10 @@ func (d *Daemon) readControls(daemonCtx context.Context, conn *websocket.Conn) e
 			}
 			continue
 		}
+		if message.Type == "heartbeat.request" {
+			d.wakeHeartbeat()
+			continue
+		}
 		if message.Type == "task.control" {
 			d.signalTaskControl(message.TaskID, message.DesiredState)
 			continue

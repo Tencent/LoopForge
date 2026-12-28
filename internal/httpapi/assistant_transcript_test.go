@@ -192,6 +192,10 @@ func TestStoppedGenerationKeepsPartialTranscript(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("generation never wrote")
 	}
+	pending, ok := h.repo.AssistantSession(user.ID, "partial-chat")
+	if !ok || len(pending.Messages) != 1 {
+		t.Fatal("missing pending question")
+	}
 	g, _ := h.repo.AssistantGeneration(user.ID, "partial-chat")
 	if err := h.repo.CancelAssistantGeneration(user.ID, "partial-chat", g.ID); err != nil {
 		t.Fatal(err)
@@ -201,6 +205,9 @@ func TestStoppedGenerationKeepsPartialTranscript(t *testing.T) {
 		saved, _ := h.repo.AssistantSession(user.ID, "partial-chat")
 		current, _ := h.repo.AssistantGeneration(user.ID, "partial-chat")
 		if current.Status == "cancelled" && len(saved.Messages) == 2 {
+			if !saved.UpdatedAt.After(pending.UpdatedAt) {
+				t.Fatal("a stale receipt can overwrite the stopped reply: transcript version did not advance")
+			}
 			body := saved.Messages[1].Content
 			if !strings.Contains(body, "已经写到这里") || !strings.Contains(body, `"stopped":true`) {
 				t.Fatalf("partial reply: %s", body)

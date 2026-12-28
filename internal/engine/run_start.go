@@ -152,6 +152,15 @@ func (e *Engine) startWorkflowDefinitionSeeded(ctx context.Context, wf domain.Wo
 	if err != nil {
 		return domain.Run{}, err
 	}
+	nestedProject := strings.TrimSpace(executionContext.ProjectID)
+	if nestedProject == "" {
+		nestedProject = strings.TrimSpace(wf.ProjectID)
+	}
+	if executionContext.SharedScheduleID == "" {
+		if err := e.validateNestedLOOPVisibility(wf, nestedProject); err != nil {
+			return domain.Run{}, err
+		}
+	}
 	var workspaceSandboxID string
 	var parent domain.Run
 	if executionContext.ParentRunID != "" {

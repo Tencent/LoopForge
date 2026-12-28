@@ -138,10 +138,11 @@ var errNodeArtifactCommit = errors.New("保存节点终态和产物失败")
 
 func shouldRetryFailedAttempt(node domain.WorkflowNode, attempt int, err error) bool {
 	// A failed artifact write follows a completed execution, which may have side effects.
-	if errors.Is(err, ErrWorkspaceControlConfiguration) || errors.Is(err, errSOPArtifactWrite) || errors.Is(err, errNodeArtifactCommit) || isArtifactHandoffFailure(err) {
+	if errors.Is(err, errRunnerExitUnconfirmed) || errors.Is(err, ErrWorkspaceControlConfiguration) ||
+		errors.Is(err, errSOPArtifactWrite) || errors.Is(err, errNodeArtifactCommit) || isArtifactHandoffFailure(err) {
 		return false
 	}
-	if err != nil && (isMaxTurnsErr(err) || strings.Contains(err.Error(), "verification ") || runtime.IsCwdMountFailure(err)) {
+	if err != nil && (isMaxTurnsErr(err) || runtime.IsAgentTimeout(err) || strings.Contains(err.Error(), "verification ") || runtime.IsCwdMountFailure(err)) {
 		return false
 	}
 	return attempt < max(1, node.MaxAttempts)
@@ -445,6 +446,11 @@ func (e *Engine) finishAtReason(id string, generation int, status, msg string, r
 		}
 		r.Status, settledStatus = finalStatus, finalStatus
 		e.event(r, "", "run."+finalStatus, finalMessage)
+		if finalStatus == "succeeded" || finalStatus == "cancelled" {
+			// Persist the close event with settlement. An asynchronous flush
+			// during checkpoint export would invalidate its cleanup revision.
+			e.applyObservation(r, "", domain.TelemetryEvent{Category: "sandbox", Name: "sandbox.closed", Phase: "finish", Message: "run sandbox released"})
+		}
 		// A child LOOP shares the parent's issue; only the top-level run delivers it.
 		// Evolution replays never deliver.
 		if finalStatus == "succeeded" && r.ExecutionContext.IssueID != "" && r.ExecutionContext.ParentRunID == "" && !r.ExecutionContext.IsEvolutionReplay() {
@@ -462,7 +468,6 @@ func (e *Engine) finishAtReason(id string, generation int, status, msg string, r
 	// cancelled runs release their workspace immediately to keep control-plane
 	// and low-capacity Runner disks bounded.
 	if settledStatus == "succeeded" || settledStatus == "cancelled" {
-		e.observe(id, "", domain.TelemetryEvent{Category: "sandbox", Name: "sandbox.closed", Phase: "finish", Message: "run sandbox released"})
 		if settledStatus == "succeeded" && e.preview != nil {
 			if current, ok := e.repo.RunState(id); ok && e.preview.BeginFinalization(current) {
 				return

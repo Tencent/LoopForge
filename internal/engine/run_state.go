@@ -7,6 +7,9 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"os"
+	"slices"
+	"strings"
 	"time"
 )
 
@@ -67,11 +70,13 @@ func (e *Engine) updateRunAfterCheck(id string, settling bool, check func(domain
 		}
 	}
 	pending := e.takePendingObservations(id)
+	pending = slices.DeleteFunc(pending, func(p pendingObservation) bool { return p.stale(r) })
 	if mutate == nil && len(pending) == 0 {
 		return true, nil
 	}
+	contexts := make(map[string]domain.TelemetryContext)
 	for _, item := range pending {
-		e.applyObservation(&r, item.nodeID, item.event)
+		e.applyBatchObservation(&r, item.nodeID, item.event, contexts)
 	}
 	wasSucceeded := r.Status == "succeeded"
 	if mutate != nil {
@@ -89,6 +94,9 @@ func (e *Engine) updateRunAfterCheck(id string, settling bool, check func(domain
 		if len(pending) > 0 && (stale || code == mysqlLockWaitTimeout || code == mysqlDeadlock) {
 			// Restore the rolled-back observations ahead of newer observations.
 			e.obsMu.Lock()
+			for _, item := range pending {
+				e.trackObservation(item)
+			}
 			e.obsPending = append(pending, e.obsPending...)
 			e.obsMu.Unlock()
 		}
@@ -97,8 +105,10 @@ func (e *Engine) updateRunAfterCheck(id string, settling bool, check func(domain
 		}
 		return false, err
 	}
-	if current, ok := e.repo.RunStreamView(id); ok {
-		e.publishRun(current)
+	if e.hasRunSubscribers(id) {
+		if current, ok := e.repo.RunStreamView(id); ok {
+			e.publishRun(current)
+		}
 	}
 	if !wasSucceeded && r.Status == "succeeded" && r.ExecutionContext.ParentRunID == "" && !r.IsWorkspace() {
 		e.wakeRunClaimLoop()
@@ -113,14 +123,16 @@ func (e *Engine) Subscribe(runID string) (<-chan domain.Run, func(), error) {
 	if !ok {
 		return nil, nil, fmt.Errorf("run not found")
 	}
+	// Seed before exposing the channel. A concurrent publisher can fill a
+	// registered channel before Subscribe has returned it to its reader.
 	ch := make(chan domain.Run, 1)
+	ch <- current
 	e.subMu.Lock()
 	if e.subs[runID] == nil {
 		e.subs[runID] = map[chan domain.Run]struct{}{}
 	}
 	e.subs[runID][ch] = struct{}{}
 	e.subMu.Unlock()
-	ch <- current
 	stop := make(chan struct{})
 	go e.pollRun(runID, stop, current.Revision)
 	cancel := func() {
@@ -170,12 +182,24 @@ func (e *Engine) pollRun(runID string, stop <-chan struct{}, revision int) {
 	}
 }
 
+const defaultRunClaimInterval = 2 * time.Second
+
+func runClaimInterval() time.Duration {
+	if raw := strings.TrimSpace(os.Getenv("AGENTFLOW_RUN_CLAIM_INTERVAL")); raw != "" {
+		if parsed, err := time.ParseDuration(raw); err == nil && parsed >= 100*time.Millisecond && parsed <= 5*time.Minute {
+			return parsed
+		}
+	}
+	return defaultRunClaimInterval
+}
+
 func (e *Engine) StartClaimLoop(ctx context.Context) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
+	interval := runClaimInterval()
 	go func() {
-		ticker := time.NewTicker(2 * time.Second)
+		ticker := time.NewTicker(interval)
 		defer ticker.Stop()
 		e.ResumeInterruptedRuns()
 		for {
@@ -202,7 +226,18 @@ func (e *Engine) wakeRunClaimLoop() {
 	}
 }
 
+// Each subscriber loads its own initial view and polls for remote changes.
+// Don't rehydrate the view on this worker when nobody is watching it.
+func (e *Engine) hasRunSubscribers(runID string) bool {
+	e.subMu.Lock()
+	defer e.subMu.Unlock()
+	return len(e.subs[runID]) != 0
+}
+
 func (e *Engine) publish(runID string) {
+	if !e.hasRunSubscribers(runID) {
+		return
+	}
 	current, ok := e.repo.RunState(runID)
 	if !ok {
 		return

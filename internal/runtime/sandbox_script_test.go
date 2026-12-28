@@ -117,18 +117,20 @@ func TestDockerWorkspaceScriptsAndAgentsShareEnvironment(t *testing.T) {
 		t.Fatalf("conversation approval configuration is writable: %q %v", out, err)
 	}
 
+	// Use a container-local path writable by the non-root service user.
+	// A marker in the bind-mounted workspace would also appear in a second container.
 	script := `test "$(cat repo/dependency/AGENTS.md)" = 'repository instructions'
 rm -r repo/dependency
 mkdir repo/dependency
 printf replacement > repo/dependency/AGENTS.md
-printf prepared > /usr/local/script-marker
+printf prepared > /tmp/script-marker
 sleep 120 </dev/null >/dev/null 2>&1 &
 echo $! > script-service-pid`
 	if out, err := sb.Exec(ctx, CommandSpec{Provider: "script", Argv: []string{"sh", "-ec", script}}, nil); err != nil {
 		t.Fatalf("workspace script: %q %v", out, err)
 	}
 	check := `test "$(cat repo/dependency/AGENTS.md)" = replacement
-test "$(cat /usr/local/script-marker)" = prepared
+test "$(cat /tmp/script-marker)" = prepared
 kill -0 "$(cat script-service-pid)"
 grep -q '^CapEff:[[:space:]]*0000000000000000$' /proc/self/status
 grep -q '^NoNewPrivs:[[:space:]]*1$' /proc/self/status

@@ -13,6 +13,36 @@ import (
 type pendingObservation struct {
 	runID, nodeID string
 	event         domain.TelemetryEvent
+	execution     *observationExecution
+}
+
+type observationExecution struct{ generation, attempt int }
+type observationLoad struct{ count, messageBytes int }
+
+func (p pendingObservation) stale(r domain.Run) bool {
+	// Discard late observations before deciding whether to write the run.
+	// Even an empty write advances its revision during checkpoint export.
+	if domain.TerminalRunStatus(r.Status) && p.event.Name != "sandbox.closed" {
+		return true
+	}
+	if p.execution == nil {
+		return false
+	}
+	node := r.Nodes[p.nodeID]
+	return p.execution.generation != r.Generation || node == nil || node.Attempt != p.execution.attempt
+}
+
+// Local and Runner execution streams already have a generation and attempt.
+// Check both against the run snapshot at flush, avoiding a status query for
+// each token. Apply backpressure outside obsMu if a burst outruns the worker.
+func (e *Engine) executionSink(runID, nodeID string, generation, attempt int) func(domain.TelemetryEvent) {
+	execution := &observationExecution{generation: generation, attempt: attempt}
+	return func(event domain.TelemetryEvent) {
+		load := e.queueObservation(pendingObservation{runID: runID, nodeID: nodeID, event: event, execution: execution})
+		if load.count >= 512 || load.messageBytes >= 2<<20 {
+			e.updateRun(runID, nil)
+		}
+	}
 }
 
 const (
@@ -24,13 +54,31 @@ func (e *Engine) enqueueObservation(runID, nodeID string, observation domain.Tel
 	if e == nil {
 		return
 	}
+	e.queueObservation(pendingObservation{runID: runID, nodeID: nodeID, event: observation})
+}
+
+// Caller holds obsMu, including when restoring a rolled-back batch.
+func (e *Engine) trackObservation(item pendingObservation) observationLoad {
+	if e.obsLoad == nil {
+		e.obsLoad = make(map[string]observationLoad)
+	}
+	load := e.obsLoad[item.runID]
+	load.count++
+	load.messageBytes += len(item.event.Message)
+	e.obsLoad[item.runID] = load
+	return load
+}
+
+func (e *Engine) queueObservation(item pendingObservation) observationLoad {
 	e.obsMu.Lock()
-	e.obsPending = append(e.obsPending, pendingObservation{runID: runID, nodeID: nodeID, event: observation})
+	load := e.trackObservation(item)
+	e.obsPending = append(e.obsPending, item)
 	n := len(e.obsPending)
 	e.obsMu.Unlock()
 	if n >= observationFlushKickSize {
 		e.signalObservationFlush()
 	}
+	return load
 }
 
 func (e *Engine) signalObservationFlush() {
@@ -92,7 +140,8 @@ func (e *Engine) takePendingObservations(runID string) []pendingObservation {
 	if len(e.obsPending) == 0 {
 		return nil
 	}
-	taken := make([]pendingObservation, 0, len(e.obsPending))
+	taken := make([]pendingObservation, 0, e.obsLoad[runID].count)
+	delete(e.obsLoad, runID)
 	kept := e.obsPending[:0]
 	for _, item := range e.obsPending {
 		if item.runID == runID {
@@ -101,11 +150,16 @@ func (e *Engine) takePendingObservations(runID string) []pendingObservation {
 		}
 		kept = append(kept, item)
 	}
+	clear(e.obsPending[len(kept):])
 	e.obsPending = kept
 	return taken
 }
 
 func (e *Engine) applyObservation(r *domain.Run, nodeID string, observation domain.TelemetryEvent) {
+	e.applyBatchObservation(r, nodeID, observation, nil)
+}
+
+func (e *Engine) applyBatchObservation(r *domain.Run, nodeID string, observation domain.TelemetryEvent, contexts map[string]domain.TelemetryContext) {
 	if domain.TerminalRunStatus(r.Status) && observation.Name != "sandbox.closed" {
 		return
 	}
@@ -139,7 +193,16 @@ func (e *Engine) applyObservation(r *domain.Run, nodeID string, observation doma
 	}
 	clarifyProcessLog(&observation)
 	nr := r.Nodes[nodeID]
-	observation.Context = e.observationContext(*r, nodeID, nr, observation)
+	// The run snapshot and node attempts are fixed only for this flush.
+	ctx, ok := contexts[nodeID]
+	if !ok {
+		ctx = e.observationContext(*r, nodeID, nr, observation)
+		if contexts != nil {
+			contexts[nodeID] = ctx
+		}
+	}
+	ctx.SessionID, ctx.ParentSpanID = observation.SessionID, observation.ParentID
+	observation.Context = ctx
 	if observation.Source.Layer == "" {
 		layer := "orchestrator"
 		if observation.Category == "sandbox" || observation.Category == "process" {

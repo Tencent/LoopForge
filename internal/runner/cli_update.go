@@ -103,10 +103,7 @@ func (d *Daemon) applyNativeCLIUpdate(ctx context.Context, rt domain.RunnerRunti
 		return domain.RunnerMaintenanceResult{Status: "failed", Message: "CLI 自更新失败，请检查执行机器的网络和安装状态"}
 	}
 	d.refreshRuntimes(ctx)
-	select {
-	case d.heartbeatWake <- struct{}{}:
-	default:
-	}
+	d.wakeHeartbeat()
 	for _, updated := range d.currentRuntimes() {
 		if updated.Provider != rt.Provider || updated.Version == "" {
 			continue
