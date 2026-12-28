@@ -115,7 +115,9 @@ def install_skills(
 ) -> List[str]:
     target.mkdir(parents=True, exist_ok=True)
     if copy_skills:
-        shutil.copy2(SKILLS_MANIFEST, target / "manifest.json")
+        manifest = target / "manifest.json"
+        if not manifest.exists() or not manifest.samefile(SKILLS_MANIFEST):
+            shutil.copy2(SKILLS_MANIFEST, manifest)
     managed = load_managed_skills(host_root, adapter_id)
     results = []
     for name in names:
@@ -126,7 +128,13 @@ def install_skills(
         destination = target / name
         if destination.exists() or destination.is_symlink():
             mode = managed.get(name)
-            if not refresh or mode not in {"linked", "copied"}:
+            # 同名条目比较父目录；仅指向来源的独立软链接仍可替换。
+            if (
+                not refresh
+                or mode not in {"linked", "copied"}
+                or destination.parent.samefile(source.parent)
+                or (not destination.is_symlink() and destination.samefile(source))
+            ):
                 results.append(f"{name}=preserved")
                 continue
             if destination.is_symlink():
