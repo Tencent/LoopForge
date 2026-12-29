@@ -231,6 +231,12 @@ const (
 	// WorkspaceErrorTerminalActive: an exclusive human terminal holds the
 	// workspace; waiting does not help until the user closes it.
 	WorkspaceErrorTerminalActive = "workspace_terminal_active"
+	// Checkout failures whose identity would otherwise be lost in transit.
+	WorkspaceErrorCheckoutStopped  = "workspace_checkout_stopped"
+	WorkspaceErrorCheckoutCanceled = "workspace_checkout_canceled"
+	WorkspaceErrorCheckoutDeadline = "workspace_checkout_deadline"
+	WorkspaceErrorWorkBranchExists = "workspace_work_branch_exists"
+	WorkspaceErrorSSHKeyRequired   = "workspace_ssh_key_required"
 	// WorkspaceErrorConversationState carries a safe, conversation-relative
 	// preparation error from the execution machine.
 	WorkspaceErrorConversationState = "conversation_state"

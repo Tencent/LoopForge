@@ -3,6 +3,8 @@ package runner
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -11,6 +13,8 @@ import (
 	"time"
 
 	"agentflow/internal/domain"
+	"agentflow/internal/gitwork"
+	"agentflow/internal/procwatch"
 	"agentflow/internal/runtime"
 )
 
@@ -27,6 +31,36 @@ func runnerPreparationFixture(t *testing.T) (*Daemon, domain.RunnerWorkspaceRequ
 		Sandbox:   &domain.RunnerSandboxSpec{Profile: domain.SandboxProfile{Driver: "native", Environment: map[string]string{"WORKSPACE_OVERLAY": "same-node-environment"}}, Requirements: &domain.RunnerSandboxRequirements{}},
 		Workflow:  &domain.WorkflowDefinition{Nodes: []domain.WorkflowNode{{ID: "prepare", Name: "Prepare", Type: "script", RunOnWorkspaceRebuild: true, Script: "printf x >> preparation-count; printf '%s' \"$WORKSPACE_OVERLAY\" > prepared-environment"}}},
 	}, root
+}
+
+func TestRunnerWorkspaceCheckoutErrorCodes(t *testing.T) {
+	expired, cancel := context.WithDeadline(t.Context(), time.Time{})
+	defer cancel()
+	_, stopped := procwatch.RunWithOutput(expired, func(context.Context, io.Writer) error {
+		return errors.New("signal: killed")
+	}, procwatch.Options{Label: "clone"})
+	for _, tc := range []struct {
+		err  error
+		code string
+	}{
+		{stopped, "workspace_checkout_stopped"},
+		{context.Canceled, "workspace_checkout_canceled"},
+		{context.DeadlineExceeded, "workspace_checkout_deadline"},
+		{gitwork.ErrWorkBranchExists, "workspace_work_branch_exists"},
+		{gitwork.ErrSSHKeyRequired, "workspace_ssh_key_required"},
+		{errors.New("remote branch feature/403 not found"), ""},
+	} {
+		d, req, _ := runnerPreparationFixture(t)
+		req.PreparationInvocation = &domain.RunnerInvocation{Repositories: []domain.RunnerRepository{{CloneURL: t.TempDir()}}}
+		ctx := gitwork.WithWorkspaceExecutor(t.Context(), func(context.Context, string, gitwork.WorkspaceCommand) (string, error) {
+			return "", tc.err
+		})
+		got := d.readRunnerWorkspace(ctx, req)
+		d.closeAllRunSandboxes(t.Context())
+		if got.Status != 400 || got.Code != tc.code || !strings.HasPrefix(got.Error, "prepare workspace repositories: ") || !strings.Contains(got.Error, tc.err.Error()) {
+			t.Errorf("checkout failure %v: got %+v, want code %q with original diagnostic", tc.err, got, tc.code)
+		}
+	}
 }
 
 func TestRunnerWorkspacePreparationDeadline(t *testing.T) {
