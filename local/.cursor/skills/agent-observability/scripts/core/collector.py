@@ -92,7 +92,7 @@ def parse_transcript_tail(
             "tokens": {...} or None,        # 最新累计 usage
             "prev_tokens": {...} or None,   # 倒数第二条累计 usage（兼容字段）
             "model": str or None,
-            "offset": int,                  # 当前 EOF
+            "offset": int,                  # 下次读取位置，保留未写完的 JSON 末行
             "tool_records": [
                 {"offset": int, "timestamp_ms": int | None, "tool": str, "call_id": str | None, "message_id": str | None, "kind": str},
                 ...
@@ -119,8 +119,8 @@ def parse_transcript_tail(
 
     try:
         file_size = os.path.getsize(path)
-        summary["offset"] = file_size
         if file_size <= last_offset:
+            summary["offset"] = file_size
             return summary
 
         with open(path, "rb") as fp:
@@ -133,7 +133,7 @@ def parse_transcript_tail(
     last_model_seen: str | None = None
     usage_history: list[dict[str, Any]] = []
     pending_tool_records: list[dict[str, Any]] = []
-    cursor = max(0, int(last_offset or 0))
+    cursor = read_start
 
     for raw_line in tail_bytes.splitlines(keepends=True):
         cursor += len(raw_line)
@@ -142,6 +142,9 @@ def parse_transcript_tail(
         try:
             obj = json.loads(raw_line.decode("utf-8", errors="ignore"))
         except Exception:
+            # 宿主可能分段追加 JSON。已换行的坏记录跳过，未换行的末行留待下次重读。
+            if not raw_line.endswith((b"\n", b"\r")):
+                cursor -= len(raw_line)
             continue
 
         rec_type = str(obj.get("type") or "").strip().lower() if isinstance(obj, dict) else ""
@@ -173,6 +176,8 @@ def parse_transcript_tail(
         if m:
             summary["model"] = m
 
+    # stat 和 read 之间可能又有追加，按实际消费的字节推进。
+    summary["offset"] = cursor
     if usage_history:
         summary["usage_records"] = usage_history
         summary["tokens"] = usage_history[-1]["tokens"]
