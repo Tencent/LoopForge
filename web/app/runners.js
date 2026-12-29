@@ -93,6 +93,7 @@ async function refreshRunners(silent){
     state.projectDefaultRunnerId=def?.projectRunnerId||'';
     state.projectRunnerMode=def?.projectRunnerMode||'';
     state.platformRunner=def?.platformRunner||null;
+    state.microsandboxReady=typeof def?.microsandboxReady==='number'&&Number.isFinite(def.microsandboxReady)?def.microsandboxReady:undefined;
     state.cloudPool=def?.cloudPool||null;
     state.minRunnerVersion=def?.minRunnerVersion||'';
     state.minPrivilegedSandboxRunnerVersion=def?.minPrivilegedSandboxRunnerVersion||'';
@@ -360,6 +361,129 @@ async function loadProjectRunnerOptions(select,projectId,selected,inheritedLabel
 function platformRunnerLabel(){
   return lfT('平台执行机器（云端）','Platform runner (cloud)');
 }
+function microsandboxFixedGuides(doctorReady,dockerReady){
+  const guides=[];
+  if(doctorReady===false)guides.push(lfT('请在执行机器上运行 msb doctor 检查环境','Run msb doctor on the execution machine to inspect the environment'));
+  if(dockerReady===false)guides.push(lfT('请检查执行机器上的 Docker 服务和当前用户访问权限','Check the Docker service and current user access permissions on the execution machine'));
+  return guides;
+}
+function microsandboxRunnerUpgradeGuide(canUpdateRunner){
+  return canUpdateRunner
+    ? lfT('可使用卡片右上角「检查更新」升级 Runner 至 ≥ 0.14.0','Use "Check for updates" at the top right of the card to upgrade Runner to ≥ 0.14.0')
+    : lfT('请联系机器所有者或平台管理员升级 Runner','Please contact the machine owner or a platform administrator to upgrade Runner');
+}
+function microsandboxVersionInlineHTML(label,version){
+  const name=escapeHTML(label);
+  if(version)return `<span class="runner-msb-ver"><span class="runner-msb-ver-name">${name}</span> ${escapeHTML(version)}</span>`;
+  return `<span class="runner-msb-ver runner-msb-unknown"><span class="runner-msb-ver-name">${name}</span> ${lfT('版本未知','version unknown')}</span>`;
+}
+function microsandboxCardLineHTML(r,opts={}){
+  const platform=!!opts.platform;
+  const canUpdateRunner=!!opts.canUpdateRunner;
+  const msb=r&&r.microsandbox;
+  const support=msb?.support||'';
+  const checkedAtText=msb?.checkedAt?String(msb.checkedAt):lfT('尚无检测时间','No check time yet');
+  const checkedLabel=lfT('最近检测：','Last checked: ');
+  const passText=ok=>ok?lfT('通过','passed'):lfT('失败','failed');
+  const verText=v=>v?v:lfT('版本未知','version unknown');
+  const versionsText=msb?`msb: ${verText(msb.msbVersion)} · Docker: ${verText(msb.dockerVersion)}`:'';
+
+  const isOffline=platform
+    ? (r?.status==='offline'||(msb&&msb.poolOnline===false))
+    : (r?.status==='offline');
+
+  let tone='is-not-ready',label='',sub='',partsCompact='',guides=[],panelExtra=[],showTipChecked=false;
+  const upgradeGuide=microsandboxRunnerUpgradeGuide(canUpdateRunner);
+
+  if(isOffline){
+    tone='is-muted';
+    label=lfT('离线','Offline');
+    sub=lfT('历史结果','Historical result');
+    guides=[];
+    if(msb&&msb.checkedAt){
+      showTipChecked=true;
+      guides=microsandboxFixedGuides(msb.doctorReady,msb.dockerReady);
+      panelExtra.push(
+        `<div>${escapeHTML('msb: '+passText(msb.doctorReady))}</div>`,
+        `<div>${escapeHTML('Docker: '+passText(msb.dockerReady))}</div>`
+      );
+    }
+  }else if(support==='unsupported_platform'){
+    tone='is-muted';
+    label=lfT('不支持','Not supported');
+    sub=lfT('仅支持 Linux x86_64 / arm64','Only Linux x86_64 / arm64 supported');
+    panelExtra.push(`<div>${escapeHTML(lfT('当前系统与架构：','Current OS and architecture: ')+(r?.os||'?')+' / '+(r?.arch||'?'))}</div>`);
+  }else if(support==='runner_outdated'){
+    tone='is-not-ready';
+    label=lfT('未就绪 · 需 Runner ≥ 0.14.0','Not ready · Requires Runner ≥ 0.14.0');
+    guides=[upgradeGuide];
+    panelExtra.push(`<div>${escapeHTML(lfT('当前 Runner 版本：','Current Runner version: ')+(r?.runnerVersion||lfT('未知','unknown')))}</div>`);
+  }else if(support==='runner_unknown'){
+    tone='is-not-ready';
+    label=lfT('未就绪','Not ready');
+    sub=lfT('无法确认 Runner 支持能力','Cannot confirm Runner support capability');
+    guides=[upgradeGuide];
+  }else if(!msb||msb.checkedAt==null){
+    tone='is-not-ready';
+    label=lfT('未就绪 · 尚未获得有效检测结果','Not ready · No valid check result yet');
+    sub=lfT('Runner 自动周期检测中，页面自动刷新','Runner probes periodically; this page refreshes automatically');
+    guides=[];
+  }else if(!msb.doctorReady||!msb.dockerReady){
+    tone='is-warn';
+    label=lfT('未就绪','Not ready');
+    showTipChecked=true;
+    const msbCls='runner-msb-part'+(msb.doctorReady?'':' runner-msb-fail');
+    const dockerCls='runner-msb-part'+(msb.dockerReady?'':' runner-msb-fail');
+    partsCompact=`<span class="${msbCls}">${escapeHTML('msb '+passText(msb.doctorReady))}</span><span class="${dockerCls}">${escapeHTML('Docker '+passText(msb.dockerReady))}</span>`;
+    guides=microsandboxFixedGuides(msb.doctorReady,msb.dockerReady);
+    panelExtra.push(
+      `<div class="${msb.doctorReady?'runner-msb-part':msbCls}">${escapeHTML('msb: '+passText(msb.doctorReady))}</div>`,
+      `<div class="${msb.dockerReady?'runner-msb-part':dockerCls}">${escapeHTML('Docker: '+passText(msb.dockerReady))}</div>`
+    );
+  }else{
+    tone='is-ready';
+    label=lfT('已就绪','Ready');
+    showTipChecked=true;
+    guides=[];
+    panelExtra.push(
+      `<div class="runner-msb-part">${escapeHTML('msb: '+passText(true))}</div>`,
+      `<div class="runner-msb-part">${escapeHTML('Docker: '+passText(true))}</div>`
+    );
+  }
+
+  const versionSpans=msb&&(tone==='is-warn'||tone==='is-ready'||tone==='is-muted')
+    ? microsandboxVersionInlineHTML('msb',msb.msbVersion)+microsandboxVersionInlineHTML('Docker',msb.dockerVersion)
+    : '';
+
+  const tipLines=[];
+  if(isOffline)tipLines.push(lfT('以下为最近历史结果，离线期间不计入就绪','Last known historical result; not counted while offline'));
+  tipLines.push(label);
+  if(sub)tipLines.push(sub);
+  if(showTipChecked){
+    tipLines.push(checkedLabel+checkedAtText);
+    tipLines.push('msb: '+passText(msb.doctorReady));
+    tipLines.push('Docker: '+passText(msb.dockerReady));
+  }else if(isOffline){
+    tipLines.push(checkedLabel+checkedAtText);
+  }
+  if(versionsText)tipLines.push(versionsText);
+  for(const g of guides)tipLines.push(g);
+  const tip=tipLines.join('\n');
+
+  const panelChecked=(showTipChecked||isOffline)?`<div>${escapeHTML(checkedLabel+checkedAtText)}</div>`:'';
+  const panelVersions=versionsText?`<div>${escapeHTML(lfT('版本：','Versions: ')+`msb ${verText(msb.msbVersion)} · Docker ${verText(msb.dockerVersion)}`)}</div>`:'';
+  const panelGuides=guides.length?`<ul class="runner-msb-guides">${guides.map(g=>`<li>${escapeHTML(g)}</li>`).join('')}</ul>`:'';
+  const key=platform?'platform':String(r?.id||'');
+  const summaryText=[label,sub].filter(Boolean).join(' · ');
+
+  return `<details class="runner-msb-details" data-runner-msb-details="${escapeHTML(key)}">
+    <summary class="runner-msb-line ${tone}" data-tip="${escapeHTML(tip)}" aria-label="${escapeHTML(summaryText+' · '+checkedAtText)}">
+      <span class="runner-msb-status">${escapeHTML(label)}</span>${sub&&tone!=='is-warn'&&tone!=='is-ready'?`<span class="runner-msb-note">${escapeHTML(sub)}</span>`:''}${partsCompact}${versionSpans}
+    </summary>
+    <div class="runner-msb-panel">${panelChecked}${panelExtra.join('')}${panelVersions}${panelGuides}</div>
+  </details>`;
+}
+
 function platformRunnerCardHTML(runner,isDefault,canSetDefault){
   const name=escapeHTML(platformRunnerLabel());
   const limit=runner.canEditLimit?runnerRunLimitHTML(runner,true):`<span class="runner-limit-label">${runnerConcurrencyLabel(runner)}</span>`;
@@ -368,6 +492,7 @@ function platformRunnerCardHTML(runner,isDefault,canSetDefault){
       <span class="runner-machine-icon" aria-hidden="true">${huiIcon('server')}</span>
       <div class="runner-card-title">
         <div class="runner-card-name"><b title="${name}">${name}</b><span class="runner-tag">${lfT('平台自带','Built-in')}</span>${isDefault?`<span class="runner-tag default">${lfT('此项目默认','Project default')}</span>`:''}</div>
+        ${microsandboxCardLineHTML(runner,{platform:true,canUpdateRunner:false})}
         ${runnerLoadHTML(runner)}
       </div>
     </div>
@@ -459,6 +584,13 @@ function renderRunnersView(){
     if(projectMode==='auto'){
       const usable=runners.filter(r=>r.canUseInProject&&!runnerDefaultBlocker(r)).length+(platform?.status==='online'?1:0);
       text=lfT(`此项目 LOOP 自动分配 · ${usable} 台在线机器可用`,`Project LOOPs auto-assigned · ${usable} online ${usable===1?'runner':'runners'} available`);
+      let msbReady=state.microsandboxReady;
+      if(typeof msbReady!=='number'||!Number.isFinite(msbReady)){
+        const countedIds=new Set();
+        for(const r of runners){if(r.canUseInConversation&&r.microsandbox?.countedReady)countedIds.add(r.id);}
+        msbReady=countedIds.size+(Number(platform?.microsandbox?.readyCount)||0);
+      }
+      text+=lfT(` · Microsandbox 已就绪 ${msbReady} 台`,` · ${msbReady} Microsandbox ${msbReady===1?'runner':'runners'} ready`);
       warn=usable===0;
     }else if(projectMode==='platform'){
       text=`${lfT('此项目默认','Project default')} · ${platformRunnerLabel()}`;
@@ -478,6 +610,7 @@ function renderRunnersView(){
     }
     poolStatus.textContent=text;poolStatus.classList.toggle('warn',warn);
   }
+  const openMsbDetails=new Set([...document.querySelectorAll('[data-runner-msb-details][open]')].map(el=>el.dataset.runnerMsbDetails));
   const focusedMenu=document.activeElement?.dataset.runnerRuntimeMenu;
   const focusedUpdate=document.activeElement?.dataset.runnerCheckUpdate;
   const focusedShare=document.activeElement?.dataset.runnerShare;
@@ -527,6 +660,7 @@ function renderRunnersView(){
         <div class="runner-card-title">
           <div class="runner-card-name"><span class="runner-card-name-line"><b title="${name}" data-i18n-data>${name}</b>${rename}</span>${isProjectDefault?`<span class="runner-tag default">${lfT('此项目默认','Project default')}</span>`:isPersonalDefault?`<span class="runner-tag default">${lfT('个人默认','Personal default')}</span>`:''}${shared?`<span class="runner-tag">${lfT('项目共享','Shared with project')}</span>`:''}</div>
           <small>${escapeHTML(osLabel)} · ${escapeHTML(r.arch||'?')} · Runner ${escapeHTML(r.runnerVersion||lfT('未知','unknown'))}</small>
+          ${microsandboxCardLineHTML(r,{canUpdateRunner:!shared})}
           ${runnerLoadHTML(r)}
         </div>
         <div class="runner-head-actions">${runnerStatusLabel(r.status,r.lastSeenAt)}${shared?'':`<button class="button ghost runner-check-update" type="button" data-runner-check-update="${escapeHTML(r.id)}" ${r.status!=='online'?'disabled':checking?'aria-disabled="true"':''}>${huiIcon(checking?'arc-spinner':'refresh')}${checking?lfT('处理中…','Working…'):lfT('检查更新','Check for updates')}</button>`}</div>
@@ -542,6 +676,9 @@ function renderRunnersView(){
     </article>`;
   }).join('');
   list.innerHTML=runnerCards||`<div class="runner-empty"><b>${lfT('还没有机器','No runners yet')}</b><span>${lfT('执行上方命令后自动出现','Runners appear here after you run the command above')}</span></div>`;
+  for(const scope of [platformHost,list])scope?.querySelectorAll('[data-runner-msb-details]').forEach(det=>{
+    if(openMsbDetails.has(det.dataset.runnerMsbDetails))det.open=true;
+  });
   const platformDefault=platformHost?.querySelector('[data-runner-platform-default]');
   if(platformDefault){
     platformDefault.onclick=()=>setDefaultRunner('',projectId,projectMode==='platform'?'':'platform');

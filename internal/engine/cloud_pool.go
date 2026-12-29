@@ -108,6 +108,24 @@ func (e *Engine) eligiblePoolRunners(label string) []domain.Runner {
 	return out
 }
 
+// MicrosandboxPoolCandidates returns the pool-capable cloud runner nodes that
+// serve projectID (online and offline so poolOnline and history can be shown).
+// Read-only projection for the runners page; scheduling admission is untouched.
+func (e *Engine) MicrosandboxPoolCandidates(projectID string) (candidates []domain.Runner, served bool) {
+	e.mu.Lock()
+	pool := e.cloudPool
+	e.mu.Unlock()
+	if !pool.serves(projectID) {
+		return nil, false
+	}
+	for _, runner := range e.repo.Runners() {
+		if poolRunnerCapable(runner, pool.Label) {
+			candidates = append(candidates, runner)
+		}
+	}
+	return candidates, true
+}
+
 func poolRunnerEligible(runner domain.Runner, label string) bool {
 	return runner.Status == domain.RunnerStatusOnline && poolRunnerCapable(runner, label)
 }

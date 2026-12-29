@@ -200,6 +200,7 @@ func (r *RunnersRepo) RegisterRunner(v domain.Runner, renew bool) error {
 		if v.OwnerUserID > 0 {
 			values["run_limit"] = domain.DefaultRunnerRunLimit
 		}
+		values["online_seq"] = int64(1)
 		return r.DB.Table("runners").Create(values).Error
 	}
 	q := r.DB.Model(&runnerRow{}).Where("id = ?", v.ID)
@@ -211,6 +212,7 @@ func (r *RunnersRepo) RegisterRunner(v domain.Runner, renew bool) error {
 	delete(values, "id")
 	delete(values, "owner_user_id")
 	delete(values, "created_at")
+	values["online_seq"] = gorm.Expr("online_seq + 1")
 	result := q.Updates(values)
 	if result.Error != nil {
 		return result.Error
@@ -332,7 +334,13 @@ func (r *RunnersRepo) SetPlatformRunnerRunLimit(limit int, actorUserID int64) er
 }
 
 func (r *RunnersRepo) Runner(id string) (domain.Runner, bool) {
-	return r.runnerRow(id)
+	v, ok := r.runnerRow(id)
+	if !ok {
+		return v, false
+	}
+	items := []domain.Runner{v}
+	r.attachRunnerMicrosandbox(r.DB, items)
+	return items[0], true
 }
 
 func (r *RunnersRepo) runnerRow(id string) (domain.Runner, bool) {
@@ -350,6 +358,7 @@ func runnerFromRow(row runnerRow) domain.Runner {
 		NativeSandboxAvailable: row.NativeSandboxAvailable,
 		AllowPrivilegedSandbox: row.AllowPrivilegedSandbox,
 		SessionTokenHash:       row.SessionTokenHash,
+		OnlineSeq:              row.OnlineSeq,
 	}
 	if row.DisplayName != "" {
 		v.Name = row.DisplayName
@@ -398,6 +407,7 @@ func (r *RunnersRepo) Runners() []domain.Runner {
 	for _, row := range rows {
 		out = append(out, runnerFromRow(row))
 	}
+	r.attachRunnerMicrosandbox(r.DB, out)
 	return out
 }
 
@@ -423,10 +433,14 @@ func (r *RunnersRepo) RunnerSessionByHash(hash string) (domain.Runner, bool) {
 // stays disabled even though the daemon keeps reporting it online.
 func (r *RunnersRepo) RunnerHeartbeat(id string, report domain.RunnerHeartbeat, now, sessionExpiresAt time.Time) error {
 	runtimes := report.Runtimes
-	current, ok := r.runnerRow(id)
-	disabled := map[string]bool{}
-	authModes := map[string]string{}
-	if ok {
+	return r.DB.Transaction(func(tx *gorm.DB) error {
+		locked, err := r.lockRunner(tx, id)
+		if err != nil {
+			return err
+		}
+		current := runnerFromRow(locked)
+		disabled := map[string]bool{}
+		authModes := map[string]string{}
 		for _, rt := range current.Runtimes {
 			if rt.Status == domain.RuntimeStatusDisabled {
 				disabled[rt.Provider] = true
@@ -435,45 +449,55 @@ func (r *RunnersRepo) RunnerHeartbeat(id string, report domain.RunnerHeartbeat, 
 				authModes[rt.Provider] = rt.AuthMode
 			}
 		}
-	}
-	for i := range runtimes {
-		if disabled[runtimes[i].Provider] {
-			runtimes[i].Status = domain.RuntimeStatusDisabled
+		for i := range runtimes {
+			if disabled[runtimes[i].Provider] {
+				runtimes[i].Status = domain.RuntimeStatusDisabled
+			}
+			if domain.IsAgentCLIKind(runtimes[i].Provider) && !domain.SupportsRunnerLogin(runtimes[i].Provider) {
+				runtimes[i].AuthMode = domain.RuntimeAuthPersonal
+			} else if mode := authModes[runtimes[i].Provider]; mode != "" {
+				runtimes[i].AuthMode = mode
+			} else if strings.EqualFold(runtimes[i].Provider, "codebuddy") {
+				runtimes[i].AuthMode = domain.RuntimeAuthPersonal
+			} else {
+				runtimes[i].AuthMode = domain.RuntimeAuthLocal
+			}
 		}
-		if domain.IsAgentCLIKind(runtimes[i].Provider) && !domain.SupportsRunnerLogin(runtimes[i].Provider) {
-			runtimes[i].AuthMode = domain.RuntimeAuthPersonal
-		} else if mode := authModes[runtimes[i].Provider]; mode != "" {
-			runtimes[i].AuthMode = mode
-		} else if strings.EqualFold(runtimes[i].Provider, "codebuddy") {
-			runtimes[i].AuthMode = domain.RuntimeAuthPersonal
-		} else {
-			runtimes[i].AuthMode = domain.RuntimeAuthLocal
+		raw, err := json.Marshal(runtimes)
+		if err != nil {
+			return err
 		}
-	}
-	raw, err := json.Marshal(runtimes)
-	if err != nil {
-		return err
-	}
-	updates := map[string]any{
-		"native_sandbox_available": report.NativeSandboxAvailable,
-		"status":                   domain.RunnerStatusOnline, "last_seen_at": now, "runtimes": string(raw),
-		"session_expires_at": sessionExpiresAt, "updated_at": now,
-	}
-	if version := strings.TrimSpace(report.Version); version != "" {
-		updates["runner_version"] = version
-	}
-	// The daemon can only report its applied capacity, never change run_limit.
-	if report.MaxConcurrency != nil && *report.MaxConcurrency >= 0 {
-		updates["max_concurrency"] = *report.MaxConcurrency
-	}
-	res := r.DB.Model(&runnerRow{}).Where("id = ?", id).Updates(updates)
-	if res.Error != nil {
-		return res.Error
-	}
-	if res.RowsAffected == 0 {
-		return ErrRunnerNotFound
-	}
-	return nil
+		onlineSeq := locked.OnlineSeq
+		version := strings.TrimSpace(report.Version)
+		if locked.Status != domain.RunnerStatusOnline || (version != "" && version != locked.RunnerVersion) {
+			onlineSeq++
+		}
+		if onlineSeq == 0 {
+			// Legacy rows created before online_seq existed start counting at 1.
+			onlineSeq = 1
+		}
+		updates := map[string]any{
+			"native_sandbox_available": report.NativeSandboxAvailable,
+			"status":                   domain.RunnerStatusOnline, "last_seen_at": now, "runtimes": string(raw),
+			"session_expires_at": sessionExpiresAt, "updated_at": now, "online_seq": onlineSeq,
+		}
+		if version != "" {
+			updates["runner_version"] = version
+		}
+		// The daemon can only report its applied capacity, never change run_limit.
+		if report.MaxConcurrency != nil && *report.MaxConcurrency >= 0 {
+			updates["max_concurrency"] = *report.MaxConcurrency
+		}
+		if err := tx.Model(&runnerRow{}).Where("id = ?", id).Updates(updates).Error; err != nil {
+			return err
+		}
+		if report.Microsandbox != nil && report.Microsandbox.OnlineSeq == onlineSeq {
+			if err := mergeRunnerMicrosandboxTx(tx, id, *report.Microsandbox); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
 }
 
 // SetRunnerRuntimeAuthMode selects local CLI login or the responsible user's
@@ -555,7 +579,10 @@ func (r *RunnersRepo) MarkOfflineRunners(threshold time.Duration, now time.Time)
 	cutoff := now.Add(-threshold)
 	_ = r.DB.Model(&runnerRow{}).
 		Where("status <> ? AND last_seen_at IS NOT NULL AND last_seen_at < ?", domain.RunnerStatusOffline, cutoff).
-		Updates(map[string]any{"status": domain.RunnerStatusOffline, "updated_at": now})
+		Updates(map[string]any{
+			"status": domain.RunnerStatusOffline, "updated_at": now,
+			"online_seq": gorm.Expr("online_seq + 1"),
+		})
 }
 
 // MarkRunnerOffline records an intentional daemon disconnect while retaining
@@ -567,6 +594,7 @@ func (r *RunnersRepo) MarkRunnerOffline(id string, now time.Time) error {
 	}
 	res := r.DB.Model(&runnerRow{}).Where("id = ?", id).Updates(map[string]any{
 		"status": domain.RunnerStatusOffline, "updated_at": now,
+		"online_seq": gorm.Expr("online_seq + CASE WHEN status <> ? THEN 1 ELSE 0 END", domain.RunnerStatusOffline),
 	})
 	if res.Error != nil {
 		return res.Error
@@ -1208,6 +1236,9 @@ func (r *RunnersRepo) DeregisterRunner(id string, now time.Time) error {
 		}
 		if res.RowsAffected == 0 {
 			return ErrRunnerNotFound
+		}
+		if err := tx.Where("runner_id = ?", id).Delete(&runnerMicrosandboxRow{}).Error; err != nil {
+			return err
 		}
 		return nil
 	})

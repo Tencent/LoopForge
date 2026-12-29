@@ -127,15 +127,16 @@ func runnerResponseError(method, path string, status int, payload []byte) error 
 // ---------- endpoints ----------
 
 type RegisterRequest struct {
-	RunnerID               string                 `json:"runnerId,omitempty"`
-	Name                   string                 `json:"name"`
-	OS                     string                 `json:"os"`
-	Arch                   string                 `json:"arch"`
-	Version                string                 `json:"version"`
-	Labels                 []string               `json:"labels,omitempty"`
-	MaxConcurrency         int                    `json:"maxConcurrency"`
-	Runtimes               []domain.RunnerRuntime `json:"runtimes,omitempty"`
-	NativeSandboxAvailable bool                   `json:"nativeSandboxAvailable"`
+	RunnerID               string                     `json:"runnerId,omitempty"`
+	Name                   string                     `json:"name"`
+	OS                     string                     `json:"os"`
+	Arch                   string                     `json:"arch"`
+	Version                string                     `json:"version"`
+	Labels                 []string                   `json:"labels,omitempty"`
+	MaxConcurrency         int                        `json:"maxConcurrency"`
+	Runtimes               []domain.RunnerRuntime     `json:"runtimes,omitempty"`
+	NativeSandboxAvailable bool                       `json:"nativeSandboxAvailable"`
+	Microsandbox           *domain.MicrosandboxReport `json:"microsandbox,omitempty"`
 }
 
 type RegisterResponse struct {
@@ -145,6 +146,7 @@ type RegisterResponse struct {
 	ExpiresAt         time.Time `json:"expiresAt"`
 	HeartbeatInterval int       `json:"heartbeatInterval"`
 	LeaseTTL          int       `json:"leaseTTL"`
+	OnlineSeq         int64     `json:"onlineSeq"`
 }
 
 func (c *Client) Register(ctx context.Context, bootstrapToken string, req RegisterRequest) (*RegisterResponse, error) {
@@ -191,6 +193,42 @@ type HeartbeatResponse struct {
 	DiscardCheckpoints []string  `json:"discardCheckpoints,omitempty"`
 	ExpiresAt          time.Time `json:"expiresAt"`
 	RunLimit           *int      `json:"runLimit,omitempty"`
+	OnlineSeq          int64     `json:"onlineSeq"`
+}
+
+// ReportMicrosandbox sends a partial Microsandbox readiness or version report
+// using session Bearer auth. Errors carry only status/category, never command output.
+func (c *Client) ReportMicrosandbox(ctx context.Context, token string, report domain.MicrosandboxReport) error {
+	ctx, cancel := context.WithTimeout(ctx, microsandboxReportTimeout)
+	defer cancel()
+	raw, err := json.Marshal(report)
+	if err != nil {
+		return err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.base+"/runners/microsandbox/report", bytes.NewReader(raw))
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	if token == "" {
+		token = c.sessionToken()
+	}
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
+	resp, err := c.http.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 1<<20))
+	if resp.StatusCode == http.StatusUnauthorized {
+		return ErrUnauthorized
+	}
+	if resp.StatusCode != http.StatusOK {
+		return &runnerHTTPError{status: resp.StatusCode, detail: fmt.Sprintf("microsandbox report failed (HTTP %d)", resp.StatusCode)}
+	}
+	return nil
 }
 
 func (c *Client) Heartbeat(ctx context.Context, req HeartbeatRequest) (*HeartbeatResponse, error) {

@@ -48,7 +48,8 @@ type PlatformRunnerStatus struct {
 	CloudPoolOnline int         `json:"cloudPoolOnline"`
 	Load            *RunnerLoad `json:"load"`
 
-	AllowPrivilegedSandbox bool `json:"allowPrivilegedSandbox"`
+	AllowPrivilegedSandbox bool                      `json:"allowPrivilegedSandbox"`
+	Microsandbox           *PlatformMicrosandboxView `json:"microsandbox,omitempty"`
 }
 
 // RunnerTask states. LEASED sits between QUEUED and RUNNING so a claim that
@@ -206,6 +207,14 @@ const RunnerVersionEventBatches = "0.13.9"
 // remote branch head for an explicitly selected base, including on resume.
 const RunnerVersionExplicitBaseBranch = "0.13.10"
 
+// RunnerVersionMicrosandbox is the minimum Runner version that probes and
+// reports Microsandbox host readiness (msb doctor + docker info).
+const RunnerVersionMicrosandbox = "0.14.0"
+
+func (r Runner) SupportMicrosandbox() bool {
+	return MicrosandboxPlatformSupported(r.OS, r.Arch) && versionAtLeast(r.RunnerVersion, RunnerVersionMicrosandbox)
+}
+
 const (
 	RunnerDockerExitConfirmed   = "confirmed"
 	RunnerDockerExitUnconfirmed = "unconfirmed"
@@ -347,6 +356,7 @@ type RunnerHeartbeat struct {
 	Version                string                      `json:"version,omitempty"`
 	Runtimes               []RunnerRuntime             `json:"runtimes,omitempty"`
 	NativeSandboxAvailable bool                        `json:"nativeSandboxAvailable"`
+	Microsandbox           *MicrosandboxReport         `json:"microsandbox,omitempty"`
 }
 
 type Runner struct {
@@ -377,6 +387,11 @@ type Runner struct {
 	SessionExpiresAt *time.Time            `json:"-"`
 	CreatedAt        time.Time             `json:"createdAt"`
 	UpdatedAt        time.Time             `json:"updatedAt"`
+	// OnlineSeq is the server-maintained online epoch used internally to fence
+	// stale Microsandbox reports; it is not part of public runner JSON.
+	OnlineSeq int64 `json:"-"`
+	// Microsandbox holds the latest persisted readiness snapshot (not a runners column).
+	Microsandbox *MicrosandboxView `json:"microsandbox,omitempty"`
 
 	AllowPrivilegedSandbox bool `json:"allowPrivilegedSandbox"`
 }
@@ -452,25 +467,26 @@ func (r Runner) SupportsReportedOutputs() bool {
 	return versionAtLeast(r.RunnerVersion, RunnerVersionReportedOutputs)
 }
 
+func parseRunnerVersion(v string) ([]int, bool) {
+	parts := strings.Split(strings.TrimPrefix(strings.TrimSpace(v), "v"), ".")
+	out := make([]int, len(parts))
+	for i, part := range parts {
+		n, err := strconv.Atoi(part)
+		if err != nil {
+			return nil, false
+		}
+		out[i] = n
+	}
+	return out, true
+}
+
 // versionAtLeast compares dotted numeric versions; malformed input is older.
 func versionAtLeast(have, want string) bool {
-	parse := func(v string) ([]int, bool) {
-		parts := strings.Split(strings.TrimPrefix(strings.TrimSpace(v), "v"), ".")
-		out := make([]int, len(parts))
-		for i, part := range parts {
-			n, err := strconv.Atoi(part)
-			if err != nil {
-				return nil, false
-			}
-			out[i] = n
-		}
-		return out, true
-	}
-	h, ok := parse(have)
+	h, ok := parseRunnerVersion(have)
 	if !ok {
 		return false
 	}
-	w, _ := parse(want)
+	w, _ := parseRunnerVersion(want)
 	for i := 0; i < len(w); i++ {
 		hv := 0
 		if i < len(h) {
