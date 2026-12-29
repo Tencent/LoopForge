@@ -151,3 +151,27 @@ func TestNestedSOPSetupFailureKeepsBinding(t *testing.T) {
 		t.Fatalf("root status=%q child=%q error=%q", root.Status, root.ChildRunID, root.Error)
 	}
 }
+
+func TestNestedSOPPauseChecksArtifactReadBeforeResuming(t *testing.T) {
+	e, s := nestedSOPTree(t, true)
+	fail := failNestedArtifactReads(t, s, "middle")
+	if err := e.ResumePaused("root", "continue"); err == nil || !strings.Contains(err.Error(), "middle") {
+		t.Fatalf("resume with unreadable middle run: %v", err)
+	}
+	for _, id := range []string{"root", "middle", "leaf"} {
+		r, err := s.RunWithNodes(id)
+		if err != nil || r.Status != "waiting" || !r.PauseRequested || r.HumanContext != "" {
+			t.Errorf("%s partly resumed: status=%q paused=%t context=%q err=%v", id, r.Status, r.PauseRequested, r.HumanContext, err)
+		}
+	}
+	fail.Store(false)
+	if err := e.ResumePaused("root", "continue"); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{"root", "middle", "leaf"} {
+		r, ok := s.RunState(id)
+		if !ok || r.Status != "running" || r.PauseRequested {
+			t.Errorf("%s did not resume after storage recovered: status=%q paused=%t", id, r.Status, r.PauseRequested)
+		}
+	}
+}

@@ -681,6 +681,10 @@ func (e *Engine) RestoreConversationWorkspaceIfNeeded(ctx context.Context, id st
 	if !ok {
 		return nil // normal activation validation reports the missing run
 	}
+	return e.restoreConversationWorkspace(ctx, run)
+}
+
+func (e *Engine) restoreConversationWorkspace(ctx context.Context, run domain.Run) error {
 	if run.WorkspaceCleanedAt.IsZero() {
 		return nil
 	}
@@ -692,7 +696,7 @@ func (e *Engine) RestoreConversationWorkspaceIfNeeded(ctx context.Context, id st
 	}
 	// Releasing the admission slot can advance the revision during cleanup.
 	// Recheck the latest snapshot before retrying only workspace preparation.
-	current, ok := e.repo.RunState(id)
+	current, ok := e.repo.RunState(run.ID)
 	if !ok || current.Generation != run.Generation || current.Status != run.Status ||
 		workspaceRunID(current) != workspaceRunID(run) || !current.WorkspaceCleanedAt.Equal(run.WorkspaceCleanedAt) {
 		return repo.ErrRunDecisionStale

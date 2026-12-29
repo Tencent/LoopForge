@@ -763,16 +763,12 @@ func (e *Engine) ResumePausedContext(ctx context.Context, runID, humanContext st
 		}
 	}
 	for _, child := range children {
-		if !e.ShouldDeferRestoreUntilAdmitted(child) {
-			if err := e.RestoreConversationWorkspaceIfNeeded(ctx, child.ID); err != nil {
-				return fmt.Errorf("继续子 LOOP %s：%w", child.ID, err)
-			}
+		if err := e.preparePausedWorkspace(ctx, child); err != nil {
+			return fmt.Errorf("继续子 LOOP %s：%w", child.ID, err)
 		}
 	}
-	if !e.ShouldDeferRestoreUntilAdmitted(r) {
-		if err := e.RestoreConversationWorkspaceIfNeeded(ctx, runID); err != nil {
-			return err
-		}
+	if err := e.preparePausedWorkspace(ctx, r); err != nil {
+		return err
 	}
 	for _, child := range children {
 		if err := e.resumePaused(child.ID, humanContext); err != nil {
@@ -780,6 +776,25 @@ func (e *Engine) ResumePausedContext(ctx context.Context, runID, humanContext st
 		}
 	}
 	return e.resumePaused(runID, humanContext, expected...)
+}
+
+// resumePaused needs the whole aggregate, including events and artifacts.
+// Discover unreadable branches before releasing any descendant to its worker.
+func (e *Engine) preparePausedWorkspace(ctx context.Context, paused domain.Run) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	current, ok := readSOPState(ctx, paused.ID, e.repo.RunState)
+	if !ok {
+		return fmt.Errorf("读取暂停的 LOOP %s 失败", paused.ID)
+	}
+	if current.Generation != paused.Generation || current.Status != paused.Status || current.PauseRequested != paused.PauseRequested {
+		return repo.ErrRunDecisionStale
+	}
+	if e.ShouldDeferRestoreUntilAdmitted(current) {
+		return nil
+	}
+	return e.restoreConversationWorkspace(ctx, current)
 }
 
 // Paused branches share one checkout. Check the entire tree for old writers
