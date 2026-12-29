@@ -220,7 +220,7 @@ func fitAssistantToolResult(tool, text string) string {
 	if compact, ok := encodeAssistantJSON(v); ok && len(compact) <= assistantToolResultBudget {
 		return compact
 	}
-	if out, ok := keepLeadingAssistantItems(len(text), v); ok {
+	if out, ok := keepLeadingAssistantItems(tool, len(text), v); ok {
 		return out
 	}
 	return text
@@ -228,7 +228,7 @@ func fitAssistantToolResult(tool, text string) string {
 
 // keepLeadingAssistantItems trims the top-level list, or the largest list
 // wrapped in a top-level object, to the most leading items that fit.
-func keepLeadingAssistantItems(original int, v any) (string, bool) {
+func keepLeadingAssistantItems(tool string, original int, v any) (string, bool) {
 	list, rebuild := []any(nil), func([]any) any { return nil }
 	switch t := v.(type) {
 	case []any:
@@ -249,6 +249,12 @@ func keepLeadingAssistantItems(original int, v any) (string, bool) {
 				out[key] = val
 			}
 			out[largest] = items
+			// A runs_list page can be shortened by the model-result byte
+			// budget. Continue from the emitted prefix, not the original
+			// page boundary, so enumeration cannot silently skip runs.
+			if tool == "runs_list" && largest == "runs" {
+				updateRunPageAfterTrim(out, len(list), len(items))
+			}
 			return out
 		}
 	default:
@@ -264,6 +270,36 @@ func keepLeadingAssistantItems(original int, v any) (string, bool) {
 		}
 	}
 	return best, best != ""
+}
+
+// updateRunPageAfterTrim updates only a complete paginated prefix. If the
+// caller applied an additional result-ID projection, the visible items are not
+// a contiguous prefix and the original pagination boundary still applies.
+func updateRunPageAfterTrim(page map[string]any, before, kept int) {
+	offset, hasOffset := page["offset"].(json.Number)
+	total, hasTotal := page["total"].(json.Number)
+	shown, hasShown := page["shown"].(json.Number)
+	if !hasOffset || !hasTotal || !hasShown {
+		return
+	}
+	o, offsetErr := offset.Int64()
+	n, totalErr := total.Int64()
+	s, shownErr := shown.Int64()
+	if offsetErr != nil || totalErr != nil || shownErr != nil || s != int64(before) {
+		return
+	}
+	end := o + int64(kept)
+	page["shown"] = kept
+	page["hasMore"] = end < n
+	delete(page, "nextOffset")
+	if kept > 0 && end < n {
+		page["nextOffset"] = end
+	} else if kept == 0 && end < n {
+		// No complete item fit. Retrying this same offset with a smaller
+		// field projection is necessary before advancing to any later run.
+		page["retryOffset"] = o
+		page["note"] = "本页第一条运行摘要超过单次返回上限，未返回任何完整运行。请使用相同的 retryOffset 和 fields=id,status 查询，再按需调用 runs_get；本次不要推进分页。"
+	}
 }
 
 func wrapFittedAssistantResult(original int, v any, kept, total int) (string, bool) {

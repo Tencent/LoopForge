@@ -3546,9 +3546,39 @@ paths:
     get:
       tags: [Runs]
       operationId: listRuns
+      description: List only visible run summaries. Filtering and authorization precede optional pagination.
+      parameters:
+        - {name: projectId, in: query, schema: {type: string}}
+        - {name: responsible, in: query, schema: {type: string, enum: [me]}}
+        - {name: workflowId, in: query, schema: {type: string}}
+        - name: status
+          in: query
+          schema: {type: string, enum: [queued, running, waiting, succeeded, failed, cancelled]}
+        - name: from
+          in: query
+          description: Inclusive lower bound on creation time.
+          schema: {type: string, format: date-time}
+        - name: to
+          in: query
+          description: Inclusive upper bound on creation time.
+          schema: {type: string, format: date-time}
+        - name: sort
+          in: query
+          description: Descending time, then descending run ID. The default preserves legacy creation-time ordering. Pages reflect live data; use createdAt for historical scans when runs may be updated during enumeration.
+          schema: {type: string, enum: [createdAt, updatedAt], default: createdAt}
+        - name: limit
+          in: query
+          description: Opts into pagination. Positive values above 200 are capped.
+          schema: {type: integer, minimum: 1}
+        - name: offset
+          in: query
+          description: Number of matching visible runs to skip. Requires limit.
+          schema: {type: integer, minimum: 0, default: 0}
       responses:
         "200":
-          $ref: "#/components/responses/RunList"
+          $ref: "#/components/responses/FilteredRunList"
+        "400":
+          $ref: "#/components/responses/BadRequest"
         "401":
           $ref: "#/components/responses/Unauthorized"
     post:
@@ -5513,6 +5543,27 @@ components:
             type: array
             items:
               $ref: "#/components/schemas/Run"
+    FilteredRunList:
+      description: Legacy run array without limit, or an optional page of matching visible run summaries.
+      content:
+        application/json:
+          schema:
+            oneOf:
+              - type: array
+                nullable: true
+                items:
+                  $ref: "#/components/schemas/Run"
+              - type: object
+                required: [items, total, offset, limit, hasMore]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/Run"
+                  total: {type: integer, minimum: 0}
+                  offset: {type: integer, minimum: 0}
+                  limit: {type: integer, minimum: 1, maximum: 200}
+                  hasMore: {type: boolean}
     RevisionList:
       description: Definition revisions
       content:

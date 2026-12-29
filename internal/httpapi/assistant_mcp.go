@@ -196,6 +196,17 @@ func (h *assistantHandlers) callAssistantPlatform(ctx context.Context, user doma
 			}
 		}
 	}
+	if op.Name == "runs_list" {
+		if input.Query == nil {
+			input.Query = map[string]string{}
+		}
+		if _, specified := input.Query["limit"]; !specified {
+			input.Query["limit"] = strconv.Itoa(assistantRunListLimit)
+		}
+		if _, specified := input.Query["sort"]; !specified {
+			input.Query["sort"] = "updatedAt"
+		}
+	}
 	if op.Name == "issues_list" {
 		if input.Query == nil {
 			input.Query = map[string]string{}

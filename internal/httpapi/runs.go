@@ -122,7 +122,12 @@ func (h *runsHandlers) workflowMetrics(c *gin.Context) {
 func (h *runsHandlers) runs(c *gin.Context) {
 	r := c.Request
 	if r.Method == http.MethodGet {
-		filter := domain.AnalyticsFilter{ProjectID: c.Query("projectId")}
+		query, err := parseRunListQuery(c)
+		if err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+			return
+		}
+		filter := query.filter
 		if c.Query("responsible") == "me" {
 			user, ok := h.requestUser(r, true)
 			if !ok {
@@ -161,7 +166,16 @@ func (h *runsHandlers) runs(c *gin.Context) {
 					continue
 				}
 			}
-			visible = append(visible, run)
+			if query.status == "" || query.status == run.Status {
+				visible = append(visible, run)
+			}
+		}
+		query.order(visible)
+		if query.limit > 0 {
+			page := query.page(visible)
+			page.Items = runSummaries(page.Items, locale.Request(c.Request))
+			c.JSON(http.StatusOK, page)
+			return
 		}
 		c.JSON(200, runSummaries(visible, locale.Request(c.Request)))
 		return

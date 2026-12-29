@@ -183,6 +183,28 @@ func (h *assistantHandlers) assistantRunResult(op string, body []byte) []byte {
 			return out
 		}
 	case "runs_list", "issues_runs_list":
+		// The paginated runs endpoint orders and filters the visible set before
+		// slicing; do not sort or truncate that page again.
+		if op == "runs_list" {
+			var page runListPage
+			if json.Unmarshal(body, &page) == nil && page.Limit > 0 && page.Items != nil {
+				items := make([]assistantRunBrief, 0, len(page.Items))
+				for _, run := range page.Items {
+					items = append(items, h.assistantRunBrief(run))
+				}
+				view := map[string]any{
+					"total": page.Total, "shown": len(items), "runs": items,
+					"offset": page.Offset, "limit": page.Limit, "hasMore": page.HasMore,
+					"note": "当前筛选范围的分页摘要。若 hasMore 为 true，请用 nextOffset 继续查询；需要某条运行的完整诊断，请调用 runs_get。",
+				}
+				if page.HasMore && len(items) > 0 {
+					view["nextOffset"] = page.Offset + len(items)
+				}
+				if out, err := json.Marshal(view); err == nil {
+					return out
+				}
+			}
+		}
 		var runs []domain.Run
 		if json.Unmarshal(body, &runs) != nil {
 			return body
