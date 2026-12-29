@@ -771,9 +771,9 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 	if runnerID != "" {
 		stagingCheckout = !current.UsesConversationWorkspace() && !runner.SupportsIntegrate()
 	}
-	checkoutCtx := runtime.WithRepositoryCacheIn(ctx, sb.Unwrap())
+	checkoutCtx := runtime.WithRepositoryCacheIn(withRepositoryProgress(ctx, sink), sb.Unwrap())
 	if current.UsesConversationWorkspace() {
-		checkoutCtx = runtime.WithSandboxGit(ctx, sb.Unwrap(), gitCredentials)
+		checkoutCtx = runtime.WithSandboxGit(checkoutCtx, sb.Unwrap(), gitCredentials)
 	}
 	repositoryFallback := ""
 	if err := sb.prepareRepositoriesOnce(func() error {

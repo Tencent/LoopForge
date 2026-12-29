@@ -18,6 +18,11 @@ import (
 
 type repositoryCacheKey struct{}
 
+type repositoryCacheBinding struct {
+	root string
+	host bool
+}
+
 // WithRepositoryCache lets clones in ctx start from the bare repository cache
 // under root. The host fetches and copies reachable objects before running
 // commands in the sandbox.
@@ -25,13 +30,13 @@ func WithRepositoryCache(ctx context.Context, root string) context.Context {
 	if strings.TrimSpace(root) == "" {
 		return ctx
 	}
-	return context.WithValue(ctx, repositoryCacheKey{}, root)
+	return context.WithValue(ctx, repositoryCacheKey{}, repositoryCacheBinding{root: root, host: !HasWorkspaceExecutor(ctx)})
 }
 
 // RepositoryCacheFrom is the cache root WithRepositoryCache put in ctx.
 func RepositoryCacheFrom(ctx context.Context) string {
-	root, _ := ctx.Value(repositoryCacheKey{}).(string)
-	return root
+	cache, _ := ctx.Value(repositoryCacheKey{}).(repositoryCacheBinding)
+	return cache.root
 }
 
 var repositoryCacheName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
@@ -63,6 +68,12 @@ func CloneFromRepositoryCache(ctx context.Context, root, repositoryID, remote, b
 	}
 	if err := requireEmptyCloneDirectory(workspace); err != nil {
 		return err
+	}
+	// Borrowed workspaces install their sandbox after selecting a host
+	// cache. Only the cache transfer needs that host. A direct clone on
+	// fallback and subsequent workspace commands retain the sandbox.
+	if cache, _ := ctx.Value(repositoryCacheKey{}).(repositoryCacheBinding); cache.host && cache.root == root && HasWorkspaceExecutor(ctx) {
+		ctx = WithWorkspaceExecutor(ctx, nil)
 	}
 	return procwatch.WithinTimeout(ctx, watch, func(ctx context.Context) (err error) {
 		unlock, err := lockRepositoryCache(ctx, dir)

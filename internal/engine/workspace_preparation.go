@@ -90,6 +90,27 @@ func (e *Engine) preparationSink(runID string) runtime.EventSink {
 	}
 }
 
+// Send checkout milestones through the node's execution sink so they are
+// visible in telemetry and logs while the current attempt is still running.
+func withRepositoryProgress(ctx context.Context, sink runtime.EventSink) context.Context {
+	return procwatch.WithObserver(ctx, func(ev procwatch.Event) {
+		event := domain.TelemetryEvent{
+			Category: "sandbox", Name: "workspace." + ev.Stage + "." + string(ev.Kind),
+			Phase: "progress", Message: ev.Message,
+			Attributes: map[string]any{"elapsedMs": ev.Elapsed.Milliseconds()},
+		}
+		switch ev.Kind {
+		case procwatch.Started:
+			event.Phase = "start"
+		case procwatch.Completed:
+			event.Phase = "finish"
+		case procwatch.Failed:
+			event.Phase, event.Level = "finish", "error"
+		}
+		sink(event)
+	})
+}
+
 // withPreparationProgress records clone and image-build steps on the run while
 // they happen. A conversation workspace has no nodes, so these events are the
 // only place a slow or failed checkout or build shows up.
