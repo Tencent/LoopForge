@@ -150,7 +150,13 @@ func (e *Engine) executeSOPNode(ctx context.Context, runID string, wf domain.Wor
 		return
 	}
 	if finished.Status != "succeeded" {
-		fail(fmt.Errorf(lang.Text("子 LOOP %s %s", "Child LOOP %s finished with status %s."), childID, finished.Status))
+		cause := fmt.Errorf(lang.Text("子 LOOP %s %s", "Child LOOP %s finished with status %s."), childID, finished.Status)
+		// Child diagnostics can contain phrases used by the retry classifier.
+		// Preserve the parent's original retry decision and feedback.
+		if finished.Status == "failed" && !shouldRetryFailedAttempt(node, attempt, cause) {
+			cause = e.describeSOPFailure(cause, finished, lang)
+		}
+		fail(cause)
 		return
 	}
 	imported, err := importChildArtifacts(parent.ID, node, attempt, finished, lang)
