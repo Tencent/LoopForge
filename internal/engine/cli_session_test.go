@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"testing"
 
 	"agentflow/internal/domain"
@@ -13,6 +14,7 @@ import (
 func TestLostDSHSession(t *testing.T) {
 	const missing = `dsh: session "session-123" does not exist; omit --session-id to start a new Session`
 	exit := errors.New("exit status 1")
+	timeout := fmt.Errorf("%w after 30s (%s)", runtime.ErrAgentTimeout, runtime.AgentTimeoutEnv)
 	for _, tc := range []struct {
 		name, output string
 		err          error
@@ -26,6 +28,8 @@ func TestLostDSHSession(t *testing.T) {
 		{"cancelled", missing, context.Canceled, false},
 		{"deadline", missing, context.DeadlineExceeded, false},
 		{"unconfirmed exit", missing, runtime.ErrAgentExitUnconfirmed, false},
+		{"local hard timeout", "No conversation found", fmt.Errorf("executor: %w", runtime.ErrAgentTimeout), false},
+		{"runner hard timeout", missing, runnerNodeError(nil, timeout.Error()+" (exit 1)"), false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if got := lostCLISession(tc.output, tc.err); got != tc.want {
