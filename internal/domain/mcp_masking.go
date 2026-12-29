@@ -12,6 +12,7 @@ var mcpSecretReference = regexp.MustCompile(`^(?:Bearer )?\$\{secret:[A-Za-z0-9_
 // their key names. Standalone secret references and Bearer references are safe
 // to show because they contain no literal credential material.
 func PublicMCPServer(server MCPServerDefinition) MCPServerDefinition {
+	server.URL = StripURLCredentials(server.URL)
 	server.Headers = maskMCPValues(server.Headers)
 	server.Environment = maskMCPValues(server.Environment)
 	return server

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
+	"net/url"
 	"path/filepath"
 	"strings"
 	"time"
@@ -403,6 +404,13 @@ func validateMCPTransport(v MCPServerDefinition) error {
 	case "http":
 		if !strings.HasPrefix(v.URL, "http://") && !strings.HasPrefix(v.URL, "https://") {
 			return fmt.Errorf("HTTP MCP 需要有效的 url")
+		}
+		parsed, err := url.Parse(v.URL)
+		if err != nil || parsed.Host == "" {
+			return fmt.Errorf("HTTP MCP 需要有效的 url")
+		}
+		if parsed.User != nil {
+			return fmt.Errorf("HTTP MCP url 不能包含内嵌凭据，请改用 headers 配置认证")
 		}
 		return nil
 	case "stdio", "":

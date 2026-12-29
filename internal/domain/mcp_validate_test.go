@@ -20,6 +20,9 @@ func TestValidateMCPServerErrorOrder(t *testing.T) {
 		{"missing name wins over transport", MCPServerDefinition{ID: "x", Transport: "bogus"}, "MCP 需要 id 和 name"},
 		{"blank id", stdio(func(v *MCPServerDefinition) { v.ID = "  " }), "MCP 需要 id 和 name"},
 		{"http bad url", MCPServerDefinition{ID: "x", Name: "X", Transport: " http ", URL: "ftp://a"}, "HTTP MCP 需要有效的 url"},
+		{"http missing host", MCPServerDefinition{ID: "x", Name: "X", Transport: "http", URL: "https://"}, "HTTP MCP 需要有效的 url"},
+		{"http embedded user pass", MCPServerDefinition{ID: "x", Name: "X", Transport: "http", URL: "https://user:pass@example.com/mcp"}, "HTTP MCP url 不能包含内嵌凭据，请改用 headers 配置认证"},
+		{"http embedded token", MCPServerDefinition{ID: "x", Name: "X", Transport: "http", URL: "https://token@example.com/mcp"}, "HTTP MCP url 不能包含内嵌凭据，请改用 headers 配置认证"},
 		{"stdio missing command", stdio(func(v *MCPServerDefinition) { v.Command = " " }), "stdio MCP 需要 command"},
 		{"install script nul", stdio(func(v *MCPServerDefinition) { v.InstallScript = "a\x00b" }), "MCP 安装脚本不能包含 NUL"},
 		{"bad cwd", stdio(func(v *MCPServerDefinition) { v.WorkingDirectory = "../up" }), `workingDirectory: invalid file path "../up"`},
@@ -62,5 +65,17 @@ func TestValidateMCPServerErrorOrder(t *testing.T) {
 				t.Fatalf("ValidateMCPServer() error = %q, want %q", got, tc.want)
 			}
 		})
+	}
+}
+
+func TestPublicMCPServerStripsURLCredentials(t *testing.T) {
+	got := PublicMCPServer(MCPServerDefinition{
+		ID:        "legacy",
+		Name:      "Legacy",
+		Transport: "http",
+		URL:       "https://user:pass@example.com/mcp",
+	})
+	if got.URL != "https://example.com/mcp" {
+		t.Fatalf("PublicMCPServer().URL = %q, want %q", got.URL, "https://example.com/mcp")
 	}
 }
