@@ -349,8 +349,45 @@
       showStatus(t('无法加载文件','Could not load files'),err.message,false,[retry,back]);
     }
   }
+  const mediaFile = /\.(png|jpe?g|jpe|gif|webp|bmp|ico|avif|mp4|webm)$/i;
+  function showMedia(path, parent) {
+    const area = document.createElement('div');
+    area.className = 'vscode-media';
+    area.setAttribute('role', 'status');
+    area.textContent = t('正在读取文件…','Reading the file…');
+    parent.append(area);
+    const video = /\.(webm|mp4)$/i.test(path);
+    const media = document.createElement(video ? 'video' : 'img');
+    if (video) {
+      media.controls = true;
+      media.playsInline = true;
+      media.setAttribute('aria-label',path);
+    } else media.alt = path;
+    const ready = () => area.replaceChildren(media);
+    if (video) media.onloadedmetadata = ready;
+    else media.onload = ready;
+    media.onerror = () => {
+      area.textContent = t('无法预览此文件。请检查文件格式和执行机版本，预览上限为 1 MiB。','Cannot preview this file. Check its format and runner version. The preview limit is 1 MiB.');
+    };
+    media.src = workspaceURL+'/file?media=1&path='+encodeURIComponent(path);
+    return area;
+  }
+  let mediaArea;
+  function showWorkspaceMedia(path) {
+    mediaArea?.querySelector('video')?.pause();
+    mediaArea?.remove();
+    mediaArea = null;
+    const pane = editor.querySelector('.editor-group-container.active .editor-container');
+    if (pane && mediaFile.test(path)) mediaArea = showMedia(path, pane);
+  }
+
   async function previewFile(path,preview) {
     const request = ++browserRequest;
+    if (mediaFile.test(path)) {
+      preview.replaceChildren();
+      showMedia(path, preview);
+      return;
+    }
     preview.textContent=t('正在读取文件…','Reading the file…');
     try {
       const file = await workspaceRequest('/file?path='+encodeURIComponent(path));
@@ -513,6 +550,7 @@
     startFailure = null;
     view = 'ready';
     screen.hidden = true;
+    screen.querySelector('.vscode-media')?.remove();
     paintToolbar();
   })().catch(err => {
     showError(t('VS Code 启动失败','Could not start VS Code'),err?.message || String(err));
@@ -579,6 +617,7 @@
           command: embedded ? 'agentflow.popout' : undefined
         },
         commands: [
+          { id: 'agentflow.showWorkspaceMedia', handler: showWorkspaceMedia },
           {
             id: 'agentflow.popout',
             label: t('在新窗口打开 VS Code','Open VS Code in a new window'),

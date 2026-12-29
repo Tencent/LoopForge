@@ -109,6 +109,7 @@ type RunnerWorkspaceRequest struct {
 	WorkspaceLayout string              `json:"workspaceLayout,omitempty"`
 	Operation       string              `json:"operation"`
 	IncludeHostPath bool                `json:"includeHostPath,omitempty"`
+	MediaPreview    bool                `json:"mediaPreview,omitempty"`
 	Content         string              `json:"content,omitempty"`
 	ExpectedSHA256  string              `json:"expectedSha256,omitempty"`
 	Path            string              `json:"path,omitempty"`
