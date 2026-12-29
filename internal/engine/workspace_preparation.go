@@ -10,6 +10,7 @@ import (
 	"agentflow/internal/procwatch"
 	"agentflow/internal/repo"
 	"agentflow/internal/runtime"
+	"agentflow/internal/textclip"
 )
 
 func (e *Engine) workspaceSandboxProfile(run domain.Run) (domain.SandboxProfile, runtime.SandboxResources, error) {
@@ -504,9 +505,7 @@ func workspacePreparationPlan(run domain.Run) domain.WorkflowDefinition {
 }
 
 func (e *Engine) recordNodeWorkspacePreparation(ctx context.Context, run domain.Run, env *runEnvironment, node domain.WorkflowNode, output string) error {
-	if len(output) > 32<<10 {
-		output = output[:32<<10]
-	}
+	output = textclip.Prefix(output, 32<<10)
 	if !node.RunOnWorkspaceRebuild {
 		return nil
 	}

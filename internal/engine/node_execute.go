@@ -8,6 +8,7 @@ import (
 	"agentflow/internal/preview"
 	"agentflow/internal/repo"
 	"agentflow/internal/runtime"
+	"agentflow/internal/textclip"
 	"context"
 	"crypto/sha256"
 	"encoding/json"
@@ -1443,7 +1444,7 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 				if verifyErr != nil {
 					detail := strings.TrimSpace(verifyOutput)
 					if len(detail) > 2_000 {
-						detail = detail[len(detail)-2_000:]
+						detail = textclip.Suffix(detail, 2_000)
 					}
 					if detail == "" {
 						detail = "no command output"
@@ -1830,7 +1831,7 @@ func clipHumanGateDetail(detail string) string {
 	if len(detail) <= limit {
 		return detail
 	}
-	return detail[:limit] + "…"
+	return textclip.Prefix(detail, limit) + "…"
 }
 
 // joinGateCommands binds each configured gate command against the node's

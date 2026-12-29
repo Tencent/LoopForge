@@ -18,6 +18,7 @@ import (
 
 	"agentflow/internal/domain"
 	"agentflow/internal/observability"
+	"agentflow/internal/textclip"
 
 	"github.com/go-sql-driver/mysql"
 	"gorm.io/gorm"
@@ -1431,7 +1432,7 @@ func (r *RunsRepo) persistRun(tx *gorm.DB, run domain.Run, current runRow) error
 			}
 			if err := upsert(tx, "run_events", map[string]any{
 				"run_id": run.ID, "seq": i, "event_id": ev.ID, "node_id": ev.NodeID,
-				"type": ev.Type, "message": ev.Message, "payload": mustJSON(ev), "ts": timePtr(ev.Timestamp),
+				"type": ev.Type, "message": eventMessageColumn(ev.Message), "payload": mustJSON(ev), "ts": timePtr(ev.Timestamp),
 			}); err != nil {
 				return err
 			}
@@ -1478,10 +1479,10 @@ func writeRunArtifacts(tx *gorm.DB, run domain.Run) error {
 
 func writeRunArtifact(tx *gorm.DB, runID, id string, art domain.Artifact) error {
 	values := map[string]any{
-		"id": id, "run_id": runID, "node_id": clipUTF8Column(art.NodeID, 64), "attempt": art.Attempt,
-		"name": clipUTF8Column(art.Name, 128), "path": clipUTF8Column(art.Path, 512), "media_type": clipUTF8Column(art.MediaType, 128),
-		"size_bytes": art.Size, "sha256": clipUTF8Column(art.SHA256, 64), "repository_dir": clipUTF8Column(art.RepositoryDir, 128),
-		"content": "", "blob_id": clipUTF8Column(art.BlobID, 64), "created_at": timePtr(art.CreatedAt),
+		"id": id, "run_id": runID, "node_id": textclip.Prefix(art.NodeID, 64), "attempt": art.Attempt,
+		"name": textclip.Prefix(art.Name, 128), "path": textclip.Prefix(art.Path, 512), "media_type": textclip.Prefix(art.MediaType, 128),
+		"size_bytes": art.Size, "sha256": textclip.Prefix(art.SHA256, 64), "repository_dir": textclip.Prefix(art.RepositoryDir, 128),
+		"content": "", "blob_id": textclip.Prefix(art.BlobID, 64), "created_at": timePtr(art.CreatedAt),
 	}
 	if art.BlobID != "" {
 		return upsert(tx, "run_artifacts", values)
@@ -1519,15 +1520,11 @@ func normalizeArtifactID(id, runID, nodeID string, attempt int, name string) str
 	return "art-" + hex.EncodeToString(sum[:20])
 }
 
-func clipUTF8Column(s string, maxBytes int) string {
-	if len(s) <= maxBytes {
-		return s
-	}
-	cut := maxBytes
-	for cut > 0 && !utf8.RuneStart(s[cut]) {
-		cut--
-	}
-	return s[:cut]
+// run_events.message is a bounded TEXT projection. Keep the entire event
+// in payload for timeline reads, including when a legacy Runner sends a
+// message that exceeds the projection or ends with a partial character.
+func eventMessageColumn(message string) string {
+	return textclip.Prefix(strings.ToValidUTF8(message, "\uFFFD"), 65535)
 }
 
 // DeleteRun removes a settled run together with all of its children (nodes,

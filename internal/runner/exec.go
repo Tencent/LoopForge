@@ -18,6 +18,7 @@ import (
 
 	"agentflow/internal/domain"
 	flowruntime "agentflow/internal/runtime"
+	"agentflow/internal/textclip"
 )
 
 const (
@@ -204,10 +205,7 @@ func (d *Daemon) executeSandboxProcess(ctx context.Context, task domain.RunnerTa
 }
 
 func tailString(value string, limit int) string {
-	if len(value) <= limit {
-		return value
-	}
-	return value[len(value)-limit:]
+	return textclip.Suffix(value, limit)
 }
 
 func newEventBatcher(task domain.RunnerTask, client *Client) *eventBatcher {
@@ -307,7 +305,7 @@ func (b *eventBatcher) taskResult(rawFallback string) string {
 		if len(text) <= resultTailBytes {
 			return text
 		}
-		return text[:resultTailBytes] + fmt.Sprintf("\n… [output truncated, %d bytes]", len(text))
+		return textclip.Prefix(text, resultTailBytes) + fmt.Sprintf("\n… [output truncated, %d bytes]", len(text))
 	}
 	return tailString(rawFallback, resultTailBytes)
 }

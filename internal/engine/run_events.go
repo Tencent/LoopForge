@@ -3,6 +3,7 @@ package engine
 import (
 	"agentflow/internal/domain"
 	"agentflow/internal/observability"
+	"agentflow/internal/textclip"
 	"context"
 	"fmt"
 	"strings"
@@ -209,7 +210,7 @@ func boundedLogBody(value string) string {
 	if len(value) <= limit {
 		return value
 	}
-	return value[:limit] + " … [log truncated]"
+	return textclip.Prefix(value, limit) + " … [log truncated]"
 }
 
 func (e *Engine) observationContext(run domain.Run, nodeID string, nr *domain.NodeRun, event domain.TelemetryEvent) domain.TelemetryContext {
