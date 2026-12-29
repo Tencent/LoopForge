@@ -55,3 +55,63 @@ func TestSyncTasksReadsOnlyLinkedRunsAndSurvivesReadFailures(t *testing.T) {
 		}
 	}
 }
+
+func TestSyncTasksKeepsConcurrentDispatch(t *testing.T) {
+	s, err := repo.OpenTest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(s.Close)
+	h := &tasksHandlers{deps: &deps{repo: s}}
+	if err := s.PutTask(domain.Task{ID: "old", IssueID: "issue", Status: "completed"}); err != nil {
+		t.Fatal(err)
+	}
+	// Dispatch a replacement while the synchronizer is looking up run states.
+	previous := latestTaskByIssue(s.Tasks())
+	if err := s.PutTask(domain.Task{ID: "replacement", IssueID: "issue", Status: "running"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.PutIssue(domain.Issue{ID: "issue", ProjectID: "platform", Title: "rerun", Status: "in_progress", LatestTaskID: "replacement"}); err != nil {
+		t.Fatal(err)
+	}
+	h.syncIssuesToLatestTask(previous)
+	if got, ok := s.Issue("issue"); !ok || got.LatestTaskID != "replacement" || got.Status != "in_progress" {
+		t.Errorf("stale snapshot replaced a concurrent dispatch: %s / %s", got.LatestTaskID, got.Status)
+	}
+}
+
+func TestSyncTasksSkipsIssueOnTaskWriteFailure(t *testing.T) {
+	s, err := repo.OpenTest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(s.Close)
+	h := &tasksHandlers{deps: &deps{repo: s}}
+	if err := s.PutIssue(domain.Issue{ID: "issue", ProjectID: "platform", Title: "retry", Status: "in_progress", LatestTaskID: "task"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.PutRun(domain.Run{ID: "run", Status: "succeeded"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.PutTask(domain.Task{ID: "task", IssueID: "issue", RunID: "run", Status: "running"}); err != nil {
+		t.Fatal(err)
+	}
+	fail := true
+	if err := s.DB.Callback().Update().Before("gorm:update").Register("test:task-write", func(tx *gorm.DB) {
+		if tx.Statement.Table == "tasks" && fail {
+			tx.AddError(errors.New("temporary write failure"))
+		}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	h.syncTasks()
+	if got, _ := s.Issue("issue"); got.Status != "in_progress" {
+		t.Errorf("propagated uncommitted status: %s", got.Status)
+	}
+	fail = false
+	h.syncTasksAt = time.Time{}
+	h.syncTasks()
+	if got, _ := s.Issue("issue"); got.Status != "in_review" {
+		t.Errorf("did not converge on retry: %s", got.Status)
+	}
+}

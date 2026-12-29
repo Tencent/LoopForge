@@ -1,6 +1,7 @@
 package repo
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
@@ -42,7 +43,26 @@ func (r *TasksRepo) latestTaskForRun(tx *gorm.DB, runID string) (domain.Task, bo
 }
 
 func (r *TasksRepo) Task(id string) (domain.Task, bool) {
-	return payloadOne[domain.Task](r.DB, "tasks", id)
+	task, found, err := r.ReadTask(id)
+	return task, found && err == nil
+}
+
+// ReadTask distinguishes a deleted link from an unavailable task. Use the
+// payload timestamp for comparisons even on stores with coarse SQL timestamps.
+func (r *TasksRepo) ReadTask(id string) (domain.Task, bool, error) {
+	var row payloadRow
+	err := r.DB.Table("tasks").Select("payload").Where("id = ?", id).Take(&row).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return domain.Task{}, false, nil
+	}
+	if err != nil {
+		return domain.Task{}, false, err
+	}
+	var task domain.Task
+	if err := json.Unmarshal(row.Payload, &task); err != nil {
+		return domain.Task{}, false, err
+	}
+	return task, true, nil
 }
 
 // ReleaseTaskReservation removes an unstarted dispatch so it can be retried.
