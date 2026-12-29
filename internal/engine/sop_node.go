@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"log"
 	"strings"
 	"time"
 
@@ -79,14 +80,30 @@ func (e *Engine) executeSOPNode(ctx context.Context, runID string, wf domain.Wor
 		// child kept going (or finished); keep following that child, including
 		// its outcome, instead of starting the LOOP over. Reset paths that want a
 		// fresh child clear ChildRunID.
-		if prev, ok := e.repo.RunState(nr.ChildRunID); ok {
-			if prev.WorkflowID == childID {
-				child = prev
-			} else if isLiveStatus(prev.Status) {
-				// The node was re-pointed to another LOOP (RefreshRunSOP); the old
-				// child's work does not belong to this node any more.
-				_ = e.Cancel(prev.ID)
+		prev, err := e.repo.ReadChildRunBinding(ctx, nr.ChildRunID)
+		// A read error is not evidence that the old child disappeared. Keep
+		// this attempt attached until the query recovers or the worker stops.
+		const firstRetry = 200 * time.Millisecond
+		for delay := firstRetry; err != nil; delay = min(2*delay, 2*time.Second) {
+			if delay == firstRetry && ctx.Err() == nil {
+				log.Printf("cannot reattach child LOOP %s, retrying: %v", nr.ChildRunID, err)
 			}
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(delay):
+			}
+			prev, err = e.repo.ReadChildRunBinding(ctx, nr.ChildRunID)
+		}
+		if ctx.Err() != nil {
+			return
+		}
+		if prev.WorkflowID == childID {
+			child = prev
+		} else if isLiveStatus(prev.Status) {
+			// The node was re-pointed to another LOOP (RefreshRunSOP); the old
+			// child's work does not belong to this node any more.
+			_ = e.Cancel(prev.ID)
 		}
 	}
 	if child.ID == "" {

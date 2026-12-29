@@ -457,6 +457,21 @@ func (r *RunsRepo) RunHeader(id string) (domain.Run, error) {
 	return runFromRow(row), err
 }
 
+// ReadChildRunBinding returns only what a parent needs to reattach a LOOP
+// node after a pause or lease change. Only a confirmed miss has no ID or error.
+func (r *RunsRepo) ReadChildRunBinding(ctx context.Context, id string) (domain.Run, error) {
+	var row runRow
+	err := r.DB.WithContext(ctx).Select("id", "workflow_id", "status", "pause_requested").
+		Where("id = ?", id).Take(&row).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return domain.Run{}, nil
+	}
+	if err != nil {
+		return domain.Run{}, err
+	}
+	return runFromRow(row), nil
+}
+
 // RunWorkflowProjectID reads the frozen project association without loading
 // the workflow graph or execution data.
 func (r *RunsRepo) RunWorkflowProjectID(id string) (string, error) {
