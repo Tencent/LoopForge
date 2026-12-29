@@ -468,6 +468,9 @@ func (s *dockerSandbox) prepareSOPCLI(ctx context.Context, command CommandSpec) 
 	args = append(append(args, s.toolchainExecEnv()...), s.name)
 	args = append(args, dockerWorkspaceExecArgv([]string{"sh", "-c", dockerCLIProbe, "loopforge-cli-probe", spec.Binary})...)
 	output, err := exec.CommandContext(ctx, "docker", args...).CombinedOutput()
+	if err := ctx.Err(); err != nil {
+		return command, "", err
+	}
 	if err == nil {
 		return command, "", nil
 	}
@@ -476,12 +479,21 @@ func (s *dockerSandbox) prepareSOPCLI(ctx context.Context, command CommandSpec) 
 	}
 	// The published image can use the existing, shared host installations.
 	// Other sandboxes prepare the official CLI in the current container.
-	cliPath, err := s.onDemandCLIPath(ctx, command)
-	if err != nil || cliPath != "" {
-		return command, cliPath, err
+	cliPath, hostErr := s.onDemandCLIPath(ctx, command)
+	if err := ctx.Err(); err != nil {
+		return command, "", err
+	}
+	if cliPath != "" || (hostErr != nil && !errors.Is(hostErr, errOpenCodeHostTools)) {
+		return command, cliPath, hostErr
 	}
 	binary, err := s.ensureDockerCLI(ctx, command.Provider, "/workspace")
+	if err := ctx.Err(); err != nil {
+		return command, "", err
+	}
 	if err != nil {
+		if hostErr != nil {
+			return command, "", errors.Join(hostErr, err)
+		}
 		return command, "", err
 	}
 	command.Argv = append([]string{binary}, command.Argv[1:]...)
@@ -491,6 +503,38 @@ func (s *dockerSandbox) prepareSOPCLI(ctx context.Context, command CommandSpec) 
 func isDockerCLIMissing(err error) bool {
 	var exit *exec.ExitError
 	return errors.As(err, &exit) && exit.ExitCode() == 127
+}
+
+var errOpenCodeHostTools = errors.New("宿主机安装 OpenCode 需要 npm 和支持 ES 模块的 Node.js")
+
+// OpenCode's npm postinstall is an ES module. An old Node can run npm but
+// cannot load that script. Check syntax without installing or running any
+// package. Only absent tools or an unsupported option select the image's
+// installer. An npm failure must not trigger a second download.
+func checkOpenCodeHostTools(ctx context.Context) error {
+	if _, err := exec.LookPath("npm"); errors.Is(err, exec.ErrNotFound) {
+		return errOpenCodeHostTools
+	} else if err != nil {
+		return err
+	}
+	probe, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(probe, "node", "--input-type=module", "--check")
+	cmd.Stdin = strings.NewReader("export {};\n")
+	cmd.WaitDelay = 500 * time.Millisecond
+	err := cmd.Run()
+	if probe.Err() != nil {
+		return probe.Err()
+	}
+	var exit *exec.ExitError
+	// Node exits with 9 for an unrecognized command-line option.
+	if errors.Is(err, exec.ErrNotFound) || (errors.As(err, &exit) && exit.ExitCode() == 9) {
+		return errOpenCodeHostTools
+	}
+	if err != nil {
+		return fmt.Errorf("检查宿主机 Node.js 模块支持失败: %w", err)
+	}
+	return nil
 }
 
 // onDemandCLIPath installs a CLI the published runtime image does not bundle
@@ -510,6 +554,13 @@ func (s *dockerSandbox) onDemandCLIPath(ctx context.Context, command CommandSpec
 			return "", err
 		}
 		return ClaudeCodeBinDir(), nil
+	}
+	if spec.Engine == AgentCLIOpenCode {
+		if _, cached := OnDemandCLIPath(spec.Engine); !cached {
+			if err := checkOpenCodeHostTools(ctx); err != nil {
+				return "", err
+			}
+		}
 	}
 	path, err := InstallOnDemandCLI(ctx, spec.Engine)
 	if err != nil {

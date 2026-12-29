@@ -387,3 +387,137 @@ esac
 		})
 	}
 }
+
+// Use the task user's view of the container. A broken host must not trigger
+// a second install on registry failures, or run an agent twice.
+func TestDockerSOPOpenCodeHostTools(t *testing.T) {
+	for _, tc := range []struct {
+		name, want, failure string
+	}{
+		{"old-node", "probe node setup verify ", ""},
+		{"no-npm", "probe setup verify ", ""},
+		{"no-node", "probe setup verify ", ""},
+		{"cached", "probe ", ""},
+		{"image", "probe ", ""},
+		{"supported", "probe node npm ", ""},
+		{"registry", "probe node npm ", "registry unavailable"},
+		{"unknown", "probe node ", "exit status 42"},
+		{"both", "probe node setup ", "container install failed"},
+		{"cancel-probe", "probe ", ""},
+		{"cancel-setup", "probe node setup ", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			log := filepath.Join(root, "steps")
+			t.Setenv("TEST_CASE", tc.name)
+			t.Setenv("STEP_LOG", log)
+			t.Setenv("AGENTFLOW_RUNTIME_CLI_DIR", root)
+			t.Setenv("AGENTFLOW_ISOLATED_IMAGE", "loopforge-platform:tested")
+			const binary = "/opt/loopforge/conversation-cli/bin/opencode"
+			commands := map[string]string{
+				"docker": `#!/bin/sh
+set -eu
+case "$*" in
+  *loopforge-cli-probe*)
+    printf 'probe ' >> "$STEP_LOG"
+    if [ "$TEST_CASE" = cancel-probe ]; then exec sleep 20; fi
+    [ "$TEST_CASE" = image ] || exit 127 ;;
+  *"id -u; id -g"*) printf '1000\n1000\n' ;;
+  *loopforge-cli-available*) exit 127 ;;
+  *loopforge-cli-setup*)
+    printf 'setup ' >> "$STEP_LOG"
+    if [ "$TEST_CASE" = cancel-setup ]; then exec sleep 20; fi
+    for mode do :; done
+    [ "$mode" = install ]
+    if [ "$TEST_CASE" = both ]; then echo 'container install failed'; exit 1; fi ;;
+  *loopforge-cli-verify*) printf 'verify ' >> "$STEP_LOG"; echo /opt/loopforge/conversation-cli/bin/opencode ;;
+  *) exit 64 ;;
+esac
+`,
+				"node": `#!/bin/sh
+printf 'node ' >> "$STEP_LOG"
+[ "$*" = "--input-type=module --check" ] || exit 42
+IFS= read -r source && [ "$source" = "export {};" ] || exit 43
+case "$TEST_CASE" in old-node|both|cancel-setup) exit 9 ;; unknown) exit 42 ;; esac
+`,
+				"npm": `#!/bin/sh
+set -eu
+printf 'npm ' >> "$STEP_LOG"
+[ "$TEST_CASE" = supported ] || { echo 'registry unavailable'; exit 1; }
+mkdir -p node_modules/.bin
+touch node_modules/.bin/opencode
+chmod 755 node_modules/.bin/opencode
+`,
+			}
+			noTool := strings.HasPrefix(tc.name, "no-")
+			if noTool {
+				delete(commands, strings.TrimPrefix(tc.name, "no-"))
+			}
+			useFakeCommands(t, commands)
+			if noTool {
+				t.Setenv("PATH", filepath.SplitList(os.Getenv("PATH"))[0])
+			}
+			dir := filepath.Join(root, "opencode", "current", "node_modules", ".bin")
+			if tc.name == "cached" {
+				if err := os.MkdirAll(dir, 0o755); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(filepath.Join(dir, "opencode"), []byte("#!/bin/sh\n"), 0o755); err != nil {
+					t.Fatal(err)
+				}
+			}
+			s := &dockerSandbox{name: "workspace", dockerfile: domain.DockerfileDefinition{Content: IsolatedDockerfile}}
+			in := CommandSpec{Provider: AgentCLIOpenCode, Argv: []string{"opencode", "run"}}
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			cancelling := strings.HasPrefix(tc.name, "cancel-")
+			if cancelling {
+				go func() {
+					for ctx.Err() == nil {
+						if steps, _ := os.ReadFile(log); string(steps) == tc.want {
+							cancel()
+							return
+						}
+						time.Sleep(10 * time.Millisecond)
+					}
+				}()
+			}
+			cmd, path, err := s.prepareSOPCLI(ctx, in)
+			got, readErr := os.ReadFile(log)
+			if readErr != nil || string(got) != tc.want {
+				t.Fatalf("steps %q (%v), want %q, err %v", got, readErr, tc.want, err)
+			}
+			if cancelling {
+				if err != context.Canceled {
+					t.Fatalf("canceled during %q, got %v", tc.want, err)
+				}
+				return
+			}
+			if tc.failure != "" {
+				if err == nil || !strings.Contains(err.Error(), tc.failure) || tc.name == "both" && !strings.Contains(err.Error(), "Node.js") {
+					t.Fatalf("error = %v", err)
+				}
+				return
+			}
+			wantBinary, wantPath := "opencode", ""
+			switch tc.name {
+			case "old-node", "no-npm", "no-node":
+				wantBinary = binary
+			case "cached", "supported":
+				wantPath = dir
+			}
+			if err != nil || path != wantPath || strings.Join(cmd.Argv, " ") != wantBinary+" run" || in.Argv[0] != "opencode" {
+				t.Fatalf("argv %q, path %q, error %v", cmd.Argv, path, err)
+			}
+		})
+	}
+}
+
+func TestOpenCodeHostProbePreservesCancellation(t *testing.T) {
+	useFakeCommands(t, map[string]string{"node": "#!/bin/sh\nexit 9\n", "npm": "#!/bin/sh\nexit 1\n"})
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if err := checkOpenCodeHostTools(ctx); err != context.Canceled {
+		t.Fatalf("canceled probe returned %v", err)
+	}
+}

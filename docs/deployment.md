@@ -19,6 +19,8 @@ Set `AGENTFLOW_MANAGED_CLI_ROOT` to a persistent absolute directory to enable th
 
 Managed updates for npm-based CLIs such as OpenCode require Node.js 22 or newer and npm. The updater uses the first `node` and `npm` on its `PATH`. If a preinstalled CLI runs but a managed update fails, check `node --version` and `npm --version` using the same `PATH` as the worker or Runner service.
 
+For first use of OpenCode in a LOOP with the published Docker image, LoopForge checks the container and shared installation first. If neither has OpenCode and the host lacks npm, Node.js, or the Node.js module input option, LoopForge uses the container's installer. This requires npm and registry access inside the container. The installation lasts for that container's lifetime. A host registry error or a canceled request does not start another download inside Docker.
+
 The updater checks upstream metadata daily and downloads an eligible release when needed. It verifies npm package integrity using Subresource Integrity (SRI) before running npm lifecycle scripts. Antigravity archives are checked against the official manifest's SHA512. The official Cursor installer supplies a versioned URL without a content checksum. Cursor download integrity relies on TLS and a matching strong ETag, an opaque identifier from the archive server. [Cursor install script](https://cursor.com/install)
 
 Workers need access to the sources for the selected CLIs and can configure `HTTPS_PROXY` when needed. The updater reports download failures per provider.
