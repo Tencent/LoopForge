@@ -24,10 +24,11 @@ const (
 	skillhubMaxPageSize      = 50
 	skillhubMaxDescription   = 500
 	skillhubFilePreviewLimit = 1 << 20
-	// skillhubZipLimit bounds the downloaded archive; unpacked content is
-	// still checked against the per-file and total caps.
-	skillhubZipLimit = domain.SkillTotalMaxBytes + 1<<20
 )
+
+// skillhubZipLimit bounds the downloaded archive; unpacked content is
+// still checked against the per-file and total caps.
+var skillhubZipLimit = domain.SkillTotalMaxBytes + 1<<20
 
 var (
 	skillhubSlugPattern    = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$`)

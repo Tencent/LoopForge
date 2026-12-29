@@ -19,11 +19,11 @@ import (
 
 // skillUploadBodyLimit bounds one multipart upload request (64MB of file
 // content plus multipart framing overhead).
-const skillUploadBodyLimit = domain.SkillTotalMaxBytes + 1<<20
+var skillUploadBodyLimit = domain.SkillTotalMaxBytes + 1<<20
 
 // skillJSONWireLimit bounds PUT /api/skills JSON requests whose inline
 // SKILL.md text may expand up to 6x when JSON-escaped (e.g. \u003c).
-const skillJSONWireLimit = defaultJSONBodyLimit + 6*domain.SkillFileMaxBytes + 2 // JSON string quotes
+var skillJSONWireLimit = defaultJSONBodyLimit + 6*domain.SkillFileMaxBytes + 2 // JSON string quotes
 
 // Inline SKILL.md text can take six JSON bytes per file byte (e.g. \u003c).
 // Track the size of the encoded value so metadata keeps its normal budget.

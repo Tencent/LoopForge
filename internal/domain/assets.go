@@ -4,7 +4,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
+	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -330,17 +332,34 @@ func ValidateManagedFiles(files map[string]string) error {
 	return nil
 }
 
+// EnvPositiveInt64 reads a positive integer environment variable, returning
+// fallback when unset, empty, unparseable, or non-positive.
+func EnvPositiveInt64(key string, fallback int64) int64 {
+	raw := strings.TrimSpace(os.Getenv(key))
+	if raw == "" {
+		return fallback
+	}
+	value, err := strconv.ParseInt(raw, 10, 64)
+	if err != nil || value <= 0 {
+		return fallback
+	}
+	return value
+}
+
 // Binary skill upload limits, enforced by the HTTP API.
 const (
-	// SkillFileMaxBytes caps one uploaded skill file (10 MiB).
-	SkillFileMaxBytes int64 = 10 << 20
 	// SkillMaxFileCount caps the number of files per skill (text + binary).
 	SkillMaxFileCount = 500
-	// SkillTotalMaxBytes caps the combined size of all files per skill (64MB).
-	SkillTotalMaxBytes int64 = 64 << 20
-	MCPFileMaxBytes    int64 = 1 << 20
-	MCPMaxFileCount          = SkillMaxFileCount
-	MCPTotalMaxBytes         = SkillTotalMaxBytes
+	MCPFileMaxBytes   = int64(1 << 20)
+	MCPMaxFileCount   = SkillMaxFileCount
+)
+
+var (
+	// SkillFileMaxBytes caps one uploaded skill file (default 10 MiB).
+	SkillFileMaxBytes = EnvPositiveInt64("AGENTFLOW_MAX_SKILL_FILE_BYTES", 10<<20)
+	// SkillTotalMaxBytes caps the combined size of all files per skill (default 64 MiB).
+	SkillTotalMaxBytes = EnvPositiveInt64("AGENTFLOW_MAX_SKILL_TOTAL_BYTES", 64<<20)
+	MCPTotalMaxBytes   = SkillTotalMaxBytes
 )
 
 // NormalizeSkillFileMode keeps only the unix permission bits and defaults to

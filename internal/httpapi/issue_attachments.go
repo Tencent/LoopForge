@@ -19,10 +19,10 @@ import (
 	"gorm.io/gorm"
 )
 
-const (
-	issueAttachmentLimit      = 10 << 20
-	issueAttachmentTotalLimit = 30 << 20
-	issueAttachmentCountLimit = 12
+var (
+	issueAttachmentLimit      = int(domain.EnvPositiveInt64("AGENTFLOW_MAX_ATTACHMENT_BYTES", 10<<20))
+	issueAttachmentTotalLimit = int(domain.EnvPositiveInt64("AGENTFLOW_MAX_ATTACHMENT_TOTAL_BYTES", 30<<20))
+	issueAttachmentCountLimit = int(domain.EnvPositiveInt64("AGENTFLOW_MAX_ATTACHMENT_COUNT", 12))
 )
 
 var (

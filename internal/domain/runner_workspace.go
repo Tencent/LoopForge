@@ -46,7 +46,7 @@ const RunnerSSHKnownHostsWireLimit = 1 << 20
 
 // RunnerTaskAssetWireLimit is the claim allowance for one Agent's skill and
 // MCP file payloads at their upload caps; JSON carries the bytes as base64.
-const RunnerTaskAssetWireLimit = (SkillTotalMaxBytes + MCPTotalMaxBytes + 2) / 3 * 4
+var RunnerTaskAssetWireLimit = (SkillTotalMaxBytes + MCPTotalMaxBytes + 2) / 3 * 4
 
 // RunnerSSHHostKeyProbeHeader advertises host key discovery on the authenticated
 // control connection. Older runners can still receive and use known_hosts pins.
