@@ -326,7 +326,7 @@ func TestSingleSOPDispatchReplacesStaleBinding(t *testing.T) {
 	}
 }
 
-func TestScheduledJobWaitsWhenIntegrateConflictsWithDefault(t *testing.T) {
+func TestScheduledJobRoutesIntegrationConflictsByIssueBaseline(t *testing.T) {
 	root := t.TempDir()
 	source, remote := filepath.Join(root, "source"), filepath.Join(root, "remote.git")
 	if err := os.MkdirAll(source, 0o700); err != nil {
@@ -348,6 +348,7 @@ func TestScheduledJobWaitsWhenIntegrateConflictsWithDefault(t *testing.T) {
 	git("add", ".")
 	git("commit", "-m", "shared")
 	git("branch", "agentflow/integration")
+	git("branch", "release/1.0")
 	if err := os.WriteFile(filepath.Join(source, "same.txt"), []byte("master\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -380,9 +381,16 @@ func TestScheduledJobWaitsWhenIntegrateConflictsWithDefault(t *testing.T) {
 		t.Fatal(err)
 	}
 	issue := domain.Issue{ID: "conflicted", ProjectID: project.ID, Title: "conflicted", Source: "gongfeng", Kind: "issue", WorkflowID: wf.ID, Status: "todo"}
-	if err := st.PutIssue(issue); err != nil {
-		t.Fatal(err)
+	putIssue := func(i domain.Issue) {
+		t.Helper()
+		if err := st.PutIssue(i); err != nil {
+			t.Fatal(err)
+		}
 	}
+	release := issue
+	release.ID, release.Title = "release-only", "Release only"
+	release.RepositoryBaseBranches = map[string]string{"repo": "release/1.0"}
+	putIssue(release)
 	e := engine.New(st, runtime.NewManager(filepath.Join(t.TempDir(), "workspaces")))
 	e.ConfigureExecution("test", "test", time.Second, false)
 	s := &Server{deps: &deps{repo: st, engine: e, sync: tracker.NewService()}}
@@ -392,15 +400,30 @@ func TestScheduledJobWaitsWhenIntegrateConflictsWithDefault(t *testing.T) {
 	if err := st.PutScheduleJob(domain.ScheduleJob{ID: "job-1", Name: "Gongfeng", ProjectID: project.ID, Source: "gongfeng", WorkflowID: wf.ID, Enabled: true, IntervalSec: 60}); err != nil {
 		t.Fatal(err)
 	}
+	first, err := s.deps.schedule.RunNow("job-1")
+	if err != nil || first.LastStatus != "success" || first.LastDispatched != 1 || len(first.Blockers) != 0 {
+		t.Fatalf("release-only queue must avoid integration alignment: %+v, %v", first, err)
+	}
+	for _, run := range st.Runs() {
+		if run.WorkflowID == engine.BaselineAlignWorkflowID {
+			t.Fatal("release-only queue started an alignment run")
+		}
+	}
+	putIssue(issue)
+	release.ID, release.Title = "release-in-mixed", "Release in mixed queue"
+	putIssue(release)
 	job, err := s.deps.schedule.RunNow("job-1")
 	if err != nil {
 		t.Fatalf("conflict must wait, not fail the job: %v", err)
 	}
-	if job.LastStatus != "waiting" || !strings.Contains(job.LastError, "存在冲突") || job.LastDispatched != 0 {
+	if job.LastStatus != "waiting" || !strings.Contains(job.LastError, "存在冲突") || job.LastDispatched != 1 {
 		t.Fatalf("expected waiting baseline gate, got %+v", job)
 	}
 	if st.IssueHasTask(issue.ID) {
 		t.Fatal("conflict must not dispatch the issue LOOP")
+	}
+	if !st.IssueHasTask(release.ID) {
+		t.Fatal("integration conflict blocked a release issue on the same repository")
 	}
 	var alignRun domain.Run
 	for _, run := range st.Runs() {
@@ -441,6 +464,50 @@ func TestScheduledJobWaitsWhenIntegrateConflictsWithDefault(t *testing.T) {
 	}
 	if b.Since.IsZero() {
 		t.Fatalf("blocker since not set: %+v", b)
+	}
+}
+
+func TestScheduledJobPreflightListsBranchesWithoutDispatch(t *testing.T) {
+	st, err := repo.OpenTest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(st.Close)
+	for _, repository := range []domain.Repository{
+		{ID: "api", Name: "API", ProjectID: "platform", DefaultBranch: "master", IntegrateBranch: "integration"},
+		{ID: "web", Name: "Web", ProjectID: "platform", DefaultBranch: "master", IntegrateBranch: "integration"},
+	} {
+		if err := st.PutRepository(repository); err != nil {
+			t.Fatal(err)
+		}
+	}
+	issue := domain.Issue{ID: "mixed", Title: "Mixed", ProjectID: "platform", Source: "gongfeng", Status: "todo",
+		RepositoryIDs: []string{"api", "web"}, RepositoryBaseBranches: map[string]string{"api": "release/1.0"}}
+	if err := st.PutIssue(issue); err != nil {
+		t.Fatal(err)
+	}
+	job := domain.ScheduleJob{ID: "preview", ProjectID: "platform", Source: "gongfeng", WorkflowID: "scheduled-wf", MaxDispatch: 2}
+	if err := st.PutScheduleJob(job); err != nil {
+		t.Fatal(err)
+	}
+	h := &scheduleHandlers{deps: &deps{repo: st, schedule: schedule.New(st, nil, nil)}}
+	gin.SetMode(gin.TestMode)
+	r := gin.New()
+	r.GET("/api/schedule-jobs/:id/preflight", h.scheduleJobPreflight)
+	got := requestJSON[struct {
+		Issues        []scheduleIssuePreview `json:"issues"`
+		DispatchLimit int                    `json:"dispatchLimit"`
+	}](t, r, http.MethodGet, "/api/schedule-jobs/preview/preflight", nil, http.StatusOK)
+	if got.DispatchLimit != 2 || len(got.Issues) != 1 || got.Issues[0].IssueID != issue.ID || got.Issues[0].Blocker != "" {
+		t.Fatalf("preview = %+v", got)
+	}
+	branches := got.Issues[0].Repositories
+	if len(branches) != 2 || branches[0].StartBranch != "release/1.0" || branches[0].TargetBranch != "release/1.0" ||
+		branches[1].StartBranch != "integration" || branches[1].TargetBranch != "integration" {
+		t.Fatalf("preview branches = %+v", branches)
+	}
+	if st.IssueHasTask(issue.ID) || len(st.Runs()) != 0 {
+		t.Fatal("preflight started a task or a run")
 	}
 }
 

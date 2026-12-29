@@ -44,32 +44,3 @@ func TestEligibleIssuesFiltersUndispatchable(t *testing.T) {
 		t.Fatalf("issue-workflow eligible = %v", ids)
 	}
 }
-
-func TestIssueBlocked(t *testing.T) {
-	st, err := repo.OpenTest()
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(st.Close)
-	if err := st.PutProject(domain.Project{ID: "p", Name: "P", DefaultRepositoryID: "default"}); err != nil {
-		t.Fatal(err)
-	}
-	blocked := map[string]domain.ScheduleJobBlocker{"b": {Reason: "conflict"}, "default": {Reason: "conflict"}}
-	tests := []struct {
-		issue domain.Issue
-		want  bool
-	}{
-		{domain.Issue{ID: "single-free", RepositoryID: "a"}, false},
-		{domain.Issue{ID: "multi-one-blocked", RepositoryIDs: []string{"a", "b"}}, true},
-		{domain.Issue{ID: "project-default", ProjectID: "p"}, true},
-		{domain.Issue{ID: "no-repo", ProjectID: "missing"}, false},
-	}
-	for _, tc := range tests {
-		if got := issueBlocked(st, tc.issue, blocked); got != tc.want {
-			t.Fatalf("%s: blocked=%v want %v", tc.issue.ID, got, tc.want)
-		}
-		if issueBlocked(st, tc.issue, nil) {
-			t.Fatalf("%s: blocked with no blockers", tc.issue.ID)
-		}
-	}
-}

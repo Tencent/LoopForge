@@ -135,56 +135,17 @@ func planIssueDispatch(d *deps, req dispatchRequest, issue domain.Issue, respons
 	if req.Rerun && !hasSameSOP {
 		return issueDispatchPlan{}, HTTPError{http.StatusBadRequest, "该需求尚未运行这条 LOOP，不能使用重新运行"}
 	}
-	repositoryIDs := issue.EffectiveRepositoryIDs()
-	if len(repositoryIDs) == 0 {
-		if id := strings.TrimSpace(project.DefaultRepositoryID); id != "" {
-			repositoryIDs = []string{id}
-		} else {
-			lang := locale.Language(req.Language)
-			return issueDispatchPlan{workflowID: workflowID}, apperr.New(apperr.Conflict, lang.Text(
-				"派发 LOOP 前，请先为需求绑定代码仓库，或为项目设置默认仓库。",
-				"Link a repository to the issue or set a project default before dispatching the LOOP.",
-			)).With("code", domain.IssueDispatchRepositoryRequiredCode)
-		}
-	}
-	var boundRepositories []domain.Repository
-	for _, id := range repositoryIDs {
-		repository, found := d.repo.Repository(id)
-		if !found || repository.ProjectID != issue.ProjectID {
-			return issueDispatchPlan{}, HTTPError{http.StatusBadRequest, "bound repository is invalid"}
-		}
-		boundRepositories = append(boundRepositories, repository)
-	}
-	branchSelection := issue
-	if len(boundRepositories) > 0 && legacyIssueDefaultBranch(branchSelection.BaseBranch, boundRepositories[0]) {
-		branchSelection.BaseBranch = ""
-	}
-	if err := normalizeIssueRepositoryBranches(&branchSelection, boundRepositories); err != nil {
-		return issueDispatchPlan{}, HTTPError{http.StatusBadRequest, err.Error()}
-	}
-	if err := normalizeIssueRepositoryBaselines(&branchSelection, boundRepositories); err != nil {
-		return issueDispatchPlan{}, HTTPError{http.StatusBadRequest, err.Error()}
+	repositories, err := issueDispatchRepositories(d, issue, project, scheduled, req.Language)
+	if err != nil {
+		return issueDispatchPlan{workflowID: workflowID}, err
 	}
 	workspaceRunID := req.WorkspaceRunID
-	var repositories []domain.RepositoryContext
-	for _, repo := range boundRepositories {
-		rc := repositoryRunContext(repo)
-		if selectedWorkBranch := branchSelection.WorkBranchForRepository(repo.ID); selectedWorkBranch != "" {
-			rc.WorkBranch = selectedWorkBranch
-			rc.RequireExistingWorkBranch = true
-		} else if baseline := branchSelection.RepositoryBaseBranches[repo.ID]; baseline != "" {
-			rc.BaseBranch = baseline
-			rc.ExplicitBaseBranch = true
-			// A borrowed checkout starts at conversation HEAD. A baseline selection
-			// opts into a fresh checkout while retaining the clarified requirement.
+	for _, repository := range repositories {
+		if repository.ExplicitBaseBranch {
+			// Explicit baselines require a fresh checkout; borrowed ones use conversation HEAD.
 			workspaceRunID = ""
-		} else if scheduled {
-			if integ := domain.NormalizeIntegrateBranch(repo.IntegrateBranch); integ != "" {
-				rc.IntegrateBranch = integ
-				rc.BaseBranch = integ
-			}
+			break
 		}
-		repositories = append(repositories, rc)
 	}
 	execution := domain.TelemetryContext{
 		Language:  req.Language,
@@ -195,6 +156,58 @@ func planIssueDispatch(d *deps, req dispatchRequest, issue domain.Issue, respons
 	return issueDispatchPlan{
 		project: project, workflowID: workflowID, repositories: repositories, execution: execution,
 	}, nil
+}
+
+// issueDispatchRepositories resolves branch selection for dispatch and its schedule guard.
+func issueDispatchRepositories(d *deps, issue domain.Issue, project domain.Project, scheduled bool, language string) ([]domain.RepositoryContext, error) {
+	repositoryIDs := issue.EffectiveRepositoryIDs()
+	if len(repositoryIDs) == 0 {
+		if id := strings.TrimSpace(project.DefaultRepositoryID); id != "" {
+			repositoryIDs = []string{id}
+		} else {
+			lang := locale.Language(language)
+			return nil, apperr.New(apperr.Conflict, lang.Text(
+				"派发 LOOP 前，请先为需求绑定代码仓库，或为项目设置默认仓库。",
+				"Link a repository to the issue or set a project default before dispatching the LOOP.",
+			)).With("code", domain.IssueDispatchRepositoryRequiredCode)
+		}
+	}
+	var boundRepositories []domain.Repository
+	for _, id := range repositoryIDs {
+		repository, found := d.repo.Repository(id)
+		if !found || repository.ProjectID != issue.ProjectID {
+			return nil, HTTPError{http.StatusBadRequest, "bound repository is invalid"}
+		}
+		boundRepositories = append(boundRepositories, repository)
+	}
+	branchSelection := issue
+	if len(boundRepositories) > 0 && legacyIssueDefaultBranch(branchSelection.BaseBranch, boundRepositories[0]) {
+		branchSelection.BaseBranch = ""
+	}
+	if err := normalizeIssueRepositoryBranches(&branchSelection, boundRepositories); err != nil {
+		return nil, HTTPError{http.StatusBadRequest, err.Error()}
+	}
+	if err := normalizeIssueRepositoryBaselines(&branchSelection, boundRepositories); err != nil {
+		return nil, HTTPError{http.StatusBadRequest, err.Error()}
+	}
+	var repositories []domain.RepositoryContext
+	for _, repo := range boundRepositories {
+		rc := repositoryRunContext(repo)
+		if selectedWorkBranch := branchSelection.WorkBranchForRepository(repo.ID); selectedWorkBranch != "" {
+			rc.WorkBranch = selectedWorkBranch
+			rc.RequireExistingWorkBranch = true
+		} else if baseline := branchSelection.RepositoryBaseBranches[repo.ID]; baseline != "" {
+			rc.BaseBranch = baseline
+			rc.ExplicitBaseBranch = true
+		} else if scheduled {
+			if integ := domain.NormalizeIntegrateBranch(repo.IntegrateBranch); integ != "" {
+				rc.IntegrateBranch = integ
+				rc.BaseBranch = integ
+			}
+		}
+		repositories = append(repositories, rc)
+	}
+	return repositories, nil
 }
 
 // maxDispatchClarificationBytes bounds the conversation clarification a

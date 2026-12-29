@@ -30,10 +30,13 @@ type RunDispatcher func(domain.ScheduleJob, domain.Issue, string) (runID string,
 
 const interruptedReason = "上次运行中断（服务重启）"
 
-// BaselineGuard inspects eligible issues before dispatch. blocked[repoID]
-// carries the structured blocker (repository, conflict files, alignment run)
-// that skips every issue bound to that repository.
-type BaselineGuard func(job domain.ScheduleJob, issues []domain.Issue) (blocked map[string]domain.ScheduleJobBlocker, err error)
+// BaselineGuard aligns the integration branches used by eligible issues.
+type BaselineGuard func(job domain.ScheduleJob, issues []domain.Issue) (BaselineGuardResult, error)
+
+type BaselineGuardResult struct {
+	Blockers      map[string]domain.ScheduleJobBlocker // by repository ID
+	BlockedIssues map[string]bool                      // by issue ID
+}
 
 // AssistantPrep resolves a pinned shared version or runs an independent AI prompt.
 // TAPD/Gongfeng pull stays on the project sync job.
@@ -401,10 +404,10 @@ func (s *Service) executeJob(job domain.ScheduleJob, triggerOrigin string, exec 
 	matched := s.matchingIssues(job)
 	job.LastPulled = len(matched)
 	eligible := s.eligibleIssues(job, matched)
-	blocked := map[string]domain.ScheduleJobBlocker{}
+	var guard BaselineGuardResult
 	if s.guard != nil && len(eligible) > 0 {
 		var guardErr error
-		blocked, guardErr = s.guard(job, eligible)
+		guard, guardErr = s.guard(job, eligible)
 		if guardErr != nil {
 			job.LastStatus = "failed"
 			job.LastError = guardErr.Error()
@@ -420,7 +423,7 @@ func (s *Service) executeJob(job domain.ScheduleJob, triggerOrigin string, exec 
 		if dispatched >= limit {
 			break
 		}
-		if issueBlocked(s.repo, issue, blocked) {
+		if guard.BlockedIssues[issue.ID] {
 			continue
 		}
 		runID, err := s.dispatchIssue(job, issue, triggerOrigin)
@@ -447,6 +450,7 @@ func (s *Service) executeJob(job domain.ScheduleJob, triggerOrigin string, exec 
 		dispatched++
 	}
 	job.LastDispatched = dispatched
+	blocked := guard.Blockers
 	if missingRepository != nil {
 		job.LastStatus = "failed"
 		job.LastError = missingRepository.Error()
@@ -577,31 +581,6 @@ func (s *Service) eligibleIssues(job domain.ScheduleJob, matched []domain.Issue)
 	return eligible
 }
 
-// issueBlocked reports whether the issue must wait: a multi-repository issue
-// waits when any of its repositories has an integration blocker.
-func issueBlocked(st *repo.Store, issue domain.Issue, blocked map[string]domain.ScheduleJobBlocker) bool {
-	for _, repoID := range issueRepositoryIDs(st, issue) {
-		if _, ok := blocked[repoID]; ok {
-			return true
-		}
-	}
-	return false
-}
-
-// issueRepositoryIDs lists every repository a scheduled issue touches:
-// the bound repositories first, then the project default as fallback.
-func issueRepositoryIDs(st *repo.Store, issue domain.Issue) []string {
-	if ids := issue.EffectiveRepositoryIDs(); len(ids) > 0 {
-		return ids
-	}
-	if p, ok := st.Project(issue.ProjectID); ok {
-		if id := strings.TrimSpace(p.DefaultRepositoryID); id != "" {
-			return []string{id}
-		}
-	}
-	return nil
-}
-
 func joinBlockReasons(blocked map[string]domain.ScheduleJobBlocker) string {
 	seen := map[string]bool{}
 	var parts []string
@@ -641,6 +620,15 @@ func mergeBlockers(prev []domain.ScheduleJobBlocker, blocked map[string]domain.S
 	sort.Slice(out, func(i, j int) bool { return out[i].RepositoryID < out[j].RepositoryID })
 	return out
 }
+
+// CandidateIssues returns the current dispatch candidates without starting the job.
+func (s *Service) CandidateIssues(job domain.ScheduleJob) []domain.Issue {
+	if !job.DispatchesSOP() {
+		return nil
+	}
+	return s.eligibleIssues(job, s.matchingIssues(job))
+}
+
 func (s *Service) matchingIssues(job domain.ScheduleJob) []domain.Issue {
 	var out []domain.Issue
 	for _, issue := range s.repo.Issues() {

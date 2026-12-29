@@ -471,6 +471,55 @@ func (h *scheduleHandlers) scheduleJobRun(c *gin.Context) {
 	c.JSON(http.StatusAccepted, job)
 }
 
+type scheduleIssuePreview struct {
+	IssueID      string                                `json:"issueId"`
+	IssueTitle   string                                `json:"issueTitle"`
+	Repositories []engine.SOPPreflightRepositoryBranch `json:"repositories,omitempty"`
+	Blocker      string                                `json:"blocker,omitempty"`
+}
+
+func (h *scheduleHandlers) scheduleJobPreflight(c *gin.Context) {
+	job, ok := h.repo.ScheduleJob(c.Param("id"))
+	if !ok {
+		c.JSON(http.StatusNotFound, gin.H{"error": "schedule job not found"})
+		return
+	}
+	if !h.requireScheduleJob(c, job, true) {
+		return
+	}
+	if h.schedule == nil {
+		respond(c, fmt.Errorf("scheduler is unavailable"))
+		return
+	}
+	lang := locale.Request(c.Request)
+	issues := make([]scheduleIssuePreview, 0)
+	for _, issue := range h.schedule.CandidateIssues(job) {
+		if issue.ProjectID != job.ProjectID {
+			continue
+		}
+		item := scheduleIssuePreview{IssueID: issue.ID, IssueTitle: issue.Title}
+		current, responsibleUserID, err := loadIssueForDispatch(h.deps, issue.ID, false, lang)
+		if err == nil && current.ProjectID == job.ProjectID {
+			var plan issueDispatchPlan
+			plan, err = planIssueDispatch(h.deps, scheduledDispatchRequest(job, current, ""), current, responsibleUserID)
+			for _, repository := range plan.repositories {
+				item.Repositories = append(item.Repositories, engine.DescribeSOPRepositoryBranch(repository, false, lang))
+			}
+		} else if err == nil {
+			continue
+		}
+		if err != nil {
+			item.Blocker = err.Error()
+		}
+		issues = append(issues, item)
+	}
+	c.JSON(http.StatusOK, gin.H{"issues": issues, "dispatchLimit": job.DispatchLimit()})
+}
+
+func scheduledDispatchRequest(job domain.ScheduleJob, issue domain.Issue, triggerOrigin string) dispatchRequest {
+	return dispatchRequest{IssueID: issue.ID, WorkflowID: job.ResolveWorkflow(issue), ScheduleJobID: job.ID, TriggerOrigin: triggerOrigin, Language: job.Language}
+}
+
 func (h *scheduleHandlers) dispatchScheduled(job domain.ScheduleJob, issue domain.Issue, triggerOrigin string) error {
 	_, err := h.dispatchScheduledRun(job, issue, triggerOrigin)
 	return err
@@ -479,46 +528,66 @@ func (h *scheduleHandlers) dispatchScheduled(job domain.ScheduleJob, issue domai
 // dispatchScheduledRun is dispatchScheduled reporting the started run ID for
 // the execution record.
 func (h *scheduleHandlers) dispatchScheduledRun(job domain.ScheduleJob, issue domain.Issue, triggerOrigin string) (string, error) {
-	task, err := dispatchIssue(h.deps, dispatchRequest{IssueID: issue.ID, WorkflowID: job.ResolveWorkflow(issue), ScheduleJobID: job.ID, TriggerOrigin: triggerOrigin, Language: job.Language})
+	task, err := dispatchIssue(h.deps, scheduledDispatchRequest(job, issue, triggerOrigin))
 	return task.RunID, err
 }
 
-func (h *scheduleHandlers) guardScheduledBaseline(job domain.ScheduleJob, issues []domain.Issue) (map[string]domain.ScheduleJobBlocker, error) {
-	blocked := map[string]domain.ScheduleJobBlocker{}
-	seen := map[string]bool{}
+func (h *scheduleHandlers) guardScheduledBaseline(job domain.ScheduleJob, issues []domain.Issue) (schedule.BaselineGuardResult, error) {
+	result := schedule.BaselineGuardResult{
+		Blockers:      make(map[string]domain.ScheduleJobBlocker),
+		BlockedIssues: make(map[string]bool),
+	}
+	seen := make(map[string]bool)
+	project, _ := h.repo.Project(job.ProjectID)
 	for _, issue := range issues {
-		repo, ok := h.issueRepository(issue)
-		if !ok || seen[repo.ID] {
+		issueProject := project
+		if issue.ProjectID != job.ProjectID {
+			issueProject, _ = h.repo.Project(issue.ProjectID)
+		}
+		repositories, err := issueDispatchRepositories(h.deps, issue, issueProject, true, job.Language)
+		if err != nil {
+			// Dispatch reports invalid or missing bindings through its normal path.
 			continue
 		}
-		seen[repo.ID] = true
-		ctx := scheduledRepositoryContext(repo)
-		responsible, responsibleErr := h.repo.ResponsibleUser(issue)
-		if responsibleErr != nil {
-			blocked[repo.ID] = domain.ScheduleJobBlocker{
-				RepositoryID:   repo.ID,
-				RepositoryName: repo.Name,
-				Reason:         responsibleErr.Error(),
+		for _, ctx := range repositories {
+			if !engine.ShouldAlignIntegrate(ctx) {
+				continue
 			}
-			continue
-		}
-		err := h.engine.AlignBaselineForUser(ctx, responsible.ID)
-		if err == nil {
-			h.cancelStaleAlignRuns(repo.ID)
-			continue
-		}
-		var conflict *engine.AlignConflictError
-		if errors.As(err, &conflict) {
-			blocked[repo.ID] = h.blockerFromConflict(job, repo, conflict, responsible.ID)
-			continue
-		}
-		blocked[repo.ID] = domain.ScheduleJobBlocker{
-			RepositoryID:   repo.ID,
-			RepositoryName: repo.Name,
-			Reason:         err.Error(),
+			id := ctx.RepositoryID
+			if !seen[id] {
+				seen[id] = true
+				if blocker, ok := h.alignScheduledRepository(job, issue, ctx); ok {
+					result.Blockers[id] = blocker
+				}
+			}
+			if _, blocked := result.Blockers[id]; blocked {
+				result.BlockedIssues[issue.ID] = true
+			}
 		}
 	}
-	return blocked, nil
+	return result, nil
+}
+
+func (h *scheduleHandlers) alignScheduledRepository(job domain.ScheduleJob, issue domain.Issue, ctx domain.RepositoryContext) (domain.ScheduleJobBlocker, bool) {
+	responsible, err := h.repo.ResponsibleUser(issue)
+	if err == nil {
+		err = h.engine.AlignBaselineForUser(ctx, responsible.ID)
+	}
+	if err == nil {
+		h.cancelStaleAlignRuns(ctx.RepositoryID)
+		return domain.ScheduleJobBlocker{}, false
+	}
+	var conflict *engine.AlignConflictError
+	if errors.As(err, &conflict) {
+		if repository, ok := h.repo.Repository(ctx.RepositoryID); ok {
+			return h.blockerFromConflict(job, repository, conflict, responsible.ID), true
+		}
+	}
+	return domain.ScheduleJobBlocker{
+		RepositoryID:   ctx.RepositoryID,
+		RepositoryName: ctx.Name,
+		Reason:         err.Error(),
+	}, true
 }
 
 // blockerFromConflict turns an AlignConflictError into a structured blocker
@@ -544,23 +613,6 @@ func (h *scheduleHandlers) blockerFromConflict(job domain.ScheduleJob, repo doma
 		blocker.AlignRunID = runID
 	}
 	return blocker
-}
-
-func (h *scheduleHandlers) issueRepository(issue domain.Issue) (domain.Repository, bool) {
-	id := strings.TrimSpace(issue.RepositoryID)
-	if id == "" {
-		if p, ok := h.repo.Project(issue.ProjectID); ok {
-			id = strings.TrimSpace(p.DefaultRepositoryID)
-		}
-	}
-	if id == "" {
-		return domain.Repository{}, false
-	}
-	repo, ok := h.repo.Repository(id)
-	if !ok || repo.ProjectID != issue.ProjectID {
-		return domain.Repository{}, false
-	}
-	return repo, true
 }
 
 func scheduledRepositoryContext(repo domain.Repository) domain.RepositoryContext {

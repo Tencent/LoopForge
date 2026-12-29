@@ -34,10 +34,24 @@ type SOPRunPreflight struct {
 }
 
 type SOPPreflightRepositoryBranch struct {
-	Name         string `json:"name"`
-	StartBranch  string `json:"startBranch"`
-	TargetBranch string `json:"targetBranch"`
-	Continue     bool   `json:"continue,omitempty"`
+	Name          string `json:"name"`
+	StartBranch   string `json:"startBranch"`
+	TargetBranch  string `json:"targetBranch"`
+	Continue      bool   `json:"continue,omitempty"`
+	ReuseCheckout bool   `json:"reuseCheckout,omitempty"`
+}
+
+// DescribeSOPRepositoryBranch reports the checkout starting point and the
+// independent MR target. A shared checkout can appear after preflight.
+func DescribeSOPRepositoryBranch(repository domain.RepositoryContext, reuseWorkspace bool, lang locale.Language) SOPPreflightRepositoryBranch {
+	base := repositoryBaseBranch(repository)
+	return SOPPreflightRepositoryBranch{
+		Name:          cmp.Or(repository.Name, repository.RepositoryID, lang.Text("代码仓库", "Repository")),
+		StartBranch:   cmp.Or(repository.WorkBranch, base),
+		TargetBranch:  base,
+		Continue:      repository.RequireExistingWorkBranch,
+		ReuseCheckout: reuseWorkspace && !repository.RequireExistingWorkBranch && !repository.ExplicitBaseBranch,
+	}
 }
 
 type SOPPreflightStep struct {
@@ -175,23 +189,19 @@ func (e *Engine) PreflightSOPDefinition(ctx context.Context, wf domain.WorkflowD
 	repositories = normalizeRepositories(repositories)
 	out.Repositories = make([]string, 0, len(repositories))
 	for _, repository := range repositories {
-		name := cmp.Or(repository.Name, repository.RepositoryID, lang.Text("代码仓库", "Repository"))
-		out.Repositories = append(out.Repositories, name)
+		branch := DescribeSOPRepositoryBranch(repository, ec.WorkspaceRunID != "", lang)
+		out.Repositories = append(out.Repositories, branch.Name)
 		if ec.IssueID == "" {
 			continue
 		}
-		base := repositoryBaseBranch(repository)
-		out.RepositoryBranches = append(out.RepositoryBranches, SOPPreflightRepositoryBranch{
-			Name: name, StartBranch: cmp.Or(repository.WorkBranch, base), TargetBranch: base,
-			Continue: repository.RequireExistingWorkBranch,
-		})
+		out.RepositoryBranches = append(out.RepositoryBranches, branch)
 		if repository.ExplicitBaseBranch {
 			err := e.checkSOPBaseBranch(ctx, ec.ResponsibleUserID, repository)
 			if errors.Is(err, gitwork.ErrBaseBranchMissing) {
-				return out, fmt.Errorf(lang.Text("仓库 %s 不存在基线分支 %q", "Repository %s has no base branch %q."), name, base)
+				return out, fmt.Errorf(lang.Text("仓库 %s 不存在基线分支 %q", "Repository %s has no base branch %q."), branch.Name, branch.StartBranch)
 			}
 			if err != nil {
-				out.Warnings = append(out.Warnings, fmt.Sprintf(lang.Text("平台无法核验仓库 %s 的基线分支 %q，执行机器将检出该分支。", "The platform could not verify the %s base branch %q. The runner will check it out."), name, base))
+				out.Warnings = append(out.Warnings, fmt.Sprintf(lang.Text("平台无法核验仓库 %s 的基线分支 %q，执行机器将检出该分支。", "The platform could not verify the %s base branch %q. The runner will check it out."), branch.Name, branch.StartBranch))
 			}
 		}
 	}
