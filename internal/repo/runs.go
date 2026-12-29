@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -357,18 +358,22 @@ func (r *RunsRepo) runSummariesFor(filter domain.AnalyticsFilter, issueID string
 	return out, timingEvents, nil
 }
 
-// RunStatuses returns only the fields needed to reconcile task state. It keeps
-// list endpoints away from Run events, telemetry, logs, artifacts and nodes.
+// RunStatuses returns the status of every run without loading run bodies.
 func (r *RunsRepo) RunStatuses() map[string]string {
-	var rows []runRow
-	if err := r.DB.Select("id", "status").Find(&rows).Error; err != nil {
-		return map[string]string{}
+	out := map[string]string{}
+	_ = loadRunStatuses(r.DB, out)
+	return out
+}
+
+func loadRunStatuses(db *gorm.DB, out map[string]string) error {
+	var rows []struct{ ID, Status string }
+	if err := db.Model(&runRow{}).Select("id", "status").Find(&rows).Error; err != nil {
+		return err
 	}
-	out := make(map[string]string, len(rows))
 	for _, row := range rows {
 		out[row.ID] = row.Status
 	}
-	return out
+	return nil
 }
 
 // ReadRunStatus reads a single run without loading its graph or event history.
@@ -382,19 +387,47 @@ func (r *RunsRepo) ReadRunStatus(ctx context.Context, id string) (status string,
 }
 
 // RunsWithActiveNodes reports runs that still have running or pending_input nodes.
-// Used by task reconciliation without hydrating full run views.
 func (r *RunsRepo) RunsWithActiveNodes() map[string]bool {
+	out := map[string]bool{}
+	_ = loadRunsWithActiveNodes(r.DB, out)
+	return out
+}
+
+func loadRunsWithActiveNodes(db *gorm.DB, out map[string]bool) error {
 	var ids []string
-	if err := r.DB.Table("run_nodes").Distinct().
+	if err := db.Table("run_nodes").Distinct().
 		Where("status IN ?", []string{"running", "pending_input"}).
 		Pluck("run_id", &ids).Error; err != nil {
-		return map[string]bool{}
+		return err
 	}
-	out := make(map[string]bool, len(ids))
 	for _, id := range ids {
 		out[id] = true
 	}
-	return out
+	return nil
+}
+
+// RunStatesForTasks reads only linked runs. Failed and cancelled runs need
+// an extra check for nodes still working before their tasks can settle.
+func (r *RunsRepo) RunStatesForTasks(ids []string) (map[string]string, map[string]bool, error) {
+	statuses := make(map[string]string, len(ids))
+	for batch := range slices.Chunk(ids, 500) {
+		if err := loadRunStatuses(r.DB.Where("id IN ?", batch), statuses); err != nil {
+			return nil, nil, err
+		}
+	}
+	var check []string
+	for id, status := range statuses {
+		if status == "failed" || status == "cancelled" {
+			check = append(check, id)
+		}
+	}
+	active := make(map[string]bool)
+	for batch := range slices.Chunk(check, 500) {
+		if err := loadRunsWithActiveNodes(r.DB.Where("run_id IN ?", batch), active); err != nil {
+			return nil, nil, err
+		}
+	}
+	return statuses, active, nil
 }
 
 func (r *RunsRepo) Run(id string) (domain.Run, bool) {

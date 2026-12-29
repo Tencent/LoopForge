@@ -137,9 +137,18 @@ func (h *tasksHandlers) syncTasks() {
 	}
 	h.syncTasksAt = time.Now()
 
-	statuses := h.repo.RunStatuses()
-	activeRuns := h.repo.RunsWithActiveNodes()
 	tasks := h.repo.Tasks()
+	runIDs := make([]string, 0, len(tasks))
+	for _, task := range tasks {
+		if task.RunID != "" {
+			runIDs = append(runIDs, task.RunID)
+		}
+	}
+	statuses, activeRuns, err := h.repo.RunStatesForTasks(runIDs)
+	if err != nil {
+		// A failed lookup is not evidence that a task's run was deleted.
+		return
+	}
 	for i, task := range tasks {
 		runStatus, ok := statuses[task.RunID]
 		if !ok {
@@ -186,6 +195,9 @@ func latestTaskByIssue(tasks []domain.Task) map[string]domain.Task {
 // syncIssuesToLatestTask points every issue at its latest task and derives the
 // issue status from it, patching only issues whose linkage or status changed.
 func (h *tasksHandlers) syncIssuesToLatestTask(latest map[string]domain.Task) {
+	if len(latest) == 0 {
+		return
+	}
 	for _, issue := range h.repo.Issues() {
 		task, ok := latest[issue.ID]
 		if !ok {
