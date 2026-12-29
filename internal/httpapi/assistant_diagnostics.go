@@ -146,6 +146,9 @@ func structuredAssistantFailure(ctx context.Context, attempts []domain.Assistant
 		}
 		for j := len(candidates) - 1; j >= 0; j-- {
 			e := candidates[j]
+			if e.Kind == "cli.stderr.invalid_request" && i != len(attempts)-1 {
+				continue // A retry may have recovered this earlier request.
+			}
 			if e.Kind == "provider.metadata" || !(e.StatusCode >= 400 || strings.Contains(e.Kind, "error") || strings.Contains(e.Kind, "fail")) {
 				continue
 			}
@@ -329,7 +332,9 @@ func (a *assistantDiagnosticAttempt) stderr(line string) {
 	if strings.TrimSpace(line) == "" {
 		return
 	}
+	var rejected bool
 	a.update(func(attempt *domain.AssistantCLIAttempt) {
+		rejected = attempt.IsDSHInvalidRequest(line)
 		if len([]rune(rawLine)) > 1024 {
 			a.d.dropLocked("stderrCharacters", len([]rune(rawLine))-1024)
 		}
@@ -342,6 +347,10 @@ func (a *assistantDiagnosticAttempt) stderr(line string) {
 			a.d.dropLocked("stderrLines", 1)
 		}
 	})
+	if rejected {
+		a.recordEvent(domain.AssistantDiagnosticEvent{At: time.Now().UTC(), Kind: "cli.stderr.invalid_request", Code: "INVALID_REQUEST", StatusCode: http.StatusBadRequest, Message: line})
+		return
+	}
 	var entry struct {
 		Level  string `json:"level"`
 		Target string `json:"target"`

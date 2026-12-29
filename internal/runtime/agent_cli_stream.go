@@ -1115,6 +1115,9 @@ func (d *dshStream) translate(s *ClaudeStream, raw map[string]any) []string {
 	case "error":
 		d.failure = errorText(raw)
 	case "final":
+		if s.Finished() {
+			return nil
+		}
 		if session := stringValue(raw["sessionId"]); session != "" {
 			s.SessionID = session
 		}
@@ -1128,7 +1131,12 @@ func (d *dshStream) translate(s *ClaudeStream, raw map[string]any) []string {
 			}
 			out = append(out, s.Text(held)...)
 		}
-		if failed && text == "" {
+		if failed {
+			// A failed final can repeat the last assistant message or carry
+			// progress that has not yet streamed. Keep prose out of errors.
+			if text != "" && text != s.LastText && text != d.failure {
+				out = append(out, s.Text(text)...)
+			}
 			if text = d.failure; text == "" {
 				text = "DeepSeek Harness 运行结束：" + stringValue(reason["kind"])
 			}
