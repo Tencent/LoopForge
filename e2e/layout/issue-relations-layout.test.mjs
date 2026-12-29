@@ -56,9 +56,13 @@ test('a long prerequisite leaves the parent picker usable and exposes its full t
   }
 });
 
-test('long titles and assignees fit the issue editor without pushing priority off screen', async t => {
+async function issueEditor(t) {
   const html = await read('index.html');
-  const page = await editorPage(t, html.match(/<form id="issueForm"[\s\S]*?<\/form>/)[0]);
+  return editorPage(t, html.match(/<form id="issueForm"[\s\S]*?<\/form>/)[0]);
+}
+
+test('long titles and assignees fit the issue editor without pushing priority off screen', async t => {
+  const page = await issueEditor(t);
   await page.addScriptTag({ content: await read('app/projects.js') });
   const editor = page.locator('#issueForm');
   for (const [title, assignee] of [
@@ -96,5 +100,36 @@ test('long titles and assignees fit the issue editor without pushing priority of
       assert.deepEqual(layout, { title: true, assignee: true, option: true, priority: true, noHorizontalScroll: true },
         `viewport ${width}px, title length ${title.length}, assignee length ${assignee.length}`);
     }
+  }
+});
+
+test('English attachment buttons and footer actions fit the narrow issue editor', async t => {
+  const page = await issueEditor(t);
+  for (const file of ['i18n-en.js', 'i18n.js']) {
+    await page.addScriptTag({ content: await read(file) });
+  }
+  assert.equal(await page.locator('#issueEditAttachBtn').textContent(), 'Upload attachment / image');
+  const editor = page.locator('#issueForm');
+  for (const width of [280, 320, 360, 375, 768, 1440]) {
+    await page.setViewportSize({ width, height: 660 });
+    // Let the viewport and its media queries settle before comparing button edges.
+    await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
+    const layout = await editor.evaluate(form => {
+      const buttonsFit = (selector, count) => {
+        const panel = form.querySelector(selector);
+        const bounds = panel.getBoundingClientRect();
+        const buttons = [...panel.querySelectorAll('button:not([hidden])')];
+        return buttons.length === count && buttons.every(button => {
+          const rect = button.getBoundingClientRect();
+          return rect.width > 0 && rect.left >= bounds.left && rect.right <= bounds.right;
+        });
+      };
+      return {
+        attachments: buttonsFit('.issue-edit-attachments-wrap', 2),
+        footer: buttonsFit('.modal-actions', 3),
+        noHorizontalScroll: form.scrollWidth <= form.clientWidth + 1,
+      };
+    });
+    assert.deepEqual(layout, { attachments: true, footer: true, noHorizontalScroll: true }, `viewport ${width}px`);
   }
 });

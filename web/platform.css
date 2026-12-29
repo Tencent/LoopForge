@@ -2227,6 +2227,12 @@ html[data-theme="dark"] .edge-delete-btn:hover path{stroke:#ffffff !important}
 .issue-modal-card .issue-runner-hint{align-self:end;padding-bottom:6px;color:var(--muted);font-size:11px;line-height:1.5}
 /* 长表单滚动时，取消/启动 SOP/保存始终固定在弹窗底部可见 */
 .issue-modal-card>.modal-actions{position:sticky;bottom:calc(-1 * var(--sp-6));z-index:4;margin:var(--sp-4) calc(-1 * var(--sp-6)) calc(-1 * var(--sp-6));padding:12px var(--sp-6) var(--sp-6);background:var(--v3-surface,var(--panel));border-top:1px solid var(--line-strong)}
+@media(max-width:359px){
+  #issueForm .issue-edit-att-head{flex-wrap:wrap}
+}
+@media(max-width:319px){
+  #issueForm>.modal-actions{padding-inline:8px;gap:4px;flex-wrap:wrap}
+}
 
 /* ================= 响应式 ================= */
 @media (max-width:1100px){
