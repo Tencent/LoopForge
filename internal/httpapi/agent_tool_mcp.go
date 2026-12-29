@@ -3,6 +3,7 @@ package httpapi
 import (
 	"bytes"
 	"context"
+	"crypto/subtle"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -67,6 +68,13 @@ func (h *agentToolGateway) ServeHTTP(c *gin.Context) {
 	if !ok {
 		c.JSON(http.StatusUnauthorized, gin.H{"error": "invalid agent tool session"})
 		return
+	}
+	if session.CallerSecret != "" {
+		got := strings.TrimSpace(c.GetHeader("X-Agent-Tool-Secret"))
+		if subtle.ConstantTimeCompare([]byte(got), []byte(session.CallerSecret)) != 1 {
+			c.JSON(http.StatusUnauthorized, gin.H{"error": "invalid agent tool caller"})
+			return
+		}
 	}
 	if c.Request.Method == http.MethodDelete {
 		agentToolSessions.delete(token)
