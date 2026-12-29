@@ -3,6 +3,7 @@ package repo
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -104,4 +105,19 @@ func (r *TasksRepo) IssueHasTasks(issueID string) (bool, error) {
 		return false, err
 	}
 	return n > 0, nil
+}
+
+// IssueIDsWithTasks uses the issue index and only reads distinct issue IDs.
+func (r *TasksRepo) IssueIDsWithTasks(issueIDs []string) (map[string]bool, error) {
+	out := make(map[string]bool)
+	for batch := range slices.Chunk(issueIDs, 500) {
+		var ids []string
+		if err := r.DB.Model(&taskRow{}).Where("issue_id IN ?", batch).Distinct().Pluck("issue_id", &ids).Error; err != nil {
+			return nil, err
+		}
+		for _, id := range ids {
+			out[id] = true
+		}
+	}
+	return out, nil
 }
