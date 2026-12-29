@@ -187,3 +187,57 @@ func TestSOPWaitHonorsCancelAfterParentReadError(t *testing.T) {
 		t.Fatalf("missed parent cancellation after %d reads: %v", reads, err)
 	}
 }
+
+func TestSOPWaitRetriesFinalControlRead(t *testing.T) {
+	for _, tc := range []struct {
+		name                string
+		cancelParent        bool
+		failures, wantReads int
+		wantChild           string
+	}{
+		{"cancel", true, 1, 2, "cancelled"},
+		{"drain", false, 1, 2, "waiting"},
+		{"unconfirmed", true, 3, 3, "waiting"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e, s := newRecoveryEngine(t)
+			for _, r := range []domain.Run{
+				{ID: "parent", Status: "running", Nodes: map[string]*domain.NodeRun{"call": {NodeID: "call", Status: "running", ChildRunID: "child"}}},
+				{ID: "child", Status: "waiting", PauseRequested: true},
+			} {
+				if err := s.PutRun(r); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if tc.cancelParent {
+				if _, err := s.RequestRunCancel("parent"); err != nil {
+					t.Fatal(err)
+				}
+			}
+			reads := 0
+			var deadline time.Time
+			if err := s.DB.Callback().Query().After("gorm:query").Register("test:final_control_read", func(q *gorm.DB) {
+				if q.Statement.Table == "runs" && slices.Contains(q.Statement.Vars, any("parent")) {
+					reads++
+					d, ok := q.Statement.Context.Deadline()
+					if !ok || d.After(time.Now().Add(2*time.Second)) || (reads > 1 && !deadline.Equal(d)) {
+						t.Errorf("control read %d did not share the final two-second deadline", reads)
+					}
+					deadline = d
+					if reads <= tc.failures {
+						q.AddError(errors.New("control read unavailable"))
+					}
+				}
+			}); err != nil {
+				t.Fatal(err)
+			}
+			ctx, stop := context.WithCancel(t.Context())
+			stop()
+			_, err := e.waitChildRun(ctx, "parent", "child")
+			child, ok := s.RunState("child")
+			if !errors.Is(err, context.Canceled) || !ok || child.Status != tc.wantChild || reads != tc.wantReads {
+				t.Fatalf("wait error=%v control reads=%d child=%s; want %d reads and %s", err, reads, child.Status, tc.wantReads, tc.wantChild)
+			}
+		})
+	}
+}

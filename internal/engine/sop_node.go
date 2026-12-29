@@ -331,9 +331,12 @@ func (e *Engine) waitChildRun(ctx context.Context, parentID, childID string, lan
 			// Drain, pause or lease loss: the child is resumed on its own and the
 			// parent re-attaches to it. Only an explicit parent cancel stops it.
 			checkCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
-			cancelled, _, _, _ := e.repo.ReadChildRunWait(checkCtx, parentID, childID)
+			cancelled, confirmed := readSOPState(checkCtx, parentID, func(id string) (bool, bool) {
+				requested, _, _, err := e.repo.ReadChildRunWait(checkCtx, id, childID)
+				return requested, err == nil
+			})
 			cancel()
-			if cancelled {
+			if confirmed && cancelled {
 				_ = e.Cancel(childID)
 			}
 			return domain.Run{}, ctx.Err()
