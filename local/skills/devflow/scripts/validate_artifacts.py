@@ -86,7 +86,8 @@ def is_placeholder(body: str) -> bool:
 
 
 def review_passed(verdict: str) -> bool:
-    body = " ".join(verdict.lower().split())
+    # Markdown emphasis must not separate a negation from its verdict.
+    body = " ".join(re.sub(r"[*`]|__", "", verdict.lower()).split())
     if not re.search(
         r"\b(?:pass(?:ed)?|approved?|no blockers?|no blocking findings)\b|通过|已批准|无阻断", body
     ):
@@ -99,8 +100,9 @@ def review_passed(verdict: str) -> bool:
         body,
     )
     return not re.search(
-        r"(?:不予?|未|没有)通过|未批准|有阻断|存在阻断|"
-        r"\b(?:fail(?:ed|ures?)?|changes requested|rejected|not (?:yet )?(?:approved?|pass(?:ed)?)|"
+        r"(?:无法|没有|未(?:能|予|获)?|不(?:予|能|应|建议|同意)?) *(?:通过|批准)|有阻断|存在阻断|"
+        r"\b(?:fail(?:ed|ures?)?|changes requested|rejected|"
+        r"(?:not|cannot|\w+n['’]t) (?:yet )?(?:a |be |ready to )?(?:approved?|pass(?:ed)?)|"
         r"(?:blockers?|blocking findings?) (?:remains?|found))\b",
         remaining,
     )
