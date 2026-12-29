@@ -200,14 +200,16 @@ func TestAgentGateControlledStopRequiresDockerExit(t *testing.T) {
 		{"stop failed", domain.RunnerDockerExitUnconfirmed, ErrAgentExitUnconfirmed},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
-			defer cancel()
-			sb := &gateExitSandbox{root: t.TempDir(), exit: tc.exit}
-			ex := domain.ExecutorDefinition{Kind: AgentCLIOpenCode, Binary: "opencode", Protocol: "stream-json"}
-			_, err := NewExecutorRunner().Run(ctx, sb, "qa", ex, domain.AgentDefinition{ID: "reviewer", Name: "Review"}, domain.AgentAssetBundle{}, "check", InvocationOptions{GateResultPath: "gate.json", DisableBrowser: true}, nil)
-			if ctx.Err() != nil || !errors.Is(err, tc.want) {
-				t.Fatalf("controlled Docker stop = %v, want %v", err, tc.want)
-			}
+			synctest.Test(t, func(t *testing.T) {
+				ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
+				defer cancel()
+				sb := &gateExitSandbox{root: t.TempDir(), exit: tc.exit}
+				ex := domain.ExecutorDefinition{Kind: AgentCLIOpenCode, Binary: "opencode", Protocol: "stream-json"}
+				_, err := NewExecutorRunner().Run(ctx, sb, "qa", ex, domain.AgentDefinition{ID: "reviewer", Name: "Review"}, domain.AgentAssetBundle{}, "check", InvocationOptions{GateResultPath: "gate.json", DisableBrowser: true}, nil)
+				if ctx.Err() != nil || !errors.Is(err, tc.want) {
+					t.Fatalf("controlled Docker stop = %v, want %v", err, tc.want)
+				}
+			})
 		})
 	}
 }

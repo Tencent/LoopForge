@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"agentflow/internal/domain"
@@ -213,24 +214,26 @@ func (s *openCodeGateSandbox) Exec(ctx context.Context, command CommandSpec, emi
 }
 
 func TestOpenCodeGateReclaimKeepsCompletedStepUsage(t *testing.T) {
-	t.Setenv("AGENTFLOW_GATE_SUBMIT_GRACE", "100ms")
-	t.Setenv(AgentTimeoutEnv, "0")
-	ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
-	defer cancel()
-	sb := &openCodeGateSandbox{gateExitSandbox{root: t.TempDir(), exit: domain.RunnerDockerExitConfirmed}}
-	ex := domain.ExecutorDefinition{Kind: AgentCLIOpenCode, Binary: "opencode", Protocol: "stream-json"}
-	var events []domain.TelemetryEvent
-	agent := domain.AgentDefinition{ID: "planner", Name: "Plan"}
-	options := InvocationOptions{GateResultPath: "gate.json", DisableBrowser: true}
-	result, err := NewExecutorRunner().Run(ctx, sb, "test", ex, agent, domain.AgentAssetBundle{}, "plan", options, func(ev domain.TelemetryEvent) {
-		events = append(events, ev)
+	synctest.Test(t, func(t *testing.T) {
+		t.Setenv("AGENTFLOW_GATE_SUBMIT_GRACE", "100ms")
+		t.Setenv(AgentTimeoutEnv, "0")
+		ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
+		defer cancel()
+		sb := &openCodeGateSandbox{gateExitSandbox{root: t.TempDir(), exit: domain.RunnerDockerExitConfirmed}}
+		ex := domain.ExecutorDefinition{Kind: AgentCLIOpenCode, Binary: "opencode", Protocol: "stream-json"}
+		var events []domain.TelemetryEvent
+		agent := domain.AgentDefinition{ID: "planner", Name: "Plan"}
+		options := InvocationOptions{GateResultPath: "gate.json", DisableBrowser: true}
+		result, err := NewExecutorRunner().Run(ctx, sb, "test", ex, agent, domain.AgentAssetBundle{}, "plan", options, func(ev domain.TelemetryEvent) {
+			events = append(events, ev)
+		})
+		if err != nil || result != "plan ready" || countTelemetryEvents(events, AgentGateReclaimedEvent) != 1 {
+			t.Fatalf("gate result=%q, err=%v", result, err)
+		}
+		if countTelemetryEvents(events, "usage.update") != 1 || countTelemetryEvents(events, "usage.final") != 0 {
+			t.Fatal("expected partial usage on gate reclamation")
+		}
 	})
-	if err != nil || result != "plan ready" || countTelemetryEvents(events, AgentGateReclaimedEvent) != 1 {
-		t.Fatalf("gate result=%q, err=%v", result, err)
-	}
-	if countTelemetryEvents(events, "usage.update") != 1 || countTelemetryEvents(events, "usage.final") != 0 {
-		t.Fatal("expected partial usage on gate reclamation")
-	}
 }
 
 func TestOpenCodeStepFinishUnknownContinuesUntilStop(t *testing.T) {
