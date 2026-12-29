@@ -85,6 +85,27 @@ def is_placeholder(body: str) -> bool:
     return bool(meaningful) and all(PLACEHOLDER_PATTERN.fullmatch(line) for line in meaningful)
 
 
+def review_passed(verdict: str) -> bool:
+    body = " ".join(verdict.lower().split())
+    if not re.search(
+        r"\b(?:pass(?:ed)?|approved?|no blockers?|no blocking findings)\b|通过|已批准|无阻断", body
+    ):
+        return False
+    # Remove only negated findings. A separate failed check or rejection still wins.
+    remaining = re.sub(
+        r"没有阻断|不存在阻断|\b(?:no|zero|without) "
+        r"(?:failed tests?|tests? failed|(?:test )?failures?|blockers?|blocking findings?)\b",
+        " ",
+        body,
+    )
+    return not re.search(
+        r"(?:不予?|未|没有)通过|未批准|有阻断|存在阻断|"
+        r"\b(?:fail(?:ed|ures?)?|changes requested|rejected|not (?:yet )?(?:approved?|pass(?:ed)?)|"
+        r"(?:blockers?|blocking findings?) (?:remains?|found))\b",
+        remaining,
+    )
+
+
 def validate_file(path: Path, relative: str) -> List[str]:
     errors = []
     if not path.is_file():
@@ -111,12 +132,8 @@ def validate_file(path: Path, relative: str) -> List[str]:
         verdict = find_section(items, ["verdict", "审查结论"])
         if verdict is None:
             errors.append(f"{relative}: review verdict is required")
-        elif not is_placeholder(verdict[1]):
-            body = verdict[1].lower()
-            negative = re.search(r"\b(?:fail(?:ed|ure)?|changes requested|not approved)\b|不通过|未批准|有阻断", body)
-            positive = re.search(r"\b(?:pass(?:ed)?|approve(?:d)?|no blockers?|no blocking findings)\b|(?<!不)通过|已批准|无阻断", body)
-            if negative or not positive:
-                errors.append(f"{relative}: 审查结论必须明确表示通过")
+        elif not is_placeholder(verdict[1]) and not review_passed(verdict[1]):
+            errors.append(f"{relative}: 审查结论必须明确表示通过")
     if relative in {"01-solo/solo-report.md", "03-code/change-report.md"}:
         api_docs = find_section(items, ["API 接口文档", "api documentation"])
         if api_docs is not None and not is_placeholder(api_docs[1]):
