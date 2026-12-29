@@ -377,9 +377,14 @@ func workspaceRepoDir(ownerRoot, sub string) (string, bool) {
 }
 
 func (e *Engine) reclaimLocalRunWorkspace(runID string, retainCache bool) error {
-	removeWorkspace := e.sandboxes.DestroyRun
-	if retainCache {
-		removeWorkspace = e.sandboxes.RecycleRun
+	removeWorkspace := func(env *runEnvironment) error {
+		if env != nil && env.nativeOnly {
+			return e.sandboxes.ReclaimNativeRun(runID, retainCache)
+		}
+		if retainCache {
+			return e.sandboxes.RecycleRun(runID)
+		}
+		return e.sandboxes.DestroyRun(runID)
 	}
 	if err := e.closeRunEnvironment(runID, removeWorkspace); err != nil {
 		return err
