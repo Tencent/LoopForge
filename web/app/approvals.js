@@ -144,11 +144,18 @@ function bindReviewArtifactActions(root,run) {
     });
   });
 }
-function humanGateSectionsHTML(nr){
+function approvalFailureReason(nr,node){
+  if(node?.type==='approval'||nr?.status!=='waiting_approval'||nr.gateResult||turnsExhausted(nr))return '';
+  const error=String(nr.error||'').trim();
+  if(/^exit status \d+$/.test(error))return lfT(`执行器返回 ${error}，请查看当前步骤的 Worker 日志。`,`The executor returned ${error}. Check this step’s Worker log.`);
+  const chars=Array.from(error);
+  return chars.length>240?chars.slice(0,240).join('')+'…':error;
+}
+function humanGateSectionsHTML(nr,node){
   const gate=nr?.gateResult;
   const sections=[];
   const reason=String(gate?.reason||nr?.error||nr?.feedback||'').trim();
-  if(reason&&reason!==String(gate?.summary||'').trim()){
+  if(reason&&reason!==String(gate?.summary||'').trim()&&!approvalFailureReason(nr,node).includes(reason)){
     const label=gate?.reason?lfT('Agent 判断依据','Agent assessment'):lfT('执行信息','Execution details');
     sections.push(`<div class="callout-section"><strong class="callout-label" data-i18n-data>${label}</strong><p class="callout-text" data-i18n-data>${escapeHTML(reason)}</p></div>`);
   }
@@ -179,7 +186,7 @@ function approvalQuestionHTML(nr,run,node,nodeId=node?.id){
   const question=exhausted?lfT('是否重试当前节点？','Retry this step?'):requested;
   const summary=String(gate?.summary||'').trim();
   const items=(gate?.findings||[]).map(f=>String(f.title||'').trim()).filter(Boolean);
-  const why=!question&&!summary&&!items.length&&node?.type==='approval'?approvalWaitReason(run,node.id):'';
+  const why=!question&&!summary&&!items.length&&node?.type==='approval'?approvalWaitReason(run,node.id):approvalFailureReason(nr,node);
   return `<div class="approval-question">
     ${question?`<b data-i18n-data>${lfT('需要你确认','Your decision is needed')}</b><p data-i18n-data>${escapeHTML(question)}</p>`:''}
     ${summary&&summary!==question?`<div class="approval-summary"><b data-i18n-data>${lfT('结果摘要','Result summary')}</b><p data-i18n-data>${escapeHTML(summary)}</p></div>`:''}
@@ -423,7 +430,7 @@ function humanDecisionPanelHTML(runId,nodeId,nr,node,nodes,run=cachedRun(runId))
   const field=isScriptWorkflowNode(node)?'':humanContextFieldHTML(nr?.gateResult?.actionRequired||nr?.gateResult?.findings?.length||node?.taskPrompt);
   const buttons=waitingActionButtons(runId,nodeId,nr,node,nodes,run);
   const actions=!nodeDecisionBlock(run,nodeId)?(buttons?`${field}<div class="ap-buttons">${buttons}</div>${approvalActionScopeHTML(nr,node)}`:''):runReadOnlyHTML(run,nodeId);
-  return `<div class="human-decision" data-human-context-root>${approvalQuestionHTML(nr,run,node,nodeId)}${approvalReviewLinksHTML(run,node)}${actions}${humanGateSectionsHTML(nr)}</div>`;
+  return `<div class="human-decision" data-human-context-root>${approvalQuestionHTML(nr,run,node,nodeId)}${approvalReviewLinksHTML(run,node)}${actions}${humanGateSectionsHTML(nr,node)}</div>`;
 }
 function failedNodeId(run){
   const nodes=run?.workflowSnapshot?.nodes||[];
@@ -665,7 +672,7 @@ function approvalCalloutHTML(node,nr,nodes,run=state.activeRun){
   const title=turnsExhausted(nr)?'对话轮次已用尽':(gate?.decision==='human'?'等待人工确认':'需要人工判断');
   const actions=!nodeDecisionBlock(run,node?.id)?(buttons?`${field}<div class="ap-buttons">${buttons}</div>${approvalActionScopeHTML(nr,node)}`:''):runReadOnlyHTML(run,node?.id);
   const approvalKey=JSON.stringify([node?.id,nr?.attempt||0,nr?.reworkCount||0,gate?.decision||'']);
-  return `<div class="approval-callout human" data-human-context-root data-run-approval="${escapeHTML(approvalKey)}"><div class="callout-head"><div class="callout-title-row"><span class="callout-badge human">待确认</span><b class="callout-title">${title}</b><span class="callout-node-name">${lfT('步骤：','Step: ')}<b data-i18n-data>${nodeTitle}</b></span></div></div>${approvalQuestionHTML(nr,run,node,node?.id)}${approvalReviewLinksHTML(run,node)}${actions}${humanGateSectionsHTML(nr)}</div>`;
+  return `<div class="approval-callout human" data-human-context-root data-run-approval="${escapeHTML(approvalKey)}"><div class="callout-head"><div class="callout-title-row"><span class="callout-badge human">待确认</span><b class="callout-title">${title}</b><span class="callout-node-name">${lfT('步骤：','Step: ')}<b data-i18n-data>${nodeTitle}</b></span></div></div>${approvalQuestionHTML(nr,run,node,node?.id)}${approvalReviewLinksHTML(run,node)}${actions}${humanGateSectionsHTML(nr,node)}</div>`;
 }
 async function retryWaitingNode(runId,nodeId,fromEl){
   if(queuedRunActionBlocked(runId))return;

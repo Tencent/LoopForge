@@ -20,7 +20,7 @@ function context(currentUser) {
   vm.createContext(ctx);
   for (const name of ['userById', 'userDisplay', 'approverRoleOptions', 'approverUserIds', 'approverRoles', 'approversDesignated',
     'approversText', 'approversAllow', 'waitingNodeId', 'runWriteProjectId', 'runDecisionBlock', 'canDecideRun', 'nodeApprovers',
-    'nodeDecisionBlock', 'nodeApproversHTML', 'runReadOnlyHTML', 'approvalItems', 'approvalQuestionHTML',
+    'nodeDecisionBlock', 'nodeApproversHTML', 'runReadOnlyHTML', 'approvalItems', 'approvalFailureReason', 'approvalQuestionHTML',
     'flowApproverCandidates']) vm.runInContext(source(name), ctx);
   return ctx;
 }
