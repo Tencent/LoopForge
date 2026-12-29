@@ -32,15 +32,18 @@ type Project struct {
 	EvolutionBudget *EvoBudgetConfig    `json:"evolutionBudget,omitempty"`
 	// Deprecated project-level credential fields are kept only so old payloads
 	// can be decoded and scrubbed by the schema migration.
-	GitToken                     string    `json:"-"`
-	GitHubCredentialConfigured   bool      `json:"-"`
-	CodeBuddyAPIKey              string    `json:"-"`
-	CodeBuddyAPIKeyConfigured    bool      `json:"-"`
-	CodeBuddyInternetEnvironment string    `json:"-"`
-	TAPDWorkspaceID              string    `json:"tapdWorkspaceId,omitempty"`
-	TAPDIterationID              string    `json:"tapdIterationId,omitempty"`
-	CreatedAt                    time.Time `json:"createdAt,omitzero"`
-	UpdatedAt                    time.Time `json:"updatedAt,omitzero"`
+	GitToken                     string `json:"-"`
+	GitHubCredentialConfigured   bool   `json:"-"`
+	CodeBuddyAPIKey              string `json:"-"`
+	CodeBuddyAPIKeyConfigured    bool   `json:"-"`
+	CodeBuddyInternetEnvironment string `json:"-"`
+	TAPDWorkspaceID              string `json:"tapdWorkspaceId,omitempty"`
+	TAPDIterationID              string `json:"tapdIterationId,omitempty"`
+	// AutoSyncEnabled turns the platform's periodic external pull on for this
+	// project only. The interval and tracker MCP addresses stay platform-wide.
+	AutoSyncEnabled bool      `json:"autoSyncEnabled,omitempty"`
+	CreatedAt       time.Time `json:"createdAt,omitzero"`
+	UpdatedAt       time.Time `json:"updatedAt,omitzero"`
 	// ArchivedAt marks a deleted project. It is hidden from project lists and
 	// syncs but its requirements, runs and settings are kept so it can be
 	// restored; the id stays taken.
@@ -211,7 +214,9 @@ type RepositoryContext struct {
 	WebURL            string `json:"webUrl,omitempty"`
 	CloneURL          string `json:"cloneUrl,omitempty"`
 	BaseBranch        string `json:"baseBranch"`
-	WorkBranch        string `json:"workBranch,omitempty"`
+	// ExplicitBaseBranch requires a named Git branch when setting up the checkout.
+	ExplicitBaseBranch bool   `json:"explicitBaseBranch,omitempty"`
+	WorkBranch         string `json:"workBranch,omitempty"`
 	// RequireExistingWorkBranch resumes the named remote branch and forbids
 	// creating a replacement when that branch is missing.
 	RequireExistingWorkBranch bool   `json:"requireExistingWorkBranch,omitempty"`

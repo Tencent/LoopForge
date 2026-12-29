@@ -6,6 +6,9 @@ import (
 	"time"
 
 	"agentflow/internal/domain"
+
+	mysqldriver "github.com/go-sql-driver/mysql"
+	"gorm.io/gorm"
 )
 
 func newTestRunner(t *testing.T) *Store {
@@ -101,6 +104,37 @@ func TestRunnerTaskClaimIsExclusive(t *testing.T) {
 	}
 	if claimed {
 		t.Fatal("a queued task was leased twice")
+	}
+}
+
+func TestRunnerTaskClaimRetriesOnlyDeadlocks(t *testing.T) {
+	for _, code := range []uint16{1213, 1205} {
+		fault := &mysqldriver.MySQLError{Number: code, Message: "injected claim failure"}
+		t.Run(fault.Error(), func(t *testing.T) {
+			s := newTestRunner(t)
+			putQueuedTask(t, s, "retry", "codex", "", 0)
+			updates := 0
+			// Fail after the write so a retry must start a fresh transaction.
+			if err := s.DB.Callback().Update().After("gorm:update").Register("test:claim_failure", func(tx *gorm.DB) {
+				if tx.Statement.Table != "runner_tasks" {
+					return
+				}
+				updates++
+				if updates == 1 {
+					tx.AddError(fault)
+				}
+			}); err != nil {
+				t.Fatal(err)
+			}
+			task, ok, err := s.ClaimRunnerTask("runner", []string{"codex"}, time.Now().UTC(), time.Minute)
+			if code == 1213 {
+				if err != nil || !ok || updates != 2 || task.Attempt != 1 || task.LeaseOwner != "runner" {
+					t.Fatalf("claim after deadlock: ok=%v err=%v updates=%d attempt=%d owner=%q", ok, err, updates, task.Attempt, task.LeaseOwner)
+				}
+			} else if err != fault || ok || updates != 1 {
+				t.Fatalf("lock timeout: ok=%v err=%v updates=%d", ok, err, updates)
+			}
+		})
 	}
 }
 
@@ -434,5 +468,35 @@ func TestRunnerSessionLookup(t *testing.T) {
 	}
 	if _, ok := s.RunnerSessionByHash("hash-old"); ok {
 		t.Fatal("expired session resolved")
+	}
+}
+
+func TestRunnerTaskEventsBulkInsertKeepsFirstCopyAndRollsBack(t *testing.T) {
+	s := newTestRunner(t)
+	putQueuedTask(t, s, "rt-batch", "mock", "", 0)
+	at := time.Now().UTC().Truncate(time.Second)
+	var events []domain.RunnerTaskEvent
+	for i := 1; i <= 500; i++ {
+		events = append(events, domain.RunnerTaskEvent{Seq: int64(i), Type: "stdout", Data: "first", Ts: at})
+	}
+	events[250] = domain.RunnerTaskEvent{Seq: 1, Type: "stderr", Data: "duplicate"}
+	if err := s.DB.Exec("CREATE TRIGGER fail_late_row BEFORE INSERT ON runner_task_events WHEN NEW.seq = 456 BEGIN SELECT RAISE(ABORT,'late failure'); END").Error; err != nil {
+		t.Fatal(err)
+	}
+	if n, err := s.AppendRunnerTaskEvents("rt-batch", events); err == nil || n != 0 || len(s.RunnerTaskEvents("rt-batch")) != 0 {
+		t.Fatalf("not atomic accepted=%d err=%v", n, err)
+	}
+	if err := s.DB.Exec("DROP TRIGGER fail_late_row").Error; err != nil {
+		t.Fatal(err)
+	}
+	if n, err := s.AppendRunnerTaskEvents("rt-batch", events); err != nil || n != 499 {
+		t.Fatalf("accepted=%d err=%v", n, err)
+	}
+	if n, err := s.AppendRunnerTaskEvents("rt-batch", events); err != nil || n != 0 {
+		t.Fatalf("retry accepted=%d err=%v", n, err)
+	}
+	rows := s.RunnerTaskEventsAfter("rt-batch", 0)
+	if len(rows) != 499 || rows[0].Data != "first" || !rows[0].Ts.Equal(at) || rows[498].Seq != 500 {
+		t.Fatalf("stored count=%d or invalid row", len(rows))
 	}
 }

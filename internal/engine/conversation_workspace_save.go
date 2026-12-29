@@ -10,6 +10,11 @@ import (
 	"agentflow/internal/repo"
 )
 
+const (
+	conversationSaveTimeout     = 5 * time.Minute
+	conversationSaveBusyRetries = 10
+)
+
 func (e *Engine) saveConversationWorkspaceAfterUse(ctx context.Context, id, token string) error {
 	run, ok := e.repo.RunState(id)
 	if !ok || !run.WorkspaceCleanedAt.IsZero() || !e.conversationWorkspaceIdle(run) {
@@ -32,7 +37,7 @@ func (e *Engine) EndConversationWorkspaceUseAsync(ctx context.Context, id, token
 	if err != nil {
 		return nil, err
 	}
-	saveCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Minute)
+	saveCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), conversationSaveTimeout)
 	saveCtx = WithConversationWorkspaceToken(saveCtx, saveToken, id)
 	e.conversationSaves.Store(saveToken, context.CancelFunc(cancel))
 	done := make(chan error, 1)
@@ -43,51 +48,49 @@ func (e *Engine) EndConversationWorkspaceUseAsync(ctx context.Context, id, token
 		watchDone := make(chan struct{})
 		go func() {
 			defer close(watchDone)
-			ticker := time.NewTicker(100 * time.Millisecond)
+			ticker := time.NewTicker(250 * time.Millisecond)
 			defer ticker.Stop()
 			for {
 				select {
 				case <-saveCtx.Done():
 					return
 				case <-ticker.C:
-					meta, exists := e.repo.WorkspaceCheckpoint(id)
-					if !exists || meta.LeaseToken != saveToken {
+					if _, checkErr := e.repo.WorkspaceSaveLeaseUntil(id, saveToken); errors.Is(checkErr, repo.ErrWorkspaceInUse) {
 						cancel()
 						return
 					}
 				}
 			}
 		}()
-		for {
-			err = e.saveConversationWorkspaceAfterUse(saveCtx, id, saveToken)
-			meta, exists := e.repo.WorkspaceCheckpoint(id)
-			if !exists || meta.LeaseToken != saveToken {
-				err = nil // superseded: never publish an error or clear the new lease
+		// A prior export may still be releasing the Runner gate. Limit
+		// expensive export requests independently of the transfer timeout.
+		delay := 100 * time.Millisecond
+		var saveErr error
+		for attempt := 0; ; attempt++ {
+			saveErr = e.saveConversationWorkspaceAfterUse(saveCtx, id, saveToken)
+			if !errors.Is(saveErr, repo.ErrWorkspaceInUse) || attempt >= conversationSaveBusyRetries || saveCtx.Err() != nil {
 				break
 			}
-			if errors.Is(err, repo.ErrWorkspaceInUse) && saveCtx.Err() == nil {
-				// A preceding export may still be releasing its runner gate.
-				select {
-				case <-saveCtx.Done():
-				case <-time.After(100 * time.Millisecond):
-				}
+			select {
+			case <-saveCtx.Done():
+				saveErr = saveCtx.Err()
+			case <-time.After(delay):
+				delay = min(2*delay, 500*time.Millisecond)
 				continue
-			}
-			message := ""
-			if err != nil {
-				message = err.Error()
-			}
-			finishErr := e.repo.FinishWorkspaceUse(id, saveToken, usedAt, nil, message)
-			if errors.Is(finishErr, repo.ErrWorkspaceInUse) {
-				err = nil
-			} else {
-				err = errors.Join(err, finishErr)
 			}
 			break
 		}
+		// Finish checks the token under the run lock. A new foreground
+		// owner wins even if it arrived after the last watcher tick.
+		finishErr := e.repo.FinishBackgroundWorkspaceSave(id, saveToken, usedAt, saveErr)
+		if errors.Is(finishErr, repo.ErrWorkspaceInUse) {
+			saveErr = nil
+		} else {
+			saveErr = errors.Join(saveErr, finishErr)
+		}
 		cancel()
 		<-watchDone
-		done <- err
+		done <- saveErr
 	}()
 	return done, nil
 }

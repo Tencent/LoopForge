@@ -86,3 +86,40 @@ func TestScrubWorkspaceGitSecrets(t *testing.T) {
 		t.Fatalf("second scrub found %v", again)
 	}
 }
+
+// Config scrubbing needs the checkout paths, never its branch names. A
+// directory with an imitation config but no Git repository remains untouched.
+func TestScrubWorkspaceGitSecretsChecksReposWithoutListingBranches(t *testing.T) {
+	workspace, bin := t.TempDir(), t.TempDir()
+	real, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	repo := filepath.Join(workspace, "repo")
+	if out, err := exec.Command(real, "init", "-q", repo).CombinedOutput(); err != nil {
+		t.Fatalf("init: %v: %s", err, out)
+	}
+	fake := filepath.Join(workspace, "plain", ".git")
+	if err := os.MkdirAll(fake, 0700); err != nil {
+		t.Fatal(err)
+	}
+	body := []byte("[http]\n\textraHeader = Authorization: fixture\n")
+	for _, dir := range []string{fake, filepath.Join(repo, ".git")} {
+		if err := os.WriteFile(filepath.Join(dir, "config"), body, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	script := "#!/bin/sh\nfor arg in \"$@\"; do\n if [ \"$arg\" = for-each-ref ]; then exit 1; fi\ndone\nexec \"$QA_REAL_GIT\" \"$@\"\n"
+	if err := os.WriteFile(filepath.Join(bin, "git"), []byte(script), 0755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("QA_REAL_GIT", real)
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	got := ScrubWorkspaceGitSecrets(t.Context(), nil, workspace)
+	if len(got) != 1 || !strings.HasPrefix(got[0], "repo/.git/config ") {
+		t.Fatalf("unexpected config cleanup: %v", got)
+	}
+	if got, err := os.ReadFile(filepath.Join(fake, "config")); err != nil || string(got) != string(body) {
+		t.Fatalf("changed a non-repository config: %q, %v", got, err)
+	}
+}

@@ -40,6 +40,11 @@ vm.runInContext(issueModelSrc, ctx);
 vm.runInContext(sopsSrc, ctx);
 vm.runInContext(metricHealthSrc, ctx);
 
+assert.match(ctx.sopRepositoryBranchLabel({startBranch:'master',targetBranch:'master',reuseCheckout:true}),
+  /已有对话检出时从当前 HEAD 新建，否则从 master 新建 · MR 目标 master/);
+assert.match(ctx.sopRepositoryBranchLabel({startBranch:'integration',targetBranch:'integration'}),
+  /从 integration 新建 · MR 目标 integration/);
+
 ctx.state = {
   projectFilter: 'p1',
   data: {

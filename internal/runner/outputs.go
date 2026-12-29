@@ -124,7 +124,7 @@ func collectTaskOutputs(workspace string, inv *domain.RunnerInvocation, baseline
 	if len(baselines) != 0 && len(baselines[0]) != 0 {
 		markFreshTaskOutputs(workspace, out, baselines[0], inv.RetainedOutputSHA256)
 	}
-	out.Patches = collectPatchInventories(workspace, patchInventoryDirs(inv))
+	out.Patches = collectPatchInventories(workspace, patchInventoryTargets(inv))
 	frontend, evidence := domain.DetectFrontendProject(workspace)
 	out.Facts = &domain.RunnerWorkspaceFacts{Frontend: frontend, FrontendEvidence: evidence}
 	return out
@@ -274,28 +274,33 @@ func readOutputFiles(workspace string, rels []string) (files map[string]string, 
 	return files, tooLarge
 }
 
-// patchInventoryDirs lists the workspace-relative checkout directories whose
-// patch inventory is reported: the workspace root without repositories,
-// otherwise each repository's checkout directory.
-func patchInventoryDirs(inv *domain.RunnerInvocation) []string {
-	repositories := invocationRepositoryContexts(inv)
-	if len(repositories) == 0 {
-		return []string{""}
+// Keep each inventory's branch hints tied to the same sanitized checkout.
+// A task without bound repositories reports the workspace root.
+func patchInventoryTargets(inv *domain.RunnerInvocation) []domain.RepositoryContext {
+	repos := invocationRepositories(inv)
+	if len(repos) == 0 {
+		return []domain.RepositoryContext{{}}
 	}
-	dirs := make([]string, 0, len(repositories))
-	for _, repository := range repositories {
-		dirs = append(dirs, filepath.ToSlash(safeRunnerRepoDir(repository.WorkspaceDir)))
+	targets := make([]domain.RepositoryContext, 0, len(repos))
+	for _, repo := range repos {
+		targets = append(targets, domain.RepositoryContext{
+			WorkspaceDir:    filepath.ToSlash(safeRunnerRepoDir(repo.Dir)),
+			BaseBranch:      repo.Ref,
+			IntegrateBranch: repo.IntegrateBranch,
+			WorkBranch:      repo.WorkBranch,
+		})
 	}
-	return dirs
+	return targets
 }
 
 // collectPatchInventories maps each directory with a non-empty patch
 // inventory to it; the map stays nil when no directory has changes.
-func collectPatchInventories(workspace string, dirs []string) map[string]string {
+func collectPatchInventories(workspace string, targets []domain.RepositoryContext) map[string]string {
 	var patches map[string]string
 	ctx := gitwork.WithWorkspaceCheckoutRoot(context.Background(), workspace)
-	for _, dir := range dirs {
-		patch, err := gitwork.PatchInventoryContext(ctx, filepath.Join(workspace, filepath.FromSlash(dir)))
+	for _, rc := range targets {
+		dir := rc.WorkspaceDir
+		patch, err := gitwork.PatchInventoryForRepository(ctx, filepath.Join(workspace, filepath.FromSlash(dir)), rc)
 		if err != nil || len(patch) == 0 {
 			continue
 		}
