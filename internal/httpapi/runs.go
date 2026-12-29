@@ -119,10 +119,26 @@ func (h *runsHandlers) workflowMetrics(c *gin.Context) {
 	c.JSON(200, metrics)
 }
 
+const (
+	runListMaxLimit     = 200
+	runListDefaultLimit = 50
+)
+
+type runListPage struct {
+	Items   []domain.Run `json:"items"`
+	Total   int          `json:"total"`
+	Offset  int          `json:"offset"`
+	Limit   int          `json:"limit"`
+	HasMore bool         `json:"hasMore"`
+}
+
 func (h *runsHandlers) runs(c *gin.Context) {
 	r := c.Request
 	if r.Method == http.MethodGet {
-		filter := domain.AnalyticsFilter{ProjectID: c.Query("projectId")}
+		filter := domain.AnalyticsFilter{
+			ProjectID:  strings.TrimSpace(c.Query("projectId")),
+			WorkflowID: strings.TrimSpace(c.Query("workflowId")),
+		}
 		if c.Query("responsible") == "me" {
 			user, ok := h.requestUser(r, true)
 			if !ok {
@@ -130,6 +146,28 @@ func (h *runsHandlers) runs(c *gin.Context) {
 				return
 			}
 			filter.UserID = fmt.Sprint(user.ID)
+		}
+		if raw := strings.TrimSpace(c.Query("from")); raw != "" {
+			value, err := time.Parse(time.RFC3339, raw)
+			if err != nil {
+				c.JSON(400, gin.H{"error": "from 必须是 RFC3339 时间"})
+				return
+			}
+			filter.From = value
+		}
+		if raw := strings.TrimSpace(c.Query("to")); raw != "" {
+			value, err := time.Parse(time.RFC3339, raw)
+			if err != nil {
+				c.JSON(400, gin.H{"error": "to 必须是 RFC3339 时间"})
+				return
+			}
+			filter.To = value
+		}
+		statuses := map[string]bool{}
+		for _, part := range strings.Split(c.Query("status"), ",") {
+			if status := strings.ToLower(strings.TrimSpace(part)); status != "" {
+				statuses[status] = true
+			}
 		}
 		runs, err := h.repo.RunSummariesFor(filter, "")
 		if err != nil {
@@ -161,9 +199,48 @@ func (h *runsHandlers) runs(c *gin.Context) {
 					continue
 				}
 			}
+			if len(statuses) > 0 && !statuses[strings.ToLower(strings.TrimSpace(run.Status))] {
+				continue
+			}
 			visible = append(visible, run)
 		}
-		c.JSON(200, runSummaries(visible, locale.Request(c.Request)))
+		summaries := runSummaries(visible, locale.Request(c.Request))
+		if _, ok := c.GetQuery("limit"); !ok {
+			c.JSON(200, summaries)
+			return
+		}
+		limit, err := parseIssueListInt(c.Query("limit"), runListDefaultLimit)
+		if err != nil {
+			c.JSON(400, gin.H{"error": "limit 必须是整数"})
+			return
+		}
+		if limit < 1 {
+			limit = runListDefaultLimit
+		}
+		if limit > runListMaxLimit {
+			limit = runListMaxLimit
+		}
+		offset := 0
+		if raw, exists := c.GetQuery("offset"); exists && strings.TrimSpace(raw) != "" {
+			offset, err = parseIssueListInt(raw, 0)
+			if err != nil || offset < 0 {
+				c.JSON(400, gin.H{"error": "offset 必须是非负整数"})
+				return
+			}
+		}
+		total := len(summaries)
+		if offset > total {
+			offset = total
+		}
+		end := offset + limit
+		if end > total {
+			end = total
+		}
+		page := summaries[offset:end]
+		if page == nil {
+			page = []domain.Run{}
+		}
+		c.JSON(200, runListPage{Items: page, Total: total, Offset: offset, Limit: limit, HasMore: end < total})
 		return
 	}
 	if r.Method == http.MethodPost {

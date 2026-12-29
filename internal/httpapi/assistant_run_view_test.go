@@ -132,3 +132,36 @@ func TestAssistantCredentialProblemPointsCodeBuddyAtEveryKeyPage(t *testing.T) {
 		}
 	}
 }
+
+func TestAssistantRunListKeepsFilteredPageAndPagingHint(t *testing.T) {
+	runs := make([]domain.Run, 0, 35)
+	for i := 0; i < 35; i++ {
+		run := diagnosisTestRun()
+		run.ID = "run-paged-" + string(rune('a'+i%26)) + string(rune('0'+i/26))
+		run.Status = "failed"
+		runs = append(runs, run)
+	}
+	raw, err := json.Marshal(runListPage{Items: runs, Total: 60, Offset: 30, Limit: 35, HasMore: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := (&assistantHandlers{}).assistantRunResult("runs_list", raw)
+	var list struct {
+		Total   int                 `json:"total"`
+		Shown   int                 `json:"shown"`
+		Offset  int                 `json:"offset"`
+		Limit   int                 `json:"limit"`
+		HasMore bool                `json:"hasMore"`
+		Note    string              `json:"note"`
+		Runs    []assistantRunBrief `json:"runs"`
+	}
+	if err := json.Unmarshal(out, &list); err != nil {
+		t.Fatalf("not a paged assistant result: %v: %s", err, out)
+	}
+	if list.Total != 60 || list.Shown != 35 || len(list.Runs) != 35 || list.Offset != 30 || list.Limit != 35 || !list.HasMore {
+		t.Fatalf("list = %+v", list)
+	}
+	if !strings.Contains(list.Note, "offset") {
+		t.Fatalf("paging hint missing: %q", list.Note)
+	}
+}

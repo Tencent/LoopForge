@@ -183,27 +183,63 @@ func (h *assistantHandlers) assistantRunResult(op string, body []byte) []byte {
 			return out
 		}
 	case "runs_list", "issues_runs_list":
-		var runs []domain.Run
-		if json.Unmarshal(body, &runs) != nil {
+		trimmed := strings.TrimSpace(string(body))
+		if strings.HasPrefix(trimmed, "[") {
+			var runs []domain.Run
+			if json.Unmarshal(body, &runs) != nil {
+				return body
+			}
+			sort.SliceStable(runs, func(i, j int) bool { return runs[i].UpdatedAt.After(runs[j].UpdatedAt) })
+			shown := runs
+			if len(shown) > assistantRunListLimit {
+				shown = shown[:assistantRunListLimit]
+			}
+			items := make([]assistantRunBrief, 0, len(shown))
+			for _, run := range shown {
+				items = append(items, h.assistantRunBrief(run))
+			}
+			out, err := json.Marshal(map[string]any{
+				"total": len(runs),
+				"shown": len(items),
+				"runs":  items,
+				"note":  "按更新时间倒序的摘要；problems 是失败或等待确认的节点及原因。要看某条运行的完整诊断（节点错误、门禁原因、凭证修复步骤）请调用 runs_get。",
+			})
+			if err == nil {
+				return out
+			}
 			return body
 		}
-		sort.SliceStable(runs, func(i, j int) bool { return runs[i].UpdatedAt.After(runs[j].UpdatedAt) })
-		shown := runs
-		if len(shown) > assistantRunListLimit {
-			shown = shown[:assistantRunListLimit]
-		}
-		items := make([]assistantRunBrief, 0, len(shown))
-		for _, run := range shown {
-			items = append(items, h.assistantRunBrief(run))
-		}
-		out, err := json.Marshal(map[string]any{
-			"total": len(runs),
-			"shown": len(items),
-			"runs":  items,
-			"note":  "按更新时间倒序的摘要；problems 是失败或等待确认的节点及原因。要看某条运行的完整诊断（节点错误、门禁原因、凭证修复步骤）请调用 runs_get。",
-		})
-		if err == nil {
-			return out
+		if strings.HasPrefix(trimmed, "{") {
+			var page struct {
+				Items   *[]domain.Run `json:"items"`
+				Total   int           `json:"total"`
+				Offset  int           `json:"offset"`
+				Limit   int           `json:"limit"`
+				HasMore bool          `json:"hasMore"`
+			}
+			if json.Unmarshal(body, &page) != nil || page.Items == nil {
+				return body
+			}
+			items := make([]assistantRunBrief, 0, len(*page.Items))
+			for _, run := range *page.Items {
+				items = append(items, h.assistantRunBrief(run))
+			}
+			note := "已按查询条件过滤并分页；problems 是失败或等待确认的节点及原因。要看某条运行的完整诊断请调用 runs_get。"
+			if page.HasMore {
+				note += "还有更多结果，请用 offset 继续翻页。"
+			}
+			out, err := json.Marshal(map[string]any{
+				"total":   page.Total,
+				"shown":   len(items),
+				"offset":  page.Offset,
+				"limit":   page.Limit,
+				"hasMore": page.HasMore,
+				"runs":    items,
+				"note":    note,
+			})
+			if err == nil {
+				return out
+			}
 		}
 	}
 	return body
