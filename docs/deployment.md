@@ -445,6 +445,12 @@ SQL file in the deployment's database upgrade step before starting the new binar
 If the Compose migration fails, review `docker compose --profile platform logs
 artifact-migration`, resolve the database error and rerun the upgrade.
 
+### Runner task lease index
+
+Fresh databases use `idx_runner_tasks_lease (status, lease_until)` so active-task lookups can skip finished history. On an existing deployment, check `SHOW INDEX FROM runner_tasks WHERE Key_name = 'idx_runner_tasks_lease'`. Startup preserves an existing index with that name.
+
+If `lease_until` is first, review [061_runner_task_lease_index.sql](../migrations/061_runner_task_lease_index.sql) for MySQL 8 / InnoDB. Back up the database, check available disk space and run it during a quiet period. The script rebuilds only the original two-column index and requires online DDL. Check the order with `SHOW INDEX` afterwards. A code rollback can keep the corrected index.
+
 ### Optional workspace sweep indexes
 
 For **MySQL 8 / InnoDB** installations where most runs have been reclaimed, review [060_workspace_sweep_indexes.sql](../migrations/060_workspace_sweep_indexes.sql) if the background sweeps still examine many rows. The indexes allow separate lookups for workspaces on disk, live restore leases and runs still holding admission. They are optional and are never installed on startup. Existing indexes with a matching leading column can already serve these lookups. Check the query plan and how many rows actually match before adding each index. A site with few historical runs may see no benefit.
@@ -454,7 +460,7 @@ Allow space for the indexes, temporary files and replicated changes. Each index 
 ### Upgrading from v0.4.6 to v0.4.7
 
 1. Pause dispatch, drain in-flight work and stop other processes writing to the same database. Back up the database, data directory and `.env`. Check free space and test that the backup restores.
-2. Inspect [Runner event storage](#large-runner-events) before resuming high-volume output. If the existing `runner_task_events.data` type is `TEXT`, schedule migration 058 in a maintenance window for events above 65,535 bytes. The [workspace indexes](#optional-workspace-sweep-indexes) in 060 are optional. Neither script is required to start the platform. Retain your existing [binary log policy](#mysql-binary-log-retention) until you have checked recovery and replication needs.
+2. Inspect [Runner event storage](#large-runner-events) before resuming high-volume output. If the existing `runner_task_events.data` type is `TEXT`, schedule migration 058 in a maintenance window for events above 65,535 bytes. The [workspace indexes](#optional-workspace-sweep-indexes) in 060 are optional. Also check the [Runner task lease index](#runner-task-lease-index) for optional migration 061. These scripts are not required to start the platform. Retain your existing [binary log policy](#mysql-binary-log-retention) until you have checked recovery and replication needs.
 3. Once the images are published, check out `v0.4.7`. Review any `LOOPFORGE_IMAGE` and `AGENTFLOW_BROWSER_IMAGE` overrides, then run `./start.sh pull`. Check `/api/health?ready=1`. Update [connected execution machines](conversation-native-cli.md) to Runner 0.13.9. Older Runners can still connect but do not include the new checkout and event delivery fixes.
 4. Check a previous conversation, a restored workspace and a small LOOP through completion before resuming dispatch. If a client requires full payloads for large tasks, see the [Runner task list](api/orchestration.md) and opt in with `?includePayload=true`.
 5. Before rolling back, complete the [Runner checkpoint migration](#runner-checkpoint-storage). Drain work again, restore the previous checkout, image overrides and Runner binaries, then run `./start.sh pull` and repeat the checks. Keep any widened event column. Narrowing it could truncate new events. Restore a backup only as a coordinated recovery procedure.
