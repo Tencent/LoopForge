@@ -1616,6 +1616,16 @@ func TestSubmitReworkBudgetExhaustedWaitsForHuman(t *testing.T) {
 	if !strings.Contains(review.Error, "返工次数已用尽") || !strings.Contains(review.Error, "MaxReworks=1") {
 		t.Fatalf("budget-exhausted rework must explain itself: %q", review.Error)
 	}
+	// A manual send-back must still be possible on the agent's human gate.
+	// The same verdict then parks again without replenishing the budget.
+	if err := e.Reject(run.ID, domain.RejectRequest{NodeID: "review", Reason: "another correction"}); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, s, run.ID, "waiting")
+	current, _ = s.Run(run.ID)
+	if repair := current.Nodes["repair"]; repair.ManualReworkCount != 1 || repair.AutomaticReworks() != 1 || repair.Attempt != 3 {
+		t.Fatalf("unexpected rework after manual correction: %+v", repair)
+	}
 	// A human approval accepts the upstream output and completes the run.
 	if err := e.Approve(run.ID, "review", ""); err != nil {
 		t.Fatal(err)

@@ -324,6 +324,12 @@ func (e *Engine) pass(runID, nodeID, humanContext string, expected ...NodeExpect
 }
 
 func (e *Engine) Reject(runID string, req domain.RejectRequest, expected ...NodeExpectation) error {
+	return e.reject(runID, req, false, expected...)
+}
+
+// Only the engine can initiate automatic rework. Never infer the origin from
+// a client-supplied reason, the node type, or a missing expectation.
+func (e *Engine) reject(runID string, req domain.RejectRequest, automatic bool, expected ...NodeExpectation) error {
 	e.stateMu.Lock()
 	defer e.stateMu.Unlock()
 	r, ok := e.repo.RunState(runID)
@@ -361,10 +367,14 @@ func (e *Engine) Reject(runID string, req domain.RejectRequest, expected ...Node
 	if r.Nodes[target] == nil {
 		return fmt.Errorf("reject target not found")
 	}
-	for _, n := range wf.Nodes {
-		if n.ID == req.NodeID && n.MaxReworks > 0 && r.Nodes[target].ReworkCount >= n.MaxReworks {
-			return fmt.Errorf("rework limit reached")
+	if automatic {
+		for _, n := range wf.Nodes {
+			if n.ID == req.NodeID && r.Nodes[target].AutomaticReworks() >= max(1, n.MaxReworks) {
+				return fmt.Errorf("automatic rework limit reached")
+			}
 		}
+	} else if source := r.Nodes[req.NodeID]; source == nil || source.Status != "waiting_approval" {
+		return fmt.Errorf("node is not waiting for approval")
 	}
 	if err := e.guardRoutingRoleDrift(r, target); err != nil {
 		return err
@@ -404,6 +414,9 @@ func (e *Engine) Reject(runID string, req domain.RejectRequest, expected ...Node
 			nr.FinishedAt = time.Time{}
 			if id == target {
 				nr.ReworkCount++
+				if !automatic {
+					nr.ManualReworkCount++
+				}
 				nr.Feedback = recordHumanContext(&r, req.NodeID, req.Reason, req.Context)
 			} else {
 				nr.Feedback = ""

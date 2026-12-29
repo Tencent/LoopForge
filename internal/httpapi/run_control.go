@@ -53,7 +53,28 @@ func (h *runsHandlers) runControlPayload(run domain.Run) gin.H {
 			reason = "LOOP 已暂停"
 		}
 	}
-	return gin.H{"runId": run.ID, "projectId": run.ExecutionContext.ProjectID, "mode": mode, "status": run.Status, "pauseRequested": run.PauseRequested, "waitingReason": reason, "allowedActions": actions, "acceptance": run.WorkflowSnapshot.GroupCompletion, "notice": "节点执行完成不等于测试通过或用户验收；以实际记录为准"}
+	return gin.H{"runId": run.ID, "projectId": run.ExecutionContext.ProjectID, "mode": mode, "status": run.Status, "pauseRequested": run.PauseRequested, "waitingReason": reason, "allowedActions": actions, "acceptance": run.WorkflowSnapshot.GroupCompletion, "reworkByNode": runReworkByNode(run), "notice": "节点执行完成不等于测试通过或用户验收；以实际记录为准"}
+}
+
+// Limits belong to the source of a send-back; counters belong to the target.
+// Approval nodes can only send work back manually.
+func runReworkByNode(run domain.Run) map[string]gin.H {
+	result := make(map[string]gin.H)
+	for _, source := range run.WorkflowSnapshot.Nodes {
+		target := run.Nodes[source.RejectTo]
+		if source.RejectTo == "" || target == nil {
+			continue
+		}
+		auto := target.AutomaticReworks()
+		row := gin.H{"targetId": source.RejectTo, "automaticCount": auto, "manualCount": target.ManualReworkCount, "manualUnlimited": true}
+		if source.Type != "approval" {
+			limit := max(1, source.MaxReworks)
+			row["automaticLimit"] = limit
+			row["automaticRemaining"] = max(0, limit-auto)
+		}
+		result[source.ID] = row
+	}
+	return result
 }
 func (h *runsHandlers) rejectNonSOPControl(c *gin.Context, id string) bool {
 	run, ok := h.repo.RunState(id)

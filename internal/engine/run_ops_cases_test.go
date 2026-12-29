@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -12,6 +13,35 @@ func cvEPutRun(t *testing.T, e *Engine, run domain.Run) {
 	t.Helper()
 	if err := e.repo.PutRun(run); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestManualReworksDoNotConsumeAutomaticBudget(t *testing.T) {
+	e, _ := cvEEngine(t)
+	e.executeRuns = false
+	review := domain.WorkflowNode{ID: "review", Type: "agent", RejectTo: "work", MaxAttempts: 1, MaxReworks: 2}
+	run := domain.Run{ID: "manual-budget", Status: "waiting", WorkflowID: "budget",
+		WorkflowSnapshot: domain.WorkflowDefinition{ID: "budget", Nodes: []domain.WorkflowNode{
+			{ID: "work", Type: "agent"}, review, {ID: "accept", Type: "approval", RejectTo: "work", MaxReworks: 2},
+		}, Edges: []domain.WorkflowEdge{{Source: "work", Target: "review"}, {Source: "review", Target: "accept"}}},
+		Nodes: map[string]*domain.NodeRun{
+			"work":   {NodeID: "work", Status: "succeeded", ReworkCount: 101, ManualReworkCount: 100},
+			"review": {NodeID: "review", Status: "succeeded"},
+			"accept": {NodeID: "accept", Status: "waiting_approval"},
+		}}
+	cvEPutRun(t, e, run)
+	if err := e.Reject(run.ID, domain.RejectRequest{NodeID: "accept", Reason: "节点失败自动打回：user text"}); err != nil {
+		t.Fatal(err)
+	}
+	got, _ := e.repo.RunState(run.ID)
+	got.Nodes["work"].Status = "succeeded"
+	got.Nodes["review"].Status = "running"
+	got.Nodes["review"].GateResult = &domain.GateResult{Decision: "rework"}
+	cvEPutRun(t, e, got)
+	e.nodeFailed(run.ID, review, errors.New("review"), true)
+	got, _ = e.repo.RunState(run.ID)
+	if work := got.Nodes["work"]; work.Status != "pending" || work.ManualReworkCount != 101 || work.AutomaticReworks() != 2 {
+		t.Fatalf("manual decisions interfered with review: %+v", work)
 	}
 }
 
@@ -74,8 +104,18 @@ func TestRunOpsApproveRejectRetryDecline(t *testing.T) {
 		"after": {NodeID: "after", Status: "pending"},
 	}
 	cvEPutRun(t, e, limit)
-	if err := e.Reject(limit.ID, domain.RejectRequest{NodeID: "gate"}); err == nil || !strings.Contains(err.Error(), "limit") {
+	if err := e.reject(limit.ID, domain.RejectRequest{NodeID: "gate"}, true); err == nil || !strings.Contains(err.Error(), "limit") {
 		t.Fatalf("rework limit = %v", err)
+	}
+	if err := e.Reject(limit.ID, domain.RejectRequest{NodeID: "gate"}); err != nil {
+		t.Fatalf("manual decision at automatic limit: %v", err)
+	}
+	got, _ = e.repo.RunState(limit.ID)
+	if fix := got.Nodes["fix"]; fix.ReworkCount != 3 || fix.ManualReworkCount != 1 || fix.AutomaticReworks() != 2 {
+		t.Fatalf("manual rework changed the legacy automatic budget: %+v", fix)
+	}
+	if err := e.Reject(limit.ID, domain.RejectRequest{NodeID: "gate"}); err == nil {
+		t.Fatal("duplicate manual decision accepted after the gate was reset")
 	}
 
 	retry := base

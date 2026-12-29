@@ -54,6 +54,8 @@ type assistantRunNodeView struct {
 	OutputTail  string             `json:"outputTail,omitempty"`
 	StartedAt   *time.Time         `json:"startedAt,omitempty"`
 	FinishedAt  *time.Time         `json:"finishedAt,omitempty"`
+
+	ManualReworkCount int `json:"manualReworkCount,omitempty"`
 }
 
 type assistantRunRepository struct {
@@ -244,6 +246,7 @@ func (h *assistantHandlers) assistantRunDetail(run domain.Run) assistantRunView 
 			item.Status = node.Status
 			item.Attempt = node.Attempt
 			item.ReworkCount = node.ReworkCount
+			item.ManualReworkCount = node.ManualReworkCount
 			item.Model = node.Model
 			item.Error = truncateRunes(node.Error, assistantRunErrorLimit)
 			item.Feedback = truncateRunes(node.Feedback, 600)
