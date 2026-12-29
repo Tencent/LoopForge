@@ -2210,6 +2210,8 @@ html[data-theme="dark"] .edge-delete-btn:hover path{stroke:#ffffff !important}
 .toggle-row{display:flex;align-items:center;gap:7px;font-size:11.5px;color:var(--text);cursor:pointer;margin:10px 0}
 .issue-task-state{margin-top:14px;padding:10px 12px;border:1px solid var(--line);border-radius:9px;background:var(--bg-soft);color:var(--muted);font-size:11px;line-height:1.7}
 .issue-modal-card{width:min(650px,92vw)}
+/* Keep the intrinsic width of long option and prerequisite labels out of the grid sizing. */
+#issueRelationFields .form-grid>div{min-width:0}
 .issue-modal-card>label,.issue-modal-card .form-grid label{display:block;color:var(--muted);font-size:11px;font-weight:650;margin:12px 0 6px}
 .issue-modal-card input:not([type="checkbox"]):not([type="radio"]),.issue-modal-card textarea{width:100%;border:1px solid var(--line-strong);border-radius:8px;padding:9px 10px;background:var(--bg-soft);color:var(--text)}
 #issueRepositoryBaselineFields[hidden]{display:none}

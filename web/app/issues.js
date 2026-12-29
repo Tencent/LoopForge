@@ -765,7 +765,11 @@ function fillIssueRelations(projectId,issue={}){
   const deps=new Set(issue.dependsOn||[]),above=new Set();
   for(let up=all.find(x=>x.id===issue.parentId);up&&!above.has(up.id);up=all.find(x=>x.id===up.parentId))above.add(up.id);
   const candidates=all.filter(x=>!above.has(x.id)||deps.has(x.id));
-  box.innerHTML=candidates.length?candidates.map(x=>`<label class="repo-check"><input type="checkbox" value="${escapeHTML(x.id)}"${deps.has(x.id)?' checked':''}><span data-i18n-skip>${escapeHTML(label(x))}</span><small>${escapeHTML(issueStatusLabel(x.status||'backlog'))}</small></label>`).join(''):`<p class="muted">${escapeHTML(lfT('当前项目还没有其他需求','This project has no other requirements yet'))}</p>`;
+  box.innerHTML=candidates.length?candidates.map(x=>{
+    const title=escapeHTML(label(x));
+    const status=escapeHTML(issueStatusLabel(x.status||'backlog'));
+    return `<label class="repo-check" title="${title}" data-i18n-skip-attrs="title"><input type="checkbox" value="${escapeHTML(x.id)}"${deps.has(x.id)?' checked':''}><span data-i18n-skip>${title}</span><small>${status}</small></label>`;
+  }).join(''):`<p class="muted">${escapeHTML(lfT('当前项目还没有其他需求','This project has no other requirements yet'))}</p>`;
   f.elements.autoDispatch.checked=!!issue.autoDispatch;
 }
 function selectedIssueDependencies(){return [...document.querySelectorAll('#issueDependsOnChecks input[type="checkbox"]:checked')].map(input=>input.value)}
