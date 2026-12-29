@@ -160,10 +160,20 @@ function rememberLoopImportRoute(){
 // A read-only view of the pasted package. Only the selected document is
 // mounted. Navigation is local to this wizard and never enters the payload.
 function loopImportPreview(pkg,checks){
-  const {Agents:roles,Workflow:workflow,Skills,Rules:rules,MCPServers}=pkg;
+  const {Agents,Workflow:workflow,Skills,Rules:rules,MCPServers}=pkg;
   const {edges}=workflow;
   const nodes=nodesInExecutionOrder(workflow);
   const t=lfT,esc=escapeHTML,icon=huiIcon;
+  // A role can appear at several nodes. Keep one entry at its first use,
+  // followed by any unassigned roles, without reordering the imported data.
+  const assignments=new Map();
+  for(const node of nodes){
+    if(node.type!=='agent')continue;
+    if(!assignments.has(node.agentId))assignments.set(node.agentId,[]);
+    assignments.get(node.agentId).push(node);
+  }
+  const byId=new Map(Agents.map(role=>[role.id,role]));
+  const roles=[...new Set([...assignments.keys(),...byId.keys()])].map(id=>byId.get(id));
   const skills=Skills.flatMap(skill=>{
     const files=skill.files||(skill.content?.trim()?{'SKILL.md':skill.content}:null);
     if(!files)return [{skill,name:skill.name}];
@@ -196,14 +206,26 @@ function loopImportPreview(pkg,checks){
     if(group==='skills')return item.body==null?'connector':'doc';
     return groups[group].icon;
   }
+  function roleSubtitle(role){
+    const assigned=assignments.get(role.id)||[];
+    if(!assigned.length)return t('未分配节点','No assigned node');
+    if(assigned.length>1)return t(`负责 ${assigned.length} 个节点`,`${assigned.length} nodes`);
+    const [node]=assigned;
+    const outputs=Array.isArray(node.artifactOutputs)?node.artifactOutputs:[];
+    if(outputs.length>1)return t(`${outputs.length} 个交付物`,`${outputs.length} outputs`);
+    return outputs[0]?.path||outputs[0]?.name||(node.name!==role.name?node.name:'');
+  }
   function indexHTML(){
     const {items,label}=groups[group];
     return `<div class="li-index" role="group" aria-label="${label}">${items.map((item,i)=>{
       const folder=item.skill&&item.body!=null&&item.skill!==items[i-1]?.skill;
       const marker=group==='nodes'?String(i+1).padStart(2,'0'):icon(glyph(item));
+      const subtitle=group==='roles'?roleSubtitle(item):'';
       return `${folder?`<div class="li-folder">${icon('folder')}${esc(item.skill.name)}</div>`:''}
-        <button type="button" data-item="${i}" aria-pressed="${positions[group]===i}" aria-controls="li-reader" title="${esc(item.name)}">
-          <span class="li-glyph" aria-hidden="true">${marker}</span><span>${esc(item.name)}</span>${icon('chevron-right')}
+        <button type="button" data-item="${i}" aria-pressed="${positions[group]===i}" aria-controls="li-reader" tabindex="-1">
+          <span class="li-glyph" aria-hidden="true">${marker}</span>
+          <span class="li-entry"><span>${esc(item.name)}</span>${subtitle?`<small>${esc(subtitle)}</small>`:''}</span>
+          ${icon('chevron-right')}
         </button>`;
     }).join('')}</div>`;
   }
@@ -305,8 +327,13 @@ function loopImportPreview(pkg,checks){
         pane.innerHTML=indexHTML()+`<section id="li-reader" tabindex="0" aria-labelledby="li-doc-name"></section>`;
       }
       const selected=pane.querySelector(`[data-item="${i}"]`);
-      pane.querySelector('[aria-pressed=true][data-item]')?.setAttribute('aria-pressed','false');
+      const previous=pane.querySelector('[data-item][aria-pressed=true]');
+      if(previous){
+        previous.tabIndex=-1;
+        previous.setAttribute('aria-pressed','false');
+      }
       selected.setAttribute('aria-pressed','true');
+      selected.tabIndex=0;
       const reader=pane.querySelector('#li-reader');
       reader.innerHTML=readerHTML();
       // Keep pasted Markdown read-only. In particular, links cannot navigate away.

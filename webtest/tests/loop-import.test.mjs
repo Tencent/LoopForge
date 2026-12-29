@@ -127,6 +127,38 @@ test('template reader links roles, nodes in execution order, rules and commands 
   assert.deepEqual(submissions()[0].body.package.Workflow.nodes, pkg.Workflow.nodes);
 });
 
+test('the role list follows first use, shows outputs and keeps one keyboard stop', async t => {
+  const {app, find, click, paste, submissions} = await wizard(t);
+  const pkg = structuredClone(template);
+  pkg.Agents.unshift({id:'unused', name:'Spare'}, {id:'writer', name:'Writer'});
+  pkg.Agents.push({id:'lead', name:'Lead'});
+  pkg.Workflow.nodes[0].artifactOutputs = [{path:'<notes>.md'}];
+  pkg.Workflow.nodes.push(
+    {id:'draft', type:'agent', name:'Draft', agentId:'writer'},
+    {id:'edit', type:'agent', name:'Edit', agentId:'writer'},
+    {id:'finish', type:'agent', name:'Finish', agentId:'lead', artifactOutputs:[{path:'a'},{path:'b'}]},
+  );
+  pkg.Workflow.edges = [{source:'review',target:'draft'}, {source:'draft',target:'edit'}, {source:'edit',target:'finish'}];
+  paste(JSON.stringify(pkg));
+  const entries = [...app.document.querySelectorAll('#loopImport .li-index [data-item]')];
+  assert.deepEqual(entries.map(b => b.querySelector('.li-entry span').textContent), ['Reviewer','Writer','Lead','Spare']);
+  assert.deepEqual(entries.map(b => b.tabIndex), [0,-1,-1,-1]);
+  assert.equal(entries[0].querySelector('small').textContent, '<notes>.md');
+  assert.equal(find('.li-index notes'), null);
+  assert.match(entries[1].querySelector('small').textContent, /2/);
+  assert.match(entries[2].querySelector('small').textContent, /2/);
+  assert.equal(find('.li-index summary'), null);
+  entries[1].click();
+  assert.deepEqual(entries.map(b => b.tabIndex), [-1,0,-1,-1]);
+  assert.equal(find('#li-doc-name').textContent, 'Writer');
+  assert.match(find('.li-fields').textContent, /Draft.*Edit/);
+  click('next');
+  click('next');
+  click('next');
+  await settle();
+  assert.deepEqual(submissions()[0].body.package.Agents.map(a => a.id), pkg.Agents.map(a => a.id));
+});
+
 test('replacement handles role-free workflows and bundled or project-bound skills', async t => {
   const {find, click, paste, submissions} = await wizard(t);
   const pkg = structuredClone(template);
