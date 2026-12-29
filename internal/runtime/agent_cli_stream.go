@@ -192,6 +192,10 @@ func (s *ClaudeStream) Finished() bool { return s.done }
 // NewAgentCLITranslator returns the translator from an agent CLI's native
 // headless output (one JSON object per line) to ClaudeStream lines.
 func NewAgentCLITranslator(kind string) func(string) []string {
+	return newAgentCLITranslator(kind, &ClaudeStream{})
+}
+
+func newAgentCLITranslator(kind string, stream *ClaudeStream) func(string) []string {
 	var translate func(*ClaudeStream, map[string]any) []string
 	switch kind {
 	case AgentCLIOpenCode:
@@ -211,7 +215,6 @@ func NewAgentCLITranslator(kind string) func(string) []string {
 	default:
 		return nil
 	}
-	stream := &ClaudeStream{}
 	return func(line string) []string {
 		line = strings.TrimSpace(line)
 		if line == "" || line[0] != '{' {
@@ -359,7 +362,7 @@ func (o *openCodeStream) part(s *ClaudeStream, raw map[string]any) (out []string
 		tokens, _ := part["tokens"].(map[string]any)
 		cache, _ := tokens["cache"].(map[string]any)
 		s.AddUsage(int64Value(tokens["input"]), int64Value(tokens["output"]), int64Value(cache["read"]), int64Value(cache["write"]), int64Value(tokens["reasoning"]))
-		if reason := stringValue(part["reason"]); !o.native && reason != "tool-calls" && reason != "" {
+		if reason := stringValue(part["reason"]); !o.native && reason != "tool-calls" && reason != "unknown" && reason != "" {
 			out = append(out, s.Result("", o.failure != "" && s.LastText == "")...)
 		}
 	case "result":

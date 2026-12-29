@@ -3,6 +3,7 @@ package repo
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -17,6 +18,23 @@ func (r *TasksRepo) Tasks() []domain.Task {
 	out := payloadList[domain.Task](r.DB, "tasks", "")
 	sort.Slice(out, func(i, j int) bool { return out[i].CreatedAt.After(out[j].CreatedAt) })
 	return out
+}
+
+// LatestTaskForRun uses idx_tasks_run. Compare payload timestamps just as
+// Tasks does, even on stores where created_at has lower precision.
+func (r *TasksRepo) LatestTaskForRun(runID string) (domain.Task, bool) {
+	if runID == "" {
+		return domain.Task{}, false
+	}
+	var latest domain.Task
+	found := false
+	for _, task := range payloadList[domain.Task](r.DB.Select("payload"), "tasks", "run_id = ?", runID) {
+		// A case-insensitive database collation can also return near matches.
+		if task.RunID == runID && (!found || task.CreatedAt.After(latest.CreatedAt)) {
+			latest, found = task, true
+		}
+	}
+	return latest, found
 }
 
 func (r *TasksRepo) Task(id string) (domain.Task, bool) {
@@ -87,4 +105,19 @@ func (r *TasksRepo) IssueHasTasks(issueID string) (bool, error) {
 		return false, err
 	}
 	return n > 0, nil
+}
+
+// IssueIDsWithTasks uses the issue index and only reads distinct issue IDs.
+func (r *TasksRepo) IssueIDsWithTasks(issueIDs []string) (map[string]bool, error) {
+	out := make(map[string]bool)
+	for batch := range slices.Chunk(issueIDs, 500) {
+		var ids []string
+		if err := r.DB.Model(&taskRow{}).Where("issue_id IN ?", batch).Distinct().Pluck("issue_id", &ids).Error; err != nil {
+			return nil, err
+		}
+		for _, id := range ids {
+			out[id] = true
+		}
+	}
+	return out, nil
 }

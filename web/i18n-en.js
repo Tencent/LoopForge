@@ -2655,12 +2655,15 @@ Object.assign(window.LF_I18N_EN, {
   "TAPD 链接或分享文本": "TAPD link or shared text",
   "【工作项标题】\nhttps://www.tapd.cn/tapd_fe/…/story/detail/…": "[Work item title]\nhttps://www.tapd.cn/tapd_fe/…/story/detail/…",
   "继续开发分支（可选）": "Continue a branch (optional)",
+  "基线分支（可选）": "Base branch (optional)",
+  "从基线新建工作分支，MR 默认提回同一基线。每个仓库与「继续开发分支」二选一。": "Create a work branch from the selected base and target that base in the merge request. For each repository, choose a base branch or continue an existing branch.",
   "留空从配置主分支新建工作分支；填写时直接继续该已有分支，不新建。": "Leave empty to create a working branch from the configured default branch. If you fill one in, work continues on that branch and no new branch is created.",
   "复制会创建可独立编辑的项目草稿。直接运行使用平台当前版本。": "Copying creates a project draft you can edit on its own. Running directly uses the platform's current version.",
   "核对后运行": "Review and run",
   "关联 TAPD ID（可选，仅统计）": "Linked TAPD ID (optional, for counts only)",
   "不填写也会按平台需求统计": "Leave empty and it still counts as a platform requirement",
   "不会自动同步或回写 TAPD；以后可以补填或清空。": "It is not synced or written back to TAPD. You can fill it in or clear it later.",
+  "默认全选；可调整本次需求涉及的仓库。": "All repositories are selected by default. Adjust the selection for this requirement.",
   "默认全选；可调整本次需求涉及的仓库。留空时各仓库从配置主分支新建工作分支。": "All are selected by default. Adjust the repositories this requirement touches. If a branch is left empty, each repository gets a new working branch from its configured default branch.",
   "添加代码仓库": "Add a repository",
   "请输入有效的 Git HTTP(S) 地址或 Git SSH 克隆地址。": "Enter a valid Git HTTP(S) URL or Git SSH clone URL.",
@@ -6204,3 +6207,10 @@ window.LF_I18N_PRODUCT_ONLY = {
   "，需要有权限的成员确认": true,
   "，默认 10 条顶层 LOOP，平台管理员可在「执行机器」调整。个人和共享机器按各自上限计数。": true
 };
+
+Object.assign(window.LF_I18N_EN,{
+  "当前项目已绑定的仓库与 TAPD 配置":"repositories and TAPD settings bound to this project",
+  "拉取。立即同步和自动同步只作用于当前项目；平台的连接地址与同步间隔由平台管理员在「平台管理 → 外部同步」配置。":". Sync now and auto-sync apply only to this project; platform connection addresses and the sync interval are configured by platform administrators under Platform → External sync.",
+  "为本项目启用自动同步":"Enable auto-sync for this project",
+  "保存项目同步配置":"Save project sync settings"
+});

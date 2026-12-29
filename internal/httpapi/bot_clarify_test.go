@@ -334,6 +334,7 @@ func TestChatClarificationStartAttributesTheSavingMember(t *testing.T) {
 	for _, method := range []string{"text", "card"} {
 		t.Run(method, func(t *testing.T) {
 			f := newClarifyChatFixture(t, domain.BotChannelFeishu)
+			setTestDispatchRepository(t, f.s, "p")
 			f.h.api = New(f.s, f.h.engine, tracker.NewService(), "", "")
 			f.rounds = []map[string]any{clarifyReadyRound}
 			if err := f.s.PutAgent(domain.AgentDefinition{ID: "dev-agent", Name: "开发"}); err != nil {
@@ -475,6 +476,7 @@ func TestChatClarificationTimers(t *testing.T) {
 // the run's progress is sent back there.
 func TestDraftStartedFromGroupRecordsTheChat(t *testing.T) {
 	s, h, bot, _, _ := confirmModeFixtureFor(t, domain.BotChannelFeishu)
+	setTestDispatchRepository(t, s, "p")
 	member, _ := s.User(43)
 	if err := s.PutAgent(domain.AgentDefinition{ID: "dev-agent", Name: "开发"}); err != nil {
 		t.Fatal(err)

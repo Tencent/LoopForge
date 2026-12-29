@@ -36,8 +36,9 @@ var checkpointGitIndexTimeout = 15 * time.Second
 // never contain (and never capture, even if committed inside a repository).
 var checkpointRestoreExcludedNames = []string{".agentflow"}
 
-// checkpointExcludedNames are skipped when capturing unless preserved as
-// Git-tracked repository files (except checkpointRestoreExcludedNames).
+// checkpointExcludedNames are reserved for platform state and existing
+// dependency caches. Preserve tracked files except checkpointRestoreExcludedNames.
+// Ignored build outputs can still be a user's only copy of a file.
 var checkpointExcludedNames = append(slices.Clone(checkpointRestoreExcludedNames), "node_modules", ".cache", "__pycache__", ".zvec-grep", ".next")
 
 // WorkspaceDirHasContent reports whether root already holds user or repository
@@ -293,8 +294,10 @@ func (t *checkpointGitTracker) keeps(rel string, isDir bool) bool {
 		return false
 	}
 	idx := t.repoIndex(repoRel)
-	if idx == nil || len(idx.files) == 0 {
-		return false
+	// A missing index result is not proof that a file is disposable.
+	// In particular, never lose a tracked edit on timeout or overflow.
+	if idx.files == nil {
+		return true
 	}
 	repoFile := filepath.ToSlash(rel)
 	if repoRel != "." {
@@ -349,7 +352,11 @@ func (t *checkpointGitTracker) repoIndex(repoRel string) *checkpointGitIndex {
 		if !indexInfo.Mode().IsRegular() {
 			return idx
 		}
-	} else if !os.IsNotExist(statErr) {
+	} else {
+		if os.IsNotExist(statErr) {
+			// An initial checkout with no index has no tracked entries.
+			idx.files = map[string]bool{}
+		}
 		return idx
 	}
 	repoAbs := t.root
@@ -376,13 +383,21 @@ func (t *checkpointGitTracker) repoIndex(repoRel string) *checkpointGitIndex {
 		"-c", "credential.helper=",
 		"ls-files", "-z", "--",
 	)
+	// Limit output to the paths we might omit. A large unrelated source
+	// tree must not exhaust the bounded index reader.
+	for _, name := range checkpointExcludedNames {
+		if !checkpointRestoreExcluded(name) {
+			cmd.Args = append(cmd.Args, ":(glob)**/"+name, ":(glob)**/"+name+"/**")
+		}
+	}
 	cmd.WaitDelay = time.Second
 	cmd.Dir = repoAbs
 	env := make([]string, 0, len(os.Environ())+7)
 	for _, entry := range os.Environ() {
 		name, _, _ := strings.Cut(entry, "=")
 		switch name {
-		case "GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_COMMON_DIR", "GIT_CONFIG_PARAMETERS", "GIT_CONFIG_COUNT":
+		case "GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_COMMON_DIR", "GIT_CONFIG_PARAMETERS", "GIT_CONFIG_COUNT",
+			"GIT_LITERAL_PATHSPECS", "GIT_GLOB_PATHSPECS", "GIT_NOGLOB_PATHSPECS", "GIT_ICASE_PATHSPECS":
 			continue
 		}
 		env = append(env, entry)
@@ -398,7 +413,7 @@ func (t *checkpointGitTracker) repoIndex(repoRel string) *checkpointGitIndex {
 	)
 	out := &checkpointLimitedBuffer{limit: checkpointGitOutputMaxBytes}
 	cmd.Stdout = out
-	if err := cmd.Run(); err != nil || out.overflow || out.buf.Len() == 0 {
+	if err := cmd.Run(); err != nil || out.overflow {
 		return idx
 	}
 	idx.files = map[string]bool{}
@@ -490,6 +505,10 @@ func RestoreWorkspaceCheckpoint(root string, content []byte) error {
 }
 
 func RestoreWorkspaceCheckpointFrom(root string, source io.Reader) error {
+	return restoreWorkspaceCheckpointFrom(root, source, syncCheckpointFile)
+}
+
+func restoreWorkspaceCheckpointFrom(root string, source io.Reader, syncFile func(*os.File) error) error {
 	root = filepath.Clean(root)
 	if _, err := ensureReplaceableWorkspaceTarget(root); err != nil {
 		return err
@@ -507,9 +526,16 @@ func RestoreWorkspaceCheckpointFrom(root string, source io.Reader) error {
 		return err
 	}
 	defer base.Close()
-	directories, err := unpackWorkspaceCheckpoint(base, source)
+	files := checkpointFiles{syncFile: syncFile, done: make(chan error, checkpointSyncLimit)}
+	directories, err := unpackWorkspaceCheckpoint(base, source, files.submit)
+	// Drain even if parsing failed. No staging file may still be pending
+	// when we remove the tree, apply final modes or publish it.
+	syncErr := files.wait()
 	if err != nil {
 		return err
+	}
+	if syncErr != nil {
+		return syncErr
 	}
 	// Restore descendants before their parents can lose search permission.
 	slices.SortFunc(directories, func(a, b checkpointDirectory) int {
@@ -540,7 +566,9 @@ type checkpointDirectory struct {
 	mode fs.FileMode
 }
 
-func unpackWorkspaceCheckpoint(base *os.Root, source io.Reader) ([]checkpointDirectory, error) {
+// A nil finish validates in a throwaway tree. For a restore, finish
+// assumes ownership of each completed regular file, including on error.
+func unpackWorkspaceCheckpoint(base *os.Root, source io.Reader, finish func(*os.File) error) ([]checkpointDirectory, error) {
 	compressed := &io.LimitedReader{R: source, N: WorkspaceCheckpointArchiveMaxBytes + 1}
 	zipped, err := gzip.NewReader(compressed)
 	if err != nil {
@@ -575,7 +603,7 @@ func unpackWorkspaceCheckpoint(base *os.Root, source io.Reader) ([]checkpointDir
 		if header.Size < 0 || expanded > workspaceCheckpointExpandedMax {
 			return nil, fmt.Errorf("checkpoint expanded size exceeds limit")
 		}
-		if err = restoreCheckpointEntry(base, path, header, reader); err != nil {
+		if err = restoreCheckpointEntry(base, path, header, reader, finish); err != nil {
 			return nil, err
 		}
 		if header.Typeflag == tar.TypeDir {
@@ -595,7 +623,7 @@ func unpackWorkspaceCheckpoint(base *os.Root, source io.Reader) ([]checkpointDir
 // restoreCheckpointEntry materializes one validated tar entry at path inside
 // the staging root. Regular file content is read from reader, which must be
 // positioned at the entry body.
-func restoreCheckpointEntry(base *os.Root, path string, header *tar.Header, reader io.Reader) error {
+func restoreCheckpointEntry(base *os.Root, path string, header *tar.Header, reader io.Reader, finish func(*os.File) error) error {
 	if err := base.MkdirAll(filepath.Dir(path), 0755); err != nil {
 		return err
 	}
@@ -609,15 +637,21 @@ func restoreCheckpointEntry(base *os.Root, path string, header *tar.Header, read
 		if err != nil {
 			return err
 		}
-		_, err = io.CopyN(file, reader, header.Size)
-		if err == nil {
-			err = file.Sync()
+		if finish == nil {
+			// Keep a real, exclusive placeholder so path collisions and symlink
+			// checks exactly match restore. Consume all bytes and verify gzip
+			// below without writing another copy to the validation directory.
+			if err := file.Close(); err != nil {
+				return err
+			}
+			_, err = io.CopyN(io.Discard, reader, header.Size)
+			return err
 		}
-		closeErr := file.Close()
-		if err == nil {
-			err = closeErr
+		if _, err = io.CopyN(file, reader, header.Size); err != nil {
+			_ = file.Close()
+			return err
 		}
-		return err
+		return finish(file)
 	case tar.TypeSymlink:
 		// The target is restored as inert data, exactly like git checkout
 		// does. os.Root refuses to traverse any link leaving the staging
@@ -656,7 +690,7 @@ func ValidateWorkspaceCheckpointFrom(source io.Reader) error {
 	defer base.Close()
 	// Validation does not publish the tree, so leave its directories writable
 	// for temporary-file cleanup.
-	_, err = unpackWorkspaceCheckpoint(base, source)
+	_, err = unpackWorkspaceCheckpoint(base, source, nil)
 	return err
 }
 
@@ -674,4 +708,24 @@ func (w *checkpointBoundedWriter) Write(p []byte) (int, error) {
 	n, err := w.writer.Write(p)
 	w.left -= int64(n)
 	return n, err
+}
+
+// IsPermanentWorkspaceCheckpointError reports whether a checkpoint capture
+// failure comes from a workspace limit or unsupported filesystem metadata that
+// retrying unchanged files cannot resolve on its own.
+func IsPermanentWorkspaceCheckpointError(message string) bool {
+	for _, needle := range []string{
+		"runner checkpoint quota exceeded",
+		"workspace checkpoint exceeds size limit",
+		"workspace checkpoint exceeds expanded size limit",
+		"workspace checkpoint exceeds file count limit",
+		"external Git worktree metadata cannot be checkpointed",
+		"unsupported checkpoint file",
+		"git output exceeds limit",
+	} {
+		if strings.Contains(message, needle) {
+			return true
+		}
+	}
+	return false
 }

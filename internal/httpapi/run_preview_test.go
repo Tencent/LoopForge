@@ -22,6 +22,16 @@ import (
 	"agentflow/internal/tracker"
 )
 
+type previewReleaseHost struct {
+	preview.Host
+	released chan struct{}
+}
+
+func (h *previewReleaseHost) ReleaseWorkspace(runID string) {
+	h.Host.ReleaseWorkspace(runID)
+	close(h.released)
+}
+
 func TestPreviewAPIAndPathGateway(t *testing.T) {
 	store, err := repo.OpenTest()
 	if err != nil {
@@ -36,6 +46,8 @@ func TestPreviewAPIAndPathGateway(t *testing.T) {
 		FinalizationTimeout: time.Minute, SessionTTL: time.Hour,
 	})
 	eng.SetPreview(svc)
+	host := &previewReleaseHost{Host: eng, released: make(chan struct{})}
+	svc.SetHost(host)
 	run := domain.Run{
 		ID: "run-preview-api", Status: "succeeded",
 		WorkflowSnapshot: domain.WorkflowDefinition{Preview: &domain.PreviewContract{Enabled: true, Kind: "static", SourcePath: "dist", SPAFallback: true}},
@@ -57,13 +69,18 @@ func TestPreviewAPIAndPathGateway(t *testing.T) {
 	if !svc.BeginFinalization(run) {
 		t.Fatal("finalization did not start")
 	}
-	deadline := time.Now().Add(5 * time.Second)
-	for time.Now().Before(deadline) {
-		p, ok := store.PreviewByRun(run.ID)
-		if ok && p.Status == domain.PreviewReady {
-			break
-		}
-		time.Sleep(20 * time.Millisecond)
+	// The preview becomes ready before the finalizer releases its workspace.
+	// Test the archived site after release and avoid racing TempDir cleanup.
+	select {
+	case <-host.released:
+	case <-time.After(5 * time.Second):
+		t.Fatal("preview finalizer did not release the workspace")
+	}
+	if p, ok := store.PreviewByRun(run.ID); !ok || p.Status != domain.PreviewReady {
+		t.Fatalf("preview status after release = %q, want ready", p.Status)
+	}
+	if _, err := os.Lstat(workspace); !os.IsNotExist(err) {
+		t.Fatalf("expected the preview workspace to be removed, got %v", err)
 	}
 
 	h := New(store, eng, tracker.NewService(), "", "")

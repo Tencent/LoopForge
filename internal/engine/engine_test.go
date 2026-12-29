@@ -1821,6 +1821,17 @@ func TestHumanGateFailureRetryRerunsNode(t *testing.T) {
 	}
 }
 
+// A terminal run can still be finishing a checkpoint or releasing a
+// sandbox. Drain before closing its store or removing its workspace.
+func drainTestEngine(t *testing.T, e *Engine) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := e.Drain(ctx); err != nil {
+		t.Errorf("drain test engine: %v", err)
+	}
+}
+
 func TestCancelMarksActiveNodeCancelled(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
@@ -1836,6 +1847,7 @@ func TestCancelMarksActiveNodeCancelled(t *testing.T) {
 		t.Fatal(err)
 	}
 	e := New(s, runtime.NewManager(filepath.Join(dir, "workspaces")))
+	defer drainTestEngine(t, e)
 	r, err := e.Start(wf.ID, "")
 	if err != nil {
 		t.Fatal(err)
@@ -2823,7 +2835,10 @@ func waitFor(t *testing.T, s *repo.Store, id, want string) {
 	deadline := time.Now().Add(30 * time.Second)
 	for time.Now().Before(deadline) {
 		r, _ := s.Run(id)
-		if r.Status == want {
+		// finishAtReason persists success before cleaning the workspace.
+		// execute releases its lease afterwards. Otherwise a test can close
+		// the store and remove t.TempDir while cleanup is still writing.
+		if r.Status == want && (want != "succeeded" || r.OwnerInstanceID == "") {
 			return
 		}
 		time.Sleep(25 * time.Millisecond)
@@ -2833,7 +2848,7 @@ func waitFor(t *testing.T, s *repo.Store, id, want string) {
 	for nodeID, node := range r.Nodes {
 		details[nodeID] = node.Status + ": " + node.Error
 	}
-	t.Fatalf("run status = %s, want %s; nodes=%+v", r.Status, want, details)
+	t.Fatalf("run status = %s, want %s; lease owner=%q; nodes=%+v", r.Status, want, r.OwnerInstanceID, details)
 }
 
 func waitForWorkspaceCleanup(t *testing.T, s *repo.Store, id string) domain.Run {
@@ -3209,7 +3224,7 @@ func TestCollectRepositoryPatchSkipsQuotedAgentflowModuleCache(t *testing.T) {
 	if err := os.WriteFile(e2e, []byte("package httpapi\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	patch, err := collectRepositoryPatch(workspace, workspace)
+	patch, err := collectRepositoryPatch(workspace, workspace, domain.RepositoryContext{})
 	if err != nil {
 		t.Fatalf("collectRepositoryPatch: %v", err)
 	}
@@ -3297,7 +3312,7 @@ func TestCollectRepositoryPatchUsesNearerUpstreamAfterMerge(t *testing.T) {
 		t.Fatalf("merge integrate: %v: %s", err, output)
 	}
 
-	patch, err := collectRepositoryPatch(work, work)
+	patch, err := collectRepositoryPatch(work, work, domain.RepositoryContext{BaseBranch: "master", IntegrateBranch: "agentflow/integration", WorkBranch: "feature/issue"})
 	if err != nil {
 		t.Fatalf("collectRepositoryPatch: %v", err)
 	}
@@ -3305,7 +3320,7 @@ func TestCollectRepositoryPatchUsesNearerUpstreamAfterMerge(t *testing.T) {
 	if !strings.Contains(text, "fix.go") {
 		t.Fatalf("patch missing issue change:\n%s", text)
 	}
-	if strings.Contains(text, "func Upstream") || strings.Contains(text, "padding") {
+	if strings.Contains(text, "upstream.go") || strings.Contains(text, "func Upstream") || strings.Contains(text, "padding") {
 		t.Fatalf("patch included already-merged integrate history:\n%s", text)
 	}
 }
@@ -3594,7 +3609,7 @@ func TestCollectRepositoryPatchExcludesMultiLanguageDependencies(t *testing.T) {
 		}
 	}
 
-	patch, err := collectRepositoryPatch(workspace, workspace)
+	patch, err := collectRepositoryPatch(workspace, workspace, domain.RepositoryContext{})
 	if err != nil {
 		t.Fatalf("collectRepositoryPatch: %v", err)
 	}

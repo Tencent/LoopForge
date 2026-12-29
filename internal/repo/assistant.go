@@ -331,9 +331,10 @@ func (r *AssistantRepo) SetAssistantSessionGeneratedTitle(userID int64, id, titl
 		if item.TitleEdited || item.TitleGenerated || item.ParentSessionID != "" {
 			return nil
 		}
+		// Like a manual rename, a summary does not advance the transcript
+		// version used by a pending confirmation or its follow-up.
 		item.Title = title
 		item.TitleGenerated = true
-		item.UpdatedAt = time.Time{}
 		scoped := *r
 		base := *r.deps
 		base.DB = tx

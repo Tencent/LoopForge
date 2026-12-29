@@ -571,3 +571,26 @@ func TestRunnerWorkspaceCheckpointBranches(t *testing.T) {
 		t.Fatalf("short search=%+v", response)
 	}
 }
+
+func TestRunnerInvocationRetainsExplicitBaseline(t *testing.T) {
+	repository := domain.RunnerRepository{RepositoryID: "repo", Ref: "release/1.2", WorkBranch: "fix/issue",
+		ExplicitBaseBranch: true, CreateNewWorkBranch: true}
+	for _, invocation := range []domain.RunnerInvocation{
+		{Repository: &repository},
+		{Repositories: []domain.RunnerRepository{repository}},
+	} {
+		wire, err := json.Marshal(invocation)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var decoded domain.RunnerInvocation
+		if err := json.Unmarshal(wire, &decoded); err != nil {
+			t.Fatal(err)
+		}
+		contexts := invocationRepositoryContexts(&decoded)
+		if len(contexts) != 1 || !contexts[0].ExplicitBaseBranch || !contexts[0].CreateNewWorkBranch ||
+			contexts[0].BaseBranch != repository.Ref || contexts[0].WorkBranch != repository.WorkBranch {
+			t.Fatalf("runner context lost the branch selection: %+v", contexts)
+		}
+	}
+}

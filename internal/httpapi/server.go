@@ -691,6 +691,7 @@ func newWithNotifications(s *repo.Store, e *engine.Engine, syncSvc *tracker.Serv
 	// http.NotFound（404 text），由 handler 内方法分派实现。
 	g.Any("/api/schedule-jobs/:id", api.schedule.scheduleJob)
 	g.POST("/api/schedule-jobs/:id/run", api.schedule.scheduleJobRun)
+	g.GET("/api/schedule-jobs/:id/preflight", api.schedule.scheduleJobPreflight)
 	g.POST("/api/schedule-jobs/:id/enabled", api.schedule.scheduleJobEnabled)
 	g.GET("/api/schedule-job-executions", api.schedule.scheduleJobExecutions)
 	g.GET("/api/schedule-job-executions/dashboard", api.schedule.scheduleJobExecutionDashboard)
@@ -927,6 +928,9 @@ func (s *Server) bootstrap(c *gin.Context) {
 			}
 		}
 		workflows = visibleWorkflows
+		// Global sync diagnostics may name projects or trackers the caller
+		// cannot read; expose them only through each project's own logs.
+		syncConfig.LastSyncError = ""
 	}
 	mcpServers = domain.PublicMCPServers(withMarketIcons(visibleMCPServersForUser(mcpServers, currentUserID, allowedProjects)))
 	sharedModels := s.repo.SharedCodeBuddyModels()

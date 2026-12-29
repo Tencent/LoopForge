@@ -700,7 +700,32 @@ function updateIssueBaseBranchInput(input,hint,repositoryIds){
   if(hint)hint.textContent=repos.length!==1?'指定继续开发分支时请选择一个仓库；留空从各仓库配置的主分支分别新建工作分支。':'留空从配置主分支新建工作分支；填写时直接继续该已有分支，不新建。';
 }
 function refreshIssueBaseBranchInput(){
-  renderIssueRepositoryBranchInputs($('#issueForm')?.elements.baseBranch,$('#issueBaseBranchHint'),$('#issueRepositoryBranches'),selectedIssueRepositoryIds());
+  const ids=selectedIssueRepositoryIds();
+  renderIssueRepositoryBranchInputs($('#issueForm')?.elements.baseBranch,$('#issueBaseBranchHint'),$('#issueRepositoryBranches'),ids);
+  renderIssueRepositoryBaselines(ids);
+}
+function selectedIssueRepositoryBaselines(){
+  const inputs=$('#issueRepositoryBaselines')?.querySelectorAll('[data-repository-baseline]')||[];
+  return Object.fromEntries([...inputs].map(input=>[input.dataset.repositoryBaseline,input.value.trim()]));
+}
+function renderIssueRepositoryBaselines(ids,baselines=selectedIssueRepositoryBaselines()){
+  const host=$('#issueRepositoryBaselines'),fields=$('#issueRepositoryBaselineFields');
+  if(!host||!fields)return;
+  fields.hidden=!ids.length;
+  const hint=$('#issueBaseBranchHint');
+  if(hint&&ids.length){
+    hint.textContent=lfT('填写已有工作分支可直接继续开发。','Enter an existing work branch to continue development.');
+    const placeholder=lfT('填写已有工作分支','Existing work branch');
+    const input=$('#issueBaseBranch');
+    if(input)input.placeholder=placeholder;
+    $('#issueRepositoryBranches')?.querySelectorAll('[data-repository-branch]').forEach(el=>el.placeholder=placeholder);
+  }
+  host.innerHTML=ids.map(id=>{
+    const repo=(state.data.repositories||[]).find(item=>item.id===id);
+    if(!repo)return '';
+    const placeholder=repo.defaultBranch||lfT('仓库默认主分支','Repository default branch');
+    return `<label class="repository-branch-row"><span>${escapeHTML(repo.name)}</span><input class="input" data-repository-baseline="${escapeHTML(id)}" aria-label="${escapeHTML(lfT(`${repo.name} 的基线分支`,`Base branch for ${repo.name}`))}" value="${escapeHTML(baselines[id]||'')}" placeholder="${escapeHTML(placeholder)}" autocomplete="off"></label>`;
+  }).join('');
 }
 function selectedIssueRepositoryBranches(input,host){
   const branches={};
@@ -792,8 +817,18 @@ function openIssue(issue=null){
   let workflowTouched=Boolean(v.workflowId);
   f.elements.workflowId.onchange=()=>{workflowTouched=true};
   delete f.elements.baseBranch.dataset.repositoryIds;
-  renderIssueRepositoryBranchInputs(f.elements.baseBranch,$('#issueBaseBranchHint'),$('#issueRepositoryBranches'),selectedIssueRepositoryIds(),v.repositoryBranches||{[v.repositoryId]:storedIssueWorkBranch(v)});
-  f.elements.projectId.onchange=()=>{fillIssueRepositories(f.elements.projectId.value);fillIssueAssignees(f.elements.projectId.value,'');fillIssueRunners(f.elements.projectId.value,'');fillIssueRelations(f.elements.projectId.value,{id:v.id});renderIssueRepositoryBranchInputs(f.elements.baseBranch,$('#issueBaseBranchHint'),$('#issueRepositoryBranches'),selectedIssueRepositoryIds(),{})};
+  const selectedRepositories=selectedIssueRepositoryIds();
+  renderIssueRepositoryBranchInputs(f.elements.baseBranch,$('#issueBaseBranchHint'),$('#issueRepositoryBranches'),selectedRepositories,v.repositoryBranches||{[selectedRepositories[0]]:storedIssueWorkBranch(v)});
+  renderIssueRepositoryBaselines(selectedRepositories,v.repositoryBaseBranches||{});
+  f.elements.projectId.onchange=()=>{
+    fillIssueRepositories(f.elements.projectId.value);
+    fillIssueAssignees(f.elements.projectId.value,'');
+    fillIssueRunners(f.elements.projectId.value,'');
+    fillIssueRelations(f.elements.projectId.value,{id:v.id});
+    const ids=selectedIssueRepositoryIds();
+    renderIssueRepositoryBranchInputs(f.elements.baseBranch,$('#issueBaseBranchHint'),$('#issueRepositoryBranches'),ids,{});
+    renderIssueRepositoryBaselines(ids,{});
+  };
   $('#issueRepoChecks').onchange=refreshIssueBaseBranchInput;
   $('#issueModalTitle').textContent=issue?`${issueKeyFor(v,projects.find(p=>p.id===v.projectId))} ${v.title}`:'新建工作项';
   const task=(state.data.tasks||[]).find(t=>t.id===v.latestTaskId);
@@ -1036,7 +1071,7 @@ function issueFromForm(){
   const sopMode=selectedWorkflow&&issueWithoutSOP(old)?'sop':old.sopMode;
   const repositoryIds=selectedIssueRepositoryIds(),status=f.elements.status.value;
   const closeSource=status==='closed'?(old.status==='closed'?old.closeSource||'manual':'manual'):'';
-  return {...old,id,projectId:f.elements.projectId.value,title:f.elements.title.value.trim(),description:f.elements.description.value,priority:f.elements.priority.value,status,closeSource,automationState:f.elements.automationIgnored.checked?'ignored':'eligible',source,workflowId,sopMode,repositoryId:repositoryIds[0]||'',repositoryIds,baseBranch:f.elements.baseBranch.value.trim(),repositoryBranches:selectedIssueRepositoryBranches(f.elements.baseBranch,$('#issueRepositoryBranches')),executionRunnerId:f.elements.executionRunnerId?.value||'',assigneeUserId,tapdId:source==='local'?f.elements.tapdId.value.trim():'',externalRef:trackerRefOf(old)||old.externalRef||undefined,parentId:f.elements.parentId?f.elements.parentId.value:old.parentId||'',dependsOn:$('#issueDependsOnChecks')?selectedIssueDependencies():old.dependsOn||[],autoDispatch:f.elements.autoDispatch?f.elements.autoDispatch.checked:!!old.autoDispatch};
+  return {...old,id,projectId:f.elements.projectId.value,title:f.elements.title.value.trim(),description:f.elements.description.value,priority:f.elements.priority.value,status,closeSource,automationState:f.elements.automationIgnored.checked?'ignored':'eligible',source,workflowId,sopMode,repositoryId:repositoryIds[0]||'',repositoryIds,baseBranch:f.elements.baseBranch.value.trim(),repositoryBranches:selectedIssueRepositoryBranches(f.elements.baseBranch,$('#issueRepositoryBranches')),repositoryBaseBranches:selectedIssueRepositoryBaselines(),executionRunnerId:f.elements.executionRunnerId?.value||'',assigneeUserId,tapdId:source==='local'?f.elements.tapdId.value.trim():'',externalRef:trackerRefOf(old)||old.externalRef||undefined,parentId:f.elements.parentId?f.elements.parentId.value:old.parentId||'',dependsOn:$('#issueDependsOnChecks')?selectedIssueDependencies():old.dependsOn||[],autoDispatch:f.elements.autoDispatch?f.elements.autoDispatch.checked:!!old.autoDispatch};
 }
 
 // ParseGongfengRepoURL 与后端 domain.ParseGongfengRepoURL 保持一致：把粘贴的

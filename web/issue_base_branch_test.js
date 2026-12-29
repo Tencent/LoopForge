@@ -32,6 +32,7 @@ for (const id of [
   "reqTitle", "chatInput", "reqComposerHint", "reqWorkflow",
   "importTAPDModal", "importTAPDURL", "importTAPDWorkflow",
   "importTAPDRepository", "importTAPDBaseBranch", "importTAPDBaseBranchHint", "importTAPDRepositoryBranches", "confirmImportTAPD",
+  "issueRepositoryBaselineFields", "issueRepositoryBaselines",
 ]) elements["#" + id] = element();
 elements["#reqRepository"].dataset.ids = '["r1"]';
 elements["#reqWorkflow"].value = "sop";
@@ -47,6 +48,7 @@ const ctx = {
   },
   $: selector => elements[selector],
   currentProject: () => ({id: "p", defaultRepositoryId: "r1"}),
+  lfT: zh => zh,
   escapeHTML: s => String(s).replace(/[&<>"]/g, c => ({"&":"&amp;", "<":"&lt;", ">":"&gt;", '"':"&quot;"}[c])),
   requirementComposerOpen: () => true, requirementComposerBusy: () => false, requirementComposerDirty: () => true,
   selectedReqWorkflowId: () => elements["#reqWorkflow"].value, selectedReqPlaybookId: () => "", reqUsesSOP: () => true,
@@ -73,8 +75,21 @@ load(ctx, [
   "reqRepoNames", "renderReqRepoChip", "reqTitle", "reqDescription", "collectRequirementDraft",
   "persistRequirementComposer", "applyRequirementComposerDraft", "pushExistingIssueToTAPD",
   "createIssueFromChat", "rememberIssue", "clearRequirementComposer", "selectedImportTAPDRepositoryIds", "importTAPDStory",
+  "selectedIssueRepositoryBaselines", "renderIssueRepositoryBaselines",
   "selectedIssueRepositoryBranches", "renderIssueRepositoryBranchInputs", "renderImportTAPDRepositoryPicker", "setImportTAPDRepositoryIds",
 ]);
+const baselineHost = elements["#issueRepositoryBaselines"];
+ctx.renderIssueRepositoryBaselines(["r1", "r2"], {r1: "release/1.0", r2: "release/2.0"});
+assert.match(baselineHost.innerHTML, /data-repository-baseline="r1"[^>]*value="release\/1.0"/);
+assert.match(baselineHost.innerHTML, /data-repository-baseline="r2"[^>]*value="release\/2.0"/);
+baselineHost.querySelectorAll = () => [{dataset: {repositoryBaseline: "r2"}, value: " release/2.1 "}];
+ctx.renderIssueRepositoryBaselines(["r2"]);
+assert.ok(!baselineHost.innerHTML.includes('data-repository-baseline="r1"'));
+assert.match(baselineHost.innerHTML, /value="release\/2.1"/);
+assert.deepEqual(Object.entries(ctx.selectedIssueRepositoryBaselines()), [["r2", "release/2.1"]]);
+ctx.renderIssueRepositoryBaselines([]);
+assert.equal(elements["#issueRepositoryBaselineFields"].hidden, true);
+
 const input = elements["#reqBaseBranch"], hint = elements["#reqBaseBranchHint"];
 ctx.renderReqRepositoryPicker();
 assert.equal(input.disabled, false);

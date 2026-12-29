@@ -175,3 +175,43 @@ func TestGitHTTPRepositoryRequiresCompatibleRunner(t *testing.T) {
 		t.Fatalf("the base runner should still support HTTPS: %v", err)
 	}
 }
+
+func TestExplicitBaseBranchRequiresCompatibleRunner(t *testing.T) {
+	repositories := []domain.RepositoryContext{{RepositoryID: "repo", BaseBranch: "release/1.0", ExplicitBaseBranch: true}}
+	for _, version := range []string{"0.9.1", "0.13.8", "0.13.9"} {
+		err := runnerRepositoryCapabilityError(domain.Runner{RunnerVersion: version}, repositories)
+		if err == nil || !strings.Contains(err.Error(), "0.13.10") {
+			t.Fatalf("Runner %s should require an upgrade to 0.13.10: %v", version, err)
+		}
+	}
+	if err := runnerRepositoryCapabilityError(domain.Runner{RunnerVersion: "0.13.10"}, repositories); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestResumeExplicitBaseBranchUsesLatestRemoteHead(t *testing.T) {
+	source, remote := selectedBranchTestRemote(t)
+	const base = "release/1.0"
+	const work = "fix/requirement"
+	mustGit(t, source, "checkout", "-b", base, "master")
+	mustGit(t, source, "push", remote, "refs/heads/"+base)
+	workspace := t.TempDir()
+	// Simulate a stopped preparation after cloning and creating the local
+	// baseline but before creating the run's work branch.
+	mustGit(t, workspace, "clone", "--single-branch", "--branch", base, remote, ".")
+	mustGit(t, workspace, "checkout", "-b", "agentflow-base")
+
+	gitCommitFile(t, source, "release-change.txt", "new release content\n")
+	mustGit(t, source, "push", remote, "refs/heads/"+base)
+	ctx := context.Background()
+	repository := domain.RepositoryContext{RepositoryID: "repo", CloneURL: remote, DefaultBranch: "master",
+		BaseBranch: base, ExplicitBaseBranch: true, WorkBranch: work, CreateNewWorkBranch: true}
+	if err := prepareRepository(ctx, workspace, repository); err != nil {
+		t.Fatal(err)
+	}
+	head, _ := gitRevParse(ctx, workspace, "refs/heads/"+work)
+	want, _ := gitRevParse(ctx, source, "refs/heads/"+base)
+	if head == "" || head != want {
+		t.Fatalf("resumed work branch starts at %s, want current release tip %s", head, want)
+	}
+}

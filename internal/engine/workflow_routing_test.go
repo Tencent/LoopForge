@@ -1230,15 +1230,16 @@ func TestConditionalRoutingReplayChecksActualRoleDrift(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			assertSmall := func(id string) {
+			assertSmall := func(id string, attempt int) {
 				t.Helper()
-				waitFor(t, s, id, "succeeded")
 				got, ok := s.RunState(id)
-				if !ok || got.Nodes["small"].Status != "succeeded" || got.Nodes["large"].Status != "skipped" {
-					t.Fatalf("expected Small in run %s, got %+v", id, got.Nodes)
+				if !ok || got.Status != "succeeded" || got.Nodes["classify"].Attempt != attempt ||
+					got.Nodes["small"].Status != "succeeded" || got.Nodes["large"].Status != "skipped" {
+					t.Fatalf("expected Small on attempt %d in run %s, got %s: %+v", attempt, id, got.Status, got.Nodes)
 				}
 			}
-			assertSmall(old.ID)
+			waitFor(t, s, old.ID, "succeeded")
+			assertSmall(old.ID, 1)
 			if tc.editCommand {
 				role.Verification[0].Commands[0] = `printf '{"size":"small"}' > classification-v2.json`
 				if err := s.PutAgent(role); err != nil {
@@ -1254,11 +1255,14 @@ func TestConditionalRoutingReplayChecksActualRoleDrift(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				assertSmall(fresh.ID)
+				waitFor(t, s, fresh.ID, "succeeded")
+				assertSmall(fresh.ID, 1)
 				if err := e.Retry(old.ID, "classify", "", ""); err == nil || !strings.Contains(err.Error(), "路由角色配置已变更") {
 					t.Fatalf("expected drift refusal for old run, got %v", err)
 				}
-				assertSmall(old.ID)
+				// A refused retry starts no scheduler. The original result and
+				// attempt must still be intact when Retry returns.
+				assertSmall(old.ID, 1)
 				return
 			}
 			if tc.editDescription {
@@ -1270,11 +1274,8 @@ func TestConditionalRoutingReplayChecksActualRoleDrift(t *testing.T) {
 			if err := e.Retry(old.ID, "classify", "", ""); err != nil {
 				t.Fatalf("no execution-relevant role change; retry should succeed: %v", err)
 			}
-			assertSmall(old.ID)
-			got, _ := s.RunState(old.ID)
-			if got.Nodes["classify"].Attempt != 2 {
-				t.Fatalf("router attempt = %d, want 2", got.Nodes["classify"].Attempt)
-			}
+			waitFor(t, s, old.ID, "succeeded")
+			assertSmall(old.ID, 2)
 		})
 	}
 }
