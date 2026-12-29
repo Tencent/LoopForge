@@ -472,3 +472,52 @@ func TestMicrosandboxPlatformNodeSwitchAndSplitPass(t *testing.T) {
 
 func msbBoolPtr(b bool) *bool        { return &b }
 func msbStrPtrHTTP(s string) *string { return &s }
+
+func TestMicrosandboxReconnectViewEpochValidAndRegisterVersionMerge(t *testing.T) {
+	f := cvBNewHTTPFixture(t)
+	u := f.user
+
+	// 1) Register payload carrying microsandbox versions merges versions only (no stale readiness recovery on register).
+	id, tok, seq := msbRegisterRunner(t, f, &u, map[string]any{
+		"os": "linux", "arch": "amd64", "version": "0.14.0",
+		"microsandbox": map[string]any{
+			"onlineSeq": 99, "msbVersion": "0.9.5", "doctorReady": true, "dockerReady": true,
+			"checkedAt": time.Now().UTC().Format(time.RFC3339Nano),
+		},
+	})
+	findCard := func() map[string]any {
+		for _, item := range msbGetRunners(t, &f, u, "?mine=1") {
+			if item["id"] == id {
+				return item["microsandbox"].(map[string]any)
+			}
+		}
+		t.Fatal("registered runner missing from mine list")
+		return nil
+	}
+	msb := findCard()
+	if msb["msbVersion"] != "0.9.5" {
+		t.Fatalf("register microsandbox valid version must be merged into msb_version, got %v", msb)
+	}
+	if msb["ready"] != false || msb["checkedAt"] != nil {
+		t.Fatalf("register must not write readiness from stale/registration payload: %v", msb)
+	}
+
+	// 2) Valid pass in epoch seq -> offline -> heartbeat online bumps epoch; view must flag epochValid=false.
+	if rec := msbReport(t, f.h, tok, msbPassBody(seq, true, true, time.Now().UTC().Add(-time.Second))); rec.Code != http.StatusOK {
+		t.Fatalf("initial pass report failed: %d", rec.Code)
+	}
+	if err := f.s.MarkRunnerOffline(id, time.Now().UTC()); err != nil {
+		t.Fatal(err)
+	}
+	hb := requestWithHeaders(t, f.h, http.MethodPost, "/runners/heartbeat", map[string]any{"version": "0.14.0"}, map[string]string{"Authorization": "Bearer " + tok})
+	if hb.Code != http.StatusOK {
+		t.Fatalf("reconnect heartbeat failed: %d", hb.Code)
+	}
+	msb = findCard()
+	if msb["countedReady"] != false {
+		t.Fatalf("after reconnect before new pass countedReady must be false: %v", msb)
+	}
+	if msb["epochValid"] != false {
+		t.Fatalf("online runner with stale-epoch stored report must have epochValid=false in view: %v", msb)
+	}
+}

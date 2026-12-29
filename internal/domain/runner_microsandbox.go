@@ -79,6 +79,9 @@ type MicrosandboxView struct {
 	MicrosandboxStatus
 	Support      string `json:"support"`
 	CountedReady bool   `json:"countedReady"`
+	// EpochValid reports whether CheckedAt belongs to the runner's current online_seq epoch.
+	// Old-epoch diagnostics are retained for offline/history display but never shown as current ready.
+	EpochValid bool `json:"epochValid"`
 }
 
 type PlatformMicrosandboxView struct {
@@ -87,6 +90,7 @@ type PlatformMicrosandboxView struct {
 	ReadyCount  int    `json:"readyCount"`
 	PoolOnline  bool   `json:"poolOnline"`
 	NodePresent bool   `json:"nodePresent"`
+	EpochValid  bool   `json:"epochValid"`
 }
 
 // NormalizeMicrosandboxVersion accepts a single semver-like token with an
@@ -206,6 +210,7 @@ func BuildMicrosandboxView(r Runner, canUse bool) MicrosandboxView {
 		MicrosandboxStatus: st,
 		Support:            ClassifyMicrosandboxSupport(r),
 		CountedReady:       canUse && MicrosandboxEffectiveReady(r, &st),
+		EpochValid:         st.CheckedAt != nil && r.OnlineSeq > 0 && st.OnlineSeq == r.OnlineSeq,
 	}
 }
 
@@ -245,5 +250,6 @@ func BuildPlatformMicrosandboxView(candidates []Runner) PlatformMicrosandboxView
 	out.NodePresent = true
 	out.MicrosandboxStatus = microsandboxStatusOf(sel)
 	out.Support = ClassifyMicrosandboxSupport(sel)
+	out.EpochValid = out.CheckedAt != nil && sel.OnlineSeq > 0 && out.MicrosandboxStatus.OnlineSeq == sel.OnlineSeq
 	return out
 }

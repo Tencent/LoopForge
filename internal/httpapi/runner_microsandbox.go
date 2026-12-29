@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"agentflow/internal/domain"
+	"agentflow/internal/repo"
 	"github.com/gin-gonic/gin"
 )
 
@@ -37,4 +38,21 @@ func (h *runnersHandlers) runnerMicrosandboxReport(c *gin.Context) {
 		"onlineSeq":  runner.OnlineSeq,
 		"serverTime": now,
 	})
+}
+
+// microsandboxPersonalSharedReadyCount counts ready personal/shared machines deduplicated
+// by machine identity (full load still counts; per-viewer CanUseInConversation gate).
+func microsandboxPersonalSharedReadyCount(views []repo.RunnerProjectView) int {
+	seen := map[string]bool{}
+	count := 0
+	for _, view := range views {
+		if view.CanUseInConversation && !seen[view.ID] {
+			seen[view.ID] = true
+			msb := domain.BuildMicrosandboxView(view.Runner, true)
+			if msb.CountedReady {
+				count++
+			}
+		}
+	}
+	return count
 }

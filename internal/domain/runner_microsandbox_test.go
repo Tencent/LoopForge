@@ -278,3 +278,33 @@ func ptrZeroTime() *time.Time {
 	return &z
 }
 func ptrTimeValue(t time.Time) *time.Time { return &t }
+
+func TestMicrosandboxViewEpochValidFlag(t *testing.T) {
+	now := time.Now().UTC()
+	r := Runner{ID: "r1", Status: RunnerStatusOnline, OS: "linux", Arch: "amd64", RunnerVersion: "0.14.0", OnlineSeq: 3}
+	st := MicrosandboxStatus{Ready: true, DoctorReady: true, DockerReady: true, CheckedAt: &now, OnlineSeq: 1}
+	r.Microsandbox = &MicrosandboxView{MicrosandboxStatus: st}
+	v := BuildMicrosandboxView(r, true)
+	if v.EpochValid {
+		t.Fatal("stale satellite epoch (1 != runner 3) must yield EpochValid=false")
+	}
+	if !v.CountedReady == false {
+		t.Fatal("countedReady must be false")
+	}
+	st.OnlineSeq = 3
+	r.Microsandbox.MicrosandboxStatus = st
+	v2 := BuildMicrosandboxView(r, true)
+	if !v2.EpochValid || !v2.CountedReady {
+		t.Fatalf("matching epoch must yield EpochValid=true and CountedReady=true: %+v", v2)
+	}
+
+	// Platform view EpochValid from the single selected node.
+	r2 := Runner{ID: "r0", Status: RunnerStatusOnline, OS: "linux", Arch: "amd64", RunnerVersion: "0.14.0", OnlineSeq: 5}
+	stOld := st
+	stOld.OnlineSeq = 2
+	r2.Microsandbox = &MicrosandboxView{MicrosandboxStatus: stOld}
+	pv := BuildPlatformMicrosandboxView([]Runner{r2})
+	if pv.EpochValid {
+		t.Fatalf("platform selected stale node must have EpochValid=false: %+v", pv)
+	}
+}

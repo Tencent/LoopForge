@@ -318,16 +318,7 @@ func (h *runnersHandlers) runnerDefault(c *gin.Context) {
 	microsandboxReady := 0
 	if projectID != "" {
 		if proj, ok := h.repo.Project(projectID); ok && proj.ArchivedAt == nil && proj.HasWritableMember(user.ID) {
-			seen := map[string]bool{}
-			for _, view := range h.repo.RunnersForUser(user.ID, projectID) {
-				if view.CanUseInConversation && !seen[view.ID] {
-					seen[view.ID] = true
-					msb := domain.BuildMicrosandboxView(view.Runner, true)
-					if msb.CountedReady {
-						microsandboxReady++
-					}
-				}
-			}
+			microsandboxReady += microsandboxPersonalSharedReadyCount(h.repo.RunnersForUser(user.ID, projectID))
 			if platform.Microsandbox != nil {
 				microsandboxReady += platform.Microsandbox.ReadyCount
 			}
@@ -950,6 +941,16 @@ func (h *runnersHandlers) runnerRegister(c *gin.Context) {
 	onlineSeq := runner.OnlineSeq
 	if fresh, ok := h.repo.Runner(runner.ID); ok {
 		onlineSeq = fresh.OnlineSeq
+	}
+	// Registration never applies readiness from a prior epoch; merge only valid component versions.
+	if input.Microsandbox != nil && (input.Microsandbox.MSBVersion != nil || input.Microsandbox.DockerVersion != nil) {
+		verRep := domain.MicrosandboxReport{
+			OnlineSeq: onlineSeq, MSBVersion: input.Microsandbox.MSBVersion, DockerVersion: input.Microsandbox.DockerVersion,
+		}
+		if err := h.repo.ApplyRunnerMicrosandboxReport(runner.ID, verRep); err != nil {
+			c.JSON(http.StatusInternalServerError, map[string]string{"error": "failed to store microsandbox versions"})
+			return
+		}
 	}
 	response := map[string]any{
 		"runnerId":          runner.ID,

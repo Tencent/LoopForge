@@ -422,7 +422,7 @@ func (d *Daemon) registerLocked(ctx context.Context, runnerID string) error {
 	if name == "" {
 		name = "runner"
 	}
-	resp, err := d.client.Register(ctx, d.cfg.BootstrapToken, RegisterRequest{
+	regReq := RegisterRequest{
 		RunnerID:               runnerID,
 		Name:                   name,
 		OS:                     goruntime.GOOS,
@@ -432,7 +432,11 @@ func (d *Daemon) registerLocked(ctx context.Context, runnerID string) error {
 		MaxConcurrency:         d.cfg.MaxConcurrency,
 		Runtimes:               d.currentRuntimes(),
 		NativeSandboxAvailable: runtime.NativeSandboxAvailable(domain.SandboxDriverNative),
-	})
+	}
+	if p := d.existingMicrosandbox(); p != nil {
+		regReq.Microsandbox = p.snapshotForHeartbeat(d.msbOnlineSeq.Load())
+	}
+	resp, err := d.client.Register(ctx, d.cfg.BootstrapToken, regReq)
 	if err != nil {
 		return fmt.Errorf("register: %w", err)
 	}

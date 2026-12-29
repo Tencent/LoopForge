@@ -235,6 +235,10 @@ func (p *microsandboxProber) runReadyRound(ctx context.Context) (domain.Microsan
 
 	rep, ran := func() (domain.MicrosandboxReport, bool) {
 		defer func() { <-p.readySem }()
+		p.mu.Lock()
+		roundSeq := p.onlineSeq
+		p.mu.Unlock()
+
 		cctx, cancel := context.WithTimeout(ctx, p.readyTimeout)
 		defer cancel()
 		var doctorOK, dockerOK bool
@@ -253,7 +257,13 @@ func (p *microsandboxProber) runReadyRound(ctx context.Context) (domain.Microsan
 		wg.Wait()
 
 		p.mu.Lock()
-		seq := p.onlineSeq
+		if p.onlineSeq != roundSeq {
+			// Epoch changed while checks were running: this round started before
+			// reconnect/re-register and must not be stamped with or restore the new epoch.
+			p.mu.Unlock()
+			return domain.MicrosandboxReport{}, false
+		}
+		seq := roundSeq
 		now := time.Now().UTC()
 		if !now.After(p.lastCheckedAt) {
 			now = p.lastCheckedAt.Add(time.Millisecond)
@@ -327,16 +337,16 @@ func (p *microsandboxProber) runVersionQuery(ctx context.Context, component stri
 	if !p.platformSupported() {
 		return false
 	}
-	var sem chan struct{}
-	var args []string
+	var (
+		sem  chan struct{}
+		args []string
+	)
 	switch component {
 	case "msb":
-		sem = p.msbVerSem
-		args = []string{"--version"}
+		sem, args = p.msbVerSem, []string{"--version"}
 	case "docker":
-		sem = p.dockerVerSem
 		// {{.Server.Version}} passed as a single argv token, no shell quoting.
-		args = []string{"version", "--format", "{{.Server.Version}}"}
+		sem, args = p.dockerVerSem, []string{"version", "--format", "{{.Server.Version}}"}
 	default:
 		return false
 	}
@@ -348,13 +358,7 @@ func (p *microsandboxProber) runVersionQuery(ctx context.Context, component stri
 	}
 	vctx, cancel := context.WithTimeout(ctx, p.versionTimeout)
 	defer cancel()
-	var name string
-	if component == "msb" {
-		name = "msb"
-	} else {
-		name = "docker"
-	}
-	out, err := p.runCmd(vctx, name, args...)
+	out, err := p.runCmd(vctx, component, args...)
 	if err != nil {
 		p.logf("microsandbox: %s version query failed (timeout=%v)", component, vctx.Err() != nil)
 		return false

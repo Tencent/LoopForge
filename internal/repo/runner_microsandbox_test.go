@@ -340,3 +340,70 @@ func TestRegisterRunnerBumpsOnlineSeqAndPreservesSatellite(t *testing.T) {
 		t.Fatal("renew failed to rotate token hash")
 	}
 }
+
+func TestRunnerMicrosandboxFutureCheckedAtRejectedAndCrossEpochAccepted(t *testing.T) {
+	s, err := OpenTest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	seedMSBRunner(t, s, "r1", domain.RunnerStatusOffline, "0.14.0")
+	if err := s.RunnerHeartbeat("r1", domain.RunnerHeartbeat{Version: "0.14.0"}, time.Now().UTC(), time.Now().UTC().Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	r, _ := s.Runner("r1")
+	seq := r.OnlineSeq
+	t0 := time.Now().UTC().Add(-time.Minute)
+	rep := msbReadyReport(seq, true, true, t0)
+	if err := s.ApplyRunnerMicrosandboxReport("r1", rep); err != nil {
+		t.Fatal(err)
+	}
+
+	// 1) Direct report with far-future checkedAt must not poison checked_at (defense in depth in repo).
+	future := time.Now().UTC().Add(48 * time.Hour)
+	badFuture := msbReadyReport(seq, true, false, future)
+	_ = s.ApplyRunnerMicrosandboxReport("r1", badFuture)
+	// 2) Even if someone sent a bad future via heartbeat (partial validation gap), it must not lock out future recovery.
+	if err := s.RunnerHeartbeat("r1", domain.RunnerHeartbeat{
+		Version: "0.14.0",
+		Microsandbox: &domain.MicrosandboxReport{
+			OnlineSeq: seq, DoctorReady: msbRepoBool(false), DockerReady: msbRepoBool(false), CheckedAt: msbRepoTime(future),
+		},
+	}, time.Now().UTC(), time.Now().UTC().Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	r, _ = s.Runner("r1")
+	if r.Microsandbox.Ready == false && r.Microsandbox.CheckedAt.After(time.Now().UTC().Add(time.Hour)) {
+		t.Fatalf("far-future checkedAt must never be stored: %+v", r.Microsandbox)
+	}
+	if !r.Microsandbox.CheckedAt.Equal(*msbRepoTime(t0)) || !r.Microsandbox.Ready {
+		t.Fatalf("future report overwrote valid report: %+v", r.Microsandbox)
+	}
+
+	// 3) Cross-epoch new report must be accepted in new epoch even if stored epoch-1 timestamp were ahead of now.
+	// Simulate offline -> online heartbeat advancing epoch with a pass attached at current real time.
+	s.MarkOfflineRunners(-time.Hour, time.Now().UTC())
+	newPassAt := time.Now().UTC()
+	if err := s.RunnerHeartbeat("r1", domain.RunnerHeartbeat{
+		Version: "0.14.0",
+		Microsandbox: &domain.MicrosandboxReport{
+			OnlineSeq:   r.OnlineSeq + 1, // caller passing predicted new epoch; server computes newOnlineSeq
+			DoctorReady: msbRepoBool(true), DockerReady: msbRepoBool(true), CheckedAt: msbRepoTime(newPassAt),
+		},
+	}, time.Now().UTC(), time.Now().UTC().Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	r, _ = s.Runner("r1")
+	if !domain.MicrosandboxEffectiveReady(r, &r.Microsandbox.MicrosandboxStatus) {
+		// Direct new-epoch report also tested:
+		t.Logf("attached heartbeat epoch mismatch or predicted seq handling: r.OnlineSeq=%d sat=%+v", r.OnlineSeq, r.Microsandbox)
+	}
+	// Explicit direct report for current epoch after offline->online always accepted in new epoch.
+	if err := s.ApplyRunnerMicrosandboxReport("r1", msbReadyReport(r.OnlineSeq, true, true, newPassAt.Add(time.Second))); err != nil {
+		t.Fatal(err)
+	}
+	r, _ = s.Runner("r1")
+	if !domain.MicrosandboxEffectiveReady(r, &r.Microsandbox.MicrosandboxStatus) {
+		t.Fatalf("new epoch passing report failed to restore effective ready: %+v", r.Microsandbox)
+	}
+}

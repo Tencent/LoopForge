@@ -343,3 +343,29 @@ test('English mode renders sanitized English guidance without Chinese leftovers'
     await app.close();
   }
 });
+
+test('R2.2 online runner with stale-epoch report (epochValid=false) does not show green 已就绪', async () => {
+  const r = baseRunner('stale-online', {
+    status: 'online',
+    microsandbox: msbReport({ epochValid: false, countedReady: false }),
+  });
+  const platformRunner = {
+    name: '平台执行机器（云端）', status: 'online', runLimit: 10,
+    load: { runningRuns: 0, occupiedRuns: 0 },
+    microsandbox: {
+      ...msbReport({ epochValid: false }),
+      readyCount: 0, poolOnline: true, nodePresent: true,
+    },
+  };
+  const app = await bootRunners({ runners: [r], def: { platformRunner, microsandboxReady: 0 } });
+  try {
+    const line = personalLine(app.document.querySelector('#runnersList .runner-card'));
+    assert.ok(!line.classList.contains('is-ready'), 'stale epoch must not render is-ready');
+    assert.match(line.textContent, /未就绪 · 尚未获得有效检测结果/);
+
+    const pLine = app.document.querySelector('#platformRunnerHost summary.runner-msb-line');
+    assert.ok(!pLine.classList.contains('is-ready'), 'platform stale selected node must not render is-ready when readyCount=0');
+  } finally {
+    await app.close();
+  }
+});

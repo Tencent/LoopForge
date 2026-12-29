@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -580,5 +581,94 @@ func TestMicrosandboxStartBeforeFirstHeartbeatStillTicksEveryInterval(t *testing
 	<-done
 	if rounds.Load() < 3 {
 		t.Fatalf("expected periodic 60s-equivalent ticks after epoch learned, got %d rounds", rounds.Load())
+	}
+}
+
+func TestMicrosandboxStaleRoundDiscardedWhenEpochChangesMidRound(t *testing.T) {
+	p, _ := safeMicrosandboxTestProber()
+	p.SetOnlineSeq(1)
+	doctorStarted := make(chan struct{}, 1)
+	releaseDoctor := make(chan struct{})
+	var reports []domain.MicrosandboxReport
+	var repMu sync.Mutex
+	p.report = func(rep domain.MicrosandboxReport) {
+		repMu.Lock()
+		reports = append(reports, rep)
+		repMu.Unlock()
+	}
+	p.runCmd = func(ctx context.Context, name string, args ...string) (string, error) {
+		if name == "msb" && args[0] == "doctor" {
+			doctorStarted <- struct{}{}
+			<-releaseDoctor
+			return "Host setup is ready", nil
+		}
+		return "", nil
+	}
+	type result struct {
+		ran bool
+	}
+	doneCh := make(chan result, 1)
+	go func() {
+		_, ok := p.runReadyRound(context.Background())
+		doneCh <- result{ran: ok}
+	}()
+	<-doctorStarted
+	// Reconnect while old round's msb doctor still blocked: server epoch advances 1 -> 2.
+	p.SetOnlineSeq(2)
+	close(releaseDoctor)
+	res := <-doneCh
+	if res.ran {
+		t.Fatal("stale epoch-1 round that finished after epoch bumped to 2 must be discarded")
+	}
+	snap := p.snapshotForHeartbeat(2)
+	if snap != nil && snap.DoctorReady != nil {
+		t.Fatalf("stale round stamped new epoch into snapshot: %+v", snap)
+	}
+	repMu.Lock()
+	defer repMu.Unlock()
+	for _, r := range reports {
+		if r.DoctorReady != nil {
+			t.Fatalf("stale round emitted readiness report stamped with new epoch: %+v", r)
+		}
+	}
+}
+
+func TestDaemonRegisterSendsKnownMicrosandboxVersions(t *testing.T) {
+	var gotBody map[string]any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/runners/register" {
+			_ = json.NewDecoder(r.Body).Decode(&gotBody)
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"runnerId": "reg-msb-1", "sessionToken": "runner_sess_new", "onlineSeq": 9,
+				"expiresAt": time.Now().Add(time.Hour),
+			})
+			return
+		}
+		w.WriteHeader(200)
+	}))
+	defer srv.Close()
+
+	d := &Daemon{
+		cfg:    Config{ServerURL: srv.URL, BootstrapToken: "bt", StatePath: filepath.Join(t.TempDir(), "state.json"), DefaultWorkspaceRoot: t.TempDir()},
+		client: NewClient(srv.URL),
+	}
+	p := d.microsandbox()
+	p.runCmd = func(ctx context.Context, name string, args ...string) (string, error) {
+		if args[0] == "--version" {
+			return "0.9.7", nil
+		}
+		return "", nil
+	}
+	p.SetOnlineSeq(1)
+	d.msbOnlineSeq.Store(1)
+	p.runVersionQuery(context.Background(), "msb")
+
+	if err := d.registerLocked(context.Background(), ""); err != nil {
+		t.Fatalf("registerLocked failed: %v", err)
+	}
+	msb, ok := gotBody["microsandbox"].(map[string]any)
+	if !ok || msb["msbVersion"] != "0.9.7" {
+		t.Fatalf("register request must carry known microsandbox snapshot: %+v (ok=%v)", gotBody["microsandbox"], ok)
 	}
 }

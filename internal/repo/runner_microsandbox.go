@@ -2,6 +2,7 @@ package repo
 
 import (
 	"errors"
+	"sort"
 	"time"
 
 	"agentflow/internal/domain"
@@ -55,6 +56,7 @@ func (r *RunnersRepo) attachRunnerMicrosandbox(db *gorm.DB, items []domain.Runne
 			MicrosandboxStatus: st,
 			Support:            domain.ClassifyMicrosandboxSupport(items[i]),
 			CountedReady:       domain.MicrosandboxEffectiveReady(items[i], &st),
+			EpochValid:         st.CheckedAt != nil && items[i].OnlineSeq > 0 && st.OnlineSeq == items[i].OnlineSeq,
 		}
 	}
 }
@@ -81,17 +83,20 @@ func (r *RunnersRepo) ApplyRunnerMicrosandboxReport(runnerID string, rep domain.
 // mergeRunnerMicrosandboxTx applies partial column updates for an already
 // epoch-checked report. The caller must hold the runners row lock.
 func mergeRunnerMicrosandboxTx(tx *gorm.DB, runnerID string, rep domain.MicrosandboxReport) error {
-	applyReady := rep.HasCompleteMicrosandboxReadiness() && rep.CheckedAt != nil && !rep.CheckedAt.IsZero()
+	applyReady := rep.HasCompleteMicrosandboxReadiness() && rep.CheckedAt != nil && !rep.CheckedAt.IsZero() &&
+		!rep.CheckedAt.After(time.Now().UTC().Add(5*time.Minute))
 	values := map[string]any{}
-	updateCols := map[string]bool{}
 
 	if applyReady {
 		var existing runnerMicrosandboxRow
-		err := tx.Select("checked_at").Where("runner_id = ?", runnerID).Take(&existing).Error
+		err := tx.Select("checked_at", "online_seq").Where("runner_id = ?", runnerID).Take(&existing).Error
 		if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
 			return err
 		}
-		if errors.Is(err, gorm.ErrRecordNotFound) || existing.CheckedAt == nil || rep.CheckedAt.After(*existing.CheckedAt) {
+		// In a new online epoch the stored timestamp belongs to a prior epoch and must
+		// never block a fresh result; within the same epoch only strictly newer checkedAt wins.
+		if errors.Is(err, gorm.ErrRecordNotFound) || existing.CheckedAt == nil ||
+			existing.OnlineSeq != rep.OnlineSeq || rep.CheckedAt.After(*existing.CheckedAt) {
 			ready := *rep.DoctorReady && *rep.DockerReady
 			checkedAt := rep.CheckedAt.UTC().Truncate(time.Microsecond)
 			values["ready"] = ready
@@ -102,36 +107,36 @@ func mergeRunnerMicrosandboxTx(tx *gorm.DB, runnerID string, rep domain.Microsan
 			// Satellite online_seq only advances with readiness, so version-only
 			// reports after reconnect cannot revive an old checkedAt/ready.
 			values["online_seq"] = rep.OnlineSeq
-			for _, col := range []string{"ready", "doctor_ready", "docker_ready", "checked_at", "message", "online_seq"} {
-				updateCols[col] = true
-			}
 		}
 	}
 
 	if rep.MSBVersion != nil {
 		if norm, ok := domain.NormalizeMicrosandboxVersion(*rep.MSBVersion); ok {
 			values["msb_version"] = norm
-			updateCols["msb_version"] = true
 		}
 	}
 	if rep.DockerVersion != nil {
 		if norm, ok := domain.NormalizeMicrosandboxVersion(*rep.DockerVersion); ok {
 			values["docker_version"] = norm
-			updateCols["docker_version"] = true
 		}
 	}
 
 	if len(values) == 0 {
 		return nil
 	}
-	cols := make([]string, 0, len(updateCols))
-	for col := range updateCols {
+	now := time.Now().UTC()
+	values["updated_at"] = now
+	cols := make([]string, 0, len(values))
+	for col := range values {
 		cols = append(cols, col)
 	}
-	now := time.Now().UTC()
+	sort.Strings(cols)
+	updateCols := make([]string, 0, len(cols))
+	for _, col := range cols {
+		if col != "runner_id" {
+			updateCols = append(updateCols, col)
+		}
+	}
 	values["runner_id"] = runnerID
-	values["updated_at"] = now
-	updateCols["updated_at"] = true
-	cols = append(cols, "updated_at")
-	return upsertColumns(tx, "runner_microsandbox", values, cols)
+	return upsertColumns(tx, "runner_microsandbox", values, updateCols)
 }

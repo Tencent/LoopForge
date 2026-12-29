@@ -423,7 +423,7 @@ function microsandboxCardLineHTML(r,opts={}){
     label=lfT('未就绪','Not ready');
     sub=lfT('无法确认 Runner 支持能力','Cannot confirm Runner support capability');
     guides=[upgradeGuide];
-  }else if(!msb||msb.checkedAt==null){
+  }else if(!msb||msb.checkedAt==null||msb.epochValid===false){
     tone='is-not-ready';
     label=lfT('未就绪 · 尚未获得有效检测结果','Not ready · No valid check result yet');
     sub=lfT('Runner 自动周期检测中，页面自动刷新','Runner probes periodically; this page refreshes automatically');
