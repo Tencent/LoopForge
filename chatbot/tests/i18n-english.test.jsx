@@ -16,7 +16,7 @@ import { AgentBrowserLinks } from "../src/agent-browser-links.js";
 import { approvalWaitReason, loopRunStatusLabel } from "../src/runs.js";
 import { conversationSandboxOptions } from "../src/SandboxPicker.jsx";
 import { EXECUTORS } from "../src/engines.js";
-import { api, projectPickerOptions, restoreStream, UNJOINED_PROJECTS_SECTION } from "../src/api.js";
+import { api, collectArtifacts, projectPickerOptions, restoreStream, UNJOINED_PROJECTS_SECTION } from "../src/api.js";
 import { activityFace } from "../src/activity.js";
 
 // Each name and message below is also a dictionary key, so only the chat's
@@ -194,6 +194,22 @@ function artifactPanel(overrides = {}) {
     />
   );
 }
+
+test("generated run action names are localized without changing supplied names", async () => {
+  const session = {
+    messages: [{ role: "assistant", content: JSON.stringify({ message: "Review this operation.", drafts: [
+      { tool: "runs_reject" },
+      { tool: "runs_approve" },
+      { tool: "workflows_save", body: { name: "退回节点" } },
+    ] }) }],
+  };
+  const artifacts = collectArtifacts(session);
+  expect(artifacts.map(({ name }) => name)).toEqual(["Send back step", "Approve step", "退回节点"]);
+  render(artifactPanel({ artifacts }));
+  const panel = await screen.findByRole("complementary", { name: "Conversation artifacts" });
+  expect(within(panel).getByText("Send back step")).toBeInTheDocument();
+  expect(within(panel).getByText("退回节点")).toBeInTheDocument();
+});
 
 test("the English artifacts panel explains an empty conversation and disables unavailable workspace tabs", async () => {
   render(artifactPanel());

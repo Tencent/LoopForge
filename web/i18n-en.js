@@ -3189,6 +3189,7 @@ Object.assign(window.LF_I18N_EN, {
 });
 // Exact visible copy contributed in PR #1748.
 window.LF_I18N_EXACT_EN = {
+  "返工预算耗尽，等待人工决策": "No rework attempts remain. Waiting for a decision.",
   "帮我澄清这个需求": "Help me clarify this requirement.",
   "会话主需求": "Primary requirement",
   "查看完整操作参数": "View full operation parameters",

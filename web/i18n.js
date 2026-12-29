@@ -206,6 +206,8 @@
   const spoke = (n, partial) => `${nword(n, 'person', 'people')} spoke${partial ? ', some earlier speakers were not recorded' : ''}`;
   const CODEBUDDY_SITE_LABELS = { 国际站: 'International', 国内站: 'Mainland China', iOA: 'iOA' };
   const wrapped = [
+    [/^上游节点 (.+?) 返工次数已用尽（MaxReworks=(\d+)），无法再次打回，等待人工决策（批准=接受当前结果继续下游）。Agent 理由：([\s\S]*)$/, (_, step, limit, reason) => `Step ${step} reached its rework limit (${limit}) and cannot be sent back again. Approve only if you accept the current result. Agent reason: ${reason}`],
+    [/^返工预算耗尽，等待人工决策：([\s\S]*)$/, (_, reason) => `No rework attempts remain. Waiting for a decision: ${reason}`],
     // First, so a cause ending in 不存在 etc. is not taken for a reference by the rules below.
     [new RegExp(`共享任务引用资产不可用：共享 ${REF} 失败：(.+?)(?=\\s*$)`), (_, ref, cause) => `${SHARED_REF}failed to share ${ref}: ${shareCause(cause)}`],
     [new RegExp(`共享任务引用资产不可用：${REF} 不存在或尚未共享(?=\\s*$)`), (_, ref) => `${SHARED_REF}${ref} doesn't exist or isn't shared yet`],
