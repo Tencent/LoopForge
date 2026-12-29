@@ -1157,6 +1157,11 @@ function telemetryTitle(e){
   if(!label)label=Object.hasOwn(RUN_TRACE_CATEGORIES,e.category)?RUN_TRACE_CATEGORIES[e.category]:['运行事件','Run event'];
   return lfT(label[0],label[1]);
 }
+function gateDecisionActor(e){
+  if(e.category!=='verification'||!['gate.approved','gate.rejected'].includes(e.name)||!Number.isSafeInteger(e.actorUserId)||e.actorUserId<=0)return '';
+  const name=userDisplay(userById(e.actorUserId))||`#${e.actorUserId}`;
+  return lfT('操作人','Reviewed by')+' '+name;
+}
 function telemetryItemHTML(e){
   const details=Boolean(state.runTelemetryDetails);
   const hook=isHookAdapter(e.source?.adapter),tag=hook?'Hook':isOTLPAdapter(e.source?.adapter)?'OTEL':'';
@@ -1166,7 +1171,7 @@ function telemetryItemHTML(e){
   const code=details?[e.name,e.phase,e.toolCallId].filter(Boolean).join(' · '):'';
   const note=String(e.message||'').trim();
   const message=details||['output','reasoning'].includes(e.category)?note:note.split('\n')[0].slice(0,320);
-  return `<article class="telemetry-event ${escapeHTML(e.category||'')}"><time>${new Date(e.timestamp).toLocaleTimeString()}</time><span class="telemetry-category">${escapeHTML(telemetryLabel(e))}${tag?`<em class="adapter-tag">${tag}</em>`:''}</span><div><b data-i18n-data>${escapeHTML(title)}</b>${message?`<p class="msg" data-i18n-data>${escapeHTML(message)}</p>`:''}${traceArtifactPreviewHTML(e)}${knowledgeArtifactCitations(e)}${details&&hook?hookTraceDetails(e):''}<small data-i18n-data>${[node,repository,hook&&e.source?.provider,e.model].filter(Boolean).map(escapeHTML).join(' · ')}</small>${code?`<small class="telemetry-event-code"><code>${escapeHTML(code)}</code></small>`:''}</div></article>`;
+  return `<article class="telemetry-event ${escapeHTML(e.category||'')}"><time>${new Date(e.timestamp).toLocaleTimeString()}</time><span class="telemetry-category">${escapeHTML(telemetryLabel(e))}${tag?`<em class="adapter-tag">${tag}</em>`:''}</span><div><b data-i18n-data>${escapeHTML(title)}</b>${message?`<p class="msg" data-i18n-data>${escapeHTML(message)}</p>`:''}${traceArtifactPreviewHTML(e)}${knowledgeArtifactCitations(e)}${details&&hook?hookTraceDetails(e):''}<small data-i18n-data>${[node,gateDecisionActor(e),repository,hook&&e.source?.provider,e.model].filter(Boolean).map(escapeHTML).join(' · ')}</small>${code?`<small class="telemetry-event-code"><code>${escapeHTML(code)}</code></small>`:''}</div></article>`;
 }
 function traceArtifactPreviewHTML(event){
   if(event.category!=='artifact'||event.name!=='artifact.published')return '';

@@ -65,3 +65,18 @@ test('only a later dispatch of the same LOOP retires earlier gates, including ch
   assert.ok(list.querySelector('details.ap-history [data-open-logs="child"]'), 'a completed rerun still supersedes the old gate');
   assert.equal(list.querySelector('[data-ap-select="ui"]').checked, false, 'selection does not transfer to a new attempt');
 });
+
+test('the gate trace shows who acted even when the operator differs from the owner', async t => {
+  const app = await loadApp();
+  t.after(app.close);
+  const render = (name, id) => app.evaluate(`(() => {
+    state.data.users=[{id:7,loginName:'owner'},{id:8,loginName:'reviewer',chineseName:'验收 <A>'}];
+    return telemetryItemHTML({category:'verification',name:${JSON.stringify(name)},actorUserId:${id},
+      nodeId:'gate',timestamp:'2026-10-01T00:00:00Z',message:'decision'});
+  })()`);
+  for (const name of ['gate.approved','gate.rejected']) {
+    assert.match(render(name, 8), /reviewer\(验收 &lt;A&gt;\)/);
+    assert.match(render(name, 9), /#9/);
+    assert.doesNotMatch(render(name, undefined), /reviewer|owner|操作人/);
+  }
+});

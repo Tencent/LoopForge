@@ -283,10 +283,18 @@ func compactProgressText(value string) string {
 	return string(runes[:half]) + "\n…[stream truncated]…\n" + string(runes[len(runes)-half:])
 }
 
-func appendControlTelemetry(r *domain.Run, nodeID, name, message string) {
+func appendControlTelemetry(r *domain.Run, nodeID, name, message string) *domain.TelemetryEvent {
 	now := time.Now().UTC()
 	r.TelemetrySequence++
 	r.Telemetry = append(r.Telemetry, domain.TelemetryEvent{ID: fmt.Sprintf("obs-%d", now.UnixNano()), RunID: r.ID, NodeID: nodeID, Sequence: r.TelemetrySequence, Timestamp: now, Category: "verification", Name: name, Phase: "finish", Level: "info", Message: message})
+	return &r.Telemetry[len(r.Telemetry)-1]
+}
+
+// Store the actor on the decision trace in the same write as the node change.
+// Keep it out of the operator's note and downstream agent inputs.
+func (e *Engine) recordGateDecision(r *domain.Run, nodeID, name, message string, actorUserID int64) {
+	e.event(r, nodeID, name, message)
+	appendControlTelemetry(r, nodeID, name, message).ActorUserID = actorUserID
 }
 
 func (e *Engine) NodeKnowledgeReads(runID, nodeID string, attempt int) []domain.KnowledgeRead {

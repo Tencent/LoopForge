@@ -309,6 +309,9 @@ type TokenUsage struct {
 }
 
 type TelemetryEvent struct {
+	// ActorUserID identifies the account that made a manual gate decision.
+	// A configured approver or run owner need not have acted.
+	ActorUserID    int64             `json:"actorUserId,omitempty"`
 	SpecVersion    string            `json:"specVersion"`
 	ID             string            `json:"id"`
 	RunID          string            `json:"runId"`
