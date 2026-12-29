@@ -2141,8 +2141,13 @@ func (r *RunsRepo) QueryRunTelemetry(runID, nodeID, adapter string, after, befor
 	}
 	if r.isMySQL() {
 		nodeWhere, nodeArgs := r.nodeIDFilter("$.nodeId", nodeID)
-		adapterFilter := adapterSQLFilter(adapter)
-		raws, hasMore, err := r.queryJSONSeqPage("run_telemetry", runID, nodeWhere, nodeArgs, adapterFilter, after, before, afterSet, beforeSet, limit)
+		page := func(filter sqlFilter) ([][]byte, bool, error) {
+			return r.queryJSONSeqPage("run_telemetry", runID, nodeWhere, nodeArgs, filter, after, before, afterSet, beforeSet, limit)
+		}
+		raws, hasMore, err := page(adapterSQLFilter(adapter))
+		if missingObservationColumn(err) {
+			raws, hasMore, err = page(adapterFilterFor(adapter, payloadAdapterSQL))
+		}
 		if err != nil {
 			return TelemetryPage{}, err
 		}
@@ -2175,19 +2180,37 @@ type sqlFilter struct {
 	args   []any
 }
 
+// Keep these expressions in sync with migrations/001_run_obs_generated_columns.sql.
+// A missing generated column must not force callers to fetch full event payloads.
+const (
+	payloadAdapterSQL = "COALESCE(NULLIF(JSON_UNQUOTE(JSON_EXTRACT(payload, '$.source.adapter')), ''), 'unknown')"
+	payloadLevelSQL   = "COALESCE(NULLIF(JSON_UNQUOTE(JSON_EXTRACT(payload, '$.level')), ''), 'info')"
+)
+
+func missingObservationColumn(err error) bool {
+	var e *mysql.MySQLError
+	return err != nil && errors.As(err, &e) && e.Number == 1054 &&
+		(strings.Contains(e.Message, "'adapter'") || strings.Contains(e.Message, "'level'"))
+}
+
 // adapterSQLFilter filters on the MySQL generated `adapter` column.
 func adapterSQLFilter(adapter string) sqlFilter {
+	return adapterFilterFor(adapter, "adapter")
+}
+
+// Use only fixed SQL expressions for the field; values remain parameters.
+func adapterFilterFor(adapter, field string) sqlFilter {
 	switch strings.TrimSpace(adapter) {
 	case "", "all":
 		return sqlFilter{}
 	case "hooks":
-		return sqlFilter{clause: " AND adapter IN (?, ?)", args: []any{observability.AdapterHooks, observability.AdapterLegacyHooks}}
+		return sqlFilter{clause: " AND " + field + " IN (?, ?)", args: []any{observability.AdapterHooks, observability.AdapterLegacyHooks}}
 	case "otel":
-		return sqlFilter{clause: " AND adapter IN (?, ?)", args: []any{observability.AdapterOTEL, observability.AdapterLegacyOTEL}}
+		return sqlFilter{clause: " AND " + field + " IN (?, ?)", args: []any{observability.AdapterOTEL, observability.AdapterLegacyOTEL}}
 	case "live":
-		return sqlFilter{clause: " AND adapter NOT IN (?, ?, ?, ?)", args: []any{observability.AdapterHooks, observability.AdapterLegacyHooks, observability.AdapterOTEL, observability.AdapterLegacyOTEL}}
+		return sqlFilter{clause: " AND " + field + " NOT IN (?, ?, ?, ?)", args: []any{observability.AdapterHooks, observability.AdapterLegacyHooks, observability.AdapterOTEL, observability.AdapterLegacyOTEL}}
 	default:
-		return sqlFilter{clause: " AND adapter=?", args: []any{strings.TrimSpace(adapter)}}
+		return sqlFilter{clause: " AND " + field + "=?", args: []any{strings.TrimSpace(adapter)}}
 	}
 }
 
