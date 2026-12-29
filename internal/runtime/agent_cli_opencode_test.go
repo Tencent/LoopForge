@@ -375,3 +375,62 @@ func TestOpenCodeStepFinishStopAndObserverPaths(t *testing.T) {
 		}
 	})
 }
+
+func TestOpenCodeWorkspacePluginSetup(t *testing.T) {
+	cred := ProviderCredential{APIKey: "test", BaseURL: "https://example.test"}
+	cmd := CommandSpec{Provider: AgentCLIOpenCode, AgentCLI: AgentCLIOptions{Model: "m"}, PrivateHome: true, PrivateHomeKey: AgentCLIPrivateHomeKey(AgentCLIOpenCode, "qa"), Argv: []string{"opencode", "run", "hello"}, CredentialBindings: []CredentialBinding{BindAgentCLI}}
+	for _, mode := range []string{"local", "runner"} {
+		t.Run(mode, func(t *testing.T) {
+			w := t.TempDir()
+			home := WorkspaceAgentCLIHome(w, PrivateHomeName(cmd))
+			sb := &localSandbox{workspace: w, environment: map[string]string{}}
+			for range 2 {
+				var err error
+				if mode == "local" {
+					_, err = bindCommand(t.Context(), sb, w, cmd, RunCredentials{AgentCLI: map[string]ProviderCredential{AgentCLIOpenCode: cred}})
+				} else {
+					_, _, err = BindAgentCLICommand(sb, w, cmd, cred, cmd.Argv)
+				}
+				if err != nil {
+					t.Fatal(err)
+				}
+				if st, err := os.Stat(filepath.Join(home.Path(), openCodePluginNodeModules)); err != nil || !st.IsDir() {
+					t.Fatalf("missing prepared plugin directory: %v", err)
+				}
+				for _, entry := range openCodePluginDependencyFiles {
+					data, err := os.ReadFile(filepath.Join(home.Path(), entry.rel))
+					if err != nil || string(data) != entry.data {
+						t.Fatalf("%s: %s, %v", entry.rel, data, err)
+					}
+				}
+			}
+		})
+	}
+	for _, existing := range []string{"host", "plugins", "plugin", "package.json", "package-lock.json", "node_modules", "opencode.jsonc"} {
+		t.Run(existing, func(t *testing.T) {
+			home := WorkspaceAgentCLIHome(t.TempDir(), "agent")
+			if existing == "host" {
+				home = HostAgentCLIHome(t.TempDir())
+			} else {
+				path := filepath.Join(home.Path(), ".config", "opencode", existing)
+				if strings.Contains(existing, ".") {
+					if err := writeAgentCLIFile(home, filepath.Join(".config", "opencode", existing), []byte("{}")); err != nil {
+						t.Fatal(err)
+					}
+				} else if err := os.MkdirAll(path, 0700); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if _, _, err := ApplyAgentCLICredential(AgentCLIOpenCode, cred, cmd.AgentCLI, home, home.Path(), cmd.Argv); err != nil {
+				t.Fatal(err)
+			}
+			entries, err := os.ReadDir(filepath.Join(home.Path(), ".config", "opencode"))
+			if existing == "host" && os.IsNotExist(err) {
+				return
+			}
+			if err != nil || len(entries) != 1 || entries[0].Name() != existing {
+				t.Fatalf("unexpected config changes: %v, %v", entries, err)
+			}
+		})
+	}
+}

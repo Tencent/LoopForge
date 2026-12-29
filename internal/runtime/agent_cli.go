@@ -328,7 +328,8 @@ type AgentCLIHome struct {
 	Base string
 	// Rel is a local path below Base; every component must be a real
 	// directory and is created when missing.
-	Rel string
+	Rel       string
+	workspace bool // Private role HOME, prepared on the executing machine.
 }
 
 // HostAgentCLIHome is a HOME the control plane chose itself. Its parent is
@@ -341,7 +342,7 @@ func HostAgentCLIHome(home string) AgentCLIHome {
 // WorkspaceAgentCLIHome is the private HOME name below
 // <workspace>/.agentflow/private-home.
 func WorkspaceAgentCLIHome(workspace, name string) AgentCLIHome {
-	return AgentCLIHome{Base: workspace, Rel: filepath.Join(".agentflow", "private-home", name)}
+	return AgentCLIHome{Base: workspace, workspace: true, Rel: filepath.Join(".agentflow", "private-home", name)}
 }
 
 // Path is the HOME as a host path.
@@ -433,6 +434,11 @@ func ApplyAgentCLICredential(kind string, cred ProviderCredential, options Agent
 	}
 	switch kind {
 	case AgentCLIOpenCode:
+		if home.workspace {
+			if err := seedOpenCodePluginDependencies(home); err != nil {
+				return nil, nil, err
+			}
+		}
 		npm := map[string]string{AgentCLIProtocolChat: "@ai-sdk/openai-compatible", AgentCLIProtocolResponses: "@ai-sdk/openai", AgentCLIProtocolMessages: "@ai-sdk/anthropic"}[protocol]
 		endpoint := baseURL
 		if protocol == AgentCLIProtocolMessages && !strings.HasSuffix(endpoint, "/v1") {
