@@ -32,14 +32,22 @@ func MergeLatestIntegration(ctx context.Context, w, work, integrate, label strin
 		return c, nil
 	}
 	if _, err := C(ctx, w, "rev-parse", "--verify", "MERGE_HEAD"); err == nil {
-		_, _ = C(ctx, w, "add", "-A")
+		if err := stageChanges(ctx, w); err != nil {
+			return nil, err
+		}
 		DropSOPDeliverablesFromIndex(ctx, w)
 		if err := CommitStaged(ctx, w, labelled("LoopForge: resolve integration conflicts", label)); err != nil {
 			return nil, err
 		}
 	}
-	if s, _ := C(ctx, w, "status", "--porcelain"); strings.TrimSpace(s) != "" {
-		_, _ = C(ctx, w, "add", "-A")
+	status, err := C(ctx, w, "status", "--porcelain")
+	if err != nil {
+		return nil, err
+	}
+	if strings.TrimSpace(status) != "" {
+		if err := stageChanges(ctx, w); err != nil {
+			return nil, err
+		}
 		DropSOPDeliverablesFromIndex(ctx, w)
 		if err := CommitStaged(ctx, w, labelled("LoopForge: save scheduled LOOP work", label)); err != nil {
 			return nil, err
@@ -168,10 +176,12 @@ func DropSOPDeliverablesFromIndex(ctx context.Context, w string) {
 	}
 }
 
-// CommitStaged commits the index when it differs from HEAD.
+// CommitStaged commits staged changes or finishes a merge even if its tree matches HEAD.
 func CommitStaged(ctx context.Context, w, msg string) error {
 	if _, err := C(ctx, w, "diff", "--cached", "--quiet"); err == nil {
-		return nil
+		if _, err := C(ctx, w, "rev-parse", "--verify", "MERGE_HEAD"); err != nil {
+			return nil
+		}
 	}
 	_, err := C(ctx, w, "commit", "-m", msg, "--quiet")
 	return err

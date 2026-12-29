@@ -566,20 +566,24 @@ func (w *workspaceInspection) stageUntracked() error {
 	if err != nil {
 		return fmt.Errorf("list untracked files: %w", err)
 	}
+	if err := w.stageIncluded(out, "-N"); err != nil {
+		return fmt.Errorf("intent-add untracked files: %w", err)
+	}
+	return nil
+}
+
+func (w *workspaceInspection) stageIncluded(out []byte, mode string) error {
 	var files []string
 	for _, rel := range strings.Split(string(out), "\x00") {
-		rel = filepath.ToSlash(UnquoteLsFilesPath(rel))
 		if rel == "" || Excluded(rel) {
 			continue
 		}
-		files = append(files, rel)
+		files = append(files, ":(literal)"+rel)
 	}
 	if len(files) == 0 {
 		return nil
 	}
 	payload := strings.Join(files, "\x00") + "\x00"
-	if _, err := w.git(strings.NewReader(payload), "add", "-N", "--pathspec-from-file=-", "--pathspec-file-nul"); err != nil {
-		return fmt.Errorf("intent-add untracked files: %w", err)
-	}
-	return nil
+	_, err := w.git(strings.NewReader(payload), "add", mode, "--pathspec-from-file=-", "--pathspec-file-nul")
+	return err
 }
