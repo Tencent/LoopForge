@@ -258,10 +258,21 @@ func (e *Engine) applyWorkflowRunnerBinding(wf domain.WorkflowDefinition, execut
 	runnerID, source := strings.TrimSpace(execution.IssueRunnerID), "需求指定的执行机器"
 	if runnerID == "" {
 		binding, err := e.workflowRunnerBinding(wf, projectID)
-		if err != nil || binding.runnerID == "" {
+		if err != nil {
 			return err
 		}
-		runnerID, source = binding.runnerID, "「"+binding.step+"」绑定的执行机器"
+		// A one-off request can narrow automatic/default selection, but it
+		// cannot redirect a workflow already bound to a different runner.
+		if requested := execution.RequestedRunnerID; requested != "" {
+			if binding.runnerID != "" && binding.runnerID != requested {
+				return runnerConflictError("本次运行", binding.step)
+			}
+			runnerID, source = requested, "本次运行指定的执行机器"
+		} else if binding.runnerID != "" {
+			runnerID, source = binding.runnerID, "「"+binding.step+"」绑定的执行机器"
+		} else {
+			return nil
+		}
 	}
 	if execution.ExecutionPinned || execution.WorkflowRunnerPinned || execution.ParentRunID != "" || execution.WorkspaceRunID != "" {
 		if execution.ExecutionRunnerID != runnerID {

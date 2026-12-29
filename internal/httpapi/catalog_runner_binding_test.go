@@ -301,3 +301,125 @@ func TestIssueExecutionRunnerOverridesStepBinding(t *testing.T) {
 		t.Fatalf("after clearing, preflight = %v, want the step binding", out)
 	}
 }
+
+func TestDirectRunRunnerSelection(t *testing.T) {
+	f := cvBNewHTTPFixture(t)
+	f.e.ConfigureExecution("", "", 0, false)
+	project := domain.Project{ID: "direct", Name: "Direct", OwnerID: f.user.ID}
+	if err := f.s.PutProject(project); err != nil {
+		t.Fatal(err)
+	}
+	wf := domain.WorkflowDefinition{
+		ID: "direct-loop", Name: "Direct", ProjectID: project.ID, SandboxProfileID: repo.TestNativeSandboxID,
+		Nodes: []domain.WorkflowNode{{ID: "step", Type: "script", Script: "true"}},
+	}
+	if err := f.s.PutWorkflow(wf); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{"default-box", "test-box"} {
+		machine := domain.Runner{ID: id, Name: id, OwnerUserID: f.user.ID, OS: "linux", Status: domain.RunnerStatusOnline,
+			NativeSandboxAvailable: true, RunnerVersion: domain.RunnerVersionWorkspaceRootSettings}
+		if err := f.s.PutRunner(machine); err != nil {
+			t.Fatal(err)
+		}
+		if err := f.s.SetRunnerSharedProjects(id, f.user.ID, []string{project.ID}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := f.s.SetProjectDefaultRunner(f.user.ID, project.ID, "default-box"); err != nil {
+		t.Fatal(err)
+	}
+	req := map[string]string{"workflowId": wf.ID, "projectId": project.ID, "executionRunnerId": "test-box"}
+	post := func(path string, status int) []byte {
+		t.Helper()
+		rec := cvBRequest(t, f, http.MethodPost, path, req, true)
+		if rec.Code != status {
+			t.Fatalf("POST %s = %d, want %d: %.300s", path, rec.Code, status, rec.Body.String())
+		}
+		return rec.Body.Bytes()
+	}
+	preflight := func() (out struct{ Machine, Blocker string }) {
+		t.Helper()
+		if err := json.Unmarshal(post("/api/runs/preflight", 200), &out); err != nil {
+			t.Fatal(err)
+		}
+		return
+	}
+	start := func() domain.TelemetryContext {
+		t.Helper()
+		var run domain.Run
+		if err := json.Unmarshal(post("/api/runs", 201), &run); err != nil {
+			t.Fatal(err)
+		}
+		return run.ExecutionContext
+	}
+	if got := preflight(); got.Machine != "test-box" || got.Blocker != "" || len(f.s.Runs()) != 0 {
+		t.Fatalf("preflight = %+v", got)
+	}
+	if ec := start(); ec.ExecutionRunnerID != "test-box" || !ec.WorkflowRunnerPinned || ec.ExecutionPool != "" || ec.IssueRunnerID != "" {
+		t.Fatalf("explicit target = %+v", ec)
+	}
+	delete(req, "executionRunnerId")
+	if ec := start(); ec.ExecutionRunnerID != "default-box" || ec.WorkflowRunnerPinned {
+		t.Fatalf("default changed: %+v", ec)
+	}
+	if err := f.s.SetProjectRunnerPreference(f.user.ID, project.ID, "", domain.RunnerSelectionModeAuto); err != nil {
+		t.Fatal(err)
+	}
+	req["executionRunnerId"] = "test-box"
+	if ec := start(); ec.ExecutionRunnerID != "test-box" || ec.ExecutionPool != "" {
+		t.Fatalf("auto overrode target: %+v", ec)
+	}
+	delete(req, "executionRunnerId")
+	if ec := start(); ec.ExecutionPool != domain.ExecutionPoolProjectAuto {
+		t.Fatalf("auto preference lost: %+v", ec)
+	}
+	req["executionRunnerId"] = "test-box"
+	before := len(f.s.Runs())
+	if got := preflight(); got.Blocker != "" || got.Machine != "test-box" {
+		t.Fatalf("preflight before revocation = %+v", got)
+	}
+	if err := f.s.SetRunnerSharedProjects("test-box", f.user.ID, nil); err != nil {
+		t.Fatal(err)
+	}
+	post("/api/runs", 403)
+	if preflight().Blocker == "" {
+		t.Fatal("revoked runner passed preflight")
+	}
+	if err := f.s.SetRunnerSharedProjects("test-box", f.user.ID, []string{project.ID}); err != nil {
+		t.Fatal(err)
+	}
+	wf, _ = f.s.Workflow(wf.ID)
+	wf.Nodes[0].ExecutionRunnerID = "test-box"
+	if err := f.s.PutWorkflow(wf); err != nil {
+		t.Fatal(err)
+	}
+	if got := preflight(); got.Blocker != "" || got.Machine != "test-box" {
+		t.Fatalf("matching step rejected: %+v", got)
+	}
+	machine, _ := f.s.Runner("test-box")
+	machine.Status = domain.RunnerStatusOffline
+	if err := f.s.PutRunner(machine); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(preflight().Blocker, "离线") {
+		t.Fatal("offline runner should block preflight")
+	}
+	post("/api/runs", http.StatusConflict)
+	req["executionRunnerId"] = "default-box"
+	if !strings.Contains(preflight().Blocker, "不同的执行机器") {
+		t.Fatal("conflicting step passed preflight")
+	}
+	post("/api/runs", 409)
+	req["executionRunnerId"] = " "
+	post("/api/runs/preflight", 400)
+	req["executionRunnerId"] = "default-box"
+	if rec := cvBRequest(t, f, http.MethodPost, "/api/runs", req, false); rec.Code != 403 {
+		t.Fatalf("unidentified request = %d, want 403", rec.Code)
+	}
+	delete(req, "projectId")
+	post("/api/runs", 400)
+	if len(f.s.Runs()) != before {
+		t.Fatal("rejected request created a run")
+	}
+}

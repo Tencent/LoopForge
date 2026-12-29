@@ -97,3 +97,22 @@ func TestIssueSaveContractOffersSOPMode(t *testing.T) {
 		t.Fatal("undocumented sopMode accepted")
 	}
 }
+
+func TestRunsStartRunner(t *testing.T) {
+	for _, op := range application.PublicOperations() {
+		if op.Name != "runs_start" {
+			continue
+		}
+		body := contractObject(contractObject(ToolInputSchema(op)["properties"])["body"])
+		if contractObject(contractObject(body["properties"])["executionRunnerId"])["type"] != "string" {
+			t.Fatal("missing executionRunnerId")
+		}
+		for _, args := range []map[string]any{{"workflowId": "w"}, {"workflowId": "w", "projectId": "p", "executionRunnerId": "r"}} {
+			if err := ValidateToolInput(op, map[string]any{"body": args}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return
+	}
+	t.Fatal("runs_start missing")
+}

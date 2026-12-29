@@ -3568,6 +3568,10 @@ paths:
                   type: string
                 projectId:
                   type: string
+                executionRunnerId:
+                  type: string
+                  minLength: 1
+                  description: Select an authorized project runner for this run only. Requires projectId and an identified user. Must match any step, role or workspace binding. Omit for normal scheduling.
                 repositoryId:
                   type: string
                   description: Repository in the chosen project. An explicit empty string selects the task workspace. A built-in workflow uses the configured project default when this field is omitted.
@@ -3580,6 +3584,8 @@ paths:
           $ref: "#/components/responses/Unauthorized"
         "403":
           $ref: "#/components/responses/Forbidden"
+        "409":
+          $ref: "#/components/responses/Conflict"
   /api/runs/preflight:
     post:
       tags: [Runs]
@@ -3597,6 +3603,10 @@ paths:
                   type: string
                 projectId:
                   type: string
+                executionRunnerId:
+                  type: string
+                  minLength: 1
+                  description: Select an authorized project runner for this run only. Requires projectId and an identified user. Must match any step, role or workspace binding. Omit for normal scheduling.
                 repositoryId:
                   type: string
       responses:
