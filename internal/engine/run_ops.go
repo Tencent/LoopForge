@@ -746,38 +746,25 @@ func (e *Engine) ResumePaused(runID, humanContext string, expected ...NodeExpect
 
 // ResumePausedContext retains workspace ownership while restoring a paused LOOP.
 func (e *Engine) ResumePausedContext(ctx context.Context, runID, humanContext string, expected ...NodeExpectation) error {
-	r, ok := e.repo.RunState(runID)
+	r, ok := readSOPState(ctx, runID, e.repo.RunState)
 	if !ok {
 		return fmt.Errorf("run not found")
 	}
 	if err := checkNodeExpectation(r, expected); err != nil {
 		return err
 	}
-	if r.Status == "waiting" && r.PauseRequested {
-		// A parent may resume its children before the final, locked decision.
-		// Do not restart them if the parent still has an unconfirmed writer.
-		if !resumeChildrenAfterAdmission(r) && len(childRunIDs(r)) > 0 {
-			if err := e.checkPausedRunnerTasks(r); err != nil {
-				return err
-			}
+	var children []domain.Run
+	if r.Status == "waiting" && r.PauseRequested && len(childRunIDs(r)) > 0 {
+		var err error
+		children, err = e.pausedSOPChildren(ctx, r, make(map[string]bool))
+		if err != nil {
+			return err
 		}
-		for _, nr := range r.Nodes {
-			if !isUserPausedNode(nr) || nr.ChildRunID == "" {
-				continue
-			}
-			child, ok := e.repo.RunState(nr.ChildRunID)
-			if !ok || !child.PauseRequested {
-				continue
-			}
-			switch child.Status {
-			case "running":
-				return fmt.Errorf("子 LOOP %s 仍在停止当前任务，请稍后再继续", child.ID)
-			case "waiting":
-				if !resumeChildrenAfterAdmission(r) {
-					if err := e.ResumePausedContext(ctx, child.ID, humanContext); err != nil {
-						return fmt.Errorf("继续子 LOOP %s：%w", child.ID, err)
-					}
-				}
+	}
+	for _, child := range children {
+		if !e.ShouldDeferRestoreUntilAdmitted(child) {
+			if err := e.RestoreConversationWorkspaceIfNeeded(ctx, child.ID); err != nil {
+				return fmt.Errorf("继续子 LOOP %s：%w", child.ID, err)
 			}
 		}
 	}
@@ -786,7 +773,55 @@ func (e *Engine) ResumePausedContext(ctx context.Context, runID, humanContext st
 			return err
 		}
 	}
+	for _, child := range children {
+		if err := e.resumePaused(child.ID, humanContext); err != nil {
+			return fmt.Errorf("继续子 LOOP %s：%w", child.ID, err)
+		}
+	}
 	return e.resumePaused(runID, humanContext, expected...)
+}
+
+// Paused branches share one checkout. Check the entire tree for old writers
+// before resuming any branch. Children whose parent must first be admitted
+// are checked too, but executeSOPNode will resume them after admission.
+func (e *Engine) pausedSOPChildren(ctx context.Context, run domain.Run, seen map[string]bool) ([]domain.Run, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if seen[run.ID] {
+		return nil, fmt.Errorf("子 LOOP %s 被重复引用", run.ID)
+	}
+	seen[run.ID] = true
+	if err := e.checkPausedRunnerTasks(run); err != nil {
+		return nil, err
+	}
+	var children []domain.Run
+	for _, nr := range run.Nodes {
+		if !isUserPausedNode(nr) || nr.ChildRunID == "" {
+			continue
+		}
+		child, err := e.repo.RunWithNodes(nr.ChildRunID)
+		if err != nil {
+			return nil, fmt.Errorf("读取子 LOOP %s：%w", nr.ChildRunID, err)
+		}
+		if !child.PauseRequested {
+			continue
+		}
+		switch child.Status {
+		case "running":
+			return nil, fmt.Errorf("子 LOOP %s 仍在停止当前任务，请稍后再继续", child.ID)
+		case "waiting":
+			nested, err := e.pausedSOPChildren(ctx, child, seen)
+			if err != nil {
+				return nil, fmt.Errorf("继续子 LOOP %s：%w", child.ID, err)
+			}
+			if !resumeChildrenAfterAdmission(run) {
+				children = append(children, nested...)
+				children = append(children, child)
+			}
+		}
+	}
+	return children, nil
 }
 
 func resumeChildrenAfterAdmission(run domain.Run) bool {

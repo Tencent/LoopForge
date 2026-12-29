@@ -3,6 +3,7 @@ package engine
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -13,7 +14,35 @@ import (
 	"gorm.io/gorm"
 )
 
+type sopReadFault struct {
+	table, id          string
+	at                 int
+	persistent, paused bool
+}
+
 func TestSOPReattachAfterTransientChildRead(t *testing.T) {
+	for name, fault := range map[string]sopReadFault{
+		"parent":   {table: "runs", id: "root", at: 1},
+		"workflow": {table: "workflows", id: "review", at: 1},
+		"reattach": {table: "runs", id: "original", at: 1},
+		"poll":     {table: "runs", id: "original", at: 2},
+		"handoff":  {table: "runs", id: "original", at: 3},
+	} {
+		t.Run(name, func(t *testing.T) { testSOPChildRead(t, fault) })
+	}
+}
+
+func TestSOPPersistentReadFailureKeepsChild(t *testing.T) {
+	for name, fault := range map[string]sopReadFault{
+		"workflow":               {table: "workflows", id: "review", at: 1, persistent: true},
+		"handoff":                {table: "run_artifacts", id: "original", at: 1, persistent: true},
+		"resume after admission": {table: "run_artifacts", id: "original", at: 1, persistent: true, paused: true},
+	} {
+		t.Run(name, func(t *testing.T) { testSOPChildRead(t, fault) })
+	}
+}
+
+func testSOPChildRead(t *testing.T, fault sopReadFault) {
 	s, err := repo.OpenTest()
 	if err != nil {
 		t.Fatal(err)
@@ -28,12 +57,16 @@ func TestSOPReattachAfterTransientChildRead(t *testing.T) {
 	if err := s.PutWorkflow(workflow); err != nil {
 		t.Fatal(err)
 	}
-	invoke := domain.WorkflowNode{ID: "call", Type: "sop", SOPWorkflowID: workflow.ID, MaxAttempts: 2}
+	invoke := domain.WorkflowNode{ID: "call", Type: "sop", SOPWorkflowID: workflow.ID, MaxAttempts: 2, RejectTo: "prepare"}
 	parent := domain.Run{
 		ID: "root", WorkflowID: "deploy", Status: "running",
-		WorkflowSnapshot: domain.WorkflowDefinition{ID: "deploy", Nodes: []domain.WorkflowNode{invoke}},
+		WorkflowSnapshot: domain.WorkflowDefinition{
+			ID: "deploy", Nodes: []domain.WorkflowNode{{ID: "prepare", Type: "approval"}, invoke},
+			Edges: []domain.WorkflowEdge{{Source: "prepare", Target: invoke.ID, When: "success"}},
+		},
 		Nodes: map[string]*domain.NodeRun{
-			"call": {NodeID: "call", Status: "running", Attempt: 1, ChildRunID: "original"},
+			"prepare": {NodeID: "prepare", Status: "succeeded", Attempt: 1},
+			"call":    {NodeID: "call", Status: "running", Attempt: 1, ChildRunID: "original"},
 		},
 	}
 	child := domain.Run{
@@ -41,15 +74,28 @@ func TestSOPReattachAfterTransientChildRead(t *testing.T) {
 		ExecutionContext: domain.TelemetryContext{ParentRunID: parent.ID, ParentNodeID: invoke.ID},
 		Nodes:            map[string]*domain.NodeRun{"check": {NodeID: "check", Status: "succeeded", Attempt: 1}},
 	}
+	if fault.paused {
+		parent.Nodes[invoke.ID].Activity = resumePausedChildActivity
+		child.Status, child.PauseRequested = "waiting", true
+		child.Nodes["check"].Status, child.Nodes["check"].Activity = "waiting_approval", "已由用户暂停"
+	} else {
+		appendArtifact(&child, "check", 1, "report", "report.md", "text/markdown", []byte("ready"))
+	}
 	for _, run := range []domain.Run{parent, child} {
 		if err := s.PutRun(run); err != nil {
 			t.Fatal(err)
 		}
 	}
-	fault := false
+	reads := 0
 	if err := s.DB.Callback().Query().After("gorm:query").Register("test:child_reattach", func(q *gorm.DB) {
-		if !fault && q.Statement.Table == "runs" && len(q.Statement.Vars) > 0 && q.Statement.Vars[0] == child.ID {
-			fault = true
+		if fault.table == "run_artifacts" && len(q.Statement.Selects) != 0 {
+			return // only fail reads of the artifact bodies, not metadata
+		}
+		if q.Statement.Table == fault.table && len(q.Statement.Vars) > 0 && q.Statement.Vars[0] == fault.id {
+			reads++
+			if !fault.persistent && reads != fault.at {
+				return
+			}
 			q.AddError(errors.New("temporary read error"))
 		}
 	}); err != nil {
@@ -59,11 +105,45 @@ func TestSOPReattachAfterTransientChildRead(t *testing.T) {
 	defer cancel()
 	e.executeSOPNode(ctx, parent.ID, parent.WorkflowSnapshot, invoke, 1, 0)
 	got, ok := s.RunState(parent.ID)
-	if !ok || !fault {
-		t.Fatalf("parent found=%v, fault injected=%v", ok, fault)
+	if !ok || reads < fault.at {
+		t.Fatalf("parent found=%v, child reads=%d, want at least %d", ok, reads, fault.at)
 	}
 	step := got.Nodes[invoke.ID]
+	if fault.persistent {
+		if step.Status != "failed" || step.Attempt != 1 || step.ChildRunID != child.ID || !strings.Contains(step.Error, fault.id) ||
+			len(got.Artifacts) != 0 || got.Nodes["prepare"].Status != "succeeded" || childRunsOf(s, parent.ID) != 1 {
+			t.Fatalf("after read failure: status=%s child=%s error=%q artifacts=%d upstream=%s children=%d", step.Status, step.ChildRunID, step.Error, len(got.Artifacts), got.Nodes["prepare"].Status, childRunsOf(s, parent.ID))
+		}
+		return
+	}
+	if len(got.Artifacts) != 1 || got.Artifacts[0].Content != "ready" {
+		t.Errorf("expected one complete handoff, got %+v", got.Artifacts)
+	}
 	if step.Status != "succeeded" || step.ChildRunID != child.ID || childRunsOf(s, parent.ID) != 1 {
 		t.Fatalf("after transient read: status=%q child=%q runs=%d err=%q", step.Status, step.ChildRunID, childRunsOf(s, parent.ID), step.Error)
+	}
+}
+
+func TestSOPPollingReadErrorKeepsLiveChildUntilCanceled(t *testing.T) {
+	e, st := newRecoveryEngine(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	if err := st.PutRun(domain.Run{ID: "live", Status: "running"}); err != nil {
+		t.Fatal(err)
+	}
+	reads := 0
+	if err := st.DB.Callback().Query().After("gorm:query").Register("test:sop_poll", func(q *gorm.DB) {
+		if q.Statement.Table == "runs" && len(q.Statement.Vars) > 0 && q.Statement.Vars[0] == "live" {
+			reads++
+			q.AddError(errors.New("transient poll error"))
+			if reads == 2 {
+				cancel()
+			}
+		}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.waitChildRun(ctx, "root", "live"); !errors.Is(err, context.Canceled) || reads != 2 {
+		t.Fatalf("polling returned %v after %d reads", err, reads)
 	}
 }

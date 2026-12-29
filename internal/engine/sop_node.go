@@ -28,6 +28,33 @@ func (e sopArtifactWriteError) Is(target error) bool {
 	return target == errSOPArtifactWrite
 }
 
+// A failed setup or handoff says nothing about the outcome of an existing
+// child. Automatic retry and upstream rework would both clear its binding.
+type sopBindingError struct{ error }
+
+func (e sopBindingError) Unwrap() error { return e.error }
+
+func isSOPBindingError(err error) bool {
+	var binding sopBindingError
+	return errors.As(err, &binding)
+}
+
+// These aggregate reads return false for both absence and storage errors.
+// Retry only the read, never a start, resume or other control decision.
+func readSOPState[T any](ctx context.Context, id string, load func(string) (T, bool)) (T, bool) {
+	for attempt := 1; ; attempt++ {
+		state, ok := load(id)
+		if ok || attempt == 3 {
+			return state, ok
+		}
+		select {
+		case <-ctx.Done():
+			return state, false
+		case <-time.After(200 * time.Millisecond):
+		}
+	}
+}
+
 func (e *Engine) executeSOPNode(ctx context.Context, runID string, wf domain.WorkflowDefinition, node domain.WorkflowNode, attempt, generation int) {
 	fail := func(err error) {
 		if err == nil {
@@ -36,26 +63,31 @@ func (e *Engine) executeSOPNode(ctx context.Context, runID string, wf domain.Wor
 		if ctx.Err() != nil {
 			return
 		}
-		e.nodeFailedAt(runID, node, attempt, generation, err, nodeRejects(node))
+		e.nodeFailedAt(runID, node, attempt, generation, err, nodeRejects(node) && !isSOPBindingError(err))
 	}
-	parent, ok := e.repo.RunState(runID)
+	keepChild := func(err error) { fail(sopBindingError{err}) }
+	parent, ok := readSOPState(ctx, runID, e.repo.RunState)
 	if !ok {
-		fail(fmt.Errorf("parent run disappeared"))
+		keepChild(fmt.Errorf("could not read parent run %s", runID))
 		return
+	}
+	setupFailed := fail
+	if nr := parent.Nodes[node.ID]; nr != nil && nr.ChildRunID != "" {
+		setupFailed = keepChild
 	}
 	lang := locale.Language(parent.ExecutionContext.Language)
 	childID := strings.TrimSpace(node.SOPWorkflowID)
 	if childID == "" {
-		fail(errors.New(lang.Text("LOOP 节点未选择要跑的流程", "Select a child LOOP for this node.")))
+		setupFailed(errors.New(lang.Text("LOOP 节点未选择要跑的流程", "Select a child LOOP for this node.")))
 		return
 	}
 	if err := e.guardSOPCycle(parent, childID); err != nil {
-		fail(err)
+		setupFailed(err)
 		return
 	}
-	childWorkflow, found := e.repo.Workflow(childID)
+	childWorkflow, found := readSOPState(ctx, childID, e.repo.Workflow)
 	if !found {
-		fail(fmt.Errorf(lang.Text("LOOP 流程 %q 不存在", "Child LOOP %q was not found."), childID))
+		setupFailed(fmt.Errorf(lang.Text("LOOP 流程 %q 不存在", "Child LOOP %q was not found."), childID))
 		return
 	}
 	parentProject := strings.TrimSpace(parent.ExecutionContext.ProjectID)
@@ -63,14 +95,14 @@ func (e *Engine) executeSOPNode(ctx context.Context, runID string, wf domain.Wor
 		parentProject = strings.TrimSpace(parent.WorkflowSnapshot.ProjectID)
 	}
 	if !nestedLOOPVisibleFor(childWorkflow, parent.WorkflowSnapshot, parentProject) {
-		fail(errors.New(lang.Text("只能在当前项目运行其私有 LOOP", "Run private LOOPs only in their own project.")))
+		setupFailed(errors.New(lang.Text("只能在当前项目运行其私有 LOOP", "Run private LOOPs only in their own project.")))
 		return
 	}
 	// A LOOP node does not acquire a sandbox itself. Restore the checkout
 	// before its child can start in it.
 	if !parent.WorkspaceCleanedAt.IsZero() {
 		if err := e.restoreCheckpointForExecution(ctx, parent, nil); err != nil {
-			fail(err)
+			setupFailed(err)
 			return
 		}
 	}
@@ -146,7 +178,7 @@ func (e *Engine) executeSOPNode(ctx context.Context, runID string, wf domain.Wor
 	} else {
 		if nr := parent.Nodes[node.ID]; nr != nil && isResumePausedChildActivity(nr.Activity) && child.Status == "waiting" && child.PauseRequested {
 			if err := e.ResumePausedContext(ctx, child.ID, nr.Feedback); err != nil {
-				fail(fmt.Errorf(lang.Text("继续子 LOOP %s：%w", "Resume child LOOP %s: %w"), child.ID, err))
+				keepChild(fmt.Errorf(lang.Text("继续子 LOOP %s：%w", "Resume child LOOP %s: %w"), child.ID, err))
 				return
 			}
 		}
@@ -291,8 +323,10 @@ func (e *Engine) waitChildRun(ctx context.Context, parentID, childID string, lan
 	if len(languages) > 0 {
 		lang = languages[0]
 	}
-	ticker := time.NewTicker(200 * time.Millisecond)
+	const poll = 200 * time.Millisecond
+	ticker := time.NewTicker(poll)
 	defer ticker.Stop()
+	delay := poll
 	for {
 		select {
 		case <-ctx.Done():
@@ -307,15 +341,38 @@ func (e *Engine) waitChildRun(ctx context.Context, parentID, childID string, lan
 				_ = e.Cancel(childID)
 				return domain.Run{}, errors.New(lang.Text("父流程已取消", "Parent LOOP was canceled."))
 			}
-			// Poll without artifact bodies; the handoff reads them once.
-			child, ok := e.repo.RunProgress(childID)
-			if !ok {
+			// A failed poll must not unbind an existing child. It may still be
+			// writing to the parent's checkout.
+			status, found, err := e.repo.ReadRunStatus(ctx, childID)
+			if err != nil {
+				if delay == poll && ctx.Err() == nil {
+					log.Printf("cannot read child LOOP %s status, retrying: %v", childID, err)
+				}
+				delay = min(2*delay, 2*time.Second)
+				ticker.Reset(delay)
+				continue
+			}
+			if delay != poll {
+				delay = poll
+				ticker.Reset(poll)
+			}
+			if !found {
 				return domain.Run{}, errors.New(lang.Text("子 LOOP 运行消失", "Child LOOP run was not found."))
 			}
+			if !domain.TerminalRunStatus(status) {
+				continue
+			}
+			if status != "succeeded" {
+				return domain.Run{ID: childID, Status: status}, nil
+			}
+			// Retry only the handoff. An unreadable artifact must never cause a
+			// successful child to run again, even with attempts left.
+			child, ok := readSOPState(ctx, childID, e.repo.RunState)
+			if !ok {
+				return domain.Run{}, sopBindingError{fmt.Errorf(lang.Text("读取子 LOOP %s 的产物失败", "Could not read artifacts from child LOOP %s."), childID)}
+			}
+			// A manual replay may have started between the two reads.
 			if domain.TerminalRunStatus(child.Status) {
-				if child, ok = e.repo.RunState(childID); !ok {
-					return domain.Run{}, fmt.Errorf(lang.Text("读取子 LOOP %s 的产物失败", "Could not read artifacts from child LOOP %s."), childID)
-				}
 				return child, nil
 			}
 		}
