@@ -141,7 +141,21 @@ const { createDOM } = require('./hui_fake_dom');
 
   const trendHTML = api.evoSOPDetailHTML({ workflowId: 'wf-bug', tab: 'trend', scope: 'versions', metric: 'score', fileIndex: 0, diffMode: 'split', detail: detailPayload });
   assert.doesNotMatch(trendHTML, /evo-sop-config-bar/, 'detail view must not show redundant config bar');
-  assert.match(trendHTML, /v3 生效中/);
+  assert.match(trendHTML, /v3 当前版本/);
+
+  // A new draft already has a current version, even before its first run or release.
+  const draftHTML = api.evoSOPDetailHTML({
+    workflowId: 'draft', tab: 'trend', scope: 'versions', metric: 'score',
+    detail: {
+      workflowId: 'draft', currentVersion: 'v1', stage: 'monitor', latestMetrics: { runs: 0 },
+      versions: [{ version: 'v1', current: true, metrics: { runs: 0 } }],
+    },
+  });
+  assert.match(draftHTML, /v1 当前版本/);
+  assert.match(draftHTML, /data-evo-sop-scope="versions"[^>]*>版本历史</);
+  assert.match(draftHTML, />当前版本</);
+  assert.doesNotMatch(draftHTML, /生效中|历史正式版本/);
+
   assert.match(trendHTML, /LOOP 评分/);
   assert.match(trendHTML, /平均 Token/);
   assert.match(trendHTML, /平均工具调用/);
