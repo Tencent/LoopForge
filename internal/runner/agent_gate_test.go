@@ -15,6 +15,49 @@ import (
 	flowruntime "agentflow/internal/runtime"
 )
 
+func TestTaskCompletionHonorsPendingTimeout(t *testing.T) {
+	for _, first := range []string{"timeout", "drain", "exit"} {
+		t.Run(first, func(t *testing.T) {
+			gate := make(chan flowruntime.AgentStop, 1)
+			gate <- flowruntime.AgentStop{Err: flowruntime.ErrAgentTimeout}
+			b := newEventBatcher(domain.RunnerTask{}, nil)
+			c := taskCompletion{gate: gate, drain: make(chan struct{})}
+			switch first {
+			case "timeout":
+				reason := <-gate
+				c.requestStop(b, &reason, false)
+			case "drain":
+				c.requestStop(b, nil, false)
+			}
+			if err := c.processError(b, nil, false); !errors.Is(err, flowruntime.ErrAgentTimeout) {
+				t.Fatalf("lost timeout when %s was selected first: %v", first, err)
+			}
+			if c.reclaimed || c.gate != nil || c.drain != nil || len(b.buf) != 1 || !strings.Contains(b.buf[0].Data, flowruntime.AgentTimeoutEvent) {
+				t.Fatalf("expected a single timeout report, got %+v", b.buf)
+			}
+		})
+	}
+}
+
+func TestTaskCompletionKeepsNaturalFailureAndCancellation(t *testing.T) {
+	b := newEventBatcher(domain.RunnerTask{}, nil)
+	gate := make(chan flowruntime.AgentStop, 1)
+	gate <- flowruntime.AgentStop{}
+	c := taskCompletion{gate: gate}
+	failure := errors.New("unexpected process exit")
+	if err := c.processError(b, failure, false); !errors.Is(err, failure) {
+		t.Fatalf("natural failure masked by a concurrent gate: %v", err)
+	}
+	c = taskCompletion{gate: gate}
+	if c.requestStop(b, nil, true) || c.reclaimed || c.gate != nil {
+		t.Fatal("drain reclaimed an interrupted task")
+	}
+	c = taskCompletion{gate: gate}
+	if !c.requestStop(b, nil, false) || !c.reclaimed || c.processError(b, context.Canceled, false) != nil {
+		t.Fatal("normal protocol drain was reported as failure")
+	}
+}
+
 func TestRunnerGateStopHostAndDocker(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) }))
 	defer server.Close()
