@@ -15,9 +15,10 @@ import (
 	"github.com/go-sql-driver/mysql"
 )
 
-func (e *Engine) waitApproval(runID string, node domain.WorkflowNode, msg string) {
+func (e *Engine) waitApproval(runID string, node domain.WorkflowNode, msg string, pin map[string]string) {
 	e.updateRun(runID, func(r *domain.Run) {
 		nr := r.Nodes[node.ID]
+		nr.DeliveryReview = pin
 		nr.Status = "waiting_approval"
 		nr.RecoveryState = domain.RunRecoveryNone
 		nr.FinishedAt = time.Now().UTC()

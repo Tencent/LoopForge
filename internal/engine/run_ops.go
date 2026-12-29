@@ -152,6 +152,10 @@ func (e *Engine) Pause(runID string) error {
 }
 
 func (e *Engine) Approve(runID, nodeID, humanContext string, expected ...NodeExpectation) error {
+	return e.ApproveReviewed(context.Background(), runID, nodeID, humanContext, nil, expected...)
+}
+
+func (e *Engine) ApproveReviewed(ctx context.Context, runID, nodeID, humanContext string, viewed map[string]string, expected ...NodeExpectation) error {
 	e.stateMu.Lock()
 	defer e.stateMu.Unlock()
 	r, ok := e.repo.RunState(runID)
@@ -204,6 +208,9 @@ func (e *Engine) Approve(runID, nodeID, humanContext string, expected ...NodeExp
 				return err
 			}
 		}
+	}
+	if err := e.verifyCodeApproval(ctx, r, wf, nodeID, viewed); err != nil {
+		return err
 	}
 	n.Status = "succeeded"
 	n.RouteDecision = routeDecision

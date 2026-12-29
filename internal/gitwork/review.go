@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"time"
@@ -71,23 +72,8 @@ func readReviewDiff(ctx context.Context, workspace *os.Root, path string, limit 
 	}
 	defer os.RemoveAll(snapshot)
 	args := []string{"diff", "--no-ext-diff", "--no-textconv", "--no-color", "--ignore-submodules=all", "--no-renames", sha, head, "--", "."}
-	args = append(args, ExcludePathspecs...)
-	for _, pattern := range []string{
-		"**/.agentflow/**", "**/.ssh/**", "**/.gnupg/**",
-		"**/.env", "**/.env.*", "**/.netrc", "**/.npmrc", "**/.git-credentials",
-		"**/.pypirc", "**/.dockercfg", "**/id_rsa", "**/id_ed25519", "**/mcporter.json",
-	} {
-		args = append(args, ":(exclude,glob,icase)"+pattern)
-	}
-	cmd := checkoutCommand(ctx, snapshot, snapshot, args...)
-	environment := cmd.Env[:0]
-	for _, entry := range cmd.Env {
-		if !strings.HasPrefix(entry, "GIT_") {
-			environment = append(environment, entry)
-		}
-	}
-	cmd.Env = append(environment, "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL="+os.DevNull, "GIT_ATTR_NOSYSTEM=1", "GIT_OPTIONAL_LOCKS=0",
-		"GIT_ALLOW_PROTOCOL=", "GIT_NO_LAZY_FETCH=1", "GIT_NO_REPLACE_OBJECTS=1")
+	args = append(args, reviewExclusions()...)
+	cmd := reviewCommand(ctx, snapshot, args...)
 	out, err := cmd.StdoutPipe()
 	if err != nil || cmd.Start() != nil {
 		return "", false, "diff_unavailable"
@@ -102,6 +88,31 @@ func readReviewDiff(ctx context.Context, workspace *os.Root, path string, limit 
 		return "", false, "diff_unavailable"
 	}
 	return strings.ToValidUTF8(string(data), ""), false, ""
+}
+
+func reviewExclusions() []string {
+	args := append([]string(nil), ExcludePathspecs...)
+	for _, pattern := range []string{
+		"**/.agentflow/**", "**/.ssh/**", "**/.gnupg/**",
+		"**/.env", "**/.env.*", "**/.netrc", "**/.npmrc", "**/.git-credentials",
+		"**/.pypirc", "**/.dockercfg", "**/id_rsa", "**/id_ed25519", "**/mcporter.json",
+	} {
+		args = append(args, ":(exclude,glob,icase)"+pattern)
+	}
+	return args
+}
+
+func reviewCommand(ctx context.Context, snapshot string, args ...string) *exec.Cmd {
+	cmd := checkoutCommand(ctx, snapshot, snapshot, args...)
+	environment := cmd.Env[:0]
+	for _, entry := range cmd.Env {
+		if !strings.HasPrefix(entry, "GIT_") {
+			environment = append(environment, entry)
+		}
+	}
+	cmd.Env = append(environment, "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL="+os.DevNull, "GIT_ATTR_NOSYSTEM=1", "GIT_OPTIONAL_LOCKS=0",
+		"GIT_ALLOW_PROTOCOL=", "GIT_NO_LAZY_FETCH=1", "GIT_NO_REPLACE_OBJECTS=1")
+	return cmd
 }
 
 func reviewBaseline(workspace *os.Root, gitDir string) (string, error) {
