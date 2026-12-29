@@ -172,7 +172,7 @@ func pushWorkBranch(ctx context.Context, workspace, branch, message string, requ
 			case <-time.After(time.Duration(attempt) * 2 * time.Second):
 			}
 		}
-		if _, pushErr = C(ctx, workspace, pushArgs...); pushErr == nil {
+		if _, pushErr = C(withGitAttempt(ctx, attempt+1), workspace, pushArgs...); pushErr == nil {
 			break
 		}
 		message := strings.ToLower(pushErr.Error())
@@ -182,12 +182,39 @@ func pushWorkBranch(ctx context.Context, workspace, branch, message string, requ
 			}
 			return "", fmt.Errorf("远程工作分支 %s 有本机没有的提交，拒绝覆盖（请检查是否有人手动推送过该分支）: %w", branch, pushErr)
 		}
+		if !isGitNetworkError(pushErr) {
+			break
+		}
 	}
 	if pushErr != nil {
 		return "", fmt.Errorf("push work branch %s: %w", branch, pushErr)
 	}
 	_, _ = C(ctx, workspace, "update-ref", trackingRef, head)
 	return head, nil
+}
+
+func isGitNetworkError(err error) bool {
+	if errors.Is(err, context.Canceled) {
+		return false
+	}
+	if err == nil {
+		return false
+	}
+	msg := strings.ToLower(err.Error())
+	for _, denied := range []string{"authentication", "permission denied", "access denied", "not authorized", "repository not found", "non-fast-forward", "remote rejected", "stale info", "403", "401", "certificate", "host key verification failed"} {
+		if strings.Contains(msg, denied) {
+			return false
+		}
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		return true
+	}
+	for _, s := range []string{"timed out", "timeout", "could not resolve host", "failed to connect", "connection reset", "network is unreachable", "tls connection", "tls handshake timeout", "gnutls_handshake() failed", "temporary failure in name resolution", "ssh_exchange_identification"} {
+		if strings.Contains(msg, s) {
+			return true
+		}
+	}
+	return false
 }
 
 // HasWork reports whether a checkout differs from its base branch: uncommitted

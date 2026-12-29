@@ -2,20 +2,84 @@ package gitwork
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"time"
 
 	"agentflow/internal/procwatch"
 )
 
+const (
+	GitNetworkTimeoutEnv     = "AGENTFLOW_GIT_NETWORK_TIMEOUT"
+	GitLowSpeedLimitEnv      = "AGENTFLOW_GIT_LOW_SPEED_LIMIT"
+	GitLowSpeedTimeEnv       = "AGENTFLOW_GIT_LOW_SPEED_TIME"
+	defaultGitNetworkTimeout = 60 * time.Second
+	defaultGitLowSpeedLimit  = 1024
+)
+
+func gitNetworkTimeout() time.Duration {
+	if d := procwatch.DurationEnv(GitNetworkTimeoutEnv, defaultGitNetworkTimeout); d > 0 {
+		return d
+	}
+	return defaultGitNetworkTimeout
+}
+
+func withGitNetworkTimeout(ctx context.Context, args []string) (context.Context, context.CancelFunc) {
+	if isGitPushArgs(args) {
+		if deadline, ok := ctx.Deadline(); ok && time.Until(deadline) <= gitNetworkTimeout() {
+			return ctx, func() {}
+		}
+		return context.WithTimeout(ctx, gitNetworkTimeout())
+	}
+	return ctx, func() {}
+}
+
+func isGitPushArgs(args []string) bool {
+	for i := 0; i < len(args); i++ {
+		switch args[i] {
+		case "-C", "-c", "--git-dir", "--work-tree", "--namespace", "--config-env":
+			i++
+		default:
+			if strings.HasPrefix(args[i], "-") {
+				continue
+			}
+			return args[i] == "push"
+		}
+	}
+	return false
+}
+
+func gitLowSpeedLimit() int {
+	if v, err := strconv.Atoi(strings.TrimSpace(os.Getenv(GitLowSpeedLimitEnv))); err == nil && v > 0 {
+		return v
+	}
+	return defaultGitLowSpeedLimit
+}
+
+func gitLowSpeedTime() int {
+	if v, err := strconv.Atoi(strings.TrimSpace(os.Getenv(GitLowSpeedTimeEnv))); err == nil && v > 0 {
+		return v
+	}
+	return max(1, int(gitNetworkTimeout()/time.Second))
+}
+
 // Run executes git with the context's host-scoped credential helper or SSH
 // key. Output is trimmed and redacted; on failure it is part of the error.
 func Run(ctx context.Context, workspace string, args ...string) (string, error) {
+	outerDeadline, _ := ctx.Deadline()
+	ctx, cancel := withGitNetworkTimeout(ctx, args)
+	ctx = context.WithValue(ctx, gitOuterDeadlineKey{}, outerDeadline)
+	defer cancel()
 	if run := workspaceExecutor(ctx); run != nil {
+		started := time.Now().UTC()
 		out, err := run(ctx, workspace, WorkspaceCommand{Args: args})
+		err = gitContextError(ctx, err)
+		recordGitDiagnostic(workspace, args, ctx, started, out, err)
 		return strings.TrimSpace(out), err
 	}
 	token := TokenFrom(ctx)
@@ -30,11 +94,15 @@ func Run(ctx context.Context, workspace string, args ...string) (string, error) 
 	}
 	defer closeHome()
 	cmd := command(ctx, workspace, sshEnv, args)
+	cmd.WaitDelay = time.Second
 	if home != "" {
 		cmd.Env = WithEnvValue(cmd.Env, "HOME", home)
 	}
+	started := time.Now().UTC()
 	out, err := cmd.CombinedOutput()
 	text := redactContextGitSecrets(ctx, Redact(strings.TrimSpace(string(out)), token))
+	err = gitContextError(ctx, err)
+	recordGitDiagnostic(workspace, args, ctx, started, text, err)
 	if err != nil {
 		if text != "" {
 			return text, fmt.Errorf("%w: %s", err, text)
@@ -43,6 +111,29 @@ func Run(ctx context.Context, workspace string, args ...string) (string, error) 
 	}
 	return text, nil
 }
+
+// PushNetworkArgs applies the same validated HTTP safeguards on host and sandbox.
+func PushNetworkArgs(args []string) []string {
+	if !isGitPushArgs(args) {
+		return args
+	}
+	return append([]string{"-c", fmt.Sprintf("http.lowSpeedLimit=%d", gitLowSpeedLimit()), "-c", fmt.Sprintf("http.lowSpeedTime=%d", gitLowSpeedTime())}, args...)
+}
+
+func gitContextError(ctx context.Context, err error) error {
+	if err != nil && ctx.Err() != nil {
+		return errors.Join(ctx.Err(), err)
+	}
+	return err
+}
+
+type gitOuterDeadlineKey struct{}
+type gitAttemptKey struct{}
+
+func withGitAttempt(ctx context.Context, attempt int) context.Context {
+	return context.WithValue(ctx, gitAttemptKey{}, attempt)
+}
+func gitAttempt(ctx context.Context) int { v, _ := ctx.Value(gitAttemptKey{}).(int); return v }
 
 // Settings that bound a clone, read on whichever host runs it (the platform or
 // an execution machine). See docs/deployment.md.
@@ -88,7 +179,8 @@ func command(ctx context.Context, workspace string, sshEnv map[string]string, ar
 	credential, endpoint, remote := httpCredentialForCommand(ctx, args)
 	authArgs := scopedHTTPAuthArgs(credential)
 	commandArgs := append([]string{"-c", "core.fsmonitor="}, authArgs...)
-	cmd := exec.CommandContext(ctx, "git", append(commandArgs, args...)...)
+
+	cmd := exec.CommandContext(ctx, "git", append(commandArgs, PushNetworkArgs(args)...)...)
 	cmd.Dir = dir
 	cmd.Env = WithEnvValue(Env(""), "PWD", dir)
 	if len(sshEnv) == 0 {

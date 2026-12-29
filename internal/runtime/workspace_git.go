@@ -42,10 +42,11 @@ func WithSandboxGit(ctx context.Context, sandbox Sandbox, credentials RunCredent
 		if docker {
 			guestDir = path.Join("/workspace", filepath.ToSlash(rel))
 		}
+		gitArgs := gitwork.PushNetworkArgs(git.Args)
 		command := CommandSpec{
 			WorkingDir: guestDir, Provider: "git", Stdin: git.Stdin, OwnProcessGroup: !docker,
 			Argv: append([]string{"git", "-c", "safe.directory=*", "-c", "core.hooksPath=" + os.DevNull,
-				"-c", "core.fsmonitor=", "-c", "core.pager=cat", "-c", "core.editor=true", "-c", "core.askPass="}, git.Args...),
+				"-c", "core.fsmonitor=", "-c", "core.pager=cat", "-c", "core.editor=true", "-c", "core.askPass="}, gitArgs...),
 		}
 		execution := unwrapSandbox(sandbox)
 		environment := map[string]string{
