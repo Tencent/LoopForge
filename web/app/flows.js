@@ -1207,7 +1207,9 @@ function renderAgentGateEditors(d){
             gate.commands=[newVal];
           }else{
             delete gate.scriptLanguage;
-            gate.commands=newVal.split('\n').map(s=>s.trim()).filter(Boolean);
+            // An unchanged script may have been saved as one command or
+            // as several fail-fast commands. Preserve that distinction.
+            if((gate.commands||[]).join('\n')!==newVal)gate.commands=newVal.split('\n');
           }
           renderAgentGateEditors(d);
           renderAgentSummary();

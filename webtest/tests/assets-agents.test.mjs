@@ -535,3 +535,26 @@ test('saving and reopening a Python gate keeps its language and indented script'
   assert.equal(gate.scriptLanguage, undefined);
   assert.deepEqual([...gate.commands], ['echo ok']);
 });
+
+test('role editor preserves literal shell content and existing command boundaries', async t => {
+  const app = await loadApp();
+  t.after(app.close);
+  app.evaluate("selectAgent({...clone(state.data.agents[0]), verification:[]}); renderAgentGovernance(state.agentDraft)");
+  const get = selector => app.document.querySelector(selector);
+  const save = () => {
+    get('#codeEditorSave').click();
+    return [...app.evaluate('agentGatesForSave(state.agentDraft.verification)[0].commands')];
+  };
+  const script = "cat <<'TXT'\n  keep\n\n  grep PASS  \nTXT\n";
+  get('#agentAddGate').click();
+  const open = () => get('button[data-editor-agent-gate="0"]').click();
+  for (const existing of [['grep -q PASS','test yes = yes'], [script], script.split('\n')]) {
+    app.evaluate("state.agentDraft.verification[0].commands=" + JSON.stringify(existing) + ";renderAgentGateEditors(state.agentDraft)");
+    open();
+    assert.deepEqual(save(), existing);
+    await settle(3);
+  }
+  open();
+  get('#codeEditorTextarea').value = script + 'echo done\n';
+  assert.equal(save().join('\n'), script + 'echo done\n');
+});

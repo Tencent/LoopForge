@@ -1833,49 +1833,6 @@ func clipHumanGateDetail(detail string) string {
 	return detail[:limit] + "…"
 }
 
-func verificationCommand(gate domain.VerificationGate, artifacts []domain.ArtifactContract) string {
-	if gate.ScriptLanguage != "python" {
-		return joinGateCommands(gate.Commands, artifacts)
-	}
-	// Python indentation and blank lines are significant. Do not apply shell
-	// command rewrites to Python source.
-	script := strings.Join(gate.Commands, "\n")
-	if strings.TrimSpace(script) == "" {
-		return ""
-	}
-	return "python3 -c " + shellSingleQuote(script)
-}
-
-// joinGateCommands binds each configured gate command against the node's
-// artifact contracts and joins them into a single script so the gate runs as
-// one shell/process invocation instead of one invocation per line. Running
-// each line as an independent `sh -lc` call previously broke any multi-line
-// construct a user wrote into a gate (if/for/function blocks, line
-// continuations, heredocs, ...) with confusing "unexpected end of file" /
-// "unexpected token" syntax errors, because a block that only makes sense as
-// a whole was split across unrelated shell invocations. Joining preserves
-// per-line bindings (artifact-aware grep, git diff excludes) while letting
-// multi-line control flow work as a normal shell script. `set -e` is
-// prepended for multi-command gates so the first failing statement still
-// aborts the remaining commands, matching the previous fail-fast behavior.
-func joinGateCommands(commands []string, artifacts []domain.ArtifactContract) string {
-	bound := make([]string, 0, len(commands))
-	for _, cmd := range commands {
-		trimmed := strings.TrimSpace(cmd)
-		if trimmed == "" {
-			continue
-		}
-		bound = append(bound, bindVerificationCommand(trimmed, artifacts))
-	}
-	if len(bound) == 0 {
-		return ""
-	}
-	if len(bound) == 1 {
-		return bound[0]
-	}
-	return "set -e\n" + strings.Join(bound, "\n")
-}
-
 // agentLoopSkipMessage explains why a failed iteration does not self-correct.
 // Only a gate configured with onFailure=loop retries; any other gate policy is
 // named, and a failure no gate decided (the executor itself failed) says so
