@@ -18,6 +18,7 @@ var (
 	transientFailure = regexp.MustCompile(`(?i)could not resolve (host|proxy)|temporary failure in name resolution|name or service not known|` +
 		`failed to connect|connection (reset|refused|timed out)|network is unreachable|operation (timed out|too slow)|` +
 		`TLS handshake timeout|SSL_ERROR_SYSCALL|empty reply from server|(recv|send) failure|unexpected (disconnect|EOF)|` +
+		`\bclient_loop: send disconnect: broken pipe\b|\bfatal: the remote end hung up unexpectedly\b|` +
 		`(returned error:|HTTP(/[0-9.]+)?) 50[234]\b`)
 )
 

@@ -80,6 +80,26 @@ func TestPushReportRetainsOnlyRedactedAttempts(t *testing.T) {
 	}
 }
 
+const sshDisconnect = "client_loop: send disconnect: Broken pipe\nfatal: the remote end hung up unexpectedly"
+
+func TestPushRetriesSSHDisconnect(t *testing.T) {
+	dir := t.TempDir()
+	cacheTestGit(t, dir, "init", "-q", "-b", "main")
+	calls := 0
+	ctx := WithWorkspaceExecutor(t.Context(), func(context.Context, string, WorkspaceCommand) (string, error) {
+		calls++
+		if calls == 1 {
+			return sshDisconnect, errors.New("exit status 128")
+		}
+		return "", nil
+	})
+	err := pushBranch(ctx, dir, dir, []string{"push", "origin", "HEAD"})
+	report := readPushReport(t, dir)
+	if err != nil || calls != 2 || len(report) != 2 || report[0].Classification != "network" || report[1].Classification != "success" {
+		t.Fatalf("calls=%d report=%+v err=%v", calls, report, err)
+	}
+}
+
 func TestPushHonorsCallerAndStopsOnRejection(t *testing.T) {
 	for _, value := range []string{"0", "-1s", "oops"} {
 		t.Setenv(networkTimeoutEnv, value)
@@ -91,7 +111,11 @@ func TestPushHonorsCallerAndStopsOnRejection(t *testing.T) {
 	defer cancel()
 	want, _ := ctx.Deadline()
 	dir := t.TempDir()
-	for _, message := range []string{"Authentication failed: connection reset", "remote rejected: connection reset", "non-fast-forward", "unknown failure"} {
+	for _, message := range []string{
+		"Authentication failed: connection reset", "remote rejected: connection reset", "non-fast-forward", "unknown failure",
+		"Permission denied (publickey).\n" + sshDisconnect, "[remote rejected] (pre-receive hook declined)\n" + sshDisconnect,
+		"non-fast-forward\n" + sshDisconnect, "write |1: broken pipe",
+	} {
 		calls := 0
 		execCtx := WithWorkspaceExecutor(ctx, func(call context.Context, _ string, _ WorkspaceCommand) (string, error) {
 			calls++

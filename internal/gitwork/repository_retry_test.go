@@ -74,6 +74,10 @@ func TestCacheRefreshStopsOnRemoteFailure(t *testing.T) {
 		attempts int
 	}{
 		{"The requested URL returned error: 503", 3},
+		{"client_loop: send disconnect: Broken pipe", 3},
+		{"fatal: the remote end hung up unexpectedly", 3},
+		{"Permission denied (publickey).\nfatal: the remote end hung up unexpectedly", 1},
+		{"write |1: broken pipe", 1},
 		{"Authentication failed: connection reset by peer", 1},
 		{"fatal: could not read Username", 1},
 		{"Permission denied (publickey).", 1},
