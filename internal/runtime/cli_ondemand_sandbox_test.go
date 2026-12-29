@@ -317,3 +317,73 @@ func TestSensitiveProcessEnvironmentKeyMatchesCredentialSuffixes(t *testing.T) {
 		}
 	}
 }
+
+func TestDockerConversationMountedNPMCLI(t *testing.T) {
+	for _, tc := range []struct{ engine, scenario string }{
+		{"claude-code", "shared"}, {"kimi", "shared"}, {"kimi", "incompatible"},
+		{"kimi", "in-image"}, {"kimi", "missing"}, {"codex", "bundled"},
+	} {
+		t.Run(tc.engine+"/"+tc.scenario, func(t *testing.T) {
+			t.Setenv("AGENTFLOW_RUNTIME_CLI_DIR", filepath.Join(t.TempDir(), "mounted cli"))
+			t.Setenv("AGENTFLOW_ISOLATED_IMAGE", "loopforge:fixture")
+			t.Setenv("NPM_TEST_LOG", filepath.Join(t.TempDir(), "npm.log"))
+			binary := conversationBinary(tc.engine)
+			t.Setenv("NPM_TEST_BIN", binary)
+			npm := genericFakeNPM
+			if tc.engine == "claude-code" {
+				npm = fakeNPM
+			}
+			t.Setenv("TEST_SCENARIO", tc.scenario)
+			t.Setenv("TEST_CLI_PROBE", dockerCLIProbe)
+			probe := filepath.Join(t.TempDir(), "version-probe")
+			t.Setenv("TEST_PROBE_LOG", probe)
+			useFakeCommands(t, map[string]string{"npm": npm, "docker": `#!/bin/sh
+set -eu
+for last do :; done
+case "$*" in
+  *"id -u; id -g"*) printf '1000\n1000\n' ;;
+  *loopforge-cli-available*) [ "$TEST_SCENARIO" = in-image ] || exit 127 ;;
+  inspect*) printf '%064d\n' 12 ;;
+  *loopforge-cli-version*)
+    case "$*" in *--user*) exit 1 ;; *"$TEST_MOUNTED_CLI"*) : ;; *) exit 1 ;; esac
+    touch "$TEST_PROBE_LOG"
+    [ "$TEST_SCENARIO" != incompatible ] || exit 126
+    echo 2.1.326 ;;
+  *loopforge-cli-setup*) test "$last" = "$TEST_MODE" ;;
+  *loopforge-cli-verify*)
+    if [ "$last" = "$NPM_TEST_BIN" ]; then
+      printf '/opt/fixture/%s\n' "$last"
+    else
+      sh -c "$TEST_CLI_PROBE" verify "$last"
+    fi ;;
+  *) exit 1 ;;
+esac
+`})
+			var mounted string
+			if tc.scenario != "missing" {
+				path, err := InstallOnDemandCLI(t.Context(), tc.engine)
+				if err != nil {
+					t.Fatal(err)
+				}
+				mounted = path
+			}
+			t.Setenv("TEST_MOUNTED_CLI", mounted)
+			mode, want := "install", "/opt/fixture/"+binary
+			if tc.scenario == "in-image" {
+				mode = "reuse"
+			} else if goruntime.GOOS == "linux" && tc.scenario == "shared" {
+				mode, want = "reuse", mounted
+			}
+			t.Setenv("TEST_MODE", mode)
+			s := &dockerSandbox{name: "box", started: true, dockerfile: domain.DockerfileDefinition{Content: IsolatedDockerfile}}
+			got, err := ensureConversationCLI(t.Context(), s, tc.engine, "/workspace/home")
+			if err != nil || got != want {
+				t.Fatalf("CLI = %q, want %q (%s): %v", got, want, mode, err)
+			}
+			wantProbe := goruntime.GOOS == "linux" && (tc.scenario == "shared" || tc.scenario == "incompatible")
+			if _, err := os.Stat(probe); (err == nil) != wantProbe {
+				t.Fatalf("expected mounted CLI version probe = %v, stat error = %v", wantProbe, err)
+			}
+		})
+	}
+}
