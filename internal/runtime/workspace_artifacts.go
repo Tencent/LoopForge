@@ -167,6 +167,9 @@ func WriteArtifactInput(workspace, rel, digest string, source io.Reader) error {
 		if !st.Mode().IsRegular() {
 			return fmt.Errorf("artifact input path is not a regular file: %s", rel)
 		}
+		if digest != "" && st.Mode().Perm() == 0o444 && existingArtifactMatches(base, target, digest) {
+			return copyArtifact(io.Discard, source, digest)
+		}
 	} else if !os.IsNotExist(err) {
 		return err
 	}
@@ -181,6 +184,20 @@ func WriteArtifactInput(workspace, rel, digest string, source io.Reader) error {
 		return err
 	}
 	return base.Rename(temp, target)
+}
+
+func existingArtifactMatches(base *os.Root, target, digest string) bool {
+	f, err := base.Open(target)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	hash := sha256.New()
+	n, err := io.Copy(hash, io.LimitReader(f, domain.MaxSOPArtifactBytes+1))
+	if err != nil || n > domain.MaxSOPArtifactBytes {
+		return false
+	}
+	return hex.EncodeToString(hash.Sum(nil)) == digest
 }
 
 func copyArtifact(out io.Writer, source io.Reader, digest string) error {
