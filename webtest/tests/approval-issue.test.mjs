@@ -48,6 +48,8 @@ test('only a later dispatch of the same LOOP retires earlier gates, including ch
   `);
   await app.evaluate('renderApprovals(true)');
   const list = app.document.getElementById('approvalList');
+  const count = app.document.getElementById('approvalNavBadge');
+  assert.equal(count.textContent, '4', 'history and superseded attempts are not pending decisions');
   const history = list.querySelector('details.ap-history');
   assert.ok(history && !history.open);
   assert.ok(history.querySelector('[data-open-logs="child"]'));
@@ -59,6 +61,7 @@ test('only a later dispatch of the same LOOP retires earlier gates, including ch
   app.evaluate(`state.data.runs.find(r=>r.id==='ui').nodes.gate={status:'waiting_approval',attempt:2};
     state.data.runs.find(r=>r.id==='new').status='succeeded'`);
   await app.evaluate('renderApprovals(true)');
+  assert.equal(count.textContent, '3');
   assert.ok(list.querySelector('details.ap-history [data-open-logs="child"]'), 'a completed rerun still supersedes the old gate');
   assert.equal(list.querySelector('[data-ap-select="ui"]').checked, false, 'selection does not transfer to a new attempt');
 });

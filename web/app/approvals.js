@@ -761,6 +761,9 @@ function bindWaitingActions(root){
   root.querySelectorAll('[data-refresh-run-sop]').forEach(b=>b.onclick=()=>refreshRunSOP(b.dataset.refreshRunSop));
 }
 function approvalItems(){
+  return approvalGroups(approvalWaitingRuns()).flatMap(group=>group.current);
+}
+function approvalWaitingRuns(){
   const waiting=scopedRuns((state.data.runs||[]).filter(r=>{
     if(r.status!=='waiting')return false;
     // Workspaces and retired groups never request LOOP approval.
@@ -965,6 +968,7 @@ function bindApprovalMoreMenus(host){
 // of the same lane with a real run id can supersede a dispatch, even after
 // that rerun has finished. Editing an old run does not change its order.
 function approvalGroups(rows){
+  if(!rows.length)return [];
   const index={runs:new Map((state.data.runs||[]).map(r=>[r.id,r])),tasks:new Map()};
   const replacements=new Map(),lane=t=>JSON.stringify([t.issueId,t.workflowId]);
   for(const task of state.data.tasks||[]){
@@ -1002,7 +1006,7 @@ function approvalGroupHTML({issueId,current,history}){
 }
 async function renderApprovals(background=false){
   if(!background){try{const ticket=issueSnapshotTicket(),[runs,tasks,issues]=await Promise.all([api('/api/runs'),api('/api/tasks'),api('/api/issues')]);applyIssueSnapshot(ticket,{runs,tasks,issues})}catch(e){toast(e.message,'err')}}
-  const rows=(await Promise.all(approvalItems().map(async summary=>{
+  const rows=(await Promise.all(approvalWaitingRuns().map(async summary=>{
     const cached=cachedRun(summary.id);
     if(cached?.workflowSnapshot?.id && (cached.artifacts?.length||0)===(summary.artifactCount||0) &&
       (!summary.artifactCount || cached.updatedAt===summary.updatedAt)){

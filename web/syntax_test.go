@@ -985,6 +985,10 @@ global.state = {
 };
 eval(code.slice(code.indexOf('function runContext(r){'), code.indexOf('function taskTriggerInfo(')));
 eval(code.slice(code.indexOf('function runProjectId(r){'), code.indexOf('function preferredWorkflow(')));
+eval(code.slice(code.indexOf('function waitingNodeId('), code.indexOf('function turnsExhausted(')));
+eval(code.slice(code.indexOf('function approvalKey('), code.indexOf('function approvalSelection(')));
+eval(code.slice(code.indexOf('function runIssueLink('), code.indexOf('function gongfengIssueClosed(')));
+eval(code.slice(code.indexOf('function approvalGroups('), code.indexOf('function approvalGroupHTML(')));
 eval(code.slice(code.indexOf('function approvalItems(){'), code.indexOf('async function cancelRunFlow(')));
 assert.deepEqual(approvalItems().map(r => r.id), ['run-gslb']);
 state.projectFilter = 'platform';
