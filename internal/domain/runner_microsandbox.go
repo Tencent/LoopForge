@@ -93,9 +93,12 @@ type PlatformMicrosandboxView struct {
 	EpochValid  bool   `json:"epochValid"`
 }
 
-// NormalizeMicrosandboxVersion accepts a single semver-like token with an
-// optional v prefix, stripping the prefix. Bare IPv4 addresses, control chars,
-// multi-token strings and values longer than 64 chars are rejected.
+// NormalizeMicrosandboxVersion extracts a semver-like version token with an
+// optional v prefix, stripping the prefix. CLIs print "<name> <version>" (msb
+// --version is a clap command whose default output is "msb <version>"), so only
+// the last space-separated token of a single line is considered. Bare IPv4
+// addresses, control chars (multi-line output) and values longer than 64 chars
+// are rejected.
 func NormalizeMicrosandboxVersion(raw string) (string, bool) {
 	s := strings.TrimSpace(raw)
 	if s == "" || len(s) > 64 {
@@ -105,6 +108,9 @@ func NormalizeMicrosandboxVersion(raw string) (string, bool) {
 		if r < 0x20 || r == 0x7f {
 			return "", false
 		}
+	}
+	if i := strings.LastIndexByte(s, ' '); i >= 0 {
+		s = s[i+1:]
 	}
 	if !microsandboxVersionRe.MatchString(s) {
 		return "", false

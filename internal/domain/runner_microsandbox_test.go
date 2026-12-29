@@ -90,9 +90,13 @@ func TestNormalizeMicrosandboxVersion(t *testing.T) {
 		{"26.1.4", "26.1.4", true},
 		{"1.2", "1.2", true},
 		{"1.2.3.4-rc.1", "1.2.3.4-rc.1", true},
+		// Real CLIs print "<name> <version>": msb --version is a clap derive command
+		// (name = "msb", version = ...) whose default output is "msb <version>".
+		{"msb 0.8.7", "0.8.7", true},
+		{"msb 0.8.7\n", "0.8.7", true},
+		{"msb version 0.9.0", "0.9.0", true},
 		{"", "", false},
 		{"   ", "", false},
-		{"msb version 0.9.0", "", false},
 		{"1.2\n3.4", "", false},
 		{"abc", "", false},
 		{"token=SECRET", "", false},
