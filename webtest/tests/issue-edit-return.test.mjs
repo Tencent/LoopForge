@@ -9,6 +9,34 @@ const issue = {
   status: 'todo', priority: 'medium', source: 'local', repositoryIds: ['repo-1'],
 };
 
+test('editing from a detail link preserves unresolved relations until explicitly removed', async t => {
+  const app = await loadApp({ lang: 'en' });
+  t.after(app.close);
+  const detail = { ...issue, parentId: 'parent', dependsOn: ['dep1', 'dep2'], autoDispatch: true };
+  const saved = [];
+  app.router.put('/api/issues', call => { saved.push(call.body); return call.body; });
+  app.evaluate(`
+    state.data.issues=[];
+    state.issueDetailData={issue:${JSON.stringify(detail)}};
+    openIssue(state.issueDetailData.issue);
+  `);
+  app.document.querySelector('#issueForm [name="description"]').value = 'updated';
+  await app.evaluate('persistIssue(issueFromForm())');
+  assert.equal(saved[0].parentId, detail.parentId);
+  assert.deepEqual(saved[0].dependsOn, detail.dependsOn);
+  assert.equal(saved[0].autoDispatch, true);
+  app.evaluate(`
+    state.data.issues=[{id:'dep1',projectId:'project-1',number:1,title:'First'}];
+    openIssue(${JSON.stringify(detail)});
+  `);
+  assert.equal(app.document.querySelectorAll('#issueDependsOnChecks input:checked').length, 2);
+  app.document.querySelector('#issueForm [name="parentId"]').value = '';
+  app.document.querySelector('#issueDependsOnChecks input[value="dep2"]').checked = false;
+  await app.evaluate('persistIssue(issueFromForm())');
+  assert.equal(saved[1].parentId, '');
+  assert.deepEqual(saved[1].dependsOn, ['dep1']);
+});
+
 test('choosing a LOOP for a direct requirement saves LOOP delivery before start preflight', async (t) => {
   const app = await loadApp({ lang: 'en' });
   t.after(app.close);
