@@ -281,6 +281,35 @@ func TestRunnerProjectSharing(t *testing.T) {
 	check(member, http.MethodPut, sharing, grant("one"), 403)
 	check(owner, http.MethodPut, sharing, grant("other"), 403)
 	check(owner, http.MethodPut, sharing, grant("read-only", "one", "two"), 200)
+	// Restrict only one share. Members see eligibility, not the owner's list.
+	set := grant("one", "two")
+	set["manualOnlyProjectIds"] = []string{"other"}
+	check(owner, http.MethodPut, sharing, set, 400)
+	set["manualOnlyProjectIds"] = []string{" one ", "one"}
+	check(member, http.MethodPut, sharing, set, 403)
+	check(owner, http.MethodPut, sharing, set, 200)
+	assertView := func(project string, auto bool) {
+		t.Helper()
+		data := check(member, http.MethodGet, "/api/runners?projectId="+project, nil, 200)
+		var rows []struct {
+			CanUse bool  `json:"canUseInProject"`
+			Auto   *bool `json:"canAutoAssign"`
+		}
+		if err := json.Unmarshal(data, &rows); err != nil || len(rows) != 1 || !rows[0].CanUse ||
+			rows[0].Auto == nil || *rows[0].Auto != auto || bytes.Contains(data, []byte("manualOnlyProjectIds")) {
+			t.Fatalf("unexpected member view for %s: %s", project, data)
+		}
+	}
+	assertView("one", false)
+	assertView("two", true)
+	check(owner, http.MethodPut, sharing, grant("one", "two"), 200) // older client
+	if data := check(owner, http.MethodGet, "/api/runners?mine=1", nil, 200); !bytes.Contains(data, []byte(`"manualOnlyProjectIds":["one"]`)) {
+		t.Fatalf("owner lost settings: %s", data)
+	}
+	assertView("one", false)
+	check(owner, http.MethodPut, sharing, grant("two"), 200)
+	check(owner, http.MethodPut, sharing, grant("read-only", "one", "two"), 200)
+	assertView("one", true)
 
 	for _, tc := range []struct {
 		query   string

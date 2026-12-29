@@ -258,10 +258,15 @@ test('runner sharing saves multiple projects and offers project defaults for eli
   app.document.querySelector('[data-runner-share="mine"]').click();
   const projects = [...app.document.querySelectorAll('.runner-share-projects input')];
   assert.deepEqual(projects.map(box => box.value), ['one', 'two']);
+  const modes = [...app.document.querySelectorAll('.runner-share-mode')];
+  assert.ok(modes.every(mode => mode.hidden));
   projects.forEach(box => box.click());
+  assert.ok(modes.every(mode => !mode.hidden));
+  assert.equal(modes[0].querySelector('select').value, 'auto');
+  modes[1].querySelector('select').value = 'manual';
   app.document.querySelector('#confirmOkBtn').click();
   await settle();
-  assert.deepEqual(app.router.calls.find(c => c.path === '/api/runners/mine/shared-projects').body, {projectIds: ['one', 'two']});
+  assert.deepEqual(app.router.calls.find(c => c.path === '/api/runners/mine/shared-projects').body, {projectIds: ['one', 'two'], manualOnlyProjectIds: ['two']});
   assert.equal(app.document.querySelector('[data-runner-share="team"]'), null);
   await app.evaluate(`saveRunnerRunLimit('desktop','25')`);
   const ownerChoice = app.document.querySelector('[data-set-project-default="desktop"]');
@@ -350,6 +355,7 @@ test('platform runner card and auto assignment respect project and admin permiss
   const shared = [
     { id: 'team', name: 'Team machine', ownerUserId: 2, status: 'online', runnerVersion: '0.10.2',
       runLimit: 5, canUseInProject: true, load: { runningRuns: 1, occupiedRuns: 2, queuedRuns: 0 } },
+    { id: 'manual', name: 'Reserved', ownerUserId: 2, status: 'online', runnerVersion: '0.10.2', canUseInProject: true, canAutoAssign: false },
     { id: 'old', name: 'Older machine', ownerUserId: 1, status: 'online', runnerVersion: '0.4.0', canUseInProject: true },
     { id: 'offline', name: 'Offline', ownerUserId: 1, status: 'offline', runnerVersion: '0.10.2', canUseInProject: true },
     { id: 'private', name: 'Private', ownerUserId: 1, status: 'online', runnerVersion: '0.10.2' },
@@ -416,6 +422,7 @@ test('platform runner card and auto assignment respect project and admin permiss
   assert.equal(toggle.getAttribute('aria-pressed'), 'true');
   assert.equal(dispatchBar.classList.contains('is-auto'), true);
   assert.match(poolStatus.textContent, /此项目 LOOP 自动分配 · 2 台在线机器可用/);
+  assert.match(list.querySelector('[data-set-project-default="manual"]').closest('.runner-card').textContent, /仅指定时使用/);
   toggle.click();
   await settle(8);
   assert.equal(toggle.getAttribute('aria-pressed'), 'false');

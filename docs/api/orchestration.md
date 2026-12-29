@@ -127,6 +127,20 @@ curl -u "$AGENTFLOW_USER:$AGENTFLOW_PASS" -X POST \
 
 沿用运行 API 的认证要求，无需预览会话。不存在的运行、预览或静态包返回 `404`，尚未就绪返回 `409`，已过期或删除返回 `410`。下载不延长预览保留期限，支持 HTTP Range 请求。
 
+## 执行机器的项目共享
+
+机主在「执行机器 → 共享项目」中勾选项目，默认允许自动分配。选择「仅指定时使用」后，该项目的自动分配会跳过这台机器，包括等待空位和重新选机。已有运行不变。项目默认机器、需求、步骤和角色仍可指定它，照常校验权限、能力和并发限制。其他项目可独立设置。
+
+`PUT /api/runners/{runnerId}/shared-projects` 仅限机主。下面的请求允许两个项目使用同一台机器，只有 `mobile` 需要明确指定。
+
+```json
+{"projectIds":["web","mobile"],"manualOnlyProjectIds":["mobile"]}
+```
+
+- `projectIds` 必填，列出机主有写权限的共享项目。空数组取消全部共享。
+- `manualOnlyProjectIds` 必须是共享项目的子集。省略时保留仍在共享的限制，空数组恢复全部参与自动分配。取消共享会清除对应设置。
+- `GET /api/runners?projectId=mobile` 返回的 `canUseInProject` 表示调用者能否指定机器，`canAutoAssign` 表示能否参与本项目自动分配。在线状态、运行能力和空位仍需单独判断。只有机主能查看完整的 `manualOnlyProjectIds`。
+
 ## Runner 任务管理列表
 
 启用认证后，平台管理员可用 `GET /api/runners/tasks` 查看最近创建的 200 条任务。列表按创建时间倒序排列，提示词最多展示 512 字节的完整字符，截断时附加 `...`。

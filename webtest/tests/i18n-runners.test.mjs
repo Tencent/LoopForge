@@ -8,7 +8,7 @@ const ATTRS = ['placeholder', 'title', 'aria-label', 'data-tip', 'data-tooltip']
 const runner = {
   id: 'runner-mac', name: 'mac-mini', ownerUserId: 1, status: 'online', os: 'darwin', arch: 'arm64',
   runnerVersion: '0.9.0', runLimit: 10, lastSeenAt: new Date().toISOString(), canUseInProject: true,
-  allowPrivilegedSandbox: false, sharedProjectIds: ['p1'],
+  allowPrivilegedSandbox: false, sharedProjectIds: ['p1'], manualOnlyProjectIds: ['p1'],
   load: { runningRuns: 1, occupiedRuns: 2, queuedRuns: 1 },
   runtimes: [
     { provider: 'codex', status: 'online', authMode: 'local', version: '1.0' },
@@ -141,6 +141,9 @@ test('English 执行机器 page keeps runner and project names as typed', async 
   assert.equal(document.querySelector('#confirmTitle').textContent, 'Share 测试 机器');
   assert.equal(english(document.querySelector('#confirmTitle span')), '测试 机器');
   assert.equal(english(document.querySelector('.runner-share-projects label span')), 'Shop 项目');
+  const mode = document.querySelector('.runner-share-mode select');
+  assert.equal(mode.value, 'manual');
+  assert.equal(mode.selectedOptions[0].textContent, 'Explicit selection only');
   document.querySelector('#confirmCancelBtn').click();
   await app.evaluate('window.__share');
 });

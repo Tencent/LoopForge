@@ -155,6 +155,9 @@ func (r *RunsRepo) PromoteQueuedRunsWithAuto(eval *AutoAssignEvaluator) ([]strin
 			}
 			key := runnerAdmissionBucketKey(runner.ID)
 			for _, projectID := range runner.SharedProjectIDs {
+				if runner.ManualOnlyInProject(projectID) {
+					continue
+				}
 				queue := projectAutoBucketPrefix + projectID
 				if slices.Contains(elastic, queue) {
 					targets[key] = append(targets[key], queue)

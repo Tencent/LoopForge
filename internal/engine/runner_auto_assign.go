@@ -72,7 +72,7 @@ func (e *Engine) autoAssignCandidates(ec domain.TelemetryContext, includeOffline
 	candidates := e.platformAutoCandidates(ec.ProjectID, includeOffline)
 	for _, view := range e.repo.RunnersForUser(ec.ResponsibleUserID, ec.ProjectID) {
 		runner := view.Runner
-		if !view.CanUseInProject {
+		if !view.CanAutoAssign {
 			continue
 		}
 		if includeOffline {
@@ -262,7 +262,8 @@ func (e *Engine) autoAssignPlan(run domain.Run, target string, runner *domain.Ru
 	message := "已自动分配至" + domain.PlatformRunnerName
 	if runner == nil {
 		candidates = e.platformAutoCandidates(ec.ProjectID, false)
-	} else if runner.DefaultSelectionBlocker() == "" && e.repo.CanUseRunner(*runner, ec.ProjectID, ec.ResponsibleUserID) {
+	} else if !runner.ManualOnlyInProject(ec.ProjectID) && runner.DefaultSelectionBlocker() == "" &&
+		e.repo.CanUseRunner(*runner, ec.ProjectID, ec.ResponsibleUserID) {
 		candidates = []autoAssignCandidate{{runner: *runner, shared: true}}
 		message = "已自动分配至执行机器 " + cmp.Or(runner.Name, runner.ID)
 	}

@@ -457,7 +457,7 @@ function renderRunnersView(){
     const def=runners.find(r=>r.id===defaultId),pool=state.cloudPool;
     let text='',warn=false;
     if(projectMode==='auto'){
-      const usable=runners.filter(r=>r.canUseInProject&&!runnerDefaultBlocker(r)).length+(platform?.status==='online'?1:0);
+      const usable=runners.filter(r=>r.canUseInProject&&r.canAutoAssign!==false&&!runnerDefaultBlocker(r)).length+(platform?.status==='online'?1:0);
       text=lfT(`此项目 LOOP 自动分配 · ${usable} 台在线机器可用`,`Project LOOPs auto-assigned · ${usable} online ${usable===1?'runner':'runners'} available`);
       warn=usable===0;
     }else if(projectMode==='platform'){
@@ -525,7 +525,7 @@ function renderRunnersView(){
       <div class="runner-card-head">
         <span class="runner-machine-icon" aria-hidden="true">${huiIcon('monitor')}</span>
         <div class="runner-card-title">
-          <div class="runner-card-name"><span class="runner-card-name-line"><b title="${name}" data-i18n-data>${name}</b>${rename}</span>${isProjectDefault?`<span class="runner-tag default">${lfT('此项目默认','Project default')}</span>`:isPersonalDefault?`<span class="runner-tag default">${lfT('个人默认','Personal default')}</span>`:''}${shared?`<span class="runner-tag">${lfT('项目共享','Shared with project')}</span>`:''}</div>
+          <div class="runner-card-name"><span class="runner-card-name-line"><b title="${name}" data-i18n-data>${name}</b>${rename}</span>${isProjectDefault?`<span class="runner-tag default">${lfT('此项目默认','Project default')}</span>`:isPersonalDefault?`<span class="runner-tag default">${lfT('个人默认','Personal default')}</span>`:''}${shared?`<span class="runner-tag">${lfT('项目共享','Shared with project')}</span>`:''}${r.canUseInProject&&r.canAutoAssign===false?`<span class="runner-tag">${lfT('仅指定时使用','Explicit selection only')}</span>`:''}</div>
           <small>${escapeHTML(osLabel)} · ${escapeHTML(r.arch||'?')} · Runner ${escapeHTML(r.runnerVersion||lfT('未知','unknown'))}</small>
           ${runnerLoadHTML(r)}
         </div>
@@ -671,10 +671,11 @@ async function editRunnerWorkspaceRoot(runnerId){
 async function editRunnerSharing(runner){
   const projects=(state.data.projects||[]).filter(runnerProjectWritable);
   const shared=new Set(runner.sharedProjectIds||[]);
-  const projectIds=await afOpenDialog(modal=>{
+  const manual=new Set(runner.manualOnlyProjectIds||[]);
+  const settings=await afOpenDialog(modal=>{
     $('#confirmTitle').innerHTML=`${lfT('共享','Share')} <span data-i18n-data>${escapeHTML(runner.name||runner.id)}</span>`;
     $('#confirmMessage').textContent=projects.length
-      ?lfT('所选项目的可写成员可以在这台机器上运行代码，执行时使用各自的凭据。','Members with write access to the selected projects can run code on this machine, each with their own credentials.')
+      ?lfT('所选项目的可写成员可以在这台机器上运行代码，执行时使用各自的凭据。选择「仅指定时使用」后，自动分配会跳过这台机器。','Members with write access can run code here using their own credentials. Auto-assign skips this runner for projects set to “Explicit selection only”.')
       :lfT('加入项目并获得写权限后，即可共享这台机器。','Join a project with write access to share this machine with it.');
     const ok=$('#confirmOkBtn');
     ok.textContent='保存';
@@ -684,16 +685,34 @@ async function editRunnerSharing(runner){
     const fields=document.createElement('fieldset');
     fields.className='runner-share-projects';
     fields.setAttribute('aria-label',lfT('共享项目','Shared projects'));
-    fields.innerHTML=projects.map(p=>`<label><input type="checkbox" value="${escapeHTML(p.id)}" ${shared.has(p.id)?'checked':''}> <span data-i18n-data>${escapeHTML(p.name||p.id)}</span></label>`).join('');
+    fields.innerHTML=projects.map(p=>`<div class="runner-share-row">
+      <label><input type="checkbox" value="${escapeHTML(p.id)}" ${shared.has(p.id)?'checked':''}> <span data-i18n-data>${escapeHTML(p.name||p.id)}</span></label>
+      <div class="runner-share-mode" ${shared.has(p.id)?'':'hidden'}>
+        <select aria-label="${escapeHTML(lfT('调度方式','Dispatch mode')+' · '+(p.name||p.id))}">
+          <option value="auto">${lfT('参与自动分配','Allow auto-assign')}</option>
+          <option value="manual" ${manual.has(p.id)?'selected':''}>${lfT('仅指定时使用','Explicit selection only')}</option>
+        </select>
+      </div>
+    </div>`).join('');
+    const rows=[...fields.querySelectorAll('.runner-share-row')].map(row=>{
+      const input=row.querySelector('input'), mode=row.querySelector('.runner-share-mode');
+      input.onchange=()=>{mode.hidden=!input.checked};
+      return {input,select:mode.querySelector('select')};
+    });
     if(projects.length)modal.querySelector('.confirm-modal-footer').before(fields);
     return {focus:fields.querySelector('input')||ok,value:accepted=>{
       fields.remove();
-      return accepted?[...fields.querySelectorAll('input:checked')].map(input=>input.value):null;
+      if(!accepted)return null;
+      const selected=rows.filter(row=>row.input.checked);
+      return {
+        projectIds:selected.map(row=>row.input.value),
+        manualOnlyProjectIds:selected.filter(row=>row.select.value==='manual').map(row=>row.input.value)
+      };
     }};
   });
-  if(!projectIds)return;
+  if(!settings)return;
   try{
-    await api(`/api/runners/${encodeURIComponent(runner.id)}/shared-projects`,{method:'PUT',body:JSON.stringify({projectIds})});
+    await api(`/api/runners/${encodeURIComponent(runner.id)}/shared-projects`,{method:'PUT',body:JSON.stringify(settings)});
     toast(lfT('已更新共享项目','Shared projects updated'),'ok');
     await refreshRunners(true);
   }catch(err){toast(err.message,'err')}
@@ -904,7 +923,7 @@ function showRunnerModels(runner,runtime){
           const updated=await api(`/api/runners/${encodeURIComponent(runner.id)}/models`,{
             method:'PUT',body:JSON.stringify({provider,models})
           });
-          state.runners=(state.runners||[]).map(item=>item.id===runner.id?{...updated,canUseInProject:item.canUseInProject}:item);
+          state.runners=(state.runners||[]).map(item=>item.id===runner.id?{...updated,canUseInProject:item.canUseInProject,canAutoAssign:item.canAutoAssign}:item);
           $('#chatNextFrame')?.contentWindow?.postMessage({type:'agentflow-environments-changed'},location.origin);
         }else{
           await saveCredential(kind.key,{models});
