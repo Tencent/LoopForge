@@ -284,6 +284,23 @@ class TopSlowTests(unittest.TestCase):
             self.assertNotIn("top-slow", json.dumps(data_on))
 
 
+class PromptTokenTests(unittest.TestCase):
+    def test_mixed_cache_accounting_keeps_reported_token_totals(self):
+        # First record includes the cache. The second reports cache reads and writes separately.
+        daily, sessions = bdd.build_daily_and_sessions([
+            {"event": "usage", "sid": "s1", "ts": 1, "tokens": {
+                "input": 900, "output": 10, "cache_read": 300, "cache_creation": 100,
+            }},
+            {"event": "usage", "sid": "s1", "ts": 2, "tokens": {
+                "input": 100, "output": 20, "cache_read": 90, "cache_creation": 20,
+            }},
+        ])
+        self.assertEqual(daily[0]["input"], 1000)
+        self.assertEqual(daily[0]["cache"], 390)
+        self.assertEqual(daily[0]["promptTokens"], 900 + 100 + 90 + 20)
+        self.assertEqual(sessions[0]["tokens"], 1030)
+
+
 class BuildDailyAndSessionsTurnAttributionTests(unittest.TestCase):
     """真实场景复现过：tool/usage 事件自己的 turn_id 永远是 None，只有 user_prompt_submit 事件带真实
     turn_id。修复前所有没有 turn_id 的事件会被塌缩进同一个 "?" 占位桶，看起来

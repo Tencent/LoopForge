@@ -134,7 +134,7 @@ def build_daily_and_sessions(events: list[dict[str, Any]]) -> tuple[list[dict[st
 
     def day_bucket(iso: str) -> dict[str, Any]:
         return by_day.setdefault(iso, {
-            "iso": iso, "sessionCount": 0, "input": 0, "output": 0, "cache": 0,
+            "iso": iso, "sessionCount": 0, "input": 0, "output": 0, "cache": 0, "promptTokens": 0,
             "cost": 0.0, "toolCalls": 0, "failures": 0, "skillHits": defaultdict(int),
             "_sids": set(),
         })
@@ -206,14 +206,20 @@ def build_daily_and_sessions(events: list[dict[str, Any]]) -> tuple[list[dict[st
         elif event == "usage":
             day = day_bucket(iso)
             tokens = rec.get("tokens") or {}
-            day["input"] += int(tokens.get("input") or 0)
-            day["output"] += int(tokens.get("output") or 0)
-            day["cache"] += int(tokens.get("cache_read") or 0)
+            raw_input = int(tokens.get("input") or 0)
+            output = int(tokens.get("output") or 0)
+            cache_read = int(tokens.get("cache_read") or 0)
+            day["input"] += raw_input
+            day["output"] += output
+            day["cache"] += cache_read
+            # 与 emitter.estimate_cost 一致，逐条判断 input 是否已包含缓存读写。
+            cached = cache_read + int(tokens.get("cache_creation") or 0)
+            day["promptTokens"] += raw_input if raw_input >= cached else raw_input + cached
             cost = rec.get("cost_usd")
             if isinstance(cost, (int, float)):
                 day["cost"] += float(cost)
                 sess["cost"] += float(cost)
-            total_tok = int(tokens.get("input") or 0) + int(tokens.get("output") or 0)
+            total_tok = raw_input + output
             sess["tokens"] += total_tok
             model = rec.get("model")
             if model:
@@ -236,7 +242,8 @@ def build_daily_and_sessions(events: list[dict[str, Any]]) -> tuple[list[dict[st
         d = by_day[iso]
         daily.append({
             "iso": iso, "sessionCount": len(d["_sids"]), "input": d["input"], "output": d["output"],
-            "cache": d["cache"], "cost": round(d["cost"], 4), "toolCalls": d["toolCalls"],
+            "cache": d["cache"], "promptTokens": d["promptTokens"],
+            "cost": round(d["cost"], 4), "toolCalls": d["toolCalls"],
             "failures": d["failures"], "skillHits": dict(d["skillHits"]),
         })
 
