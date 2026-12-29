@@ -393,5 +393,9 @@ func codexMCPServerArgs(m domain.MCPServerDefinition, headerEnv map[string]strin
 	if m.TimeoutSec > 0 {
 		args = append(args, "-c", fmt.Sprintf("%stool_timeout_sec=%d.0", prefix, m.TimeoutSec))
 	}
+	switch mode := strings.TrimSpace(m.ApprovalMode); mode {
+	case "auto", "approve", "prompt":
+		args = append(args, "-c", prefix+"default_tools_approval_mode="+strconv.Quote(mode))
+	}
 	return args, nil
 }

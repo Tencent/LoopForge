@@ -95,6 +95,7 @@ type MCPServerDefinition struct {
 	// key) bound as the Authorization Bearer header when AuthType is
 	// "credential". The stored asset never holds the secret itself.
 	CredentialKind string    `json:"credentialKind,omitempty"`
+	ApprovalMode   string    `json:"approvalMode,omitempty"` // "", auto, approve, prompt
 	TimeoutSec     int       `json:"timeoutSec"`
 	UpdatedAt      time.Time `json:"updatedAt"`
 }

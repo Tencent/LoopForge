@@ -61,6 +61,30 @@ func TestCodexMCPServerArgsMinimalStdio(t *testing.T) {
 	}
 }
 
+func TestCodexMCPServerArgsApprovalMode(t *testing.T) {
+	for _, mode := range []string{"auto", "approve", "prompt"} {
+		got, err := codexMCPServerArgs(domain.MCPServerDefinition{ID: "custom", Command: "bin", ApprovalMode: mode}, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := []string{
+			"-c", `mcp_servers.custom.command="bin"`,
+			"-c", `mcp_servers.custom.default_tools_approval_mode="` + mode + `"`,
+		}
+		if !reflect.DeepEqual(got, want) {
+			t.Fatalf("mode %q: got %q\nwant %q", mode, got, want)
+		}
+	}
+	got, err := codexMCPServerArgs(domain.MCPServerDefinition{ID: "custom", Command: "bin", ApprovalMode: "invalid"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"-c", `mcp_servers.custom.command="bin"`}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("invalid mode: got %q\nwant %q", got, want)
+	}
+}
+
 func TestCodexConfigArgsBindsHeadersPerServer(t *testing.T) {
 	t.Setenv("LOOPFORGE_TEST_MCP_TOKEN", "test-platform-token")
 	t.Setenv("AGENTFLOW_MCP_USERNAME", "test-user")
