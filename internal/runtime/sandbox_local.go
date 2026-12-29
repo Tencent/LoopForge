@@ -35,7 +35,10 @@ func (s *localSandbox) Exec(ctx context.Context, command CommandSpec, sink Event
 	if err != nil {
 		return "", fmt.Errorf("%w: %w", errProcessNotStarted, err)
 	}
-	command = prepareNativeOpenCodeCommand(ctx, nil, s.workspace, command, s.environment)
+	command, err = prepareNativeOpenCodeCommand(ctx, nil, s.workspace, command, s.environment)
+	if err != nil {
+		return "", fmt.Errorf("%w: %w", errProcessNotStarted, err)
+	}
 	cmd, err := s.command(ctx, command, controlledBaseEnvironment(os.Environ()))
 	if err != nil {
 		return "", fmt.Errorf("%w: %w", errProcessNotStarted, err)

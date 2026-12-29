@@ -43,7 +43,7 @@ func onDemandCLICatalog() map[string]onDemandCLI {
 		"codex":       {Engine: "codex", Binary: "codex", Package: "@openai/codex", Bundled: true},
 		"codebuddy":   {Engine: "codebuddy", Binary: "codebuddy", Package: "@tencent-ai/codebuddy-code", Bundled: true},
 		"claude-code": {Engine: "claude-code", Binary: "claude", Package: "@anthropic-ai/claude-code"},
-		"opencode":    {Engine: "opencode", Binary: "opencode", Package: "opencode-ai"},
+		"opencode":    {Engine: "opencode", Binary: "opencode", Package: "@opencode/cli"},
 		"cursor":      {Engine: "cursor", Binary: cursorCLIBinary, InstallerURL: cursorInstallerURL},
 		"agy":         {Engine: "agy", Binary: "agy", InstallerURL: agyInstallerURL},
 		"kimi":        {Engine: "kimi", Binary: "kimi", Package: "@moonshot-ai/kimi-code"},
