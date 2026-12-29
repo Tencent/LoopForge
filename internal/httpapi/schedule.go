@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"log"
@@ -476,6 +477,7 @@ type scheduleIssuePreview struct {
 	IssueTitle   string                                `json:"issueTitle"`
 	Repositories []engine.SOPPreflightRepositoryBranch `json:"repositories,omitempty"`
 	Blocker      string                                `json:"blocker,omitempty"`
+	Warnings     []string                              `json:"warnings,omitempty"`
 }
 
 func (h *scheduleHandlers) scheduleJobPreflight(c *gin.Context) {
@@ -492,21 +494,54 @@ func (h *scheduleHandlers) scheduleJobPreflight(c *gin.Context) {
 		return
 	}
 	lang := locale.Request(c.Request)
-	issues := make([]scheduleIssuePreview, 0)
-	for _, issue := range h.schedule.CandidateIssues(job) {
+	candidates, err := h.schedule.CandidateIssues(job)
+	if err != nil {
+		respond(c, err)
+		return
+	}
+	// Bound the total time spent on network probes, even in a large queue.
+	probeCtx, cancel := context.WithTimeout(c.Request.Context(), 5*time.Second)
+	defer cancel()
+	type probeKey struct {
+		repositoryID, base string
+		userID             int64
+	}
+	type probeResult struct {
+		warning string
+		err     error
+	}
+	probes := make(map[probeKey]probeResult)
+	issues := make([]scheduleIssuePreview, 0, len(candidates))
+	for _, issue := range candidates {
 		if issue.ProjectID != job.ProjectID {
 			continue
 		}
 		item := scheduleIssuePreview{IssueID: issue.ID, IssueTitle: issue.Title}
-		current, responsibleUserID, err := loadIssueForDispatch(h.deps, issue.ID, false, lang)
-		if err == nil && current.ProjectID == job.ProjectID {
+		responsibleUserID, err := issueDispatchResponsibleUser(h.deps, issue, false, lang)
+		if err == nil {
+			req := scheduledDispatchRequest(job, issue, "")
+			req.scheduledEligibilityChecked = true
 			var plan issueDispatchPlan
-			plan, err = planIssueDispatch(h.deps, scheduledDispatchRequest(job, current, ""), current, responsibleUserID)
+			plan, err = planIssueDispatch(h.deps, req, issue, responsibleUserID)
 			for _, repository := range plan.repositories {
 				item.Repositories = append(item.Repositories, engine.DescribeSOPRepositoryBranch(repository, false, lang))
+				if !repository.ExplicitBaseBranch {
+					continue
+				}
+				key := probeKey{repository.RepositoryID, repository.BaseBranch, plan.execution.ResponsibleUserID}
+				result, ok := probes[key]
+				if !ok {
+					result.warning, result.err = h.engine.ValidateSOPBaseBranch(probeCtx, key.userID, repository, lang)
+					probes[key] = result
+				}
+				if result.err != nil {
+					err = result.err
+					break
+				}
+				if result.warning != "" {
+					item.Warnings = append(item.Warnings, result.warning)
+				}
 			}
-		} else if err == nil {
-			continue
 		}
 		if err != nil {
 			item.Blocker = err.Error()

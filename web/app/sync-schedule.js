@@ -1110,7 +1110,7 @@ async function confirmScheduleDispatch(job){
         ?`<p>${escapeHTML(lfT(`本次最多启动 ${preview.dispatchLimit} 条需求，候选以执行时为准。`,`Starts up to ${preview.dispatchLimit} issues. Candidates are reevaluated when the job runs.`))}</p>
           <dl>${preview.issues.map(issue=>`<div><dt data-i18n-data>${escapeHTML(issue.issueTitle||issue.issueId)}</dt><dd data-i18n-data>${issue.blocker
             ?escapeHTML(issue.blocker)
-            :issue.repositories.map(repo=>escapeHTML(`${repo.name} · ${sopRepositoryBranchLabel(repo)}`)).join('<br>')}</dd></div>`).join('')}</dl>`
+            :issue.repositories.map(repo=>escapeHTML(`${repo.name} · ${sopRepositoryBranchLabel(repo)}`)).join('<br>')}${(issue.warnings||[]).map(warning=>`<br><small>${escapeHTML(warning)}</small>`).join('')}</dd></div>`).join('')}</dl>`
         :`<p>${lfT('当前没有可派发的需求。','No eligible issues right now.')}</p>`;
       modal.querySelector('.confirm-modal-footer').before(host);
       return {focus:cancel,value:confirmed=>{host.remove();return confirmed}};

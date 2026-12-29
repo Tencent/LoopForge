@@ -21,6 +21,7 @@ type dispatchRequest struct {
 	IssueID, WorkflowID, ScheduleJobID, TriggerOrigin string
 	WorkspaceRunID                                    string
 	Rerun                                             bool
+	scheduledEligibilityChecked                       bool // read-only schedule preview
 	TriggerUserID                                     int64
 	// ChatOrigin is the IM conversation the start was requested in; the
 	// run's progress goes back there.
@@ -55,18 +56,26 @@ func loadIssueForDispatch(d *deps, issueID string, afterReopen bool, lang locale
 	if !ok {
 		return domain.Issue{}, 0, HTTPError{http.StatusNotFound, "issue not found"}
 	}
+	userID, err := issueDispatchResponsibleUser(d, issue, afterReopen, lang)
+	if err != nil {
+		return domain.Issue{}, 0, err
+	}
+	return issue, userID, nil
+}
+
+func issueDispatchResponsibleUser(d *deps, issue domain.Issue, afterReopen bool, lang locale.Language) (int64, error) {
 	if reason := issue.ExecutionBlockedReason(); reason != "" &&
 		!(afterReopen && issue.DeliveryLocked() && !issue.ManuallyClosed() && !issue.TrackerClosed() && issue.CloseSource != "external") {
-		return domain.Issue{}, 0, HTTPError{http.StatusConflict, reason}
+		return 0, HTTPError{http.StatusConflict, reason}
 	}
 	if reason := domain.IssuePrerequisitesBlockedReason(d.repo.UnmetIssuePrerequisites(issue), lang); reason != "" {
-		return domain.Issue{}, 0, HTTPError{http.StatusConflict, reason}
+		return 0, HTTPError{http.StatusConflict, reason}
 	}
 	responsible, err := d.repo.ResponsibleUser(issue)
 	if err != nil {
-		return domain.Issue{}, 0, HTTPError{http.StatusConflict, err.Error()}
+		return 0, HTTPError{http.StatusConflict, err.Error()}
 	}
-	return issue, responsible.ID, nil
+	return responsible.ID, nil
 }
 
 func planIssueDispatch(d *deps, req dispatchRequest, issue domain.Issue, responsibleUserID int64) (issueDispatchPlan, error) {
@@ -124,10 +133,19 @@ func planIssueDispatch(d *deps, req dispatchRequest, issue domain.Issue, respons
 			}
 		}
 	}
-	hasSameSOP := d.repo.IssueHasTaskForWorkflow(issue.ID, workflowID)
+	hasSameSOP := false
+	if !scheduled || req.Rerun {
+		hasSameSOP = d.repo.IssueHasTaskForWorkflow(issue.ID, workflowID)
+	}
 	// A schedule only picks up untouched issues; another LOOP lane is a human decision.
-	if scheduled && d.repo.IssueHasTask(issue.ID) {
-		return issueDispatchPlan{}, HTTPError{http.StatusConflict, "该需求已经跑过 LOOP"}
+	if scheduled && !req.scheduledEligibilityChecked {
+		hasTask, err := d.repo.IssueHasTasks(issue.ID)
+		if err != nil {
+			return issueDispatchPlan{}, err
+		}
+		if hasTask || strings.TrimSpace(issue.LatestTaskID) != "" {
+			return issueDispatchPlan{}, HTTPError{http.StatusConflict, "该需求已经跑过 LOOP"}
+		}
 	}
 	if !scheduled && !req.Rerun && hasSameSOP {
 		return issueDispatchPlan{}, HTTPError{http.StatusConflict, "该需求的这条 LOOP 已经跑过，如需重新执行请明确选择重新运行"}
@@ -283,6 +301,13 @@ func dispatchIssue(d *deps, req dispatchRequest) (domain.Task, error) {
 	}
 	project, workflowID, repositories := plan.project, plan.workflowID, plan.repositories
 	scheduled := plan.execution.ScheduleJobID != ""
+	if scheduled {
+		for _, repository := range repositories {
+			if _, err := d.engine.ValidateSOPBaseBranch(context.Background(), plan.execution.ResponsibleUserID, repository, locale.Language(req.Language)); err != nil {
+				return domain.Task{}, err
+			}
+		}
+	}
 	input, clarification := issueRunInput(issue, req.Clarification, locale.Language(req.Language))
 	// Assign workspace directories before building the prompt so the Agent
 	// sees the real per-repository directories. The engine re-assigns the

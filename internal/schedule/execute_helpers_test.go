@@ -22,6 +22,7 @@ func TestEligibleIssuesFiltersUndispatchable(t *testing.T) {
 	matched := []domain.Issue{
 		{ID: "ok", Status: "todo"},
 		{ID: "has-task", Status: "todo"},
+		{ID: "legacy-task", Status: "todo", LatestTaskID: "old-task"},
 		{ID: "merged", Status: "todo", DeliveryState: "merged"},
 		{ID: "gf-closed", Status: "todo", Source: "gongfeng", ExternalRef: &domain.ExternalRef{ExternalState: "closed"}},
 		{ID: "done", Status: "done"},
@@ -32,7 +33,11 @@ func TestEligibleIssuesFiltersUndispatchable(t *testing.T) {
 	}
 	got := func(job domain.ScheduleJob) []string {
 		var ids []string
-		for _, issue := range svc.eligibleIssues(job, matched) {
+		eligible, err := svc.eligibleIssues(job, matched)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, issue := range eligible {
 			ids = append(ids, issue.ID)
 		}
 		return ids

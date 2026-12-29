@@ -84,6 +84,24 @@ func (e *Engine) checkSOPBaseBranch(ctx context.Context, userID int64, repositor
 	return gitwork.CheckRemoteBaseBranch(ctx, remote, repository.BaseBranch)
 }
 
+// ValidateSOPBaseBranch distinguishes a confirmed missing branch from a
+// repository the platform cannot verify. Only the former blocks dispatch.
+func (e *Engine) ValidateSOPBaseBranch(ctx context.Context, userID int64, repository domain.RepositoryContext, lang locale.Language) (string, error) {
+	if !repository.ExplicitBaseBranch {
+		return "", nil
+	}
+	branch := DescribeSOPRepositoryBranch(repository, false, lang)
+	err := e.checkSOPBaseBranch(ctx, userID, repository)
+	if errors.Is(err, gitwork.ErrBaseBranchMissing) {
+		message := fmt.Sprintf(lang.Text("仓库 %s 不存在基线分支 %q", "Repository %s has no base branch %q."), branch.Name, branch.StartBranch)
+		return "", apperr.New(apperr.Conflict, message).With("code", domain.IssueDispatchBaseBranchMissingCode)
+	}
+	if err != nil {
+		return fmt.Sprintf(lang.Text("平台无法核验仓库 %s 的基线分支 %q，执行机器将检出该分支。", "The platform could not verify the %s base branch %q. The runner will check it out."), branch.Name, branch.StartBranch), nil
+	}
+	return "", nil
+}
+
 func (e *Engine) prepareWorkflowForRun(wf domain.WorkflowDefinition) (domain.WorkflowDefinition, error) {
 	if err := domain.ValidateWorkflowRunnerBindings(wf); err != nil {
 		return wf, err
@@ -195,14 +213,12 @@ func (e *Engine) PreflightSOPDefinition(ctx context.Context, wf domain.WorkflowD
 			continue
 		}
 		out.RepositoryBranches = append(out.RepositoryBranches, branch)
-		if repository.ExplicitBaseBranch {
-			err := e.checkSOPBaseBranch(ctx, ec.ResponsibleUserID, repository)
-			if errors.Is(err, gitwork.ErrBaseBranchMissing) {
-				return out, fmt.Errorf(lang.Text("仓库 %s 不存在基线分支 %q", "Repository %s has no base branch %q."), branch.Name, branch.StartBranch)
-			}
-			if err != nil {
-				out.Warnings = append(out.Warnings, fmt.Sprintf(lang.Text("平台无法核验仓库 %s 的基线分支 %q，执行机器将检出该分支。", "The platform could not verify the %s base branch %q. The runner will check it out."), branch.Name, branch.StartBranch))
-			}
+		warning, err := e.ValidateSOPBaseBranch(ctx, ec.ResponsibleUserID, repository, lang)
+		if err != nil {
+			return out, err
+		}
+		if warning != "" {
+			out.Warnings = append(out.Warnings, warning)
 		}
 	}
 	if len(repositories) == 0 {
