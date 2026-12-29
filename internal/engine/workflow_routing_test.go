@@ -29,6 +29,59 @@ func routingWorkflow(route string) domain.WorkflowDefinition {
 	}}
 }
 
+func TestRoutedReworkAutomaticGate(t *testing.T) {
+	for _, scenario := range []string{"activate", "missing input", "budget exhausted"} {
+		t.Run(scenario, func(t *testing.T) {
+			s, err := repo.OpenTest()
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer s.Close()
+			e := &Engine{repo: s}
+			wf := routingWorkflow("small")
+			gate := wf.Nodes[4]
+			gate.RejectTo, gate.MaxReworks = "large", 1
+			wf.Nodes[4] = gate
+			r := domain.Run{ID: "rework", Status: "running", WorkflowID: wf.ID, WorkflowSnapshot: wf, Generation: 1, Nodes: map[string]*domain.NodeRun{
+				"classify":  {NodeID: "classify", Status: "succeeded", RouteDecision: &domain.RouteDecision{SelectedEdges: map[string]bool{"0": true}}},
+				"small":     {NodeID: "small", Status: "succeeded", Attempt: 1},
+				"large":     {NodeID: "large", Status: "skipped"},
+				"implement": {NodeID: "implement", Status: "skipped"},
+				"delivery":  {NodeID: "delivery", Status: "running", Attempt: 1, GateResult: &domain.GateResult{Decision: "rework"}},
+			}}
+			switch scenario {
+			case "missing input":
+				r.WorkflowSnapshot.Edges = append(wf.Edges, domain.WorkflowEdge{Source: "missing-source", Target: "large"})
+			case "budget exhausted":
+				r.Nodes["large"].ReworkCount = 1
+			}
+			if err := s.PutRun(r); err != nil {
+				t.Fatal(err)
+			}
+			e.nodeFailedAt(r.ID, gate, 1, 1, errors.New("fix regression"), true)
+			got, ok := s.RunState(r.ID)
+			if !ok {
+				t.Fatal("missing run")
+			}
+			target, result := got.Nodes["large"], got.Nodes["delivery"]
+			switch scenario {
+			case "activate":
+				if target.Status != "pending" || target.ReworkCount != 1 || !strings.Contains(target.Feedback, "fix regression") || result.Status != "pending" {
+					t.Fatalf("target=%+v gate=%+v", target, result)
+				}
+			case "missing input":
+				if target.Status != "skipped" || !strings.Contains(result.Error, "missing-source") {
+					t.Fatalf("target=%+v gate=%+v", target, result)
+				}
+			case "budget exhausted":
+				if result.Status != "waiting_approval" || !strings.Contains(result.Error, "MaxReworks=1") || target.Status != "skipped" {
+					t.Fatalf("target=%+v gate=%+v", target, result)
+				}
+			}
+		})
+	}
+}
+
 func TestConditionalRoutingScriptEndToEnd(t *testing.T) {
 	for _, choice := range []string{"small", "large"} {
 		t.Run(choice, func(t *testing.T) {

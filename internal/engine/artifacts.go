@@ -545,6 +545,10 @@ func selectArtifactInputs(wf domain.WorkflowDefinition, node domain.WorkflowNode
 		}
 	}
 	prior := ancestors(wf, node.ID)
+	// Sibling patches must not be reapplied to the shared checkout.
+	for id := range routedReworkInputs(wf, run, node.ID) {
+		prior[id] = true
+	}
 	selected := latestInputArtifacts(currentNodeArtifacts(run), direct, prior)
 	paths := map[string]bool{}
 	for _, artifact := range selected {

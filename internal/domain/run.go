@@ -193,6 +193,10 @@ type NodeRun struct {
 	// artifact router whose original role configuration was not recorded.
 	LegacyRoutingReplay bool `json:"legacyRoutingReplay,omitempty"`
 
+	// RoutedReworkFrom identifies the gate that explicitly activated a
+	// previously unselected branch. The original route stays immutable.
+	RoutedReworkFrom string `json:"routedReworkFrom,omitempty"`
+
 	// Stream cursors are message-scoped; pending usage is already included in
 	// Usage until a session result replaces it with authoritative totals.
 	UsageStreamCursors map[string]TokenUsage `json:"usageStreamCursors,omitempty"`

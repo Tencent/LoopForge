@@ -362,7 +362,14 @@ func (e *Engine) Reject(runID string, req domain.RejectRequest, expected ...Node
 		return fmt.Errorf("reject target not found")
 	}
 	for _, n := range wf.Nodes {
-		if n.ID == req.NodeID && n.MaxReworks > 0 && r.Nodes[target].ReworkCount >= n.MaxReworks {
+		if n.ID != req.NodeID {
+			continue
+		}
+		limit := n.MaxReworks
+		if n.RejectTo == target && (r.Nodes[target].RoutedReworkFrom != "" || r.Nodes[target].Status == "skipped" && gateReworkReject(true, r.Nodes[n.ID])) {
+			limit = max(1, limit)
+		}
+		if limit > 0 && r.Nodes[target].ReworkCount >= limit {
 			return fmt.Errorf("rework limit reached")
 		}
 	}
@@ -377,9 +384,19 @@ func (e *Engine) Reject(runID string, req domain.RejectRequest, expected ...Node
 		}
 		reset[req.NodeID] = true
 	}
+	// Only an explicit rework verdict may activate the configured skipped
+	// ancestor. Never grant a route override to an arbitrary manual target.
+	if r.Nodes[target].Status == "skipped" && target != req.NodeID &&
+		gateReworkReject(true, r.Nodes[req.NodeID]) && nodesByID(wf)[req.NodeID].RejectTo == target {
+		if err := checkRoutedRework(wf, r, req.NodeID, target); err != nil {
+			return err
+		}
+		r.Nodes[target].RoutedReworkFrom = req.NodeID
+	}
 	if !workflowUpstreamSucceeded(wf, r, target) {
 		return fmt.Errorf("reject target %s has unfinished upstream nodes", target)
 	}
+	resetDependentRepairs(wf, r, reset)
 	markLegacyRoutingReplays(&r, reset)
 	overlayLatestNodeBindings(e.repo, &r, reset)
 	var stale []string
@@ -406,6 +423,7 @@ func (e *Engine) Reject(runID string, req domain.RejectRequest, expected ...Node
 				nr.ReworkCount++
 				nr.Feedback = recordHumanContext(&r, req.NodeID, req.Reason, req.Context)
 			} else {
+				nr.RoutedReworkFrom = ""
 				nr.Feedback = ""
 			}
 		}
@@ -581,6 +599,7 @@ func (e *Engine) retryContext(ctx context.Context, runID, nodeID, reason, humanC
 	}
 	reset := descendants(r.WorkflowSnapshot, nodeID)
 	reset[nodeID] = true
+	resetDependentRepairs(r.WorkflowSnapshot, r, reset)
 	wholeWorkflow := len(reset) >= len(r.WorkflowSnapshot.Nodes)
 	// Revive parallel branches interrupted by cancellation, without treating
 	// them as part of the whole-workflow checkout reset.
@@ -673,6 +692,7 @@ func (e *Engine) retryContext(ctx context.Context, runID, nodeID, reason, humanC
 			if id == nodeID {
 				nr.Feedback = note
 			} else {
+				nr.RoutedReworkFrom = ""
 				nr.Feedback = ""
 			}
 		}
