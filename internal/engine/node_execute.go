@@ -774,6 +774,8 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 	checkoutCtx := runtime.WithRepositoryCacheIn(withRepositoryProgress(ctx, sink), sb.Unwrap())
 	if current.UsesConversationWorkspace() {
 		checkoutCtx = runtime.WithSandboxGit(checkoutCtx, sb.Unwrap(), gitCredentials)
+	} else if sb.nativeOnly && !sharesWorkspace(current) {
+		checkoutCtx = context.WithValue(checkoutCtx, nativeCheckoutRootKey{}, sb.Workspace())
 	}
 	repositoryFallback := ""
 	if err := sb.prepareRepositoriesOnce(func() error {
