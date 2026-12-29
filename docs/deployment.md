@@ -144,6 +144,8 @@ Upgrade all API and worker instances before rolling out Runner 0.13.9. A run pin
 
 The platform keeps the machine binding, archive key, byte count, SHA-256 and save status. It can restore the files only through the original Runner. Back up its identity, workspace bindings and checkpoint directory together with MySQL while writers are paused. An offline, missing or damaged Runner can prevent recovery. Reinstalling a Runner under the same display name does not restore its identity.
 
+If the checkout of a completed or cancelled LOOP disappears before cleanup, the platform checks with the Runner that the workspace root is missing. It can reuse the previous checkpoint only after verifying the saved archive. Recovery is limited to the files in that checkpoint. A missing or unreadable archive blocks cleanup. Keep the original Runner and its storage available while resolving the error.
+
 | Setting | Where to set it | Default | Effect |
 | --- | --- | --- | --- |
 | `LOOPFORGE_RUNNER_CHECKPOINT_MAX_MIB` | Runner process environment, e.g. systemd `Environment=` or launchd `EnvironmentVariables` | 20480 | Compressed files and staging data share the limit in this root. Set 0 for future saves to MySQL. Local reads remain available. |
