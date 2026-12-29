@@ -31,11 +31,11 @@ test('a long prerequisite leaves the parent picker usable and exposes its full t
     ] } };
     fillIssueRelations('demo', { id: 'B', parentId: 'P' });
   }, title);
-  for (const width of [1100, 390, 320]) {
+  for (const width of [1100, 280, 320, 390]) {
     await page.setViewportSize({ width, height: 660 });
     await page.evaluate(theme => document.documentElement.dataset.theme = theme, width < 500 ? 'dark' : 'light');
-    // Reduced motion still leaves a short transition on the dialog after a resize.
-    await page.waitForFunction(() => document.querySelector('#issueForm').offsetWidth <= innerWidth);
+    // Wait for the dialog to resize in both directions.
+    await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
     const grid = page.locator('#issueRelationFields .form-grid');
     const picker = grid.locator('select');
     const text = grid.locator('.repo-check span');
@@ -46,7 +46,10 @@ test('a long prerequisite leaves the parent picker usable and exposes its full t
     assert.ok(box.width <= width, 'relation fields fit in the viewport');
     assert.ok(parent.width >= box.width * 0.45, `parent width ${parent.width} of ${box.width}`);
     assert.ok(status.x + status.width <= box.x + box.width, 'status fits beside the truncated title');
-    assert.ok(await text.evaluate(el => el.clientWidth > 0 && el.scrollWidth > el.clientWidth && getComputedStyle(el).textOverflow === 'ellipsis'));
+    if (width === 1100) assert.ok(parent.width < box.width * 0.55, 'desktop fields stay side by side');
+    const visible = await text.evaluate(el => el.clientWidth);
+    assert.ok(visible >= status.width, `viewport ${width}px leaves only ${visible}px for the prerequisite key and title`);
+    assert.ok(await text.evaluate(el => el.scrollWidth > el.clientWidth && getComputedStyle(el).textOverflow === 'ellipsis'));
     assert.equal(await picker.inputValue(), 'P');
     await text.hover();
     await page.locator('#huiTooltip').waitFor({ state: 'visible', timeout: 2000 });

@@ -2216,6 +2216,7 @@ html[data-theme="dark"] .edge-delete-btn:hover path{stroke:#ffffff !important}
 #issueModalTitle{overflow-wrap:anywhere}
 /* Long options and names must not push adjacent fields out of the editor. */
 #issueForm .form-grid>div{min-width:0}
+#issueRelationFields .form-grid{grid-template-columns:repeat(auto-fit,minmax(min(100%,200px),1fr))}
 #issueForm .form-grid>div:has(>#issueAssigneePicker){grid-column:1/-1}
 #issueAssigneePicker .user-combobox-trigger>span,#issueAssigneePicker .user-combobox-option>span{white-space:normal;overflow-wrap:anywhere}
 .issue-modal-card>label,.issue-modal-card .form-grid label{display:block;color:var(--muted);font-size:11px;font-weight:650;margin:12px 0 6px}
