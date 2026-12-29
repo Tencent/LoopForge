@@ -8,7 +8,12 @@ services:
       MYSQL_USER: loopforge
       MYSQL_PASSWORD: ${LOOPFORGE_DB_PASSWORD:?Run scripts/configure.sh first}
       MYSQL_ROOT_PASSWORD: ${LOOPFORGE_DB_ROOT_PASSWORD:?Run scripts/configure.sh first}
-    command: ["--character-set-server=utf8mb4", "--collation-server=utf8mb4_unicode_ci"]
+    # Only pass values configured by the site or the fresh-install wizard.
+    command: >-
+      --character-set-server=utf8mb4
+      --collation-server=utf8mb4_unicode_ci
+      ${LOOPFORGE_MYSQL_BINLOG_EXPIRE_SECONDS:+--binlog-expire-logs-seconds=${LOOPFORGE_MYSQL_BINLOG_EXPIRE_SECONDS}}
+      ${LOOPFORGE_MYSQL_MAX_BINLOG_SIZE:+--max-binlog-size=${LOOPFORGE_MYSQL_MAX_BINLOG_SIZE}}
     ports:
       - "127.0.0.1:${LOOPFORGE_MYSQL_PORT:-33315}:3306"
     volumes:
@@ -43,7 +48,7 @@ services:
     hostname: ${LOOPFORGE_WORKSPACE_HOSTNAME:-loopforge-platform}
     # Published release stack: never builds. Bump the pinned tag (here and in
     # AGENTFLOW_ISOLATED_IMAGE) with each release; source builds use compose.dev.yaml.
-    image: ${LOOPFORGE_IMAGE:-ghcr.io/tencent/loopforge:0.4.6}
+    image: ${LOOPFORGE_IMAGE:-ghcr.io/tencent/loopforge:0.4.7}
     ports:
       - "${LOOPFORGE_BIND:-0.0.0.0}:${AGENTFLOW_HTTP_PORT:-8090}:8080"
     extra_hosts:
@@ -80,20 +85,25 @@ services:
       AGENTFLOW_ASSISTANT_MODEL: ${AGENTFLOW_ASSISTANT_MODEL:-}
       AGENTFLOW_ASSISTANT_MODELS: ${AGENTFLOW_ASSISTANT_MODELS:-}
       AGENTFLOW_APPROVAL_EGRESS_ALLOW_CIDRS: ${AGENTFLOW_APPROVAL_EGRESS_ALLOW_CIDRS:-}
+      AGENTFLOW_SOP_NODE_STALL_TIMEOUT: "${AGENTFLOW_SOP_NODE_STALL_TIMEOUT:-30m}"
       AGENTFLOW_EVOLUTION_AUTO_ENABLED: ${AGENTFLOW_EVOLUTION_AUTO_ENABLED:-false}
       AGENTFLOW_PREVIEW_PUBLIC_URL: ${AGENTFLOW_PREVIEW_PUBLIC_URL:-}
       AGENTFLOW_PLATFORM_MCP_URL: ${AGENTFLOW_PLATFORM_MCP_URL:-http://platform:8080}
+      AGENTFLOW_REPOSITORY_CLONE_CONCURRENCY: "${AGENTFLOW_REPOSITORY_CLONE_CONCURRENCY:-2}"
       AGENTFLOW_DOCKER_NETWORK: ${COMPOSE_PROJECT_NAME:-loopforge}_default
       AGENTFLOW_DOCKER_SANDBOX_CPU_MILLICORES: ${AGENTFLOW_DOCKER_SANDBOX_CPU_MILLICORES:-}
       AGENTFLOW_DOCKER_SANDBOX_MEMORY_MIB: ${AGENTFLOW_DOCKER_SANDBOX_MEMORY_MIB:-}
       AGENTFLOW_DOCKER_SANDBOX_STORAGE_MIB: ${AGENTFLOW_DOCKER_SANDBOX_STORAGE_MIB:-}
       AGENTFLOW_DOCKER_SANDBOX_PIDS: ${AGENTFLOW_DOCKER_SANDBOX_PIDS:-}
-      AGENTFLOW_ISOLATED_IMAGE: ${LOOPFORGE_IMAGE:-ghcr.io/tencent/loopforge:0.4.6}
+      AGENTFLOW_ISOLATED_IMAGE: ${LOOPFORGE_IMAGE:-ghcr.io/tencent/loopforge:0.4.7}
       LOOPFORGE_OFFLINE: ${LOOPFORGE_OFFLINE:-0}
       LOOPFORGE_RELEASE_CHECK: ${LOOPFORGE_RELEASE_CHECK:-1}
       AGENTFLOW_BROWSER: ${AGENTFLOW_BROWSER:-}
       AGENTFLOW_BROWSER_IMAGE: ${AGENTFLOW_BROWSER_IMAGE:-}
+      AGENTFLOW_GATE_SUBMIT_GRACE: ${AGENTFLOW_GATE_SUBMIT_GRACE:-15s}
+      AGENTFLOW_AGENT_TIMEOUT: "${AGENTFLOW_AGENT_TIMEOUT:-0}"
       AGENTFLOW_WORKSPACE_IDLE_TIMEOUT: ${AGENTFLOW_WORKSPACE_IDLE_TIMEOUT:-1h}
+      AGENTFLOW_RUNNER_CHECKPOINT_RETENTION_DAYS: ${AGENTFLOW_RUNNER_CHECKPOINT_RETENTION_DAYS:-0}
       HOME: ${LOOPFORGE_DATA_DIR:?Run scripts/configure.sh first}/home
       AGENTFLOW_RUNNER_BINARY: /app/bin/agentflow-runner-{os}-{arch}
       AGENTFLOW_GATE_MCP_BINARY: /app/bin/agentflow-gate-mcp-{os}-{arch}

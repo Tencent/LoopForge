@@ -4,6 +4,7 @@ import (
 	"agentflow/internal/domain"
 	"agentflow/internal/gitwork"
 	"agentflow/internal/repo"
+	"agentflow/internal/runtime"
 	"context"
 	"errors"
 	"fmt"
@@ -129,6 +130,9 @@ func (e *Engine) reconcileTerminalWorkspaceCleanup() {
 	for _, run := range e.repo.CleanedSOPRunsHoldingAdmission() {
 		visit(run)
 	}
+	for _, id := range e.repo.FailedRunnerCleanupRunIDs() {
+		visit(domain.Run{ID: id})
+	}
 }
 
 // recoverBuiltPreviewArchives covers a finished preview build that never
@@ -232,9 +236,11 @@ func (e *Engine) cleanupWorkspace(run domain.Run, now time.Time) {
 	}
 	if checkpointErr != nil {
 		log.Printf("preserve workspace %s: %v", run.ID, checkpointErr)
+		e.releaseFailedCheckpointRunAdmission(run, now)
 		return
 	}
 	if managed && !checkpointClaimed {
+		e.releaseFailedCheckpointRunAdmission(run, now)
 		return
 	}
 	claimed, err := checkpointClaimed, error(nil)
@@ -295,51 +301,43 @@ func (e *Engine) cleanupWorkspace(run domain.Run, now time.Time) {
 	log.Printf("cleaned workspace %s", run.ID)
 }
 
+// Cancellation can precede the first task claim. Neither a branch name nor
+// the intent to create one proves that this run created a remote ref or that
+// its tip still belongs to us. Leave remote refs to explicit Git operations.
 func (e *Engine) cleanupCancelledRunBranches(run domain.Run) {
-	if len(domain.ResolveRunDeliveryMRs(run, nil)) > 0 {
+	if !sharesWorkspace(run) || len(domain.ResolveRunDeliveryMRs(run, nil)) > 0 {
+		return
+	}
+	ownerRoot := ""
+	if e.sandboxes != nil {
+		ownerRoot = e.sandboxes.RunWorkspace(workspaceRunID(run))
+	}
+	if ownerRoot == "" {
+		_, ownerRoot = e.workspaceBind(run)
+	}
+	if ownerRoot == "" {
 		return
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
-	shared := sharesWorkspace(run)
-	ownerRoot := ""
-	if shared {
-		if e.sandboxes != nil {
-			ownerRoot = e.sandboxes.RunWorkspace(workspaceRunID(run))
-		}
-		if ownerRoot == "" {
-			_, ownerRoot = e.workspaceBind(run)
-		}
-	}
 	for _, rc := range run.RepositoryContexts() {
 		branch := strings.TrimSpace(rc.WorkBranch)
-		if branch == "" || rc.ReadOnly || rc.RequireExistingWorkBranch || branch == strings.TrimSpace(rc.BaseBranch) {
+		base := repositoryBaseBranch(rc)
+		if branch == "" || !rc.CreateNewWorkBranch || rc.ReadOnly || rc.RequireExistingWorkBranch || branch == base {
 			continue
 		}
-		if !rc.CreateNewWorkBranch && !strings.HasPrefix(branch, domain.DefaultWorkBranchPrefix) {
+		dir, ok := workspaceRepoDir(ownerRoot, rc.WorkspaceDir)
+		if !ok {
+			log.Printf("skip cancelled local branch cleanup %s: invalid workspace dir %q", branch, rc.WorkspaceDir)
 			continue
 		}
-		if shared && ownerRoot != "" {
-			dir, ok := workspaceRepoDir(ownerRoot, rc.WorkspaceDir)
-			if !ok {
-				log.Printf("skip cancelled local branch cleanup %s: invalid workspace dir %q", branch, rc.WorkspaceDir)
-			} else if _, err := os.Stat(filepath.Join(dir, ".git")); err == nil {
-				if deleted, err := gitwork.CleanupLocalSOPBranch(ctx, dir, branch, rc.BaseBranch); err != nil {
-					log.Printf("cleanup cancelled local branch %s in %s: %v", branch, dir, err)
-				} else if deleted {
-					log.Printf("cleaned cancelled local branch %s in %s", branch, dir)
-				}
-			}
-		}
-		remote := repositoryCheckoutRemote(rc)
-		if remote == "" {
+		if _, err := os.Stat(filepath.Join(dir, ".git")); err != nil {
 			continue
 		}
-		gitCtx := e.gitContextForRepository(ctx, run.ExecutionContext.ResponsibleUserID, rc, remote)
-		if deleted, err := gitwork.DeleteRemoteWorkBranch(gitCtx, remote, branch); err != nil {
-			log.Printf("cleanup cancelled remote branch %s on %s: %v", branch, rc.Name, err)
+		if deleted, err := gitwork.CleanupLocalSOPBranch(ctx, dir, branch, base); err != nil {
+			log.Printf("cleanup cancelled local branch %s in %s: %v", branch, dir, err)
 		} else if deleted {
-			log.Printf("cleaned cancelled remote branch %s on %s", branch, rc.Name)
+			log.Printf("cleaned cancelled local branch %s in %s", branch, dir)
 		}
 	}
 }
@@ -378,26 +376,6 @@ func workspaceRepoDir(ownerRoot, sub string) (string, bool) {
 	return dir, true
 }
 
-func (e *Engine) gitContextForRepository(ctx context.Context, userID int64, repository domain.RepositoryContext, remote string) context.Context {
-	ctx = withRepositoryGit(ctx, repository)
-	if gitwork.UsesSSH(ctx) {
-		return gitwork.WithSSHKeys(e.withSSHKnownHosts(ctx), e.repo.GitSSHKeysForRemotes(userID, []string{remote}))
-	}
-	if endpoint, ok := gitwork.GitHTTPRemoteEndpoint(remote); ok {
-		if endpoint.Scheme == "http" {
-			if allowed, err := e.repo.PlatformGitHTTPHostAuthorized(ctx, endpoint.Authority); err != nil || !allowed {
-				return ctx
-			}
-		}
-		if credential, ok := e.repo.GitHTTPCredentialForHost(ctx, userID, endpoint.Scope()); ok {
-			return gitwork.WithHTTPCredentials(ctx, map[string]gitwork.HTTPCredential{
-				endpoint.Scope(): {Username: credential.GitUsername(), Token: credential.Token},
-			})
-		}
-	}
-	return ctx
-}
-
 func (e *Engine) reclaimLocalRunWorkspace(runID string, retainCache bool) error {
 	removeWorkspace := e.sandboxes.DestroyRun
 	if retainCache {
@@ -434,32 +412,76 @@ func (e *Engine) releaseCleanedRunAdmission(run domain.Run, message string) {
 	}
 }
 
+// failedCheckpointAdmissionReleaseFailures bounds how many consecutive
+// transient checkpoint save failures a stopped top-level LOOP can hold its
+// concurrency slot across (5m + 10m backoff before the third failure).
+const failedCheckpointAdmissionReleaseFailures = 3
+
+func isActiveWorkspaceCheckpointError(message string) bool {
+	return strings.Contains(message, repo.ErrWorkspaceInUse.Error()) ||
+		strings.Contains(message, errWorkspaceTerminalActive.Error()) ||
+		strings.Contains(message, legacyCheckpointTerminalActive)
+}
+
+func shouldReleaseFailedCheckpointAdmission(meta repo.WorkspaceCheckpoint) bool {
+	if meta.Error == "" || isActiveWorkspaceCheckpointError(meta.Error) {
+		return false
+	}
+	return runtime.IsPermanentWorkspaceCheckpointError(meta.Error) ||
+		meta.SaveFailures >= failedCheckpointAdmissionReleaseFailures
+}
+
+// releaseFailedCheckpointRunAdmission decouples concurrency slot release from
+// uncheckpointable or persistently failing workspace saves. Unsaved files stay
+// protected on disk (workspace_cleaned_at remains zero) while queued runs can
+// proceed and a later retry still re-enters admission.
+func (e *Engine) releaseFailedCheckpointRunAdmission(run domain.Run, now time.Time) {
+	if sharesWorkspace(run) || run.IsWorkspace() || run.WorkflowID == domain.FreeCollaborationWorkflowID ||
+		run.ExecutionContext.ParentRunID != "" ||
+		(run.Status != "cancelled" && run.Status != "failed" && run.Status != "waiting") ||
+		run.AdmissionState == "released" || run.AdmissionState == "unstarted" ||
+		!run.WorkspaceCleanedAt.IsZero() || now.Before(run.WorkspaceCleanupNotBefore) {
+		return
+	}
+	meta, exists := e.repo.WorkspaceCheckpoint(run.ID)
+	if !exists || !shouldReleaseFailedCheckpointAdmission(meta) {
+		return
+	}
+	if meta.LeaseUntil != nil && meta.LeaseUntil.After(now) {
+		return
+	}
+	idleTimeout := ConversationWorkspaceIdleTimeout()
+	if idleSOPStatus(run) {
+		idleSince := run.UpdatedAt
+		if meta.LastUsedAt.After(idleSince) {
+			idleSince = meta.LastUsedAt
+		}
+		if idleSince.IsZero() || now.Before(idleSince.Add(idleTimeout)) {
+			return
+		}
+	}
+	if !e.conversationWorkspaceIdle(run) || e.conversationGenerationRunning(run) {
+		return
+	}
+	message := ""
+	if idleSOPStatus(run) {
+		message = "工作区已达到空闲时限但快照暂无法保存，已保留原工作区并释放运行名额"
+	} else if run.Status == "cancelled" {
+		message = "运行已取消，工作区快照暂无法保存，已保留原工作区并释放运行名额"
+	}
+	released, err := e.repo.ReleaseFailedCheckpointRunAdmission(run.ID, run.Revision, now, idleTimeout, message)
+	if err != nil {
+		log.Printf("release failed-checkpoint run admission %s: %v", run.ID, err)
+	} else if released {
+		e.publish(run.ID)
+		e.wakeRunClaimLoop()
+	}
+}
+
 func (e *Engine) liveSandboxRunIDs() []string {
-	ids := e.repo.LiveSandboxRunIDs()
-	seen := map[string]bool{}
-	for _, id := range ids {
-		seen[id] = true
-	}
-	// A not-yet-reclaimed managed workspace, including one with a failed save,
-	// stays protected from the lower-level orphan directory/container sweeps.
-	for _, session := range e.repo.ListSharedAssistantSessions() {
-		if seen[session.RunID] {
-			continue
-		}
-		if run, ok := e.repo.RunState(session.RunID); ok && run.WorkspaceCleanedAt.IsZero() {
-			ids = append(ids, run.ID)
-			seen[run.ID] = true
-		}
-	}
-	for _, id := range e.repo.CheckpointWorkspaceRunIDs() {
-		if !seen[id] {
-			if run, ok := e.repo.RunState(id); ok && run.WorkspaceCleanedAt.IsZero() {
-				ids = append(ids, id)
-				seen[id] = true
-			}
-		}
-	}
-	return ids
+	// The repository already covers every uncleaned run, including shared
+	// sessions and failed saves, plus active leases during restoration.
+	return e.repo.LiveSandboxRunIDs()
 }
 
 // SupersedeIssueRuns releases the sandbox containers of an issue's earlier
@@ -602,6 +624,10 @@ func (e *Engine) settleDeletedRunTasks(run domain.Run) error {
 
 func (e *Engine) reclaimSandboxes() {
 	live := e.liveSandboxRunIDs()
+	if live == nil {
+		log.Printf("skip sandbox reclamation: live workspace lookup failed")
+		return
+	}
 	if err := e.sandboxes.ReclaimDependencyCaches(live, time.Now()); err != nil {
 		log.Printf("reclaim sandbox dependency caches: %v", err)
 	}

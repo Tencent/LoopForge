@@ -121,8 +121,8 @@ func (e *Engine) ResumeInterruptedRuns() []string {
 	// Promotion is per bucket; a failing bucket still returns the others and
 	// must not stop interrupted-run recovery below.
 	e.promoteQueuedRuns()
-	// This scan repeats every few seconds; artifact bodies are not needed here.
-	for _, listed := range e.repo.Runs() {
+	// This scan repeats every few seconds; inspect only active/waiting LOOPs.
+	for _, listed := range e.repo.RecoverableRuns() {
 		if listed.IsWorkspace() || listed.HistoricalGroup() {
 			continue
 		}
@@ -167,8 +167,10 @@ func (e *Engine) ResumeInterruptedRuns() []string {
 			continue
 		}
 		if listed.Status == "running" {
-			fresh, ok := e.repo.RunProgress(listed.ID)
-			if !ok || fresh.Status != "running" {
+			// Graph settlement needs only nodes. An active owner should not
+			// pay for event or artifact history on every recovery tick.
+			fresh, err := e.repo.RunWithNodes(listed.ID)
+			if err != nil || fresh.Status != "running" {
 				continue
 			}
 			status, msg, reason, done := settleStatusForCompletedGraph(workflowForRun(e.repo, fresh), fresh)
@@ -176,6 +178,9 @@ func (e *Engine) ResumeInterruptedRuns() []string {
 			// the last node succeeds. Settling here deletes that checkout mid-push.
 			if done && !(status == "succeeded" && scheduledIntegratePending(fresh)) {
 				e.finishAtReason(fresh.ID, fresh.Generation, status, msg, reason)
+				continue
+			}
+			if fresh.OwnerInstanceID != "" && fresh.LeaseUntil.After(time.Now().UTC()) {
 				continue
 			}
 		}

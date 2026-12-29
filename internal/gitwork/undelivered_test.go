@@ -239,3 +239,51 @@ func TestDetectUndeliveredWorkSkipsNonCheckout(t *testing.T) {
 		t.Fatalf("non-checkout = %+v, %v", got, err)
 	}
 }
+
+func TestDetectUndeliveredWorkBoundedWhenPublished(t *testing.T) {
+	_, work := undeliveredFixture(t)
+	log := traceInventoryGit(t)
+	for _, tracking := range []bool{true, false} {
+		if !tracking {
+			runGitTestCmd(t, work, "branch", "--unset-upstream")
+		}
+		writeUndeliveredFile(t, work, "src/dirty.go", "pending\n")
+		got, err := DetectUndeliveredWork(work)
+		if err != nil || got.UnpushedCommits != 0 || got.BaseRef != "origin/main" || !strings.Contains(string(got.Diff), "src/dirty.go") {
+			t.Fatalf("tracking %v: lost pending edits: %+v %v", tracking, got, err)
+		}
+	}
+	if args := log(); strings.Contains(args, "for-each-ref") || strings.Contains(args, "--remotes") {
+		t.Fatalf("unnecessary ref listing after push: %s", args)
+	}
+}
+
+func TestDetectUndeliveredWorkLocalUpstreamAndAlternateRemote(t *testing.T) {
+	_, work := undeliveredFixture(t)
+	runGitTestCmd(t, work, "checkout", "-b", "work")
+	cacheTestCommit(t, work, "one.go")
+	cacheTestCommit(t, work, "two.go")
+	runGitTestCmd(t, work, "branch", "local-copy")
+	runGitTestCmd(t, work, "branch", "--set-upstream-to=local-copy")
+	log := traceInventoryGit(t)
+	got, err := DetectUndeliveredWork(work)
+	if err != nil || got.UnpushedCommits != 2 || got.BaseRef != "origin/main" ||
+		!strings.Contains(string(got.Diff), "one.go") || !strings.Contains(string(got.Diff), "two.go") {
+		t.Fatalf("a local upstream hid the unpublished commits: %+v %v", got, err)
+	}
+	if args := log(); strings.Count(args, "--remotes\n") != 1 {
+		t.Fatalf("expected one walk for unpublished work: %s", args)
+	}
+	// Even without a matching upstream the same commits may be published
+	// under a different name. Use the full lookup for that case.
+	runGitTestCmd(t, work, "push", "origin", "HEAD:refs/heads/other")
+	got, err = DetectUndeliveredWork(work)
+	if err != nil || !got.Empty() {
+		t.Fatalf("already published work reported as missing: %+v %v", got, err)
+	}
+	writeUndeliveredFile(t, work, "src/last.go", "unsaved\n")
+	got, err = DetectUndeliveredWork(work)
+	if err != nil || got.UnpushedCommits != 0 || got.BaseRef != "origin/other" || !strings.Contains(string(got.Diff), "last.go") {
+		t.Fatalf("alternate delivery branch not found: %+v %v", got, err)
+	}
+}

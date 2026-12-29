@@ -5259,6 +5259,8 @@ components:
       content:
         application/json:
           schema:
+            type: object
+            description: Supply the issue fields as a nested JSON object.
             allOf:
               - $ref: "#/components/schemas/Issue"
               - type: object

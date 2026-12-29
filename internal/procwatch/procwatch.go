@@ -49,6 +49,17 @@ func WithObserver(ctx context.Context, observer Observer) context.Context {
 	return context.WithValue(ctx, observerKey{}, observer)
 }
 
+// SerializeObserver lets concurrent commands share an existing callback
+// without requiring their caller to add synchronization.
+func SerializeObserver(ctx context.Context) context.Context {
+	observer := observerFrom(ctx)
+	if observer == nil {
+		return ctx
+	}
+	var mu sync.Mutex
+	return WithObserver(ctx, func(ev Event) { mu.Lock(); defer mu.Unlock(); observer(ev) })
+}
+
 func observerFrom(ctx context.Context) Observer {
 	observer, _ := ctx.Value(observerKey{}).(Observer)
 	return observer
