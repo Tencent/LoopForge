@@ -875,7 +875,7 @@ async function openSkillFilePreview(skill, path, opener){
         : isHtml&&viewMode==='preview'
           ? `<div class="artifact-body is-html-preview"><div class="req-proto-stage is-${viewport}"><iframe class="req-proto-frame" title="${escapeHTML(path)}"></iframe></div></div>`
           : viewMode==='preview'
-            ? `<div class="artifact-body"><div class="markdown-body">${renderMarkdown(text)}</div></div>`
+            ? `<div class="artifact-body"><div class="markdown-body">${renderMarkdown(text,{baseURL:new URL(url,location.origin).href})}</div></div>`
             : `<div class="artifact-body"><pre class="artifact-content">${highlightCode(text, lang)}</pre></div>`;
       host.innerHTML=`<div class="artifact-preview-toolbar"><div class="artifact-toolbar-left">${canPreview?`<div class="artifact-view-mode"><button type="button" class="artifact-mode-btn ${viewMode==='preview'?'active':''}" data-mode="preview">${isHtml?'交互预览':'渲染预览'}</button><button type="button" class="artifact-mode-btn ${viewMode==='source'?'active':''}" data-mode="source">源码</button></div>`:''}${vpSwitch}<div class="artifact-evidence-badges"><span>SHA-256: <code>${escapeHTML((ref.sha256||'—').slice(0,16))}${(ref.sha256||'').length>16?'…':''}</code></span><span>${fmtBytes(ref.size||blob.size||0)}</span></div></div></div>${body}`;
       if(isHtml&&viewMode==='preview'){
