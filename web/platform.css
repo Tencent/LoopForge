@@ -2212,6 +2212,7 @@ html[data-theme="dark"] .edge-delete-btn:hover path{stroke:#ffffff !important}
 .issue-modal-card{width:min(650px,92vw)}
 .issue-modal-card>label,.issue-modal-card .form-grid label{display:block;color:var(--muted);font-size:11px;font-weight:650;margin:12px 0 6px}
 .issue-modal-card input:not([type="checkbox"]):not([type="radio"]),.issue-modal-card textarea{width:100%;border:1px solid var(--line-strong);border-radius:8px;padding:9px 10px;background:var(--bg-soft);color:var(--text)}
+#issueRepositoryBaselineFields[hidden]{display:none}
 .issue-modal-card label.toggle-row{display:flex;align-items:center;gap:7px}
 .issue-modal-card .toggle-row input[type="checkbox"]{width:auto;flex:0 0 auto;margin:0;padding:0}
 .issue-modal-card textarea{resize:vertical}

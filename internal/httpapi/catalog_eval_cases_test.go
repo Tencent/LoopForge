@@ -797,10 +797,7 @@ func TestScheduleRepositoryAndActiveRunHelpers(t *testing.T) {
 		t.Fatal(err)
 	}
 	h := &scheduleHandlers{deps: &deps{repo: f.s, engine: f.e}}
-	if got, ok := h.issueRepository(domain.Issue{ProjectID: project.ID}); !ok || got.ID != repository.ID {
-		t.Fatalf("default issue repository: %+v %v", got, ok)
-	}
-	if _, ok := h.issueRepository(domain.Issue{ProjectID: project.ID, RepositoryID: "missing"}); ok {
+	if _, err := issueDispatchRepositories(h.deps, domain.Issue{ProjectID: project.ID, RepositoryID: "missing"}, project, true, ""); err == nil {
 		t.Fatal("missing issue repository resolved")
 	}
 	ctx := scheduledRepositoryContext(repository)

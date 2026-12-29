@@ -99,7 +99,12 @@ test('issue list helpers filter, format, parse repositories, and persist edits',
   `);
   assert.equal(app.document.querySelector('#issueModal').classList.contains('open'), true);
   assert.equal(app.document.querySelector('#issueForm [name="title"]').value, 'Edit me');
-  assert.match(app.document.querySelector('#issueForm [name="baseBranch"]').placeholder, /main/);
+  const continuedBranch = app.document.querySelector('#issueForm [name="baseBranch"]');
+  const baseBranch = app.document.querySelector('#issueRepositoryBaselines [data-repository-baseline="repo-1"]');
+  assert.equal(continuedBranch.value, 'feature/old');
+  assert.equal(continuedBranch.placeholder, '填写已有工作分支');
+  assert.equal(baseBranch.value, '');
+  assert.equal(baseBranch.placeholder, 'main');
   app.evaluate(`openImportTAPDModal();setImportTAPDRepositoryIds(['repo-1']);
     document.querySelector('#importTAPDURL').value='https://tapd.example/story/88'`);
   await app.evaluate(`importTAPDStory({preventDefault(){}})`);

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os/exec"
 	"strings"
 	"testing"
 
@@ -162,5 +163,53 @@ func TestWorkflowArchiveRetainsDefinitionAndBlocksNewRuns(t *testing.T) {
 	restored := requestJSON[domain.WorkflowDefinition](t, handler, http.MethodPut, "/api/workflows", archived, http.StatusOK)
 	if restored.Status != "draft" || len(restored.Nodes) != 1 {
 		t.Fatalf("wrong restored definition: %+v", restored)
+	}
+}
+
+func TestIssueBaseBranchPreflightChecksRemoteHead(t *testing.T) {
+	store, err := repo.OpenTest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(store.Close)
+	remote := t.TempDir()
+	for _, args := range [][]string{
+		{"init", "-b", "main"},
+		{"-c", "user.name=Test", "-c", "user.email=test@example.org", "commit", "--allow-empty", "-m", "baseline"},
+		{"branch", "release/1.0"},
+		{"tag", "tag-only"},
+	} {
+		if out, err := exec.Command("git", append([]string{"-C", remote}, args...)...).CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v: %s", args, err, out)
+		}
+	}
+	repository := domain.Repository{ID: "baseline-code", ProjectID: "platform", Name: "service", LocalPath: remote, DefaultBranch: "main"}
+	if err := store.PutRepository(repository); err != nil {
+		t.Fatal(err)
+	}
+	workflow := domain.WorkflowDefinition{ID: "baseline-preflight", Name: "Check", ProjectID: "platform", SandboxProfileID: repo.TestNativeSandboxID,
+		Nodes: []domain.WorkflowNode{{ID: "approve", Name: "Approve", Type: "approval"}}}
+	if err := store.PutWorkflow(workflow); err != nil {
+		t.Fatal(err)
+	}
+	issue := domain.Issue{ID: "baseline-preflight-issue", ProjectID: "platform", Title: "Release fix", WorkflowID: workflow.ID, RepositoryID: repository.ID}
+	handler := New(store, engine.New(store, runtime.NewManager(t.TempDir())), tracker.NewService(), "", "")
+	for _, branch := range []string{"release/1.0", "tag-only", "release/missing"} {
+		issue.RepositoryBaseBranches = map[string]string{repository.ID: branch}
+		if err := store.PutIssue(issue); err != nil {
+			t.Fatal(err)
+		}
+		check := requestJSON[engine.SOPRunPreflight](t, handler, http.MethodPost, "/api/issues/"+issue.ID+"/dispatch-preflight", nil, http.StatusOK)
+		if branch != "release/1.0" {
+			if !strings.Contains(check.Blocker, repository.Name) || !strings.Contains(check.Blocker, branch) {
+				t.Fatalf("missing branch should block with repository and branch: %+v", check)
+			}
+		} else if check.Blocker != "" || len(check.RepositoryBranches) != 1 ||
+			check.RepositoryBranches[0].StartBranch != branch || check.RepositoryBranches[0].TargetBranch != branch {
+			t.Fatalf("unexpected branch preview: %+v", check)
+		}
+		if store.IssueHasTask(issue.ID) {
+			t.Fatal("preflight created a task")
+		}
 	}
 }

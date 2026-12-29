@@ -47,6 +47,9 @@ test('repository branches survive bulk changes and an empty choice is refused', 
   app.evaluate(`state.projectFilter='project-1';state.data.repositories=${JSON.stringify(repos)};state.data.issues=[${JSON.stringify(issue)}];openIssue(state.data.issues[0])`);
   const doc = app.document;
   const branchOf = id => doc.querySelector(`#issueRepositoryBranches [data-repository-branch="${id}"]`)?.value;
+  const baseline = id => doc.querySelector(`[data-repository-baseline="${id}"]`);
+  baseline('repo-a').value = 'release/1.0';
+  baseline('repo-c').value = 'release/2.0';
   assert.equal(branchOf('repo-b'), 'feature/b');
   doc.querySelector('#issueRepoBulk [data-repo-bulk="invert"]').click();
   doc.querySelector('#issueRepoChecks input[value="repo-b"]').click();
@@ -55,6 +58,9 @@ test('repository branches survive bulk changes and an empty choice is refused', 
   assert.equal(branchOf('repo-b'), 'feature/b');
   const branches = JSON.parse(app.evaluate('JSON.stringify(issueFromForm().repositoryBranches)'));
   assert.deepEqual(Object.keys(branches).sort(), ['repo-a', 'repo-b'], 'only ticked repositories are sent');
+  assert.equal(baseline('repo-a').value, 'release/1.0');
+  assert.deepEqual(JSON.parse(app.evaluate('JSON.stringify(issueFromForm().repositoryBaseBranches)')),
+    { 'repo-a': 'release/1.0', 'repo-b': '' }, 'hidden baselines are not submitted');
   doc.querySelector('#issueRepoBulk [data-repo-bulk="all"]').click();
   doc.querySelector('#issueRepoBulk [data-repo-bulk="invert"]').click();
   doc.querySelector('#issueForm').dispatchEvent(new app.window.Event('submit', { bubbles: true, cancelable: true }));

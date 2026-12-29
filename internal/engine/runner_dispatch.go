@@ -116,6 +116,15 @@ func safeRunnerPath(v string) string {
 	return b.String()
 }
 
+func allowRepositoryPreparationFallback(run domain.Run, node domain.WorkflowNode) bool {
+	for _, repository := range run.RepositoryContexts() {
+		if repository.ExplicitBaseBranch {
+			return false
+		}
+	}
+	return firstRepositoryAgent(run.WorkflowSnapshot, node)
+}
+
 // requireRunnerRepositoryCapabilities checks repository transport and branch
 // requirements before work is sent to the selected runner.
 func (e *Engine) requireRunnerRepositoryCapabilities(runnerID string, repositories []domain.RepositoryContext) error {
@@ -133,6 +142,9 @@ func runnerRepositoryCapabilityError(runner domain.Runner, repositories []domain
 		}
 		if repository.Provider == domain.RepositoryProviderHTTP && !runner.SupportsGitPlainHTTP() {
 			return errors.New(domain.RunnerGitPlainHTTPUpgradeMessage)
+		}
+		if repository.ExplicitBaseBranch && !runner.SupportsExplicitBaseBranch() {
+			return fmt.Errorf("指定仓库基线分支需要执行机器升级至 %s 或更新版本，请先更新 Runner", domain.RunnerVersionExplicitBaseBranch)
 		}
 		if repository.CreateNewWorkBranch {
 			if !runner.SupportsCreateNewWorkBranch() {
@@ -237,7 +249,7 @@ func (e *Engine) dispatchRunnerTask(ctx context.Context, runnerID string, run do
 		CredentialSource:              authMode,
 		GateResultPath:                options.GateResultPath,
 		DisableBrowser:                options.DisableBrowser || run.ExecutionContext.IsEvolutionReplay(),
-		RepositoryPreparationFallback: firstRepositoryAgent(run.WorkflowSnapshot, node),
+		RepositoryPreparationFallback: allowRepositoryPreparationFallback(run, node),
 	}
 	if strings.TrimSpace(options.GateResultPath) != "" {
 		invocation.Artifacts = append(invocation.Artifacts, gateResultContract(options.GateResultPath))
@@ -429,6 +441,7 @@ func bindRunnerRepositories(invocation *domain.RunnerInvocation, run domain.Run,
 			Name:                      run.Repository.Name,
 			CloneURL:                  run.Repository.CloneURL,
 			Ref:                       repositoryBaseBranch(run.Repository),
+			ExplicitBaseBranch:        run.Repository.ExplicitBaseBranch,
 			IntegrateBranch:           strings.TrimSpace(run.Repository.IntegrateBranch),
 			WorkBranch:                run.Repository.WorkBranch,
 			RequireExistingWorkBranch: run.Repository.RequireExistingWorkBranch,
@@ -447,6 +460,7 @@ func bindRunnerRepositories(invocation *domain.RunnerInvocation, run domain.Run,
 			Name:                      rc.Name,
 			CloneURL:                  rc.CloneURL,
 			Ref:                       repositoryBaseBranch(rc),
+			ExplicitBaseBranch:        rc.ExplicitBaseBranch,
 			IntegrateBranch:           strings.TrimSpace(rc.IntegrateBranch),
 			WorkBranch:                rc.WorkBranch,
 			RequireExistingWorkBranch: rc.RequireExistingWorkBranch,
