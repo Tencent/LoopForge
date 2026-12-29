@@ -674,6 +674,7 @@ func (e *Engine) retryContext(ctx context.Context, runID, nodeID, reason, humanC
 			nr.Error = ""
 			nr.Output = ""
 			nr.ChildRunID = ""
+			nr.SOPBindingFailed = false
 			if id == nodeID {
 				nr.ChildRunID = keepChildRunID
 			}

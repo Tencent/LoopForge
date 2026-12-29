@@ -64,6 +64,7 @@ func (e *Engine) nodeFailedAt(runID string, node domain.WorkflowNode, attempt, g
 		previousStatus := nr.Status
 		nr.Error = err.Error()
 		nr.RecoveryState = domain.RunRecoveryForError(err)
+		nr.SOPBindingFailed = nr.ChildRunID != "" && (isSOPBindingError(err) || errors.Is(err, errSOPArtifactWrite))
 		nr.FinishedAt = time.Now().UTC()
 		reworkBudget := node.RejectTo != "" && r.Nodes[node.RejectTo] != nil && r.Nodes[node.RejectTo].ReworkCount >= max(1, node.MaxReworks)
 		if shouldRetryFailedAttempt(node, nr.Attempt, err) && !gateReworkReject(allowReject, nr) {

@@ -544,6 +544,7 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 		r.Status = "running"
 		nr.Status = "running"
 		nr.RecoveryState = ""
+		nr.SOPBindingFailed = false
 		if !continuingInterruptedAttempt(nr) {
 			nr.Attempt++
 			// A fresh attempt must not show the previous attempt's output next

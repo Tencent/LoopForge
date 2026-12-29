@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"context"
 	"fmt"
 	"math"
 	"strings"
@@ -12,17 +13,37 @@ import (
 	"agentflow/internal/textclip"
 )
 
-// A status-only poll need not load any diagnostics. Fetch them once, after
-// the parent has exhausted its retries. A missing diagnostic is non-fatal.
-func (e *Engine) describeSOPFailure(cause error, child domain.Run, lang locale.Language) error {
-	if len(child.Nodes) == 0 {
-		current, err := e.repo.RunWithNodes(child.ID)
-		if err != nil || current.Status != "failed" {
-			return cause
-		}
-		child = current
+// The failed child may itself be a parent. Check its persisted failure before
+// deciding whether a fresh attempt can safely replace the whole subtree.
+func (e *Engine) sopFailure(ctx context.Context, cause error, id string, node domain.WorkflowNode, attempt int, lang locale.Language) error {
+	child, ok := readSOPState(ctx, id, func(id string) (domain.Run, bool) {
+		run, err := e.repo.RunWithNodes(id)
+		return run, err == nil && run.ID != ""
+	})
+	if !ok || child.Status != "failed" {
+		return sopBindingError{cause}
 	}
+	for _, step := range child.Nodes {
+		if step == nil || step.Status != "failed" || step.ChildRunID == "" {
+			continue
+		}
+		// Before the marker existed, the two exact handoff diagnostics were
+		// the only durable indication. Do not classify arbitrary child logs.
+		if step.SOPBindingFailed ||
+			step.Error == fmt.Sprintf("读取子 LOOP %s 的产物失败", step.ChildRunID) ||
+			step.Error == fmt.Sprintf("Could not read artifacts from child LOOP %s.", step.ChildRunID) {
+			return sopBindingError{e.describeSOPFailure(cause, child, lang)}
+		}
+	}
+	// Child diagnostics can contain phrases used by the retry classifier.
+	// Preserve the parent's original retry decision and feedback.
+	if shouldRetryFailedAttempt(node, attempt, cause) {
+		return cause
+	}
+	return e.describeSOPFailure(cause, child, lang)
+}
 
+func (e *Engine) describeSOPFailure(cause error, child domain.Run, lang locale.Language) error {
 	// Report the most recent failed node, with a stable tie-break for a
 	// parallel failure or a legacy run without timestamps.
 	var id string
