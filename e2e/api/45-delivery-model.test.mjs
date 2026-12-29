@@ -15,6 +15,8 @@ test('real delivery LOOP plans, fixes code, reviews, tests, waits for approval a
   const review=await createAgent('delivery-review',common+' 独立检查 mathutil.py 和 test_mathutil.py，并执行 python3 -m unittest test_mathutil。不要修改代码。将真实评审结论写 review.md，通过时第一行写 APPROVED，有缺陷时写 REJECT 并说明。');
   const deliver=await createAgent('delivery-summary',common+' 阅读 plan.md、implementation.md、review.md 和 verification.txt，将已完成的变更、测试结果与交付物清单写 delivery.md。只写总结，不修改代码或已有报告。');
   const artifact=(name,path,mediaType='text/markdown')=>({name,path,mediaType,required:true});
+  // Python is already required by this fixture. Stock macOS has no sha256sum.
+  const codeDigest = "python3 -c 'import hashlib, pathlib; print(hashlib.sha256(pathlib.Path(\"mathutil.py\").read_bytes()).hexdigest())'";
   const fixture=[
     "cat > mathutil.py <<'PY'",'def clamp(value, lower, upper):','    return value','PY',
     "cat > test_mathutil.py <<'PY'",'import unittest','from mathutil import clamp','class ClampTests(unittest.TestCase):',
@@ -27,10 +29,10 @@ test('real delivery LOOP plans, fixes code, reviews, tests, waits for approval a
     agentNode('plan',plan,{artifactOutputs:[artifact('plan','plan.md')]}),
     agentNode('implement',implement,{artifactOutputs:[artifact('implementation','implementation.md'),artifact('code','mathutil.py','text/x-python')]}),
     agentNode('review',review,{artifactOutputs:[artifact('review','review.md')]}),
-    script('verify','set -eu\npython3 -m unittest test_mathutil -v > verification.txt 2>&1\ngrep -q APPROVED review.md\nsha256sum mathutil.py > code.sha256',{artifactOutputs:[artifact('verification','verification.txt','text/plain')]}),
+    script('verify','set -eu\npython3 -m unittest test_mathutil -v > verification.txt 2>&1\ngrep -q APPROVED review.md\n'+codeDigest+' > code.sha256',{artifactOutputs:[artifact('verification','verification.txt','text/plain')]}),
     approval('accept','implement'),
     agentNode('delivery',deliver,{artifactOutputs:[artifact('delivery','delivery.md')]}),
-    script('confirm','set -eu\npython3 -m unittest test_mathutil\nsha256sum -c code.sha256'),
+    script('confirm','set -eu\npython3 -m unittest test_mathutil\n'+codeDigest+' > delivered.sha256\ncmp code.sha256 delivered.sha256'),
   ]);
   const {id}=await startRun(workflow,'修复 clamp 的上下界截断，完成独立评审、测试和人工验收后交付。');
   const waiting=await waitRun(id,r=>r.status==='waiting',{label:'real delivery awaiting human acceptance',timeoutMs:720_000});
