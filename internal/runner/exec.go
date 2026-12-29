@@ -77,14 +77,16 @@ func (c *taskCompletion) observeStop(b *eventBatcher, reason *flowruntime.AgentS
 	}
 }
 
-func (c *taskCompletion) requestStop(b *eventBatcher, reason *flowruntime.AgentStop, interrupted bool) bool {
+func (c *taskCompletion) requestStop(b *eventBatcher, reason *flowruntime.AgentStop, interrupted bool, stop func() bool) {
 	if interrupted {
 		c.gate, c.drain = nil, nil
-		return false
+		return
 	}
 	c.observeStop(b, reason)
-	c.reclaimed = c.gateErr == nil
-	return true
+	// The exit may already be ready even when select chose the gate or
+	// drain. Only suppress a process error if the driver initiated a stop.
+	stopped := stop()
+	c.reclaimed = stopped && c.gateErr == nil
 }
 
 func (c *taskCompletion) processError(b *eventBatcher, err error, interrupted bool) error {
@@ -97,6 +99,17 @@ func (c *taskCompletion) processError(b *eventBatcher, err error, interrupted bo
 		return c.gateErr
 	}
 	return b.protocolProcessError(err, c.reclaimed)
+}
+
+func cancelSandboxProcess(processDone <-chan struct{}, cancel context.CancelFunc) bool {
+	select {
+	case <-processDone:
+		// A late cancel would also make a completed Docker task look unconfirmed.
+		return false
+	default:
+		cancel()
+		return true
+	}
 }
 
 // executeSandboxProcess runs a prepared command through a sandbox created on
@@ -115,11 +128,12 @@ func (d *Daemon) executeSandboxProcess(ctx context.Context, task domain.RunnerTa
 	execCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	completion := taskCompletion{drain: batcher.observer.SOPDrainDeadline(execCtx), gate: watchTaskGate(execCtx, task, sandbox.Workspace())}
-	type outcome struct {
+	var completed struct {
 		output, dockerExit string
 		err                error
 	}
-	done := make(chan outcome, 1)
+	processDone := make(chan struct{})
+	stop := func() bool { return cancelSandboxProcess(processDone, cancel) }
 	sink := func(event domain.TelemetryEvent) {
 		if event.Name == "process.stdout" {
 			batcher.addLine("stdout", event.Message)
@@ -131,8 +145,8 @@ func (d *Daemon) executeSandboxProcess(ctx context.Context, task domain.RunnerTa
 		}
 	}
 	go func() {
-		output, dockerExit, err := flowruntime.ExecRunnerCommand(execCtx, sandbox, command, sink)
-		done <- outcome{output: output, dockerExit: dockerExit, err: err}
+		completed.output, completed.dockerExit, completed.err = flowruntime.ExecRunnerCommand(execCtx, sandbox, command, sink)
+		close(processDone) // Publish the result without consuming it when checking for a late stop.
 	}()
 	renewTicker := time.NewTicker(leaseRenewInterval)
 	defer renewTicker.Stop()
@@ -153,14 +167,10 @@ func (d *Daemon) executeSandboxProcess(ctx context.Context, task domain.RunnerTa
 			canceled = true
 			cancel()
 		case reason := <-completion.gate:
-			if completion.requestStop(batcher, &reason, canceled || stalledOut) {
-				cancel()
-			}
+			completion.requestStop(batcher, &reason, canceled || stalledOut, stop)
 		case <-completion.drain:
-			if completion.requestStop(batcher, nil, canceled || stalledOut) {
-				cancel()
-			}
-		case completed := <-done:
+			completion.requestStop(batcher, nil, canceled || stalledOut, stop)
+		case <-processDone:
 			err := completion.processError(batcher, completed.err, canceled || stalledOut)
 			if execCtx.Err() != nil && runnerTaskSandboxDriver(task) == "docker" && completed.dockerExit == "" {
 				completed.dockerExit = domain.RunnerDockerExitUnconfirmed
@@ -420,6 +430,7 @@ func (d *Daemon) executeHostCommand(ctx context.Context, task domain.RunnerTask,
 	// One goroutine owns Wait, including cancellation and early control failures.
 	// Closing processDone publishes processErr after output writers are flushed.
 	processDone := make(chan struct{})
+	stop := func() bool { return terminateProcessGroup(cmd, processDone) }
 	var processErr error
 	go func() {
 		processErr = cmd.Wait()
@@ -462,13 +473,9 @@ func (d *Daemon) executeHostCommand(ctx context.Context, task domain.RunnerTask,
 				terminateProcessGroup(cmd, processDone)
 			}
 		case reason := <-completion.gate:
-			if completion.requestStop(batcher, &reason, canceled || stalledOut) {
-				terminateProcessGroup(cmd, processDone)
-			}
+			completion.requestStop(batcher, &reason, canceled || stalledOut, stop)
 		case <-completion.drain:
-			if completion.requestStop(batcher, nil, canceled || stalledOut) {
-				terminateProcessGroup(cmd, processDone)
-			}
+			completion.requestStop(batcher, nil, canceled || stalledOut, stop)
 		case <-processDone:
 			err := completion.processError(batcher, processErr, canceled || stalledOut)
 			canceled = canceled || ctx.Err() != nil
@@ -650,23 +657,22 @@ func setProcessGroup(cmd *exec.Cmd) {
 }
 
 // terminateProcessGroup sends SIGTERM to the whole group, waits a grace
-// period, then escalates to SIGKILL.
+// period, then escalates to SIGKILL. It reports whether a signal was sent.
 // processDone belongs to the single Wait caller; termination must not reap it.
-func terminateProcessGroup(cmd *exec.Cmd, processDone <-chan struct{}) {
+func terminateProcessGroup(cmd *exec.Cmd, processDone <-chan struct{}) bool {
 	select {
 	case <-processDone:
-		return
+		return false
 	default:
 	}
 	if cmd.Process == nil {
-		return
+		return false
 	}
 	if runtime.GOOS == "windows" {
-		_ = cmd.Process.Kill()
-		return
+		return cmd.Process.Kill() == nil
 	}
 	pgid := -cmd.Process.Pid
-	_ = syscall.Kill(pgid, syscall.SIGTERM)
+	signaled := syscall.Kill(pgid, syscall.SIGTERM) == nil
 	timer := time.NewTimer(cancelGrace)
 	defer timer.Stop()
 	select {
@@ -675,7 +681,8 @@ func terminateProcessGroup(cmd *exec.Cmd, processDone <-chan struct{}) {
 	}
 	// The CLI can exit on TERM while a child keeps writing to the checkout.
 	// Keep the final signal scoped to the process group that we created.
-	_ = syscall.Kill(pgid, syscall.SIGKILL)
+	killed := syscall.Kill(pgid, syscall.SIGKILL) == nil
+	return signaled || killed
 }
 
 func upsertProcessEnv(env []string, key, value string) []string {
