@@ -313,7 +313,7 @@ func devServerRequestHeader(r *http.Request, prefix string, port int) map[string
 
 // devServerRewriteVersion tags the ETags of rewritten responses: a cached
 // copy rewritten by an older gateway must not be revalidated as current.
-const devServerRewriteVersion = "-af2"
+const devServerRewriteVersion = "-af3"
 
 func devServerETag(etag string) string {
 	if strings.HasSuffix(etag, `"`) {

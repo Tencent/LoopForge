@@ -232,10 +232,10 @@ func TestParseDevServerPath(t *testing.T) {
 }
 
 func TestDevServerETagsCarryTheRewriteVersion(t *testing.T) {
-	if got := devServerETag(`W/"12-abc"`); got != `W/"12-abc-af2"` {
+	if got := devServerETag(`W/"12-abc"`); got != `W/"12-abc-af3"` {
 		t.Fatal(got)
 	}
-	if got := devServerUpstreamETags([]string{`W/"12-abc-af2", "old-af1"`, `"x-af2"`}); got != `W/"12-abc", "x"` {
+	if got := devServerUpstreamETags([]string{`W/"12-abc-af3", "old-af2"`, `"x-af3"`}); got != `W/"12-abc", "x"` {
 		t.Fatal(got)
 	}
 	if got := devServerUpstreamETags([]string{`"old"`}); got != "" {

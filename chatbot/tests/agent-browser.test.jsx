@@ -207,8 +207,10 @@ describe("AgentBrowser", () => {
     resources.mockReturnValue([]);
     fireEvent.load(frame);
     expect(screen.getByRole("status")).not.toHaveTextContent("请切换到 Agent 浏览器画面");
-    resources.mockReturnValue([{ serverTiming: [{ name: "af-preview-too-large" }] }]);
-    fireEvent.load(frame);
+    // A dynamic import can finish after the iframe's load event.
+    frame.contentWindow.__AGENTFLOW_DEV_SERVER__ = { oversizedScript: true };
+    act(() => frame.contentWindow.dispatchEvent(new Event("af-preview-oversized-script")));
+    expect(screen.getByRole("status")).toHaveTextContent("请切换到 Agent 浏览器画面");
     expect(fetchMock).not.toHaveBeenCalled();
     fireEvent.click(screen.getByLabelText("切换到 Agent 浏览器画面"));
     await waitFor(() => expect(fetchMock).toHaveBeenCalled());

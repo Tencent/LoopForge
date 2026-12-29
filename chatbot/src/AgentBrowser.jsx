@@ -192,8 +192,16 @@ function DevServerFrame({ runId, port, path, onOpen, onScreencast, onAddElement 
             setLoads((n) => n + 1);
             const location = current();
             // A failed script's text response never appears in the iframe.
-            const resources = location && frameRef.current.contentWindow.performance?.getEntriesByType?.("resource");
-            setTooLarge(!!resources?.some((entry) => entry.serverTiming?.some((metric) => metric.name === "af-preview-too-large")));
+            const win = location && frameRef.current.contentWindow;
+            const resources = win?.performance?.getEntriesByType?.("resource");
+            const oversized = win?.__AGENTFLOW_DEV_SERVER__?.oversizedScript ||
+              resources?.some((entry) => entry.serverTiming?.some((metric) => metric.name === "af-preview-too-large"));
+            setTooLarge(!!oversized);
+            if (win && !oversized && port !== "file") {
+              win.addEventListener("af-preview-oversized-script", () => {
+                if (win.__AGENTFLOW_DEV_SERVER__?.oversizedScript) setTooLarge(true);
+              }, { once: true });
+            }
             if (location && document.activeElement !== addressRef.current)
               setAddress(devServerAddress(runId, port, location));
           }}
