@@ -1028,6 +1028,7 @@ function shouldAutoSSORedirect({isGuest, hostname, bypassAutoAuth, authErr, logi
 }
 
 async function boot(){
+  restoreLoopImportRoute();
   state.data = {runs:[],issues:[],tasks:[],workflowMetrics:[],syncLogs:[],agents:[],workflows:[],projects:[],repositories:[],users:[],rules:[],skills:[],mcpServers:[],executors:[],sandboxes:[]};
   bind(); renderProjectSwitcher(); updateApprovalBadge();
 
@@ -1076,6 +1077,7 @@ async function boot(){
   const isGuest = !state.currentUser || state.currentUser.isGuest;
   const bypassAutoAuth = new URLSearchParams(window.location.search).has('guest');
   const authErr = sessionStorage.getItem('agentflow_auth_err');
+  if(isGuest&&state.authRequired)rememberLoopImportRoute();
 
   if (shouldAutoSSORedirect({isGuest, hostname: window.location.hostname, bypassAutoAuth, authErr, loginUrl: state.loginUrl, accountDisabled: state.accountDisabled})) {
     window.location.href = state.loginUrl;
@@ -1183,6 +1185,7 @@ async function boot(){
     if(!routed)applyHashRoute();
   });
   const view=restoredView();
+  const importLink=view==='sops'&&routePart(1)==='import'?location.hash:'';
   if(view==='projects')syncProjectAdminRouteState();
   renderAll();
   if(view==='settings'&&routePart(1)==='credential')gotoCredential(routePart(2));
@@ -1190,7 +1193,8 @@ async function boot(){
   else switchView(view);
   settleBootLoader();
   if(!['approvals','issues','runs','sops'].includes(state.currentView))preloadApprovalBadge();
-  restoreRequirementComposer();
+  if(importLink)openLoopImport(importLink);
+  else restoreRequirementComposer();
 }
 const BOOT_LOADER_CHAT_TIMEOUT_MS=8000;
 let nativeChatReady=false,bootLoaderTimer=0;
@@ -1522,6 +1526,7 @@ function bind(){
   window.addEventListener('beforeunload',()=>persistRequirementComposer());
   window.addEventListener('beforeunload',event=>{if(projectAdminDirty()){event.preventDefault();event.returnValue=''}});
   if($('#sopCreateForm')){$('#sopCreateForm').onsubmit=createSOPFromWizard;$('#sopPrev').onclick=()=>setSOPWizardStep(state.sopWizardStep-1);$('#sopNext').onclick=()=>setSOPWizardStep(state.sopWizardStep+1);$$('[data-wizard-steps="sop"] [data-step-target]').forEach(b=>b.onclick=()=>setSOPWizardStep(Number(b.dataset.stepTarget)));$$('.sop-create-close').forEach(b=>b.onclick=()=>$('#sopCreateModal').classList.remove('open'))}
+  $('#importSOP').onclick=()=>openLoopImport();
   $('#newSOP')&&($('#newSOP').onclick=openSOPWizard);
   $('#newSOPFromFlow')&&($('#newSOPFromFlow').onclick=openSOPWizard);
   $('#sopHealthFilter').onchange=renderSOPCatalog;$('#sopSort').onchange=renderSOPCatalog;

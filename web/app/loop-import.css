@@ -1,0 +1,171 @@
+/* Import wizard. Step rail and independent scroll area follow Grasp onboarding.
+   Colours and control states come from the shared Harness UI tokens. */
+#sopsView #importSOP[hidden], #loopImport [hidden] { display:none !important }
+#loopImport {
+  position:fixed; inset:0; z-index:5000; display:grid; place-items:center; padding:20px;
+  background:var(--hui-scrim); backdrop-filter:blur(4px);
+  color:var(--hui-text); font:400 13px/1.6 var(--hui-sans); letter-spacing:0;
+}
+#loopImport .li-dialog {
+  display:grid; grid-template-columns:238px minmax(0,1fr); width:min(878px,100%);
+  height:min(630px,calc(100dvh - 40px)); min-width:0; overflow:hidden;
+  border:1px solid var(--hui-border); border-radius:20px; background:var(--hui-surface);
+  box-shadow:0 24px 88px #0a0a172e,0 4px 18px #0a0a1714;
+  animation:li-show .28s var(--hui-ease-flow); overflow-wrap:anywhere;
+}
+@keyframes li-show { from { opacity:0; transform:translateY(10px) } }
+#loopImport :is(h2,h3,h4,p,ol,dl,dd,pre) { margin:0; color:inherit; letter-spacing:normal }
+#loopImport :is(button,input,textarea,select) { font:inherit; color:inherit; box-sizing:border-box }
+#loopImport :is(button,a,input,textarea,select,summary):focus-visible { outline:2px solid var(--hui-focus-ring); outline-offset:2px }
+#loopImport svg { flex:none; width:16px; height:16px; color:inherit }
+#loopImport button, #loopImport .li-link {
+  display:inline-flex; align-items:center; justify-content:center; gap:7px; min-height:36px;
+  padding:0 15px; border:1px solid transparent; border-radius:9px; font-size:13px; font-weight:500;
+  cursor:pointer; box-shadow:none; background:transparent; transition:color .16s, background .16s, border-color .16s;
+}
+#loopImport button:hover { background:var(--hui-soft) }
+#loopImport button:disabled { opacity:.46; cursor:default }
+#loopImport aside {
+  display:flex; flex-direction:column; padding:32px 25px 23px; min-height:0; overflow-y:auto;
+  background:linear-gradient(150deg,var(--hui-accent-soft) -35%,transparent 52%),var(--hui-canvas);
+  border-right:1px solid var(--hui-border);
+}
+#loopImport .li-brand, #loopImport .li-success {
+  flex:none; display:grid; place-items:center; width:42px; height:42px; border-radius:13px;
+  color:var(--hui-accent); background:var(--hui-surface); box-shadow:var(--hui-ind-shadow); border:1px solid var(--hui-border);
+}
+#loopImport .li-success { border:0; border-radius:50%; background:color-mix(in srgb,var(--hui-success) 12%,transparent); color:var(--hui-success); margin-bottom:14px }
+#loopImport :is(.li-brand,.li-success) svg { width:23px; height:23px }
+#loopImport h2 { margin:16px 0 3px; font-weight:620; font-size:18px; line-height:1.45 }
+#loopImport p, #loopImport small { color:var(--hui-muted); line-height:1.65; font-size:12px; font-weight:400 }
+#loopImport ol { list-style:none; padding:0; margin:34px 0 14px }
+#loopImport li { display:flex; gap:12px; align-items:flex-start; color:var(--hui-muted); min-height:78px; position:relative; font-weight:550; font-size:14px }
+#loopImport li:not(:last-child)::before { content:""; position:absolute; left:12px; top:30px; bottom:5px; width:1px; background:var(--hui-border-strong) }
+#loopImport li>span { display:grid; flex:none; place-items:center; width:25px; height:25px; background:var(--hui-surface); border:1px solid var(--hui-border-strong); border-radius:50%; font:550 12px var(--hui-sans) }
+#loopImport li small { display:block; margin-top:3px; font-size:11.5px }
+#loopImport li[aria-current], #loopImport li.done { color:var(--hui-text) }
+#loopImport li[aria-current]>span { background:var(--hui-accent); border-color:transparent; color:var(--hui-on-accent); box-shadow:0 0 0 4px var(--hui-accent-soft) }
+#loopImport li.done>span { color:var(--hui-accent); background:var(--hui-accent-soft); border-color:transparent }
+#loopImport .li-footnote { display:flex; align-items:center; gap:7px; margin-top:auto; font-size:11.5px }
+#loopImport .li-footnote svg { width:14px; height:14px }
+#loopImport .li-main { min-width:0; min-height:0; display:flex; flex-direction:column; position:relative }
+#loopImport .li-close { position:absolute; z-index:1; right:16px; top:16px; width:32px; min-height:32px; color:var(--hui-secondary); padding:0 }
+#loopImport .li-close svg { width:19px; height:19px }
+#loopImport .li-scroll { min-height:0; overflow:auto; flex:1; overscroll-behavior:contain }
+#loopImport .li-page { padding:36px 40px 28px }
+#loopImport .li-step { font-size:12px; color:var(--hui-accent); font-weight:550; margin:0 30px 6px 0 }
+#loopImport h3 { font-size:23px; font-weight:620; line-height:1.45; outline:none }
+#loopImport .li-intro { color:var(--hui-secondary); margin:6px 0 24px; font-size:13px }
+#loopImport .li-jump { padding:0 6px; min-height:26px; font-size:12px; color:var(--hui-accent); vertical-align:middle; gap:2px }
+#loopImport .li-section { scroll-margin-top:16px; outline:none }
+#loopImport [data-model-box] { min-width:0 }
+#loopImport .li-tabs { display:inline-flex; gap:3px; padding:3px; border-radius:10px; background:var(--hui-soft); margin-bottom:16px }
+#loopImport .li-tabs button { min-height:32px; border-radius:7px; padding:0 16px; font-size:12.5px; color:var(--hui-secondary) }
+#loopImport .li-tabs button[aria-pressed=true] { color:var(--hui-text); background:var(--hui-surface); box-shadow:var(--hui-ind-shadow) }
+#loopImport .li-drop, #loopImport textarea {
+  width:100%; min-height:210px; height:clamp(210px,32vh,244px); border-radius:14px;
+  background:var(--hui-canvas); border:1px dashed var(--hui-border-strong);
+}
+#loopImport .li-drop {
+  flex-direction:column; gap:5px;
+  background:radial-gradient(circle at 50% 45%, var(--hui-accent-soft), transparent 58%),var(--hui-canvas);
+}
+#loopImport .li-drop:is(:hover,.over) { border-color:var(--hui-accent); background-color:var(--hui-accent-soft) }
+#loopImport .li-drop strong { font-weight:500; font-size:14px }
+#loopImport em { color:var(--hui-accent); font-style:normal; font-weight:600 }
+#loopImport .li-paper { position:relative; width:50px; height:61px; isolation:isolate; margin:0 0 19px }
+#loopImport .li-paper::before,#loopImport .li-paper::after,#loopImport .li-paper span {
+  content:""; position:absolute; inset:0; display:grid; place-items:center;
+  border-radius:10px; border:1px solid color-mix(in srgb,var(--hui-accent) 22%,var(--hui-surface));
+  background:color-mix(in srgb,var(--hui-accent) 26%,var(--hui-surface)); transform:rotate(-16deg) translate(-11px,1px);
+}
+#loopImport .li-paper::after { transform:rotate(15deg) translate(10px,2px); background:color-mix(in srgb,var(--hui-accent) 12%,var(--hui-surface)) }
+#loopImport .li-paper span { z-index:1; transform:translateY(-2px); font:600 17px var(--hui-mono); color:var(--hui-accent); background:var(--hui-surface); box-shadow:0 5px 12px #35247617 }
+#loopImport textarea { resize:vertical; border-style:solid; padding:15px; font:12px/1.7 var(--hui-mono) }
+#loopImport .li-note, #loopImport .li-error {
+  display:flex; align-items:flex-start; gap:8px; margin-top:15px; color:var(--hui-muted); font-size:12px; line-height:1.7;
+}
+#loopImport .li-note svg { margin-top:2px }
+#loopImport .li-note.warn { color:var(--hui-warn); background:color-mix(in srgb,currentColor 7%,transparent); border-radius:10px; padding:11px 13px }
+#loopImport .li-note b { display:block; font-weight:500 }
+#loopImport .li-error { margin:0; padding:12px 40px; max-height:100px; overflow:auto; color:var(--hui-error); background:color-mix(in srgb,currentColor 7%,transparent) }
+#loopImport .li-file, #loopImport h4 { display:flex; align-items:center; gap:8px; font-size:14px; font-weight:600 }
+#loopImport .li-file { font-size:12px; font-weight:500; color:var(--hui-secondary) }
+#loopImport .li-file button { padding:0 8px; color:var(--hui-accent); min-height:28px; margin-left:auto; flex:none }
+#loopImport .li-card,#loopImport .li-summary { border:1px solid var(--hui-border); border-radius:13px; box-shadow:var(--hui-panel-shadow); padding:17px 19px; margin-top:13px }
+#loopImport h4+p { margin-top:5px }
+#loopImport h4 small { margin-left:auto; flex:none }
+#loopImport .li-counts { display:flex; background:var(--hui-canvas); border-radius:9px; padding:11px 0; margin-top:15px }
+#loopImport .li-counts span { display:grid; flex:1; text-align:center; font-size:12px; color:var(--hui-muted) }
+#loopImport .li-counts b { font-size:18px; color:var(--hui-text); font-weight:550 }
+#loopImport .li-details { margin:16px 0 6px }
+#loopImport details { padding:10px 0; border-bottom:1px solid var(--hui-border); line-height:1.5 }
+#loopImport summary { cursor:pointer; color:var(--hui-secondary); font-size:13px }
+#loopImport pre { white-space:pre-wrap; overflow-wrap:anywhere; font:12px/1.65 var(--hui-mono); padding:12px; margin-top:10px; background:var(--hui-canvas); border-radius:8px; max-height:200px; overflow:auto }
+#loopImport .li-input { display:flex; flex-direction:column; align-items:stretch; gap:7px; margin:19px 0 0; font-size:13px; min-width:0; font-weight:500; color:var(--hui-text) }
+#loopImport .li-input :is(input,select) { margin:0; width:100%; padding:0 12px; min-height:39px; height:39px; border-radius:9px; border:1px solid var(--hui-border-strong); color:var(--hui-text); background-color:var(--hui-surface); font-weight:400; box-shadow:var(--hui-ind-shadow) }
+#loopImport .li-input select { padding-right:32px; cursor:pointer }
+#loopImport .li-input :is(input,select):hover { border-color:var(--hui-tertiary) }
+#loopImport .li-pair { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px }
+#loopImport .li-pair .li-input { margin-top:13px }
+#loopImport .li-section { margin-top:22px }
+#loopImport .li-link { padding:0; margin-top:16px; color:var(--hui-accent); text-decoration:none }
+#loopImport .li-link:hover { text-decoration:underline }
+#loopImport .li-summary { padding-block:6px }
+#loopImport .li-summary div { display:flex; align-items:baseline; gap:18px; justify-content:space-between; padding:11px 0 }
+#loopImport .li-summary div+div { border-top:1px solid var(--hui-border-soft) }
+#loopImport dt { color:var(--hui-muted); max-width:45%; flex-shrink:0 }
+#loopImport dd { text-align:right; font-weight:500 }
+#loopImport .li-review { display:flex; align-items:center; gap:8px; cursor:pointer; margin:17px 0 0 }
+#loopImport footer { display:flex; align-items:center; justify-content:space-between; padding:17px 32px; border-top:1px solid var(--hui-border); gap:10px }
+#loopImport footer .primary { background:var(--hui-accent); color:var(--hui-on-accent); box-shadow:var(--hui-ind-shadow); min-width:106px }
+#loopImport footer .primary:hover:not(:disabled) { background:var(--hui-accent-hover) }
+@media(max-width:900px){
+  #sopsView .page-heading { flex-wrap:wrap !important; gap:12px !important }
+  #loopImport .li-dialog { grid-template-columns:198px minmax(0,1fr) }
+  #loopImport aside { padding-inline:19px }
+  #loopImport .li-page { padding:32px 26px 24px }
+}
+@media(max-width:720px){
+  #loopImport { padding:10px }
+  #loopImport .li-dialog { display:flex; flex-direction:column; height:min(670px,calc(100dvh - 20px)); border-radius:16px }
+  #loopImport aside { display:none }
+  #loopImport .li-main { flex:1 }
+  #loopImport .li-page { padding:24px 20px }
+  #loopImport .li-tabs { width:100% }
+  #loopImport .li-tabs button { flex:1; padding:0 5px }
+  #loopImport .li-drop { padding:0 8px }
+  #loopImport footer, #loopImport .li-error { padding:14px 16px }
+  #loopImport h3 { font-size:21px }
+  #loopImport .li-card { padding:14px }
+  #sopsView .page-heading>.heading-actions { flex-wrap:wrap !important }
+}
+@media(max-width:450px){ #loopImport .li-pair { grid-template-columns:1fr; gap:0 } }
+@media(prefers-reduced-motion:reduce){
+  #loopImport .li-dialog, #loopImport * { animation:none !important; transition:none !important }
+}
+
+#loopImport .li-paste { position:relative; display:block; cursor:text }
+#loopImport .li-paste textarea { display:block; font:12px/1.7 var(--hui-mono); padding:16px 18px; resize:none }
+#loopImport .li-paste textarea:placeholder-shown {
+  background:radial-gradient(ellipse at 50% 34%,var(--hui-accent-soft),transparent 63%),var(--hui-canvas);
+}
+#loopImport .li-paste textarea:is(:hover,:focus) { border-color:var(--hui-accent) }
+#loopImport .li-paste>span {
+  position:absolute; inset:0; display:flex; align-items:center; justify-content:center;
+  flex-direction:column; gap:8px; pointer-events:none;
+}
+#loopImport .li-paste textarea:not(:placeholder-shown)+span { display:none }
+#loopImport .li-paste strong { font-weight:560; font-size:15px }
+#loopImport .li-paste kbd {
+  padding:2px 6px; border-radius:5px; font:12px var(--hui-mono); color:var(--hui-secondary);
+  background:var(--hui-surface); border:1px solid var(--hui-border-strong); box-shadow:var(--hui-ind-shadow);
+}
+#loopImport .li-paper svg { width:24px; height:24px }
+#loopImport .li-skill h4 svg { color:var(--hui-accent) }
+#loopImport .li-skill summary { font:12px var(--hui-mono) }
+#loopImport .li-skill details:last-child { padding-bottom:0; border:0 }
+#loopImport .li-tool { display:inline-block; margin:7px 6px 0 0; padding:5px 8px; font:12px var(--hui-mono); color:var(--hui-accent); border-radius:6px; background:var(--hui-accent-soft) }
+#agentAssetsPanel .li-binding { display:grid; gap:5px; padding:10px 14px; overflow-wrap:anywhere; font-size:12px }
+#agentAssetsPanel .li-binding select { width:100%; min-width:0 }
+#agentAssetsPanel .li-binding small { color:var(--hui-muted) }

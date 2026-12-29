@@ -78,6 +78,8 @@ type AgentDefinition struct {
 	Rules      []string `json:"rules"`
 	Skills     []string `json:"skills"`
 	MCPServers []string `json:"mcpServers"`
+	// Imported requirements refer to local MCP servers only after project binding.
+	MCPRequirements []MCPRequirement `json:"mcpRequirements,omitempty"`
 	// PlatformMCP binds the reserved agentflow-platform MCP to this role as an
 	// independent toggle (not an mcpServers entry). When enabled, every run
 	// invocation of this role receives the platform's public operations

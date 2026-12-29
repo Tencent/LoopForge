@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"agentflow/internal/apperr"
@@ -63,7 +64,32 @@ func (e *Engine) prepareWorkflowForRun(wf domain.WorkflowDefinition) (domain.Wor
 	if err != nil {
 		return wf, err
 	}
-	return wf, validateWithStore(e.repo, wf)
+	if err := validateWithStore(e.repo, wf); err != nil {
+		return wf, err
+	}
+	checked := make(map[string]bool)
+	for _, node := range wf.Nodes {
+		if node.Type != "agent" || checked[node.AgentID] {
+			continue
+		}
+		checked[node.AgentID] = true
+		role, ok := workflowAgent(e.repo, wf, node.AgentID)
+		if !ok {
+			continue
+		}
+		for _, dep := range role.MCPRequirements {
+			if !dep.Required && dep.ServerID == "" {
+				continue
+			}
+			if dep.ServerID != "" && slices.Contains(role.MCPServers, dep.ServerID) {
+				if server, ok := e.repo.MCPServer(dep.ServerID); ok && server.Scope == "project" && server.ProjectID == role.ProjectID {
+					continue
+				}
+			}
+			return wf, fmt.Errorf("请在角色「%s」的能力资产中配置 MCP「%s」", role.Name, dep.Name)
+		}
+	}
+	return wf, nil
 }
 
 func (e *Engine) bindSOPConversationWorkspace(lang locale.Language, ec *domain.TelemetryContext, repositories []domain.RepositoryContext) (string, error) {

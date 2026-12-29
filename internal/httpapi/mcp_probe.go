@@ -13,6 +13,7 @@ import (
 	"syscall"
 	"time"
 
+	"agentflow/internal/domain"
 	"agentflow/internal/mcpclient"
 
 	"github.com/gin-gonic/gin"
@@ -53,6 +54,12 @@ func (h *mcpHandlers) probeMCPServer(c *gin.Context) {
 		c.JSON(http.StatusOK, gin.H{"code": "credential"})
 		return
 	}
+	var req struct {
+		Tools []domain.MCPToolRequirement `json:"tools"`
+	}
+	if !decodeOptional(c, &req) {
+		return
+	}
 	ctx, cancel := context.WithTimeout(c.Request.Context(), mcpProbeTimeout)
 	defer cancel()
 	// The probe dials exactly like the assistant and the agent tool gateway do
@@ -68,7 +75,11 @@ func (h *mcpHandlers) probeMCPServer(c *gin.Context) {
 		c.JSON(http.StatusOK, out)
 		return
 	}
-	c.JSON(http.StatusOK, gin.H{"code": "ok", "toolCount": len(tools), "endpoint": endpoint})
+	result := gin.H{"code": "ok", "toolCount": len(tools), "endpoint": endpoint}
+	if len(req.Tools) > 0 {
+		result["checks"] = checkMCPToolContracts(req.Tools, tools)
+	}
+	c.JSON(http.StatusOK, result)
 }
 
 // mcpProbeEndpoint names the dialed endpoint without query, fragment or
@@ -139,4 +150,47 @@ func mcpProbeConnectionReason(err error) string {
 		return "reset"
 	}
 	return ""
+}
+
+// Return only positional results for the caller's declarations. A remote
+// tool name, description or schema can contain private deployment details.
+func checkMCPToolContracts(want []domain.MCPToolRequirement, tools []mcpclient.Tool) []string {
+	byName := make(map[string]mcpclient.Tool, len(tools))
+	for _, tool := range tools {
+		byName[tool.Name] = tool
+	}
+	out := make([]string, len(want))
+	for i, need := range want {
+		tool, found := byName[need.Name]
+		if !found {
+			out[i] = "missing"
+			continue
+		}
+		out[i] = "name"
+		if len(need.Parameters) == 0 {
+			continue
+		}
+		var schema struct {
+			Properties map[string]struct {
+				Type string `json:"type"`
+			} `json:"properties"`
+			Required []string `json:"required"`
+		}
+		if json.Unmarshal(tool.InputSchema, &schema) != nil || schema.Properties == nil {
+			out[i] = "unknown"
+			continue
+		}
+		out[i] = "match"
+		for k, t := range need.Parameters {
+			if p, ok := schema.Properties[k]; !ok || p.Type != t {
+				out[i] = "parameters"
+			}
+		}
+		for _, k := range schema.Required {
+			if _, ok := need.Parameters[k]; !ok {
+				out[i] = "parameters"
+			}
+		}
+	}
+	return out
 }

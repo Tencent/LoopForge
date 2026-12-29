@@ -473,6 +473,24 @@ AI 助手页（`#assistantView`，路由 `#/assistant`）在设置导航「管�
 
 ## 流程模板卡片
 
+### 从 LoopHub 导入
+
+流程模板页在「新建 LOOP」旁提供「导入 LOOP」。向导参考 Grasp Onboarding 的进度栏、独立滚动内容区和固定操作栏，窄屏仅保留当前步骤及进度。入口和弹窗使用 Harness UI 令牌，支持键盘、深色主题与减少动态效果。
+
+1. 在 LoopHub 点击「复制模板」，在「导入 LOOP」中粘贴。也可以选择不超过 1 MB 的 `.loop.json` 备份。浏览器在本地解析和预览节点、角色、规则、技能目录。`#/sops/import` 仅打开向导，不传输模板。
+2. 填写草稿名称，选择可写项目，按原执行器分组配置 CLI 和模型。切换项目时重新查询模型并重置沙箱与工具选择。可沿用自动选择的运行环境、绑定现有沙箱，或审阅模板里的 Dockerfile 后新建项目沙箱。
+3. 核对新建内容与待办项。脚本节点、门禁命令、技能附加代码和新建沙箱的构建文件需要审阅，绑定有写入工具的服务需要单独确认。确认后调用 `POST /api/workflows/import`，在同一事务中创建草稿和新资源。重复导入创建独立副本，导入时不会发布、构建或运行。
+
+#### 模板包 v1
+
+`metadata.schemaVersion` 为 `1`。`Workflow` 支持角色、人工审批和脚本节点。`Agents` 使用包内 ID 引用 `Rules`、`Skills` 和 `MCPServers`。项目、凭据、运行机器、分享范围和本地连接均由目标实例决定。
+
+- `Skills[].files` 是相对路径到 UTF-8 文本的映射，必含 `SKILL.md`，可带 `references/` 等目录。导入后每个文件写入项目技能的文件表，角色引用换成新技能 ID。兼容单文件 `content`。仅声明名称和 ID 的技能与外部规则需要用户匹配项目资源。二进制文件和远端文件引用不在 v1 范围内。
+- `MCPServers` 只声明别名、用途、种类（`standard`、`business`、`private`）、`required` 与工具的名称、访问方式和参数类型。只对唯一匹配的通用只读服务预选。用户可主动核对 HTTP MCP 的工具列表。读写声明供审阅，实际权限由项目连接和服务端控制。未绑定的必需项保存在角色上，阻止运行，可在角色的能力资产中补齐。
+- `Sandbox` 可声明 Docker 环境、工具清单和 `dockerfile`（`content`、相对路径文件映射 `files`）。不继承来源环境变量和特权配置。无版本号的旧包继续接受，未声明的 MCP 按必需的私有服务处理。
+
+### 卡片与操作
+
 流程模板页（`#sopsView`）的 `#sopCatalog` 里项目、共享、通用三类 LOOP 卡片按 Harness UI 绘制；顶部指标卡、工具栏、通用模板复制弹窗不在此范围。样式在 `web/app/sop-catalog.css`，紧跟 `assets-harness.css` 加载，规则限定在 `#sopsView` 与挂到 `<body>` 的 `.sop-action-popover` 内；`--hui-*` 令牌继承自 `harness-ui.css`。
 
 | 区域 | 约定 |

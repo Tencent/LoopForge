@@ -1254,6 +1254,7 @@ function renderAgentAssetsPanel(a){
   const projectQuery=state.projectFilter?`?projectId=${encodeURIComponent(state.projectFilter)}`:'';
   mcpHead?.insertAdjacentHTML('afterend',`<p class="as-empty"><a href="/${projectQuery}#/mcp" target="_blank" rel="noopener noreferrer">${lfT('在能力资产中配置 MCP 令牌','Configure MCP credentials in Agent assets')}</a></p>`);
   host.querySelectorAll('input[type=checkbox]').forEach(el=>el.onchange=()=>{renderAgentSummary();dirty()});
+  if(!generic&&d.mcpRequirements?.length)renderImportedMCPBindings(mcpHead,d,host);
   const platformToggle=host.querySelector('input[name="platformMcp"]');
   if(platformToggle)platformToggle.onchange=()=>{d.platformMcp=platformToggle.checked;renderAgentSummary();dirty()};
   const knowledgeToggle=host.querySelector('input[name="knowledgeBase"]');
@@ -1329,7 +1330,7 @@ function renderAgentPreview(a){
 }
 function readAgentDraft(f){
   const d=state.agentDraft||{};
-  return {prompt:String(d.prompt||'').trim()?d.prompt:'',artifactOutputs:d.artifactOutputs||[],verification:d.verification||[],hooks:d.hooks||[]};
+  return {mcpRequirements:d.mcpRequirements,prompt:String(d.prompt||'').trim()?d.prompt:'',artifactOutputs:d.artifactOutputs||[],verification:d.verification||[],hooks:d.hooks||[]};
 }
 function sectionHead(title,hint,count,unit){
   const label=count==null?'':`${count} ${unit||'条'}`;
