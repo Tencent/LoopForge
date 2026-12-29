@@ -157,30 +157,226 @@ function rememberLoopImportRoute(){
   try{sessionStorage.setItem('loopforge.pendingImport',JSON.stringify({hash:location.hash,until:Date.now()+120000}))}catch{}
 }
 
+// A read-only view of the pasted package. Only the selected document is
+// mounted. Navigation is local to this wizard and never enters the payload.
+function loopImportPreview(pkg,checks){
+  const {Agents:roles,Workflow:workflow,Skills,Rules:rules,MCPServers}=pkg;
+  const {edges}=workflow;
+  const nodes=nodesInExecutionOrder(workflow);
+  const t=lfT,esc=escapeHTML,icon=huiIcon;
+  const skills=Skills.flatMap(skill=>{
+    const files=skill.files||(skill.content?.trim()?{'SKILL.md':skill.content}:null);
+    if(!files)return [{skill,name:skill.name}];
+    return ['SKILL.md',...Object.keys(files).filter(path=>path!=='SKILL.md')]
+      .map(name=>({skill,name,body:files[name]}));
+  });
+  const groups={
+    roles:{label:t('角色','Roles'),icon:'users',items:roles},
+    nodes:{label:t('流程节点','Nodes'),icon:'workflow',items:nodes},
+    skills:{label:t('技能','Skills'),icon:'skills',items:skills,count:Skills.length},
+    rules:{label:t('规则','Rules'),icon:'gate',items:rules},
+    checks:{label:t('待审阅','Review'),icon:'terminal',items:checks}
+  };
+  const tabs=Object.keys(groups).filter(key=>groups[key].items.length);
+  const positions=Object.fromEntries(tabs.map(key=>[key,0]));
+  let group=tabs[0],raw=false;
+
+  function glyph(item){
+    if(group==='roles'){
+      const name=item.name;
+      if(/评审|审查|review/i.test(name))return 'review';
+      if(/测试|验证|test|verif/i.test(name))return 'flask';
+      if(/需求|梳理|requirement/i.test(name))return 'form';
+      if(/方案|设计|design/i.test(name))return 'layout';
+      if(/开发|实现|implement/i.test(name))return 'terminal';
+      if(/交付|汇总|deliver/i.test(name))return 'artifact';
+      if(/\b(mr|pr)\b/i.test(name))return 'branch';
+      return 'robot';
+    }
+    if(group==='skills')return item.body==null?'connector':'doc';
+    return groups[group].icon;
+  }
+  function indexHTML(){
+    const {items,label}=groups[group];
+    return `<div class="li-index" role="group" aria-label="${label}">${items.map((item,i)=>{
+      const folder=item.skill&&item.body!=null&&item.skill!==items[i-1]?.skill;
+      const marker=group==='nodes'?String(i+1).padStart(2,'0'):icon(glyph(item));
+      return `${folder?`<div class="li-folder">${icon('folder')}${esc(item.skill.name)}</div>`:''}
+        <button type="button" data-item="${i}" aria-pressed="${positions[group]===i}" aria-controls="li-reader" title="${esc(item.name)}">
+          <span class="li-glyph" aria-hidden="true">${marker}</span><span>${esc(item.name)}</span>${icon('chevron-right')}
+        </button>`;
+    }).join('')}</div>`;
+  }
+  function link(key,i,label){
+    return `<button type="button" class="li-ref" data-jump="${key}" data-to="${i}">${icon(groups[key].icon)}${esc(label||groups[key].items[i].name)}${icon('chevron-right')}</button>`;
+  }
+  const refs=(key,filter)=>groups[key].items.map((item,i)=>filter(item)?link(key,i):'').join('');
+  const field=(label,html)=>html?`<div><dt>${label}</dt><dd>${html}</dd></div>`:'';
+  function assets(role,key){
+    return (role[key]||[]).map(id=>{
+      const i=groups[key]?.items.findIndex(r=>(r.skill||r).id===id)??-1;
+      if(i>=0)return link(key,i,groups[key].items[i].skill?.name);
+      const text=key==='mcpServers'?MCPServers.find(m=>m.id===id)?.name||id:id;
+      return `<span class="li-external">${icon('connector')}${esc(text)}</span>`;
+    }).join('');
+  }
+  function roleFields(role){
+    return field(t('节点','Nodes'),refs('nodes',n=>n.type==='agent'&&n.agentId===role.id))
+      +field(t('技能','Skills'),assets(role,'skills'))
+      +field(t('规则','Rules'),assets(role,'rules'))
+      +field('MCP',assets(role,'mcpServers'))
+      +field(t('门禁','Checks'),refs('checks',c=>c.agentId===role.id));
+  }
+  function readerHTML(){
+    const item=groups[group].items[positions[group]];
+    let meta='',body='',caption='',brand='',markdown=true;
+    if(group==='roles'){
+      const exec=state.data.executors.find(e=>e.id===item.executorId||e.kind===item.executorId);
+      const logo=window.AgentFlowAssistantModels?.cliIcon(exec?.kind||item.executorId);
+      brand=`<span class="li-runtime">${logo?`<img alt="" src="${esc(logo)}">`:icon('robot')}${esc(exec?.name||item.executorId||t('跟随负责人','Use owner defaults'))}</span>`;
+      meta=roleFields(item);
+      caption=t('角色指令','Role instructions');
+      body=item.prompt||item.description||t('未设置角色指令。','No role instructions.');
+    }else if(group==='nodes'){
+      const prev=new Set(edges.filter(e=>e.target===item.id).map(e=>e.source));
+      const next=new Set(edges.filter(e=>e.source===item.id).map(e=>e.target));
+      const output=Array.isArray(item.artifactOutputs)?item.artifactOutputs:[];
+      meta=field(t('执行角色','Role'),item.type==='agent'?refs('roles',a=>a.id===item.agentId):item.type==='approval'?t('人工审批','Manual approval'):t('脚本','Script'))
+        +field(t('上游','Previous'),refs('nodes',n=>prev.has(n.id)))
+        +field(t('下游','Next'),refs('nodes',n=>next.has(n.id)))
+        +field(t('打回至','Rework'),refs('nodes',n=>n.id===item.rejectTo))
+        +field(t('交付物','Outputs'),output.map(o=>`<code>${esc(o?.path||o?.name)}</code>`).join(''));
+      markdown=item.type!=='script';
+      caption=markdown?t('节点任务','Task'):t('脚本','Script');
+      body=markdown?[item.nodePrompt,item.taskPrompt].filter(Boolean).join('\n\n'):item.script;
+      if(!body&&item.type==='agent'){
+        caption=t('角色指令','Role instructions');
+        body=roles.find(a=>a.id===item.agentId)?.prompt;
+      }
+    }else if(group==='skills'){
+      meta=field(t('所属技能','Skill'),esc(item.skill.name))
+        +field(t('使用角色','Used by'),refs('roles',a=>a.skills?.includes(item.skill.id)));
+      if(item.body==null)meta+=field(t('来源','Source'),t('在下一步绑定项目技能','Link a project skill in the next step'));
+      markdown=/\.md$/i.test(item.name);
+      body=item.body;
+    }else if(group==='rules'){
+      meta=field(t('使用角色','Used by'),refs('roles',a=>a.rules?.includes(item.id)));
+      caption=t('规则内容','Rule text');
+      body=item.content;
+    }else{
+      body=item.body;
+      markdown=false;
+    }
+    const toggle=markdown&&body?`<button type="button" class="li-raw" data-raw>${icon(raw?'eye':'doc')}${raw?t('预览','Preview'):t('原文','Source')}</button>`:'';
+    const text=group==='skills'&&markdown&&!raw?skillhubSplitFrontMatter(body).body:body;
+    return `<div class="li-reading-head"><h4 id="li-doc-name">${esc(item.name)}</h4>${brand}${!caption?toggle:''}</div>
+      ${meta?`<dl class="li-fields">${meta}</dl>`:''}
+      ${body?`<div class="li-copy">${caption?`<div class="li-caption">${caption}${toggle}</div>`:''}
+        ${markdown&&!raw?`<div class="li-prose">${renderMarkdown(text,{copyCode:false})}</div>`:`<pre>${esc(body)}</pre>`}</div>`:''}`;
+  }
+
+  function reveal(el){
+    const scroller=el.parentNode;
+    const box=el.getBoundingClientRect(),frame=scroller.getBoundingClientRect();
+    if(el===scroller.firstElementChild)scroller.scrollLeft=0;
+    else if(box.left<frame.left||box.right>frame.right)
+      scroller.scrollLeft+=box.left-frame.left+(box.width-frame.width)/2;
+    if(box.top<frame.top||box.bottom>frame.bottom)
+      scroller.scrollTop+=box.top-frame.top+(box.height-frame.height)/2;
+  }
+  function mount(host){
+    host.innerHTML=`<div class="li-nav" role="tablist" aria-label="${t('模板内容','Template contents')}">${tabs.map(key=>{
+      const {label,icon:name,items,count}=groups[key];
+      return `<button type="button" role="tab" data-group="${key}" aria-controls="li-pane" id="li-${key}">${icon(name)}${label}<span>${count??items.length}</span></button>`;
+    }).join('')}</div><div id="li-pane" role="tabpanel"></div>`;
+    const pane=host.querySelector('#li-pane');
+    function select(key,i,focus){
+      const changed=key!==group;
+      group=key;
+      positions[key]=i;
+      const tab=host.querySelector(`[data-group="${key}"]`);
+      if(changed||!pane.children.length){
+        for(const el of host.querySelectorAll('[data-group]')){
+          el.setAttribute('aria-selected',el===tab);
+          el.tabIndex=el===tab?0:-1;
+        }
+        pane.setAttribute('aria-labelledby',tab.id);
+        pane.dataset.section=key;
+        pane.innerHTML=indexHTML()+`<section id="li-reader" tabindex="0" aria-labelledby="li-doc-name"></section>`;
+      }
+      const selected=pane.querySelector(`[data-item="${i}"]`);
+      pane.querySelector('[aria-pressed=true][data-item]')?.setAttribute('aria-pressed','false');
+      selected.setAttribute('aria-pressed','true');
+      const reader=pane.querySelector('#li-reader');
+      reader.innerHTML=readerHTML();
+      // Keep pasted Markdown read-only. In particular, links cannot navigate away.
+      for(const a of reader.querySelectorAll('a'))a.removeAttribute('href');
+      reader.scrollTop=0;
+      window.AgentFlowHarnessIcons?.hydrate(pane);
+      const target=focus==='tab'?tab:focus==='item'?selected:focus==='raw'?reader.querySelector('[data-raw]'):null;
+      target?.focus({preventScroll:true});
+      reveal(tab);
+      reveal(selected);
+    }
+    host.onclick=e=>{
+      const btn=e.target.closest('button');
+      if(!btn)return;
+      const {group:key,item,jump,to}=btn.dataset;
+      if(btn.hasAttribute('data-raw')){
+        raw=!raw;
+        return select(group,positions[group],'raw');
+      }
+      raw=false;
+      if(key)select(key,positions[key],'tab');
+      else if(jump)select(jump,Number(to),'item');
+      else if(item!=null)select(group,Number(item),'item');
+    };
+    host.onkeydown=e=>{
+      const tab=e.target.hasAttribute('data-group');
+      if(!tab&&!e.target.hasAttribute('data-item'))return;
+      const n=tab?tabs.length:groups[group].items.length;
+      const i=tab?tabs.indexOf(group):positions[group];
+      const dest={Home:0,End:n-1,ArrowLeft:(i+n-1)%n,ArrowRight:(i+1)%n};
+      if(!tab){dest.ArrowDown=dest.ArrowRight;dest.ArrowUp=dest.ArrowLeft}
+      if(!Object.hasOwn(dest,e.key))return;
+      e.preventDefault();
+      raw=false;
+      const key=tab?tabs[dest[e.key]]:group;
+      select(key,tab?positions[key]:dest[e.key],tab?'tab':'item');
+    };
+    select(group,positions[group]);
+    // At phone widths the index changes from a column to a horizontal strip.
+    if(window.ResizeObserver){
+      const observer=new ResizeObserver(()=>{
+        if(!host.isConnected)return;
+        reveal(host.querySelector('[aria-selected=true]'));
+        reveal(pane.querySelector('[data-item][aria-pressed=true]'));
+      });
+      observer.observe(host);
+      return ()=>observer.disconnect();
+    }
+  }
+  return mount;
+}
+
+
 function openLoopImport(link=''){
   if($('#loopImport'))return;
   const t=lfT,esc=escapeHTML,icon=huiIcon;
   const projects=(state.data.projects||[]).filter(p=>issueProjectWritable(p.id));
   const previous=document.activeElement;
-  const steps=[
-    [t('粘贴模板','Paste template'),t('预览流程和角色','Review the workflow')],
-    [t('配置环境','Set up environment'),t('匹配项目、沙箱与工具','Project, sandbox and tools')],
-    [t('确认导入','Review import'),t('核对配置，创建草稿','Review and create a draft')]
-  ];
+  const steps=[t('预览模板','Preview'),t('配置环境','Setup'),t('确认导入','Review')];
   const draft={step:0,mode:'paste',text:'',pkg:null,projectId:projects.find(p=>p.id===state.projectFilter)?.id||(projects.length===1?projects[0].id:''),
     name:'',sandbox:'',saving:false,saved:null,resourceVersion:0,models:null};
   const root=document.createElement('div');
   root.id='loopImport';
   root.innerHTML=`<div class="li-dialog" role="dialog" aria-modal="true" aria-label="${t('导入 LOOP','Import LOOP')}" data-i18n-skip>
-    <aside>
-      <div class="li-brand">${icon('workflow')}</div>
-      <h2>${t('导入 LOOP','Import LOOP')}</h2>
-      <p>${t('将模板添加到你的项目','Add a template to your project')}</p>
+    <div class="li-top">
+      <h2><span class="li-brand">${icon('workflow')}</span>${t('导入 LOOP','Import LOOP')}</h2>
       <ol aria-label="${t('导入进度','Import progress')}"></ol>
-      <p class="li-footnote">${icon('lock')} ${t('仅保存草稿，不会自动运行','Save as draft without running')}</p>
-    </aside>
-    <section class="li-main">
       <button type="button" class="li-close" aria-label="${t('关闭','Close')}" data-action="close">${icon('close')}</button>
+    </div>
+    <section class="li-main">
       <div class="li-scroll"><div class="li-page"></div></div>
       <div class="li-error" role="alert" hidden></div>
       <footer></footer>
@@ -201,10 +397,12 @@ function openLoopImport(link=''){
   const bundledSkills=()=>draft.pkg.Skills.filter(s=>s.content?.trim()||s.files);
   const skillEntries=s=>Object.entries(s.files||{'SKILL.md':s.content});
   const listItem=(label,value)=>`<div><dt>${esc(label)}</dt><dd>${esc(value)}</dd></div>`;
-  const details=(name,body)=>`<details><summary>${esc(name)}</summary><pre>${esc(body)}</pre></details>`;
+  const details=({name,body})=>`<details><summary>${icon('terminal')}<span>${esc(name)}</span>${icon('chevron-down')}</summary><pre>${esc(body)}</pre></details>`;
+  let mountPreview,unmountPreview;
   let readVersion=0;
   function close(){
     if(draft.saving)return;
+    unmountPreview?.();
     readVersion++;
     draft.resourceVersion++;
     window.HuiPopover?.closeAll();
@@ -248,6 +446,7 @@ function openLoopImport(link=''){
       draft.filename=filename;
       draft.name=typeof pkg.Workflow.name==='string'?pkg.Workflow.name:'';
       chooseProject(draft.projectId);
+      mountPreview=loopImportPreview(pkg,reviewItems());
     }
     return true;
   }
@@ -265,19 +464,12 @@ function openLoopImport(link=''){
   }
   function sourcePage(){
     if(draft.pkg){
-      const {Workflow:w,Agents,Rules}=draft.pkg;
-      return `<p class="li-intro">${t('检查模板内容，确认来源可信后继续。','Review the contents and verify the source before continuing.')}</p>
-        <div class="li-file">${icon('doc')}<span>${esc(draft.filename)}</span>${button('reset',t('更换','Replace'))}</div>
-        <section class="li-card"><h4>${esc(w.name||t('未命名 LOOP','Untitled LOOP'))}</h4>
-        ${w.description?`<p>${esc(w.description)}</p>`:''}
-        <div class="li-counts">${[[w.nodes.length,t('节点','Nodes')],[Agents.length,t('角色','Roles')],[Rules.length,t('规则','Rules')],[bundledSkills().length,t('技能','Skills')]].map(([n,label])=>`<span><b>${n}</b>${label}</span>`).join('')}</div></section>
-        ${bundledSkills().map(s=>`<section class="li-card li-skill"><h4>${icon('folder')}${esc(s.name)}<small>${t('随包导入','Included')}</small></h4>
-          <p>${t('使用角色','Roles')} · ${esc(Agents.filter(a=>a.skills?.includes(s.id)).map(a=>a.name).join(' · ')||'—')}</p>
-          ${skillEntries(s).map(([path,text])=>details(path,text)).join('')}</section>`).join('')}
-        <div class="li-details">
-        ${reviewItems().map(([label,text])=>details(label,text)).join('')}
-        ${Agents.map(a=>details(t('角色 · ','Role · ')+a.name,a.prompt||'—')).join('')}
-        ${Rules.map(r=>details(r.name,r.content)).join('')}</div>`;
+      const w=draft.pkg.Workflow;
+      return `<div class="li-heading">
+        <div><h3 tabindex="-1">${esc(w.name||t('未命名 LOOP','Untitled LOOP'))}</h3>
+          ${w.description?`<p>${esc(w.description)}</p>`:''}</div>
+        <div class="li-origin"><span>${esc(draft.filename)}</span>${button('reset',icon('swap')+t('更换模板','Replace'))}</div>
+      </div><div class="li-preview"></div>`;
     }
     const paste=draft.mode==='paste';
     const shortcut=/Mac|iPhone|iPad/.test(navigator.platform)?'⌘ V':'Ctrl + V';
@@ -301,16 +493,16 @@ function openLoopImport(link=''){
       ${note(t('先在浏览器中解析模板，确认导入后才会写入项目。','Parsed locally in your browser. Nothing is saved until you confirm.'))}`;
   }
   function reviewItems(){
-    const scripts=draft.pkg.Workflow.nodes.filter(n=>n.type==='script').map(n=>[n.name,n.script]);
+    const scripts=draft.pkg.Workflow.nodes.filter(n=>n.type==='script').map(n=>({name:n.name,body:n.script}));
     for(const a of draft.pkg.Agents)for(const g of a.verification||[]){
-      if(g.commands?.length)scripts.push([a.name+' · '+g.name,g.commands.join('\n')]);
+      if(g.commands?.length)scripts.push({name:a.name+' · '+g.name,body:g.commands.join('\n'),agentId:a.id});
     }
     for(const s of bundledSkills())for(const [path,text] of skillEntries(s)){
-      if(!/\.(md|txt)$/.test(path))scripts.push([s.name+' · '+path,text]);
+      if(!/\.(md|txt)$/.test(path))scripts.push({name:s.name+' · '+path,body:text});
     }
     if(draft.sandbox===LOOP_NEW_SANDBOX){
       const docker=draft.pkg.Sandbox.dockerfile;
-      scripts.push(['Dockerfile',docker.content],...Object.entries(docker.files));
+      scripts.push({name:'Dockerfile',body:docker.content},...Object.entries(docker.files).map(([name,body])=>({name,body})));
     }
     return scripts;
   }
@@ -421,24 +613,32 @@ function openLoopImport(link=''){
       </dl>
       ${pending.length?note(`<b>${t('运行前待配置','Before running')} · ${esc(pending.join(' · '))}</b>`+
         (blocked?t('请在角色的「能力资产」中绑定必需的 MCP。','Link required MCP services in the role’s assets.'):''),'warn'):''}
-      ${!saved&&scripts.length?`<div class="li-details">${scripts.map(([label,body])=>details(t('审阅 · ','Review · ')+label,body)).join('')}</div>
+      ${!saved&&scripts.length?`<h4 class="li-section">${t('审阅文件与命令','Review files and commands')}</h4><div class="li-details">${scripts.map(details).join('')}</div>
        <label class="li-review"><input type="checkbox" id="li-review">${t('已审阅上述文件和命令，确认来源可信','I reviewed and trust these files and commands')}</label>`:''}
       ${!saved&&writes.length?`<label class="li-review"><input type="checkbox" id="li-write">${t('已核对写入操作 · ','I reviewed write operations · ')}${esc(writes.join(', '))}</label>`:''}
       ${saved&&!draft.reloaded?note(t('角色目录刷新失败，请刷新页面后查看。','Reload the page to refresh roles.'),'warn'):''}`;
   }
   function render(direction=1,focus=true){
     const {step,saved}=draft;
+    unmountPreview?.();
     error('');
-    find('ol').innerHTML=steps.map(([title,desc],i)=>{
+    find('ol').innerHTML=steps.map((title,i)=>{
       const done=saved||i<step;
-      return `<li ${done?'class="done"':i===step?'aria-current="step"':''}><span>${done?icon('check'):i+1}</span><div>${title}<small>${desc}</small></div></li>`;
+      return `<li ${done?'class="done"':i===step?'aria-current="step"':''}><span>${done?icon('check'):i+1}</span>${title}</li>`;
     }).join('');
-    const marker=saved?`<span class="li-success">${icon('check')}</span>`:`<div class="li-step">${t(`第 ${step+1} 步，共 ${steps.length} 步`,`Step ${step+1} of ${steps.length}`)}</div>`;
-    page.innerHTML=`${marker}<h3 tabindex="-1">${saved?t('导入成功','LOOP imported'):step===0&&draft.pkg?t('预览模板','Preview template'):steps[step][0]}</h3>${[sourcePage,projectPage,summaryPage][step]()}`;
+    const preview=step===0&&draft.pkg;
+    page.classList.toggle('li-browsing',!!preview);
+    const title=saved?t('导入成功','LOOP imported'):step===0?t('导入模板','Import template'):
+      step===1?t('配置环境','Set up environment'):t('确认导入','Review import');
+    page.innerHTML=`${saved?`<span class="li-success">${icon('check')}</span>`:''}
+      ${preview?'':`<h3 tabindex="-1">${title}</h3>`}${[sourcePage,projectPage,summaryPage][step]()}`;
+    unmountPreview=preview?mountPreview(find('.li-preview')):null;
+    const hint=preview?t('请确认模板来源可信','Check that you trust the source'):t('仅保存为草稿，不会自动运行','Save as draft without running');
     find('footer').innerHTML=saved
       ?button('close',t('返回列表','Back to list'))+button('open',t('打开流程设计','Open designer'),'arrow-right','primary')
-      :button(step?'back':'close',step?t('上一步','Back'):t('取消','Cancel'))+
-        button('next',step===2?t('确认导入','Import draft'):!draft.pkg&&draft.mode==='paste'?t('解析模板','Preview'):t('下一步','Next'),step===2?'download':'arrow-right','primary');
+      :`<p class="li-footnote">${icon('lock')}${hint}</p>`+
+        button(step?'back':'close',step?t('上一步','Back'):t('取消','Cancel'))+
+        button('next',step===2?t('确认导入','Import draft'):!draft.pkg&&draft.mode==='paste'?t('解析模板','Preview'):preview?t('配置环境','Set up environment'):t('下一步','Next'),step===2?'download':'arrow-right','primary');
     if(!saved)find('[data-action="next"]').disabled=step===0&&!draft.pkg&&(draft.mode==='file'||!draft.text.trim())||step===1&&!projects.length;
     if(step===1)updateCredentialHint();
     window.AgentFlowHarnessIcons?.hydrate(root);
@@ -527,6 +727,7 @@ function openLoopImport(link=''){
     readVersion++;
     if(action==='reset'){
       draft.pkg=null;
+      mountPreview=null;
       draft.text='';
       draft.resourceVersion++;
       return render(-1);
