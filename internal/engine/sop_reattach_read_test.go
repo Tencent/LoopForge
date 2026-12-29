@@ -45,12 +45,13 @@ func TestSOPPersistentReadFailureKeepsChild(t *testing.T) {
 	}
 }
 
-func testSOPChildRead(t *testing.T, fault sopReadFault) {
+func boundSOPFixture(t *testing.T) (*Engine, *repo.Store, domain.WorkflowNode, domain.Run, domain.Run) {
+	t.Helper()
 	s, err := repo.OpenTest()
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer s.Close()
+	t.Cleanup(s.Close)
 	e := New(s, runtime.NewManager(t.TempDir()))
 	e.ConfigureExecution("test", "", 0, false)
 	workflow := domain.WorkflowDefinition{
@@ -77,6 +78,11 @@ func testSOPChildRead(t *testing.T, fault sopReadFault) {
 		ExecutionContext: domain.TelemetryContext{ParentRunID: parent.ID, ParentNodeID: invoke.ID},
 		Nodes:            map[string]*domain.NodeRun{"check": {NodeID: "check", Status: "succeeded", Attempt: 1}},
 	}
+	return e, s, invoke, parent, child
+}
+
+func testSOPChildRead(t *testing.T, fault sopReadFault) {
+	e, s, invoke, parent, child := boundSOPFixture(t)
 	if fault.paused {
 		parent.Nodes[invoke.ID].Activity = resumePausedChildActivity
 		child.Status, child.PauseRequested = "waiting", true
@@ -239,5 +245,119 @@ func TestSOPWaitRetriesFinalControlRead(t *testing.T) {
 				t.Fatalf("wait error=%v control reads=%d child=%s; want %d reads and %s", err, reads, child.Status, tc.wantReads, tc.wantChild)
 			}
 		})
+	}
+}
+
+func TestSOPCancelWinsOverChildOutcome(t *testing.T) {
+	for _, tc := range []struct {
+		name, childStatus string
+		attempts          int
+	}{
+		{"approval with retry", "waiting", 2},
+		{"approval with reject", "waiting", 1},
+		{"failure before retry", "failed", 2},
+		{"failure before reject", "failed", 1},
+		{"success before commit", "succeeded", 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e, s, invoke, parent, child := boundSOPFixture(t)
+			invoke.MaxAttempts = tc.attempts
+			parent.WorkflowSnapshot.Nodes[1] = invoke
+			child.Status, child.Nodes["check"].Status = tc.childStatus, tc.childStatus
+			if tc.childStatus == "waiting" {
+				child.Nodes["check"].Status = "waiting_approval"
+			} else if tc.childStatus == "succeeded" {
+				appendArtifact(&child, "check", 1, "report", "report.md", "text/markdown", []byte("ready"))
+			}
+			for _, run := range []domain.Run{parent, child} {
+				if err := s.PutRun(run); err != nil {
+					t.Fatal(err)
+				}
+			}
+			var polled, requested bool
+			cancelParent := func() {
+				requested = true
+				if _, err := s.RequestRunCancel(parent.ID); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if tc.childStatus == "waiting" {
+				cancelParent()
+			} else if err := s.DB.Callback().Query().After("gorm:query").Register("test:sop_cancel", func(q *gorm.DB) {
+				// Cancel after RunProgress read the parent header and before
+				// the outcome write locks it, just as another instance could.
+				if !requested && slices.Contains(q.Statement.Vars, any(parent.ID)) {
+					if q.Statement.Table == "runs" && slices.Contains(q.Statement.Vars, any(child.ID)) {
+						polled = true
+					}
+					if polled && q.Statement.Table == "run_artifacts" {
+						cancelParent()
+					}
+				}
+			}); err != nil {
+				t.Fatal(err)
+			}
+			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+			defer cancel()
+			e.executeSOPNode(ctx, parent.ID, parent.WorkflowSnapshot, invoke, 1, 0)
+			if !requested || ctx.Err() != nil {
+				t.Fatalf("cancel requested=%v context=%v", requested, ctx.Err())
+			}
+			e.finishAt(parent.ID, 0, "cancelled", "cancelled")
+			got, ok := s.RunState(parent.ID)
+			if !ok || got.Status != "cancelled" {
+				t.Fatalf("parent status %q", got.Status)
+			}
+			step := got.Nodes[invoke.ID]
+			if step.Status != "cancelled" || step.ChildRunID != child.ID || step.Attempt != 1 || step.Error != "" ||
+				got.Nodes["prepare"].Status != "succeeded" || len(got.Artifacts) != 0 {
+				t.Errorf("outcome after cancel: status=%s child=%q attempt=%d error=%q upstream=%s artifacts=%d", step.Status, step.ChildRunID, step.Attempt, step.Error, got.Nodes["prepare"].Status, len(got.Artifacts))
+			}
+			for _, ev := range got.Events {
+				switch ev.Type {
+				case "node.retry", "node.failed", "node.succeeded":
+					t.Errorf("unexpected event %q", ev.Type)
+				}
+			}
+			page, err := s.QueryRunTelemetry(parent.ID, invoke.ID, "", 0, 0, false, false, 20)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, ev := range page.Events {
+				if ev.Name == "artifact.published" {
+					t.Error("cancelled handoff reported as published")
+				}
+			}
+			want := tc.childStatus
+			if want == "waiting" {
+				want = "cancelled"
+			}
+			if end, ok := s.RunState(child.ID); !ok || end.Status != want {
+				t.Errorf("child status %q, want %q", end.Status, want)
+			}
+		})
+	}
+}
+
+func TestSOPAutoRejectRespectsLaterCancel(t *testing.T) {
+	e, s, invoke, parent, child := boundSOPFixture(t)
+	invoke.MaxAttempts = 1
+	parent.WorkflowSnapshot.Nodes[1] = invoke
+	if err := s.PutRun(parent); err != nil {
+		t.Fatal(err)
+	}
+	// Make a cancellation visible with the failed outcome, before the
+	// separate automatic rejection reloads the parent.
+	if err := s.DB.Exec(`CREATE TRIGGER cancel_before_reject AFTER INSERT ON run_events
+		WHEN NEW.type = 'node.failed' BEGIN
+		UPDATE runs SET cancel_requested = 1, revision = revision + 1 WHERE id = NEW.run_id;
+		END`).Error; err != nil {
+		t.Fatal(err)
+	}
+	e.nodeFailedAt(parent.ID, invoke, 1, 0, errors.New("child failed"), true)
+	got, ok := s.RunState(parent.ID)
+	if !ok || !got.CancelRequested || got.Nodes["prepare"].Status != "succeeded" ||
+		got.Nodes[invoke.ID].Status != "failed" || got.Nodes[invoke.ID].ChildRunID != child.ID {
+		t.Fatalf("cancellation or failure overwritten: cancel=%v upstream=%+v step=%+v", got.CancelRequested, got.Nodes["prepare"], got.Nodes[invoke.ID])
 	}
 }

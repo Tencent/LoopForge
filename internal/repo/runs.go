@@ -1367,8 +1367,16 @@ func (r *RunsRepo) PutRun(v domain.Run) error {
 }
 
 type runWriteGuard struct {
-	revision      int
-	clearControls bool
+	revision        int
+	clearControls   bool
+	unlessCancelled bool
+}
+
+func (g runWriteGuard) stale(current *runRow) bool {
+	if g.unlessCancelled {
+		return current.CancelRequested || current.Status == "cancelled"
+	}
+	return current.Revision != g.revision
 }
 
 // writeRun persists the run header plus whatever telemetry/logs/events arrived
@@ -1410,7 +1418,7 @@ func (r *RunsRepo) writeRunOnce(run domain.Run, lockKey string, guard ...runWrit
 		}
 		current, err := r.takeRunForUpdate(tx, run.ID)
 		if err == nil {
-			if len(guard) > 0 && current.Revision != guard[0].revision {
+			if len(guard) > 0 && guard[0].stale(&current) {
 				return ErrRunDecisionStale
 			}
 			if run.Generation != current.Generation {
@@ -2591,6 +2599,12 @@ func (r *RunsRepo) PutRunAtRevision(v domain.Run, revision int) error {
 // while preserving any durable control flags.
 func (r *RunsRepo) PutRunSettlement(v domain.Run) error {
 	return r.putGuardedRun(v, runWriteGuard{revision: v.Revision})
+}
+
+// PutRunSOPOutcome fences child results against cancellation of their parent.
+// Unrelated revision changes must not discard the outcome of an active node.
+func (r *RunsRepo) PutRunSOPOutcome(v domain.Run) error {
+	return r.putGuardedRun(v, runWriteGuard{unlessCancelled: true})
 }
 
 func (r *RunsRepo) putGuardedRun(v domain.Run, guard runWriteGuard) error {

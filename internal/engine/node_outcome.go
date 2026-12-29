@@ -97,15 +97,15 @@ func (e *Engine) nodeFailedAt(runID string, node domain.WorkflowNode, attempt, g
 	// Every attempt reloads the run and checks the lease, generation and attempt.
 	writeFailure := func() error {
 		rejectFrom = NodeExpectation{}
-		return e.updateRunErr(runID, storeFailure)
+		return e.updateNodeOutcome(runID, node, storeFailure)
 	}
 	writeErr := repo.RetryDeadlock(writeFailure)
 	if runWriteLockErrorCode(writeErr) == mysqlLockWaitTimeout {
 		// PutRun rolls back the transaction on a lock wait timeout.
 		writeErr = repo.RetryDeadlock(writeFailure)
 	}
-	if errors.Is(writeErr, repo.ErrRunLeaseLost) || errors.Is(writeErr, repo.ErrRunLeaseHeld) {
-		// Another worker owns the run now; it decides what happens next.
+	if errors.Is(writeErr, repo.ErrRunDecisionStale) || errors.Is(writeErr, repo.ErrRunLeaseLost) || errors.Is(writeErr, repo.ErrRunLeaseHeld) {
+		// Cancellation or a new owner takes precedence over automatic rejection.
 		return
 	}
 	// Any other write failure keeps the auto-reject: Reject reloads the run
@@ -116,7 +116,7 @@ func (e *Engine) nodeFailedAt(runID string, node domain.WorkflowNode, attempt, g
 			rejectFrom.Status = "failed"
 		}
 		req := domain.RejectRequest{NodeID: node.ID, TargetID: node.RejectTo, Reason: "节点失败自动打回：" + err.Error()}
-		if rejectErr := e.Reject(runID, req, rejectFrom); rejectErr != nil {
+		if rejectErr := e.rejectBy(0, runID, req, node.Type == "sop", rejectFrom); rejectErr != nil {
 			log.Printf("automatically reject run %s node %s: %v", runID, node.ID, rejectErr)
 		}
 	}
@@ -322,7 +322,7 @@ func (e *Engine) requeueInterruptedNode(runID, nodeID string, attempt, generatio
 
 func (e *Engine) pauseAt(runID string, generation int, message string) {
 	e.stopRunScheduler(runID)
-	_, _ = e.updateRunAfterCheck(runID, false, func(r domain.Run) (bool, bool, error) {
+	_, _ = e.updateRunAfterCheck(runID, runUpdateOptions{}, func(r domain.Run) (bool, bool, error) {
 		if r.Generation != generation || ((r.OwnerInstanceID != "" || r.Generation > 0) && !e.ownsRun(r)) {
 			return false, false, nil
 		}

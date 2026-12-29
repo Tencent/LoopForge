@@ -333,11 +333,20 @@ func (e *Engine) Reject(runID string, req domain.RejectRequest, expected ...Node
 
 // RejectBy records the account returning work for revision.
 func (e *Engine) RejectBy(actorUserID int64, runID string, req domain.RejectRequest, expected ...NodeExpectation) error {
+	return e.rejectBy(actorUserID, runID, req, false, expected...)
+}
+
+func (e *Engine) rejectBy(actorUserID int64, runID string, req domain.RejectRequest, unlessCancelled bool, expected ...NodeExpectation) error {
 	e.stateMu.Lock()
 	defer e.stateMu.Unlock()
 	r, ok := e.repo.RunState(runID)
 	if !ok {
 		return fmt.Errorf("run not found")
+	}
+	// An SOP failure and its automatic rejection are separate writes.
+	// Do not reclaim a cancelled parent or clear its cancellation request.
+	if unlessCancelled && sopParentCancelled(&r) {
+		return nil
 	}
 	if e.executes() && e.workspaceBlocked(r) {
 		return fmt.Errorf("run %s 的工作区绑定在 %s:%s，请在绑定实例上打回（或清理该 run 的 workspace 绑定后重试）", runID, r.WorkspaceHost, r.WorkspaceRoot)
@@ -347,6 +356,11 @@ func (e *Engine) RejectBy(actorUserID int64, runID string, req domain.RejectRequ
 		r, err = e.acquireLease(r)
 		if err != nil {
 			return err
+		}
+		// acquireLease reloads the run. The revision guard below covers
+		// cancellation after this last read.
+		if unlessCancelled && sopParentCancelled(&r) {
+			return nil
 		}
 	}
 	if err := checkNodeExpectation(r, expected); err != nil {

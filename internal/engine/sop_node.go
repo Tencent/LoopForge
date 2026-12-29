@@ -11,6 +11,7 @@ import (
 
 	"agentflow/internal/domain"
 	"agentflow/internal/locale"
+	"agentflow/internal/repo"
 )
 
 const maxSOPNesting = 6
@@ -212,7 +213,7 @@ func (e *Engine) executeSOPNode(ctx context.Context, runID string, wf domain.Wor
 		return
 	}
 	applied := false
-	err = e.updateRunErr(runID, func(r *domain.Run) {
+	err = e.updateNodeOutcome(runID, node, func(r *domain.Run) {
 		nr := r.Nodes[node.ID]
 		if !shouldCommitNodeOutcome(*r, nr, generation, attempt, true) {
 			return
@@ -226,7 +227,7 @@ func (e *Engine) executeSOPNode(ctx context.Context, runID string, wf domain.Wor
 		nr.FinishedAt = time.Now().UTC()
 		e.event(r, node.ID, "node.succeeded", node.Name+lang.Text(" 已完成", " completed"))
 	})
-	if !applied {
+	if !applied || errors.Is(err, repo.ErrRunDecisionStale) {
 		return
 	}
 	if err != nil {
