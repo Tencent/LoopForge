@@ -112,9 +112,12 @@ def validate_file(path: Path, relative: str) -> List[str]:
         if verdict is None:
             errors.append(f"{relative}: review verdict is required")
         elif not is_placeholder(verdict[1]):
-            body = verdict[1].lower()
-            negative = re.search(r"\b(?:fail(?:ed|ure)?|changes requested|not approved)\b|不通过|未批准|有阻断", body)
-            positive = re.search(r"\b(?:pass(?:ed)?|approve(?:d)?|no blockers?|no blocking findings)\b|(?<!不)通过|已批准|无阻断", body)
+            body = re.sub(r"\s+", " ", verdict[1].lower())
+            negative = re.search(
+                r"(?<!\bno )(?<!\bwithout )(?<!\bzero )\b(?:fail(?:ed|ure)?)\b|\b(?:changes requested|not approved)\b|不通过|未批准|(?<!没)有阻断",
+                body,
+            )
+            positive = re.search(r"\b(?:pass(?:ed)?|approve(?:d)?|no blockers?|no blocking findings)\b|(?<!不)通过|已批准|无阻断|没有阻断", body)
             if negative or not positive:
                 errors.append(f"{relative}: 审查结论必须明确表示通过")
     if relative in {"01-solo/solo-report.md", "03-code/change-report.md"}:
