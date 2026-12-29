@@ -4,6 +4,9 @@ import (
 	"fmt"
 	"os"
 	"testing"
+
+	"gorm.io/driver/mysql"
+	"gorm.io/gorm"
 )
 
 // Exercise missing, partially migrated and fully migrated schemas without
@@ -13,16 +16,27 @@ func TestMySQLObservationColumns(t *testing.T) {
 	if dsn == "" {
 		t.Skip("local MySQL DSN not set")
 	}
-	s, err := Open(dsn)
+	// The application Open path runs incremental DDL. Keep the entire
+	// fixture on one connection so its temporary tables shadow real ones.
+	db, err := gorm.Open(mysql.Open(dsn), &gorm.Config{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer s.Close()
-	pool, err := s.DB.DB()
+	pool, err := db.DB()
 	if err != nil {
 		t.Fatal(err)
 	}
-	pool.SetMaxOpenConns(1)
+	defer pool.Close()
+	if err := db.Connection(func(conn *gorm.DB) error {
+		checkMySQLObservationColumns(t, newStore(conn))
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func checkMySQLObservationColumns(t *testing.T, s *Store) {
+	t.Helper()
 	exec := func(query string) {
 		t.Helper()
 		if err := s.DB.Exec(query).Error; err != nil {
