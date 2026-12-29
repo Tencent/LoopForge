@@ -786,7 +786,7 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 		}
 		return nil
 	}); err != nil {
-		if ctx.Err() != nil || errors.Is(err, gitwork.ErrWorkBranchExists) || !firstRepositoryAgent(wf, node) {
+		if ctx.Err() != nil || errors.Is(err, gitwork.ErrWorkBranchExists) || !allowRepositoryPreparationFallback(current, node) {
 			failNode(err, nodeRejects(node))
 			return
 		}

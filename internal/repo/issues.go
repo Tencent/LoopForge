@@ -178,6 +178,13 @@ func (r *IssuesRepo) ReserveIssueDispatch(task domain.Task) (domain.Task, bool, 
 		if err != nil {
 			return err
 		}
+		if task.ScheduleJobID != "" {
+			var existing taskRow
+			err := tx.Select("id").Where("issue_id = ?", task.IssueID).Take(&existing).Error
+			if !errors.Is(err, gorm.ErrRecordNotFound) {
+				return err
+			}
+		}
 		stored, created, err = r.tasks.createTask(tx, task)
 		return err
 	})

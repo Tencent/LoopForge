@@ -110,8 +110,8 @@ func TestRunJobDispatchLimitCountsOnlySuccessfulDispatches(t *testing.T) {
 		dispatched = append(dispatched, issue.ID)
 		return nil
 	})
-	svc.SetBaselineGuard(func(domain.ScheduleJob, []domain.Issue) (map[string]domain.ScheduleJobBlocker, error) {
-		return map[string]domain.ScheduleJobBlocker{"blocked-repo": {RepositoryID: "blocked-repo", Reason: "基线冲突"}}, nil
+	svc.SetBaselineGuard(func(domain.ScheduleJob, []domain.Issue) (BaselineGuardResult, error) {
+		return BaselineGuardResult{Blockers: map[string]domain.ScheduleJobBlocker{"blocked-repo": {RepositoryID: "blocked-repo", Reason: "基线冲突"}}, BlockedIssues: map[string]bool{"blocked": true}}, nil
 	})
 	result, err := svc.RunJob(job.ID)
 	if err != nil {
@@ -216,8 +216,8 @@ func TestRunJobWaitsWhenBaselineGuardBlocksRepo(t *testing.T) {
 		dispatched = append(dispatched, issue.ID)
 		return nil
 	})
-	svc.SetBaselineGuard(func(domain.ScheduleJob, []domain.Issue) (map[string]domain.ScheduleJobBlocker, error) {
-		return map[string]domain.ScheduleJobBlocker{"repo": {Reason: "集成分支 agentflow/integration 与默认分支 master 存在冲突（same.txt）"}}, nil
+	svc.SetBaselineGuard(func(domain.ScheduleJob, []domain.Issue) (BaselineGuardResult, error) {
+		return BaselineGuardResult{Blockers: map[string]domain.ScheduleJobBlocker{"repo": {Reason: "集成分支 agentflow/integration 与默认分支 master 存在冲突（same.txt）"}}, BlockedIssues: map[string]bool{"todo": true}}, nil
 	})
 	result, err := svc.RunJob(job.ID)
 	if err != nil {
