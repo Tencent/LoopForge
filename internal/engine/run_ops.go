@@ -746,6 +746,13 @@ func (e *Engine) ResumePausedContext(ctx context.Context, runID, humanContext st
 		return err
 	}
 	if r.Status == "waiting" && r.PauseRequested {
+		// A parent may resume its children before the final, locked decision.
+		// Do not restart them if the parent still has an unconfirmed writer.
+		if !resumeChildrenAfterAdmission(r) && len(childRunIDs(r)) > 0 {
+			if err := e.checkPausedRunnerTasks(r); err != nil {
+				return err
+			}
+		}
 		for _, nr := range r.Nodes {
 			if !isUserPausedNode(nr) || nr.ChildRunID == "" {
 				continue
@@ -800,6 +807,33 @@ func childRunIDs(r domain.Run) []string {
 	return ids
 }
 
+func (e *Engine) checkPausedRunnerTasks(r domain.Run) error {
+	activeRunnerTasks, err := e.repo.ActiveRunnerTasksForRun(r.ID)
+	if err != nil {
+		return fmt.Errorf("check runner tasks: %w", err)
+	}
+	if len(activeRunnerTasks) > 0 {
+		return fmt.Errorf("执行机器仍在停止当前任务，请等待远端进程退出后再继续")
+	}
+	// A terminal task can still own the session writer. Check the paused
+	// attempts before clearing their activity and reusing the session IDs.
+	starts := make(map[string]time.Time)
+	for id, nr := range r.Nodes {
+		if isUserPausedNode(nr) {
+			starts[id] = nr.StartedAt
+		}
+	}
+	uncertain, err := e.repo.UnconfirmedRunnerExits(r.ID, starts)
+	if err != nil {
+		return fmt.Errorf("check paused runner exits: %w", err)
+	}
+	if len(uncertain) > 0 {
+		task := uncertain[0]
+		return fmt.Errorf("%w。请在运行详情中选中节点 %s，点击“从这里重跑”", runnerExitError(task), task.NodeID)
+	}
+	return nil
+}
+
 func (e *Engine) resumePaused(runID, humanContext string, expected ...NodeExpectation) error {
 	e.stateMu.Lock()
 	defer e.stateMu.Unlock()
@@ -816,12 +850,8 @@ func (e *Engine) resumePaused(runID, humanContext string, expected ...NodeExpect
 	if e.executes() && e.workspaceBlocked(r) {
 		return fmt.Errorf("run %s 的工作区绑定在 %s:%s，请在绑定实例上继续", runID, r.WorkspaceHost, r.WorkspaceRoot)
 	}
-	activeRunnerTasks, err := e.repo.ActiveRunnerTasksForRun(runID)
-	if err != nil {
-		return fmt.Errorf("check runner tasks: %w", err)
-	}
-	if len(activeRunnerTasks) > 0 {
-		return fmt.Errorf("执行机器仍在停止当前任务，请等待远端进程退出后再继续")
+	if err := e.checkPausedRunnerTasks(r); err != nil {
+		return err
 	}
 	paused := pauseCheckpoints(r)
 	if len(paused) == 0 {
