@@ -1967,7 +1967,8 @@ textarea.pa-input{height:auto;min-height:76px;padding:9px 11px;resize:vertical;l
 .form-panel label small{font-weight:400;color:var(--muted-2)}
 .form-panel label.toggle-row{display:flex;align-items:center;gap:7px}
 .form-panel label.toggle-row input[type="checkbox"]{width:auto;flex:0 0 auto;margin:0;padding:0}
-.form-grid{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+.form-grid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:14px}
+.form-grid>*{min-width:0}
 .form-grid.compact{gap:8px}
 .form-grid.compact .field-label{margin-top:12px}
 .form-footer{display:flex;justify-content:flex-end;gap:8px;margin-top:18px}
