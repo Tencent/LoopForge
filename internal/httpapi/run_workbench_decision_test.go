@@ -41,3 +41,38 @@ func TestWorkbenchDecisionRejectsStaleAttempt(t *testing.T) {
 		t.Fatalf("current action: %s", rec.Body.String())
 	}
 }
+
+func TestApprovalDecisionReplayedGateNeedsDisplayedAttempt(t *testing.T) {
+	for _, action := range []string{"approve", "reject"} {
+		t.Run(action, func(t *testing.T) {
+			f, r := discussionFixture(t)
+			r.Nodes["gate"].Attempt = 2
+			r.Nodes["gate"].ReworkCount = 1
+			if err := f.store.PutRun(r); err != nil {
+				t.Fatal(err)
+			}
+			path := "/api/runs/" + r.ID + "/" + action
+			body := map[string]any{"nodeId": "gate", "reason": "confirmed"}
+			for _, expected := range []*domain.NodeDecisionExpectation{
+				nil,
+				{Status: "waiting_approval", Attempt: 1, ReworkCount: 1},
+				{Status: "waiting_approval", Attempt: 2},
+				{Status: "pending", Attempt: 2, ReworkCount: 1},
+			} {
+				if expected != nil {
+					body["expected"] = expected
+				}
+				resp := requestJSONAuthed[map[string]any](t, f.api, f.designated, "POST", path, body, 409)
+				if resp["code"] != "APPROVAL_CHANGED" {
+					t.Fatalf("unexpected conflict: %v", resp)
+				}
+				got, _ := f.store.RunState(r.ID)
+				if got.Nodes["gate"].Status != "waiting_approval" || got.Nodes["deliver"].Attempt != 0 {
+					t.Fatal("stale decision changed the current run")
+				}
+			}
+			body["expected"] = domain.NodeDecisionExpectation{Status: "waiting_approval", Attempt: 2, ReworkCount: 1}
+			requestJSONAuthed[map[string]any](t, f.api, f.designated, "POST", path, body, 200)
+		})
+	}
+}

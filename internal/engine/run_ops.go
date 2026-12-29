@@ -395,6 +395,7 @@ func (e *Engine) Reject(runID string, req domain.RejectRequest, expected ...Node
 			}
 			nr.Status = "pending"
 			nr.Activity = ""
+			nr.ApprovalReviewOnly = false
 			nr.ResumeSessionID = ""
 			nr.GateResult = nil
 			nr.RouteDecision, nr.SkipReason = nil, ""
@@ -538,6 +539,17 @@ func (e *Engine) retryContext(ctx context.Context, runID, nodeID, reason, humanC
 	if err := forbidClosedGongfengIssue(e.repo, r); err != nil {
 		return err
 	}
+	// The dialog can stay open while another reviewer makes a decision.
+	// Recheck both the gate and the frozen path under the same lock as retry.
+	approvalReplay := len(expected) > 0 && expected[0].ApprovalReplay
+	reviewOnly := false
+	if approvalReplay {
+		targets := r.ApprovalReplayTargets(expected[0].NodeID)
+		if !targets.Allows(nodeID) {
+			return ErrNodeDecisionChanged
+		}
+		reviewOnly = nodeID == targets.ReviewID
+	}
 	explicitNode := nodeID != ""
 	if nodeID == "" {
 		nodeID = resumeNodeID(r)
@@ -576,6 +588,9 @@ func (e *Engine) retryContext(ctx context.Context, runID, nodeID, reason, humanC
 		return fmt.Errorf("cannot replay node %s: an upstream node has not succeeded", nodeID)
 	}
 	cleaned := !r.WorkspaceCleanedAt.IsZero()
+	if approvalReplay && cleaned && !e.hasSavedWorkspaceCheckpoint(workspaceRunID(r)) {
+		return fmt.Errorf("原工作区已回收且无可用快照，无法基于本轮改动继续")
+	}
 	if !explicitNode && !replaySucceeded && (r.Status == "cancelled" || cleaned && !e.hasSavedWorkspaceCheckpoint(runID)) {
 		return fmt.Errorf("run workspace has been cleaned or scheduled for cleanup; this run can no longer be retried")
 	}
@@ -635,7 +650,7 @@ func (e *Engine) retryContext(ctx context.Context, runID, nodeID, reason, humanC
 			reason = "从中断处继续"
 		}
 	}
-	if e.executes() && !deferRestore && wholeWorkflow {
+	if e.executes() && !deferRestore && wholeWorkflow && !approvalReplay {
 		// Replaying the whole LOOP against the previous attempt's container
 		// inherits whatever that attempt broke or filled up, and the container
 		// would otherwise survive until the run finally succeeds. Dropping the
@@ -654,7 +669,15 @@ func (e *Engine) retryContext(ctx context.Context, runID, nodeID, reason, humanC
 			break
 		}
 	}
-	note := recordHumanContext(&r, nodeID, reason, humanContext)
+	// A review focus is feedback for the reviewer, not an instruction for
+	// all later steps (notably development or delivery).
+	reviewOnly = reviewOnly || (!approvalReplay && r.Nodes[nodeID].ApprovalReviewOnly)
+	var note string
+	if reviewOnly {
+		note = composeHumanFeedback(reason, humanContext)
+	} else {
+		note = recordHumanContext(&r, nodeID, reason, humanContext)
+	}
 	var stale []string
 	for id := range reset {
 		if nr := r.Nodes[id]; nr != nil {
@@ -662,6 +685,11 @@ func (e *Engine) retryContext(ctx context.Context, runID, nodeID, reason, humanC
 				stale = append(stale, nr.ChildRunID)
 			}
 			nr.Status = "pending"
+			nr.ApprovalReviewOnly = reviewOnly && id == nodeID
+			if approvalReplay {
+				nr.Activity, nr.ResumeSessionID = "", ""
+				nr.GateResult = nil
+			}
 			nr.RouteDecision, nr.SkipReason = nil, ""
 			nr.Error = ""
 			nr.Output = ""

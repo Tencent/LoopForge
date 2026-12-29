@@ -65,6 +65,16 @@ func (e *Engine) nodeFailedAt(runID string, node domain.WorkflowNode, attempt, g
 		nr.Error = err.Error()
 		nr.RecoveryState = domain.RunRecoveryForError(err)
 		nr.FinishedAt = time.Now().UTC()
+		if nr.ApprovalReviewOnly && gateReworkReject(allowReject, nr) && !configurationFailure {
+			// A review finding is a request for a decision, not permission
+			// to change the checkout or consume an upstream rework.
+			lang := locale.Language(r.ExecutionContext.Language)
+			nr.Status = "waiting_approval"
+			nr.Activity = lang.Text("复审发现问题，等待人工决定", "Review findings need a decision")
+			nr.Error = lang.Text("仅复审，未自动返工。请决定是否打回开发：", "Review only. Decide whether to send back: ") + err.Error()
+			e.event(r, node.ID, "gate.waiting", nr.Error)
+			return
+		}
 		reworkBudget := node.RejectTo != "" && r.Nodes[node.RejectTo] != nil && r.Nodes[node.RejectTo].ReworkCount >= max(1, node.MaxReworks)
 		if shouldRetryFailedAttempt(node, nr.Attempt, err) && !gateReworkReject(allowReject, nr) {
 			// The retry gets a clean workspace, so carry the concrete failure into
@@ -88,7 +98,7 @@ func (e *Engine) nodeFailedAt(runID string, node domain.WorkflowNode, attempt, g
 			nr.Status = "failed"
 			e.event(r, node.ID, "node.failed", err.Error())
 		}
-		if !configurationFailure && allowReject && nr.Status == "failed" && node.RejectTo != "" &&
+		if !nr.ApprovalReviewOnly && !configurationFailure && allowReject && nr.Status == "failed" && node.RejectTo != "" &&
 			r.Nodes[node.RejectTo] != nil && !reworkBudget {
 			rejectFrom = NodeExpectation{NodeID: node.ID, Status: previousStatus, Attempt: nr.Attempt, ReworkCount: nr.ReworkCount}
 		}

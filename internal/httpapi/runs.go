@@ -456,7 +456,9 @@ func (h *runsHandlers) run(c *gin.Context) {
 			if rejectBlockedIssueRun(h.deps, c, id) || !h.requireRunNodeApprover(c, id, req.NodeID) {
 				return
 			}
-			respond(c, h.engine.Approve(id, req.NodeID, req.Context, decisionExpectation(req.NodeID, req.Expected)...))
+			if want, ok := approvalExpectation(c, req.NodeID, req.Expected); ok {
+				respond(c, h.engine.Approve(id, req.NodeID, req.Context, want))
+			}
 		}
 	case "/api/runs/:id/reject":
 		var req domain.RejectRequest
@@ -464,18 +466,45 @@ func (h *runsHandlers) run(c *gin.Context) {
 			if rejectBlockedIssueRun(h.deps, c, id) || !h.requireRunNodeApprover(c, id, req.NodeID) {
 				return
 			}
-			respond(c, h.engine.Reject(id, req, decisionExpectation(req.NodeID, req.Expected)...))
+			if want, ok := approvalExpectation(c, req.NodeID, req.Expected); ok {
+				respond(c, h.engine.Reject(id, req, want))
+			}
 		}
 	case "/api/runs/:id/retry":
-		var req domain.HumanDecision
+		var req struct {
+			domain.HumanDecision
+			FromApprovalID string `json:"fromApprovalId,omitempty"`
+		}
 		if decode(c, &req) {
 			if rejectBlockedIssueRun(h.deps, c, id) || !h.requireRunNodeApprover(c, id, req.NodeID) {
 				return
 			}
+			expected := decisionExpectation(req.NodeID, req.Expected)
+			if req.FromApprovalID != "" {
+				gate, ok := h.discussionGate(c, req.FromApprovalID, req.Expected)
+				if !ok {
+					return
+				}
+				targets := gate.ApprovalReplayTargets(req.FromApprovalID)
+				if !targets.Allows(req.NodeID) {
+					c.JSON(http.StatusConflict, gin.H{"error": "上游步骤不支持从本次验收重跑"})
+					return
+				}
+				expected[0].NodeID, expected[0].ApprovalReplay = req.FromApprovalID, true
+				req.Context = strings.TrimSpace(req.Context)
+				if len(req.Context) > 7600 || (req.NodeID == targets.EditID && req.Context == "") {
+					c.JSON(http.StatusBadRequest, gin.H{"error": "请明确微调要求，说明限 7600 字节"})
+					return
+				}
+				req.Reason = "人工验收：基于现有工作区重新评审，列出本轮验证结果和待确认项。"
+				if req.NodeID == targets.EditID {
+					req.Reason = "人工验收微调：基于本次工作区，只修改明确要求的部分，保留其他改动，针对性自测并更新交付物。不得推送、创建 MR、合并或发布，完成后交由下游复审。"
+				}
+			}
 			if h.prepareRunActivationWorkspace(c, id) {
 				return
 			}
-			respond(c, h.engine.RetryContext(c.Request.Context(), id, req.NodeID, req.Reason, req.Context, decisionExpectation(req.NodeID, req.Expected)...))
+			respond(c, h.engine.RetryContext(c.Request.Context(), id, req.NodeID, req.Reason, req.Context, expected...))
 		}
 	case "/api/runs/:id/decline-retry":
 		var req struct {
@@ -786,6 +815,19 @@ func clipRunText(value string, n int) string {
 		}
 	}
 	return clipped + "…"
+}
+
+// Do not fill in missing fields from the current run: the user could be
+// looking at an earlier approval in another tab. Check under the engine lock.
+func approvalExpectation(c *gin.Context, nodeID string, expected *domain.NodeDecisionExpectation) (engine.NodeExpectation, bool) {
+	if expected == nil {
+		return engine.NodeExpectation{NodeID: nodeID, Status: "waiting_approval", InitialApproval: true}, true
+	}
+	if expected.Status != "waiting_approval" {
+		respond(c, engine.ErrNodeDecisionChanged)
+		return engine.NodeExpectation{}, false
+	}
+	return decisionExpectation(nodeID, expected)[0], true
 }
 
 func decisionExpectation(nodeID string, expected *domain.NodeDecisionExpectation) []engine.NodeExpectation {

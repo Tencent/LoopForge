@@ -189,6 +189,10 @@ type NodeRun struct {
 	StartedAt       time.Time       `json:"startedAt,omitzero"`
 	FinishedAt      time.Time       `json:"finishedAt,omitzero"`
 
+	// ApprovalReviewOnly keeps a review requested from a human gate from
+	// automatically restarting development, including after worker takeover.
+	ApprovalReviewOnly bool `json:"approvalReviewOnly,omitempty"`
+
 	// LegacyRoutingReplay marks an explicit replay of an already attempted
 	// artifact router whose original role configuration was not recorded.
 	LegacyRoutingReplay bool `json:"legacyRoutingReplay,omitempty"`
