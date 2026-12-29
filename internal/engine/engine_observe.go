@@ -250,6 +250,11 @@ func (e *Engine) applyBatchObservation(r *domain.Run, nodeID string, observation
 				nr.ToolCalls++
 				r.ToolCalls++
 			}
+			// Pi starts a fresh usage counter on each invocation, even when
+			// resuming the same session. Keep the accumulated run and node usage.
+			if nr.Provider == "pi" && observation.Name == "agent.initialized" && observation.Phase == "start" {
+				nr.UsageCursor = domain.TokenUsage{}
+			}
 			// Anthropic-compatible message_delta usage belongs to one model
 			// message, while result usage is cumulative across the session.
 			// Mixing their cursors rebills prior turns at the next result.

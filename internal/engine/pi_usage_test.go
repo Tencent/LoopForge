@@ -48,6 +48,49 @@ func TestPiUsageIncludesCacheInRunAndAnalytics(t *testing.T) {
 	}
 }
 
+func TestPiUsageResumedSession(t *testing.T) {
+	st, err := repo.OpenTest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(st.Close)
+	e := New(st, flowruntime.NewManager(t.TempDir()))
+	run := domain.Run{ID: "pi-resume", Status: "running", Nodes: map[string]*domain.NodeRun{"pi": {NodeID: "pi", Status: "running"}}}
+	invoke := func(message string, wantError bool, want domain.TokenUsage) {
+		t.Helper()
+		observer := flowruntime.NewProtocolObserver(domain.ExecutorDefinition{Kind: "pi", Protocol: "jsonl"}, func(event domain.TelemetryEvent) {
+			e.applyObservation(&run, "pi", event)
+			if event.Name == "usage.final" {
+				// Repeated snapshots within one invocation must still be deduplicated.
+				e.applyObservation(&run, "pi", event)
+			}
+		})
+		for _, line := range []string{`{"type":"session","id":"s1"}`, message, `{"type":"agent_end"}`} {
+			observer.Handle(domain.TelemetryEvent{Name: "process.stdout", Message: line})
+		}
+		if err := observer.SOPResultError(); (err != nil) != wantError {
+			t.Fatalf("Pi result error = %v, want error = %t", err, wantError)
+		}
+		node := run.Nodes["pi"]
+		if node.SessionID != "s1" || node.Usage != want || run.Usage != want {
+			t.Fatalf("session=%q node=%+v run=%+v want=%+v", node.SessionID, node.Usage, run.Usage, want)
+		}
+	}
+	invoke(`{"type":"message_end","message":{"role":"assistant","usage":{"input":10,"cacheRead":90,"totalTokens":100}}}`, false,
+		domain.TokenUsage{InputTokens: 10, CacheReadTokens: 90, TotalTokens: 100})
+	if err := st.PutRun(run); err != nil {
+		t.Fatal(err)
+	}
+	var ok bool
+	if run, ok = st.Run(run.ID); !ok {
+		t.Fatal("Pi run was not stored")
+	}
+	invoke(`{"type":"message_end","message":{"role":"assistant","usage":{"input":30,"cacheRead":0,"totalTokens":30}}}`, false,
+		domain.TokenUsage{InputTokens: 40, CacheReadTokens: 90, TotalTokens: 130})
+	invoke(`{"type":"message_end","message":{"role":"assistant","stopReason":"error","errorMessage":"interrupted","usage":{"input":2,"cacheWrite":3}}}`, true,
+		domain.TokenUsage{InputTokens: 42, CacheReadTokens: 90, CacheWriteTokens: 3, TotalTokens: 135})
+}
+
 func TestPiUsageMixedProviders(t *testing.T) {
 	run := &domain.Run{}
 	pi := &domain.NodeRun{Provider: "pi"}
