@@ -286,6 +286,12 @@ Runner conversation workspace preparation follows the conversation request's lif
 
 A clone that is stopped this way is not retried, since a retry would wait on the same network. When the execution host reaches GitHub or Debian mirrors slowly, point git at a proxy (`git config --global http.proxy`) and use a nearby package mirror in the Dockerfile rather than raising these limits.
 
+### Managed Git pushes
+
+Set `AGENTFLOW_GIT_NETWORK_TIMEOUT` on the platform or Runner process to bound each managed push. The default is `2m`. A shorter caller deadline wins. Missing, invalid, zero and negative durations use the default. Work-branch and shared-branch pushes can make up to three attempts on temporary network failures. All attempts and their backoff share one deadline. The limit applies to platform-managed Git commands. Commands launched directly from an agent shell keep their own settings.
+
+The checkout's Git metadata directory keeps `agentflow-push.json` for the latest push, with timing, classification, available exit information and up to 2 KiB of redacted output per attempt. The report is best effort and stays outside the working tree.
+
 ### Self-hosted Git repositories over HTTPS
 
 In **Platform administration → Git Host Trust**, add an HTTPS host, including its port if it differs from 443. Resolve the hostname or enter approved IP addresses manually, then review and confirm the list. For an IPv4 server, enter its hostname in the host field and include its IPv4 addresses in the authorization. For a direct IPv6 connection, enter `fd00::2` for port 443 or `[fd00::2]:8443` for a custom port. The authorization covers that IP, and the Git server's TLS certificate must include the IP in its subject alternative names. A clone URL uses the bracketed form, for example `https://[fd00::2]:8443/team/repo.git`.
