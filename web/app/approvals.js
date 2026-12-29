@@ -808,8 +808,13 @@ function approvalSelectedRuns(items){
   return (items||[]).filter(r=>approvalSelectable(r)&&selection.has(approvalKey(r.id,waitingNodeId(r))));
 }
 function pruneApprovalSelection(items){
-  const selection=approvalSelection(),valid=new Set((items||[]).filter(approvalSelectable).map(r=>approvalKey(r.id,waitingNodeId(r))));
-  for(const key of [...selection])if(!valid.has(key))selection.delete(key);
+  const selection=approvalSelection(),valid=new Map();
+  for(const run of (items||[]).filter(approvalSelectable)){
+    const id=waitingNodeId(run),nr=run.nodes[id];
+    valid.set(approvalKey(run.id,id),`${nr.attempt||0}:${nr.reworkCount||0}`);
+  }
+  for(const key of selection)if(!valid.has(key)||state.approvalAttempts?.get(key)!==valid.get(key))selection.delete(key);
+  state.approvalAttempts=valid;
   if(valid.size<2)selection.clear();
   return selection;
 }
@@ -899,9 +904,9 @@ function bindApprovalBatch(){
 
 // The decision / paused panels are shared with the issue drawer and run detail, so
 // only the card shell changes here; #approvalsView CSS reorders their buttons.
-function approvalCardHTML(r){
+function approvalCardHTML(r,issueId=issueIdForRun(r.id,r)){
   const nodeId=waitingNodeId(r),node=r.workflowSnapshot?.nodes?.find(n=>n.id===nodeId);
-  const task=(state.data.tasks||[]).find(t=>t.runId===r.id),issue=task&&(state.data.issues||[]).find(i=>i.id===task.issueId);
+  const issue=(state.data.issues||[]).find(i=>i.id===issueId);
   const alignRun=r.workflowId==='scheduled-baseline-align'||r.workflowSnapshot?.id==='scheduled-baseline-align';
   const repoName=r.repository?.name;
   const title=alignRun
@@ -915,7 +920,7 @@ function approvalCardHTML(r){
   const more=canDecideRun(r)?`<div class="ap-more"><button type="button" class="ap-more-toggle" data-ap-more title="更多操作" aria-label="更多操作" aria-haspopup="menu" aria-expanded="false">${huiIcon('more-horizontal')}</button><div class="ap-more-menu" role="menu" hidden><button type="button" class="ap-menu-item danger" role="menuitem" data-cancel-run="${escapeHTML(r.id)}">${huiIcon('close')}<span>取消流程</span></button></div></div>`:'';
   const decision=r.pauseRequested?(canDecideRun(r)?pausedRunPanelHTML(r):humanDecisionPanelHTML(r.id,nodeId,r.nodes?.[nodeId],node,r.workflowSnapshot?.nodes||[],r)):humanDecisionPanelHTML(r.id,nodeId,r.nodes?.[nodeId],node,r.workflowSnapshot?.nodes||[],r);
   const overdue=approvalOverdue(r,nodeId);
-  const noteKey=`${approvalKey(r.id,nodeId)}:${r.nodes?.[nodeId]?.attempt??0}:${r.pauseRequested?'paused':'waiting'}`;
+  const noteKey=`${approvalKey(r.id,nodeId)}:${r.nodes?.[nodeId]?.attempt??0}:${r.nodes?.[nodeId]?.reworkCount??0}:${r.pauseRequested?'paused':'waiting'}`;
   const stepName=workflowStepDisplayName(r.workflowSnapshot,node);
   return `<div class="ap-card${approvalSelectable(r)&&approvalSelection().has(approvalKey(r.id,waitingNodeId(r)))?' is-selected':''}" data-ap-note-key="${escapeHTML(noteKey)}"><div class="ap-card-head">${approvalSelectBoxHTML(r)}<div class="ap-main"><div class="ap-head"><b ${titleAttribute}>${escapeHTML(title)}</b>${approvalStatusBadgeHTML(r.pauseRequested)}</div><div class="ap-meta">${keyHTML}${sep}${approvalStepMetaHTML(r.pauseRequested,stepName)}${sep}<span${overdue?' class="approval-overdue"':''} data-i18n-data>${waitingForText(r,nodeId)}</span></div></div><div class="ap-side">${sideButton}${!r.pauseRequested?refreshRunSOPButtonHTML(r):''}${more}</div></div>${decision?`<div class="ap-body">${decision}</div>`:''}</div>`;
 }
@@ -949,9 +954,48 @@ function bindApprovalMoreMenus(host){
   });
   document.addEventListener('scroll',e=>{if(!(e.target instanceof Element&&e.target.closest('.ap-more-menu')))closeApprovalMoreMenus()},true);
 }
+// A new LOOP lane on the same issue is independent. Only a recorded rerun
+// of the same lane with a real run id can supersede a dispatch, even after
+// that rerun has finished. Editing an old run does not change its order.
+function approvalGroups(rows){
+  const index={runs:new Map((state.data.runs||[]).map(r=>[r.id,r])),tasks:new Map()};
+  const replacements=new Map(),lane=t=>JSON.stringify([t.issueId,t.workflowId]);
+  for(const task of state.data.tasks||[]){
+    if(!task.runId||!task.issueId)continue;
+    if(!index.tasks.has(task.runId))index.tasks.set(task.runId,task);
+    if(task.dispatchMode!=='rerun'||!task.workflowId)continue;
+    const key=lane(task),at=Date.parse(task.createdAt);
+    if(at>(replacements.get(key)||0))replacements.set(key,at);
+  }
+  const gates=new Map();
+  for(const run of rows){
+    const nodeId=waitingNodeId(run),key=approvalKey(run.id,nodeId);
+    const prev=gates.get(key)?.nodes?.[nodeId],next=run.nodes?.[nodeId];
+    if(!prev||(next?.attempt||0)>(prev.attempt||0)||
+      ((next?.attempt||0)===(prev.attempt||0)&&(next?.reworkCount||0)>(prev.reworkCount||0)))gates.set(key,run);
+  }
+  const groups=new Map();
+  for(const run of gates.values()){
+    const {issueId,task}=runIssueLink(run.id,run,index);
+    const key=issueId||run;
+    if(!groups.has(key))groups.set(key,{issueId,current:[],history:[]});
+    const group=groups.get(key),at=Date.parse(task?.createdAt);
+    const replaced=task&&task.issueId===issueId&&at>0&&at<replacements.get(lane(task));
+    (replaced?group.history:group.current).push(run);
+  }
+  return [...groups.values()];
+}
+function approvalGroupHTML({issueId,current,history}){
+  const cards=current.map(run=>approvalCardHTML(run,issueId)).join('');
+  if(!history.length&&current.length===1)return cards;
+  const title=(state.data.issues||[]).find(i=>i.id===issueId)?.title||issueId;
+  const label=lfT(`历史记录（${history.length}）· 同一 LOOP 已重新运行`,`History (${history.length}) · This LOOP has been rerun`);
+  const older=history.map(run=>`<button class="button ghost small" data-open-logs="${escapeHTML(run.id)}" data-i18n-data>${escapeHTML(workflowDisplayName(run.workflowSnapshot||{})||run.workflowId)} · ${escapeHTML(run.id)}</button>`).join('');
+  return `<div class="approval-list" role="group" aria-label="${escapeHTML(title)}">${cards}${older?`<details class="ap-history"><summary data-i18n-data>${escapeHTML(title)} · ${label}</summary>${older}</details>`:''}</div>`;
+}
 async function renderApprovals(background=false){
   if(!background){try{const ticket=issueSnapshotTicket(),[runs,tasks,issues]=await Promise.all([api('/api/runs'),api('/api/tasks'),api('/api/issues')]);applyIssueSnapshot(ticket,{runs,tasks,issues})}catch(e){toast(e.message,'err')}}
-  const items=(await Promise.all(approvalItems().map(async summary=>{
+  const rows=(await Promise.all(approvalItems().map(async summary=>{
     const cached=cachedRun(summary.id);
     if(cached?.workflowSnapshot?.id && (cached.artifacts?.length||0)===(summary.artifactCount||0) &&
       (!summary.artifactCount || cached.updatedAt===summary.updatedAt)){
@@ -967,6 +1011,7 @@ async function renderApprovals(background=false){
     }catch(e){}
     return summary;
   }))).filter(r=>r.status==='waiting');
+  const groups=approvalGroups(rows),items=groups.flatMap(group=>group.current);
   $('#approvalLiveState').classList.toggle('active',items.length>0);
   const updated=$('#approvalLiveState [data-updated]');if(updated)updated.textContent=`更新于 ${new Date().toLocaleTimeString('zh-CN',{hour:'2-digit',minute:'2-digit'})}`;
   updateApprovalBadge();
@@ -985,7 +1030,7 @@ async function renderApprovals(background=false){
       start:field.selectionStart,end:field.selectionEnd,direction:field.selectionDirection
     });
   });
-  host.innerHTML=items.map(approvalCardHTML).join('')||`<div class="approval-empty"><div class="empty-box"><span class="ap-empty-icon">${huiIcon('check')}</span><b>没有需要你拍板的需求</b><p>流程停在人工确认节点时会出现在这里。</p></div></div>`;
+  host.innerHTML=groups.map(approvalGroupHTML).join('')||`<div class="approval-empty"><div class="empty-box"><span class="ap-empty-icon">${huiIcon('check')}</span><b>没有需要你拍板的需求</b><p>流程停在人工确认节点时会出现在这里。</p></div></div>`;
   host.querySelectorAll('[data-ap-note-key]').forEach(card=>{
     const draft=drafts.get(card.dataset.apNoteKey);
     const field=card.querySelector('[data-human-context]');

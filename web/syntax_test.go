@@ -2532,6 +2532,7 @@ eval(code.slice(code.indexOf('function waitingNodeId('), code.indexOf('function 
 eval(code.slice(code.indexOf('function runAcceptsApproval('), code.indexOf('function runRecoveryGuidance(')));
 eval(code.slice(code.indexOf('function restoredSOPResumeNode('), code.indexOf('function approvalCalloutHTML(')));
 eval(code.slice(code.indexOf('function approvalStatusBadgeHTML('), code.indexOf('function closeApprovalMoreMenus(')));
+eval(code.slice(code.indexOf('function runIssueLink('), code.indexOf('function gongfengIssueClosed(')));
 eval(code.slice(code.indexOf('function issueKeyFor('), code.indexOf('function issueMatchesQuery(')));
 const between = (html, from, to) => html.slice(html.indexOf(from), html.indexOf(to, html.indexOf(from)));
 const node = {id:'gate', name:'confirm-brief', type:'agent'};

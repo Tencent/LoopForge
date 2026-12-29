@@ -38,6 +38,16 @@ func TestNotificationCardReasonSkipsLOOPAndLegacySOPLines(t *testing.T) {
 	}
 }
 
+func TestNotificationCardEnglishIssueAndReason(t *testing.T) {
+	content := "### Human approval needed\nRequirement: Verify updates\nLOOP: Deploy\nNode: Verify\nTests failed"
+	if got := notificationCardIssue(content); got != "Verify updates" {
+		t.Errorf("issue: %s", got)
+	}
+	if got, _ := cardReason(domain.Run{}, domain.NotificationDelivery{}, content); got != "Tests failed" {
+		t.Errorf("reason: %s", got)
+	}
+}
+
 func TestNotificationCardFailureAndLengthLimits(t *testing.T) {
 	run := domain.Run{WorkflowSnapshot: domain.WorkflowDefinition{Name: "模拟失败"}, Nodes: map[string]*domain.NodeRun{"fail": {Error: "Run: exit status 1"}}}
 	item := domain.NotificationDelivery{NodeID: "fail", EventType: "failed"}

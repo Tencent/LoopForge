@@ -248,8 +248,9 @@ function runTimingTitle(r){const t=runTiming(r);return `执行 ${duration(t.exec
 function runWallNote(r){const t=runTiming(r);return t.waiting>=60000?` · 端到端 ${duration(t.wall)}（等待 ${duration(t.waiting)}）`:''}
 function relativeTime(value){const seconds=Math.max(0,Math.floor((Date.now()-new Date(value))/1000));if(seconds<60)return '刚刚';if(seconds<3600)return `${Math.floor(seconds/60)} 分钟前`;if(seconds<86400)return `${Math.floor(seconds/3600)} 小时前`;return `${Math.floor(seconds/86400)} 天前`}
 function runContext(r){
-  const issueId=r?.executionContext?.issueId||(state.data.tasks||[]).find(t=>t.runId===r?.id)?.issueId;
-  const task=(state.data.tasks||[]).find(t=>t.runId===r?.id)||(issueId?(state.data.tasks||[]).find(t=>t.issueId===issueId):null)||null;
+  const ownTask=(state.data.tasks||[]).find(t=>t.runId===r?.id);
+  const issueId=r?.executionContext?.issueId||ownTask?.issueId||(r?.executionContext?.parentRunId&&issueIdForRun(r.id,r));
+  const task=ownTask||(issueId?(state.data.tasks||[]).find(t=>t.issueId===issueId):null)||null;
   const issue=issueId&&(state.data.issues||[]).find(i=>i.id===issueId);
   const project=issue&&(state.data.projects||[]).find(p=>p.id===issue.projectId);
   return {task,issue,project}
