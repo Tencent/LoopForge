@@ -397,3 +397,64 @@ test('personal scope recovers from late currentUser, never falls back to all-mem
   assert.equal(app.evaluate('state.obsScope'),'project');
   assert.equal(app.document.querySelector('[data-obs-scope="user"]').disabled,true);
 });
+
+test('HTML export queries the selected UTC period without replacing cached all-time rows', async t => {
+  const app=await loadApp();t.after(app.close);prepare(app);
+  const all={...snapshot(),userUsage:[{userId:'7',runs:3}],projectUsage:[{projectId:'all-time-project',runs:3}]};
+  const scoped={...snapshot('8'),workflows:[{name:'period-flow',runs:2}],models:[{name:'period-model',runs:2}],
+    userUsage:[{userId:'8',runs:2}],projectUsage:[{projectId:'period-project',runs:2}]};
+  const calls=[];
+  app.router.get('/api/analytics',call=>{calls.push(call.url.searchParams);return scoped});
+  let download;
+  app.window.Blob=Blob;
+  app.window.URL.createObjectURL=blob=>{download=blob;return 'blob:report'};
+  app.window.HTMLAnchorElement.prototype.click=()=>{};
+  app.evaluate(`state.analytics=${JSON.stringify(all)};state.obsCrossProject=state.analytics;
+    state.obsOriginFilter='internal';state.obsSourceFilter='local';state.projectFilter='report-test';
+    state.obsScope='project';state.obsAnalyticsFull=true`);
+  for(const [grain,key,from,last] of [
+    ['day','2026-12-28','2026-12-28','2026-12-28'],
+    ['week','2026-W53','2026-12-28','2027-01-03'],
+    ['month','2024-02','2024-02-01','2024-02-29'],
+  ]){
+    download=null;
+    await app.evaluate(`state.obsTrendGrain='${grain}';state.obsPeriodKey='${key}';exportObsReport()`);
+    assert.equal(calls.length,1,'a cached full snapshot still needs a period query');
+    const q=calls.pop();
+    assert.equal(q.get('from'),from+'T00:00:00.000Z');
+    assert.equal(q.get('to'),last+'T23:59:59.999999999Z');
+    assert.equal(q.get('projectId'),'report-test');
+    assert.equal(q.get('origin'),'internal');assert.equal(q.get('issueSource'),'local');
+    assert.equal(q.has('scope'),false);
+    const html=await download.text();
+    assert.ok(html.includes(key));
+    assert.match(html,/创建需求<\/span><b>2<\/b>/);
+    for(const value of ['period-flow','period-model','bob','period-project'])assert.ok(html.includes(value),value);
+    assert.doesNotMatch(html,/alice|all-time-project/);
+    assert.equal(app.evaluate('state.analytics.summary.totalRuns'),3);
+  }
+  for(const [tab,grain] of [['delivery','month'],['overview','all']]){
+    download=null;
+    await app.evaluate(`state.obsTab='${tab}';state.obsTrendGrain='${grain}';exportObsReport()`);
+    assert.equal(calls.length,0,'cumulative views reuse all-time data');
+    assert.match(await download.text(),/创建需求<\/span><b>3<\/b>/);
+  }
+});
+
+test('period export retains personal scope and drops stale responses after a tab change', async t => {
+  const app=await loadApp();t.after(app.close);prepare(app);
+  let resolve,query,downloads=0;
+  app.window.URL.createObjectURL=()=>{downloads++;return 'blob:report'};
+  app.window.HTMLAnchorElement.prototype.click=()=>{};
+  app.router.get('/api/analytics',call=>{query=call.url.searchParams;return new Promise(done=>{resolve=done})});
+  app.evaluate(`state.analytics=${JSON.stringify(snapshot('7'))};state.obsAnalyticsFull=false;
+    state.obsTrendGrain='day';state.obsPeriodKey='2026-12-28';state.obsUserFilter='7'`);
+  const pending=app.evaluate('exportObsReport()');
+  await settle(2);assert.ok(resolve);
+  assert.equal(query.get('userId'),'7');assert.equal(query.has('projectId'),false);
+  app.evaluate("state.obsTab='delivery'");
+  resolve(snapshot('8'));await pending;
+  assert.equal(downloads,0);
+  assert.equal(app.evaluate('state.obsAnalyticsFull'),false);
+  assert.equal(app.evaluate('state.analytics.summary.totalRuns'),1);
+});
