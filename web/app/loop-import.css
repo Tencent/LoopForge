@@ -105,9 +105,6 @@
   width:32px; height:32px; border:0; border-radius:10px;
   color:var(--hui-accent); background:color-mix(in srgb,currentColor 10%,var(--hui-surface));
 }
-#loopImport .li-glyph:has([data-icon=layout],[data-icon=artifact]) { color:var(--hui-info) }
-#loopImport .li-glyph:has([data-icon=terminal],[data-icon=branch]) { color:var(--hui-success) }
-#loopImport .li-glyph:has([data-icon=review]) { color:var(--hui-warn) }
 @media(min-width:641px) {
   #loopImport [data-section=roles] .li-index { padding:9px; gap:3px }
   #loopImport [data-section=roles] .li-index button { min-height:52px; padding:6px 10px; line-height:1.45; color:var(--hui-text) }
@@ -121,7 +118,6 @@
   #loopImport #li-pane[data-section=roles] { grid-template-columns:202px minmax(0,1fr) }
   #loopImport [data-section=roles] .li-index button>svg { display:none }
 }
-#loopImport [data-section=nodes] .li-glyph { border-radius:50%; width:25px; height:25px; font:500 11px var(--hui-mono) }
 #loopImport .li-index button[aria-pressed=true] .li-glyph { color:var(--hui-on-accent); background:var(--hui-accent); border-color:transparent }
 #loopImport .li-folder { display:flex; gap:7px; align-items:center; font-weight:550; padding:9px 9px 4px }
 #loopImport .li-folder svg { color:var(--hui-accent) }
@@ -138,8 +134,8 @@ html[data-theme=dark] #loopImport .li-runtime img[src$="/codex.svg"] { filter:in
 #loopImport .li-fields>div { display:grid; grid-template-columns:68px minmax(0,1fr); align-items:baseline; gap:10px }
 #loopImport .li-fields dt { max-width:none; font-size:12px; font-weight:400 }
 #loopImport .li-fields dd { display:flex; align-items:center; flex-wrap:wrap; text-align:left; gap:5px; font-size:12.5px; font-weight:450 }
-#loopImport :is([data-section=roles],[data-section=nodes]) .li-fields { display:flex; flex-wrap:wrap; gap:8px 18px }
-#loopImport :is([data-section=roles],[data-section=nodes]) .li-fields>div { display:flex; align-items:center; gap:7px; max-width:100% }
+#loopImport [data-section=roles] .li-fields { display:flex; flex-wrap:wrap; gap:8px 18px }
+#loopImport [data-section=roles] .li-fields>div { display:flex; align-items:center; gap:7px; max-width:100% }
 #loopImport .li-ref, #loopImport .li-raw {
   min-height:26px; padding:1px 7px; gap:5px; font-size:12px; font-weight:450; line-height:1.55;
   text-align:left; border-radius:7px; color:var(--hui-text); background:var(--hui-soft);

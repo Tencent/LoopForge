@@ -43,7 +43,9 @@ test('clipboard preview keeps skill files, resets project bindings and saves a d
   paste('{');
   assert.equal(find('.li-error').hidden, false);
   paste(JSON.stringify(template));
-  assert.equal(find('#li-doc-name').textContent, 'Reviewer');
+  assert.equal(find('#li-doc-name').textContent, 'Review');
+  assert.equal(find('[aria-selected="true"]').dataset.group, 'nodes');
+  assert.equal(find('.li-node .li-logo').getAttribute('src'), '/images/credentials/codex.svg');
   assert.match(find('.li-fields').textContent, /Orders/);
   find('[data-jump="skills"]').click();
   assert.equal(find('#li-doc-name').textContent, 'SKILL.md');
@@ -91,7 +93,7 @@ test('template reader links roles, nodes in execution order, rules and commands 
   assert.match(find('.li-prose').textContent, /<img src="ignored">/);
   find('[data-raw]').click();
   assert.equal(find('#li-reader pre').textContent, pkg.Agents[0].prompt);
-  find('[data-jump="nodes"]').click();
+  find('[data-item="0"]').click();
   assert.equal(find('[data-item="0"]').getAttribute('aria-pressed'), 'true');
   assert.match(find('.li-fields').textContent, /report.md/);
   const press = key => app.document.activeElement.dispatchEvent(new app.window.KeyboardEvent('keydown', {key, bubbles:true}));
@@ -107,9 +109,9 @@ test('template reader links roles, nodes in execution order, rules and commands 
   assert.equal(find('#li-reader pre').textContent, 'check --all');
   find('[data-group="checks"]').click();
   press('Home');
-  assert.equal(find('[aria-selected="true"]').dataset.group, 'roles');
-  press('ArrowRight');
   assert.equal(find('[aria-selected="true"]').dataset.group, 'nodes');
+  press('ArrowRight');
+  assert.equal(find('[aria-selected="true"]').dataset.group, 'roles');
   press('End');
   assert.equal(find('[aria-selected="true"]').dataset.group, 'checks');
   click('next');
@@ -140,6 +142,7 @@ test('the role list follows first use, shows outputs and keeps one keyboard stop
   );
   pkg.Workflow.edges = [{source:'review',target:'draft'}, {source:'draft',target:'edit'}, {source:'edit',target:'finish'}];
   paste(JSON.stringify(pkg));
+  find('[data-group="roles"]').click();
   const entries = [...app.document.querySelectorAll('#loopImport .li-index [data-item]')];
   assert.deepEqual(entries.map(b => b.querySelector('.li-entry span').textContent), ['Reviewer','Writer','Lead','Spare']);
   assert.deepEqual(entries.map(b => b.tabIndex), [0,-1,-1,-1]);
@@ -213,4 +216,125 @@ test('MCP mismatches prevent import and build files and writes have separate rev
   assert.equal(body.confirmedWrites, true);
   assert.equal(body.reviewed, true);
   assert.equal(body.bindings.mcpServers.orders, 'local');
+});
+
+function agentNodes() {
+  const pkg = structuredClone(template);
+  pkg.Workflow.nodes.push(
+    {id:'check', name:'Check', type:'agent', agentId:'reviewer'},
+    {id:'finish', name:'Finish', type:'approval', rejectTo:'review'},
+  );
+  pkg.Workflow.edges = [{source:'review',target:'check'}, {source:'check',target:'finish'}];
+  return pkg;
+}
+
+test('canvas and inspector edit one node, isolate models, and split a reused role only when needed', async t => {
+  const {app, find, click, paste, submissions} = await wizard(t);
+  app.evaluate("state.data.executors.push({id:'claude',kind:'claude-code',name:'Claude Code'}, {id:'pi',name:'Pi'})");
+  const pkg = agentNodes();
+  paste(JSON.stringify(pkg));
+  const all = s => [...app.document.querySelectorAll('#loopImport '+s)];
+  assert.equal(all('.li-edge').length, 3);
+  assert.equal(all('.li-quick').length, 2);
+  assert.equal(all('.li-edge.li-reject').length, 1);
+  assert.deepEqual(all('.li-node').map(b => b.tabIndex), [0,-1,-1]);
+  assert.ok(find('[data-quick="0"] option[data-brand="claude.svg"]'));
+  chooseOption(find('[data-quick="1"]'), 'claude');
+  assert.equal(find('#li-doc-name').textContent, 'Check');
+  assert.equal(find('[data-executor]').value, 'claude');
+  assert.match(find('[data-item="1"] img').src, /claude\.svg$/);
+  assert.equal(find('[data-quick="0"]').value, 'codex');
+  click('restore');
+  assert.equal(find('[data-executor]').value, 'codex');
+  chooseOption(find('[data-executor]'), 'pi');
+  find('[data-item="2"]').click();
+  assert.equal(find('[data-executor]'), null, 'approval remains a manual step');
+  click('next');
+  assert.equal(find('#li-doc-name').textContent, 'Check');
+  assert.equal(find('.li-error').hidden, false);
+  const model = find('[data-model]');
+  model.value = 'test-model';
+  model.dispatchEvent(new app.window.Event('input', {bubbles:true}));
+  click('next');
+  chooseOption(find('#li-project'), 'project-2');
+  chooseOption(find('#li-project'), 'project-1');
+  find('[data-action="edit-node"][data-index="1"]').click();
+  assert.equal(find('[data-model]').value, 'test-model');
+  assert.equal(find('[data-quick="1"]').value, 'pi');
+  click('next');
+  click('next');
+  assert.equal(submissions().length, 0);
+  click('next');
+  await settle();
+  const {body} = submissions()[0];
+  const {Agents, Workflow} = body.package;
+  assert.equal(Agents.length, 2);
+  const assigned = Workflow.nodes.slice(0,2).map(n=>Agents.find(a=>a.id===n.agentId));
+  assert.notEqual(assigned[0].id, assigned[1].id);
+  assert.deepEqual(assigned.map(a=>body.executors[a.executorId]), [{id:'codex',model:''}, {id:'pi',model:'test-model'}]);
+  assert.deepEqual(assigned[1].skills, ['guide']);
+  assert.deepEqual(assigned[1].mcpServers, ['orders']);
+  assert.deepEqual(Workflow.edges, pkg.Workflow.edges);
+  assert.equal(Workflow.nodes[2].rejectTo, 'review');
+});
+
+test('role changes update the graph and links, keep unused roles, and do not duplicate identical bindings', async t => {
+  const {app, find, click, paste, submissions} = await wizard(t);
+  const pkg = agentNodes();
+  pkg.Agents.push({id:'lead', name:'Lead', executorId:'codex', prompt:'Sign off.'});
+  paste(JSON.stringify(pkg));
+  chooseOption(find('[data-role]'), 'lead');
+  assert.equal(find('.li-prose').textContent, 'Sign off.');
+  assert.equal(find('[data-jump="skills"]'), null);
+  find('[data-jump="roles"]').click();
+  assert.equal(find('#li-doc-name').textContent, 'Lead');
+  find('[data-jump="nodes"]').click();
+  assert.equal(find('#li-doc-name').textContent, 'Review');
+  find('[data-item="1"]').click();
+  chooseOption(find('[data-role]'), 'lead');
+  find('[data-group="roles"]').click();
+  find('[data-item="1"]').click();
+  assert.ok(find('#li-reader [data-executor]'), 'unused roles still have configuration');
+  find('[data-group="nodes"]').click();
+  const zoom = () => find('[data-graph="reset"]').textContent;
+  find('[data-graph="reset"]').click();
+  assert.equal(zoom(), '100%');
+  find('[data-graph="in"]').click();
+  assert.equal(zoom(), '120%');
+  find('[data-graph="out"]').click();
+  find('[data-graph="fit"]').click();
+  find('[data-graph="expand"]').click();
+  assert.ok(find('.li-expanded'));
+  find('[data-graph="expand"]').dispatchEvent(new app.window.KeyboardEvent('keydown',{key:'Escape',bubbles:true}));
+  assert.equal(find('.li-expanded'), null);
+  click('next');
+  click('next');
+  click('next');
+  await settle();
+  const {body} = submissions()[0];
+  assert.equal(body.package.Agents.length, 2);
+  assert.deepEqual(body.package.Workflow.nodes.slice(0,2).map(n=>n.agentId), ['lead','lead']);
+});
+
+test('branch layout keeps parallel nodes separate and draws joins, bypasses and rework at both orientations', async t => {
+  const {app, find, paste, submissions} = await wizard(t);
+  const pkg = agentNodes();
+  pkg.Workflow.nodes.splice(2,0,{id:'audit',type:'script',script:'echo audit',name:'Audit'});
+  pkg.Workflow.edges.push({source:'review',target:'audit',condition:'<rule>'},
+    {source:'audit',target:'finish'}, {source:'review',target:'finish'});
+  paste(JSON.stringify(pkg));
+  assert.equal(app.document.querySelectorAll('#loopImport .li-edge').length,6);
+  assert.match(find('.li-fields').textContent, /<rule>/);
+  assert.equal(find('.li-fields rule'), null);
+  const {nodes,edges} = pkg.Workflow;
+  for (const width of [390,840]) {
+    const layout=app.window.loopGraphLayout(nodes,edges,width,480);
+    const main=width<500?'y':'x',cross=main==='y'?'x':'y';
+    const [start,check,audit,end]=layout.positions;
+    assert.equal(check[main],audit[main]);
+    assert.notEqual(check[cross],audit[cross]);
+    assert.ok(start[main]<check[main]&&check[main]<end[main]);
+    assert.ok(layout.links.every(edge=>edge.d.startsWith('M')&&!/NaN/.test(edge.d)));
+  }
+  assert.equal(submissions().length,0);
 });
