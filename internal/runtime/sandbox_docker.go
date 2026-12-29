@@ -240,11 +240,19 @@ func (s *dockerSandbox) execOnce(ctx context.Context, command CommandSpec, sink 
 	args = append(args, s.name)
 	argv := dockerProcessArgv(command)
 	supervise := s.requirements.ConversationRoot != "" || len(toolchain) > 0
-	if command.runnerDockerExit != nil && !supervise {
-		// Built-in images include Python. Keep ordinary scripts working on
-		// minimal custom images, but never attest to stopping them there.
+	// Canceling docker exec alone leaves a push running inside the container.
+	// A mounted toolchain may be unusable on a minimal image (e.g. musl).
+	managedPush := command.Provider == "git" && command.OwnProcessGroup
+	if managedPush || command.runnerDockerExit != nil && !supervise {
+		// Built-in images include Python. Keep Git and ordinary scripts working
+		// on minimal custom images without claiming a confirmed stop there.
+		probe := []string{"python3", "-c", "import ctypes"}
+		if len(toolchain) > 0 {
+			probe = withToolchainPath(probe)
+		}
+		probeArgs := append(append([]string{"exec"}, toolchain...), s.name)
 		supervise = isBuiltInIsolatedDockerfile(s.dockerfile) ||
-			exec.CommandContext(ctx, "docker", "exec", s.name, "python3", "-c", "import ctypes").Run() == nil
+			exec.CommandContext(ctx, "docker", append(probeArgs, probe...)...).Run() == nil
 	}
 	if command.OwnProcessGroup && supervise {
 		processFile := "/tmp/agentflow-process-" + rand.Text() + ".pid"

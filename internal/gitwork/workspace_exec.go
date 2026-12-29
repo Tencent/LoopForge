@@ -18,6 +18,9 @@ type WorkspaceCommand struct {
 	Watch      *procwatch.Options
 }
 
+// IsPush uses the same subcommand detection as the managed network deadline.
+func (cmd WorkspaceCommand) IsPush() bool { return isPush(cmd.Args) }
+
 type WorkspaceExecutor func(context.Context, string, WorkspaceCommand) (string, error)
 
 type workspaceExecutorKey struct{}
