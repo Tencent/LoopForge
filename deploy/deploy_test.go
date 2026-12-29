@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"testing"
@@ -402,6 +403,9 @@ exit 22
 // script path on its command line (a pager or an editor). The wrapper writes
 // its own PID, so a start from the @reboot hook leaves a correct PID file.
 func TestBindCLIUninstallSignalsOnlyTheBackgroundRunner(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("finding a runner with a stale PID file uses Linux /proc")
+	}
 	_, home, env := installBindCLIWithoutSystemd(t, "#!/bin/sh\nif [ \"${1:-}\" = -l ]; then echo \"no crontab for $(id -un)\" >&2; exit 1; fi\ncat > \"$TEST_CRON_FILE\"\nexit 0\n")
 	script := filepath.Join(home, ".agentflow-runner", "run-service.sh")
 	pidFile := filepath.Join(home, ".agentflow-runner", "service.pid")
@@ -436,22 +440,14 @@ func TestBindCLIUninstallSignalsOnlyTheBackgroundRunner(t *testing.T) {
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("uninstall failed: %v\n%s", err, out)
 	}
-	alive := func(pid int) bool {
-		state, err := os.ReadFile(fmt.Sprintf("/proc/%d/stat", pid))
-		if err != nil {
-			return false
-		}
-		fields := strings.Fields(string(state))
-		return len(fields) > 2 && fields[2] != "Z"
-	}
-	if !alive(unrelated.Process.Pid) {
+	if !runnerProcessAlive(unrelated.Process.Pid) {
 		t.Fatal("uninstall killed the unrelated process whose PID was left in service.pid")
 	}
-	if !alive(viewer.Process.Pid) {
+	if !runnerProcessAlive(viewer.Process.Pid) {
 		t.Fatal("uninstall killed a process that only had the script path on its command line")
 	}
 	deadline := time.Now().Add(5 * time.Second)
-	for alive(wrapper) {
+	for runnerProcessAlive(wrapper) {
 		if time.Now().After(deadline) {
 			t.Fatal("the background runner kept running after uninstall")
 		}
