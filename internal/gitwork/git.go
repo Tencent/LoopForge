@@ -58,7 +58,13 @@ func Watch(ctx context.Context, workspace string, opts procwatch.Options, args .
 	token := TokenFrom(ctx)
 	opts.Redact = func(line string) string { return redactContextGitSecrets(ctx, Redact(line, token)) }
 	if run := workspaceExecutor(ctx); run != nil {
-		return run(ctx, workspace, WorkspaceCommand{Args: args, Watch: &opts})
+		text, err := run(ctx, workspace, WorkspaceCommand{Args: args, Watch: &opts})
+		// Sandbox executors return the watched output separately from the
+		// exit status. Preserve the redacted reason just like host Watch.
+		if err != nil && text != "" && !strings.Contains(err.Error(), text) {
+			err = fmt.Errorf("%w: %s", err, opts.Redact(text))
+		}
+		return text, err
 	}
 	sshEnv, cleanup, err := sshCommandEnvironment(ctx, args)
 	if err != nil {

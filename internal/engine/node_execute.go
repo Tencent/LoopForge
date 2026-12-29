@@ -788,7 +788,7 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 		}
 		return nil
 	}); err != nil {
-		if ctx.Err() != nil || errors.Is(err, gitwork.ErrWorkBranchExists) || !allowRepositoryPreparationFallback(current, node) {
+		if !gitwork.CanFallbackCheckout(ctx, err) || !allowRepositoryPreparationFallback(current, node) {
 			failNode(err, nodeRejects(node))
 			return
 		}
@@ -902,8 +902,8 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 		if preparationErr != nil {
 			// A remote execution machine prepares its own checkout. Let its
 			// first Agent recover a checkout failure there as well.
-			if e.defaultExecutionRunner(current) == "" || !firstRepositoryAgent(wf, node) || !strings.Contains(preparationErr.Error(), "repositories") || ctx.Err() != nil {
-				failNode(preparationErr, nodeRejects(node))
+			if e.defaultExecutionRunner(current) == "" || !firstRepositoryAgent(wf, node) || !strings.Contains(preparationErr.Error(), "repositories") || !gitwork.CanFallbackCheckout(ctx, preparationErr) {
+				failNode(explainGitAuthFailure(preparationErr, len(gitCredentials.GitHTTPCredentials) > 0), nodeRejects(node))
 				return
 			}
 			repositoryFallback = preparationErr.Error()

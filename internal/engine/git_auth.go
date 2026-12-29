@@ -173,10 +173,7 @@ func resolveGitHubToken(s *repo.Store, userID int64) string {
 	return ""
 }
 
-var (
-	gitCommandFailure = regexp.MustCompile(`(?i)repository checkout|git (clone|fetch|pull|push|ls-remote)`)
-	gitAuthFailure    = regexp.MustCompile(`(?i)could not read Username|Authentication failed|HTTP Basic: Access denied|requested URL returned error: 40[13]|Invalid username or password`)
-)
+var gitCommandFailure = regexp.MustCompile(`(?i)repository checkout|git (clone|fetch|pull|push|ls-remote)`)
 
 const gitTokenFixHint = "请责任人到「个人配置 → Git 访问令牌」为仓库的协议、主机和端口配置令牌，并填写该平台要求的用户名、确认仓库权限，然后重试本节点"
 
@@ -188,7 +185,7 @@ func explainGitAuthFailure(err error, tokenConfigured bool) error {
 		return nil
 	}
 	msg := err.Error()
-	if strings.Contains(msg, "Git Token") || !gitCommandFailure.MatchString(msg) || !gitAuthFailure.MatchString(msg) {
+	if strings.Contains(msg, "Git Token") || !gitCommandFailure.MatchString(msg) || !gitwork.IsHTTPAuthFailure(err) {
 		return err
 	}
 	if !tokenConfigured {

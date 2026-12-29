@@ -240,10 +240,9 @@ func prepareRepository(ctx context.Context, workspace string, repository domain.
 		return err
 	}
 	if err := clone(baseBranch, true); err != nil {
-		// The retries below recover from a bad --reference cache or an empty
-		// remote. A clone that stalled, timed out or outlived the caller would
-		// only repeat the same wait on the same network.
-		if procwatch.Stopped(err) || ctx.Err() != nil {
+		// Only local reference errors or missing branches can benefit from
+		// trying without a reference or initializing an empty remote.
+		if !gitwork.CanFallbackCheckout(ctx, err) {
 			return err
 		}
 		if gitwork.UsesSSH(ctx) && !localIsGit {
@@ -253,6 +252,9 @@ func prepareRepository(ctx context.Context, workspace string, repository domain.
 			return clearErr
 		}
 		if retryErr := clone(baseBranch, false); retryErr != nil {
+			if !gitwork.CanFallbackCheckout(ctx, retryErr) {
+				return retryErr
+			}
 			if repository.ExplicitBaseBranch {
 				return fmt.Errorf("无法检出基线分支 %q: %w", baseBranch, retryErr)
 			}

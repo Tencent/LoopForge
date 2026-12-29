@@ -135,6 +135,22 @@ func alignShallowOriginHEAD(ctx context.Context, cache, workspace, branch string
 	return localGit(ctx, "-C", workspace, "symbolic-ref", "refs/remotes/origin/HEAD", target)
 }
 
+// Retry only the interrupted fetch or HEAD lookup. All attempts, including
+// backoff, remain under the caller's cache lock and shared clone deadline.
+func cacheTransfer(ctx context.Context, dir string, watch procwatch.Options, args ...string) (string, error) {
+	for attempt := 0; ; attempt++ {
+		out, err := Watch(ctx, dir, watch, args...)
+		if attempt >= 2 || transportFailure(err) != "network" {
+			return out, err
+		}
+		select {
+		case <-ctx.Done():
+			return "", ctx.Err()
+		case <-time.After(250 * time.Millisecond << attempt):
+		}
+	}
+}
+
 func refreshLockedCache(ctx context.Context, dir, remote, shallowBranch string, watch procwatch.Options) error {
 	// The host lock is already held. On a cold cache a config subprocess
 	// can only fail, consuming part of the transfer's shared time budget.
@@ -176,7 +192,7 @@ func refreshLockedCache(ctx context.Context, dir, remote, shallowBranch string, 
 		args = append(args, "--", remote, "+refs/heads/*:refs/heads/*", "+refs/tags/*:refs/tags/*")
 	}
 	watch.Label = strings.Replace(watch.Label, "克隆", "更新", 1)
-	if _, err := Watch(ctx, dir, watch, args...); err != nil {
+	if _, err := cacheTransfer(ctx, dir, watch, args...); err != nil {
 		return fmt.Errorf("git fetch: %w", err)
 	}
 	return refreshCacheHEAD(ctx, dir, remote, shallow != nil, watch)
@@ -202,7 +218,7 @@ func resetShallowCacheTags(ctx context.Context, dir string) error {
 func refreshCacheHEAD(ctx context.Context, dir, remote string, shallow bool, watch procwatch.Options) error {
 	// Fetch updates refs but leaves the bare repository's symbolic HEAD intact.
 	// The subsequent clone uses it to construct origin/HEAD.
-	advertised, err := Watch(ctx, dir, watch, "-C", dir, "ls-remote", "--symref", "--", remote, "HEAD")
+	advertised, err := cacheTransfer(ctx, dir, watch, "-C", dir, "ls-remote", "--symref", "--", remote, "HEAD")
 	if err != nil {
 		return fmt.Errorf("git ls-remote HEAD: %w", err)
 	}
