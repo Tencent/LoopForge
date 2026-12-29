@@ -153,7 +153,7 @@ func (h *assistantHandlers) callAssistantPlatform(ctx context.Context, user doma
 			}
 		}
 	}
-	if op.Name == "runs_control_get" {
+	if op.Name == "runs_control_get" || op.Name == "runs_review_diff" {
 		run, ok := h.repo.RunState(input.Path["id"])
 		if !ok || run.ExecutionContext.ProjectID != projectID {
 			return "", fmt.Errorf("只能操作当前项目的任务")

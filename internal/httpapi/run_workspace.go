@@ -211,22 +211,23 @@ func (h *runsHandlers) runWorkspace(c *gin.Context) {
 		h.respondWorkspaceUnavailable(c, run, owner, http.StatusGone, "工作区已回收。有保存的快照时可按需恢复，达到空闲时限后会再次回收", true)
 		return
 	}
+	if c.FullPath() == "/api/runs/:id/review-diff" {
+		h.reviewDiff(c, run, owner, runnerID)
+		return
+	}
+	if c.FullPath() == "/api/runs/:id/workspace/diff" && c.Query("base") == "target" {
+		h.targetDiffHTTP(c, run, owner, runnerID)
+		return
+	}
+	if c.FullPath() == "/api/runs/:id/workspace/diff" && c.Query("base") == "working" {
+		h.workingDiffHTTP(c, run, owner, runnerID)
+		return
+	}
 	if runnerID != "" {
 		h.proxyRunnerWorkspace(c, run, owner, runnerID)
 		return
 	}
-	// In a child-first LOOP, the child may have bound the checkout before the
-	// owner has run a step of its own. Use that binding until the owner has one.
-	workspace := owner
-	if strings.TrimSpace(workspace.WorkspaceRoot) == "" {
-		workspace.WorkspaceHost, workspace.WorkspaceRoot = run.WorkspaceHost, run.WorkspaceRoot
-	}
-	root, reason := h.engine.LocalRunWorkspace(workspace)
-	if reason == "" {
-		if info, err := os.Stat(root); err != nil || !info.IsDir() {
-			reason = "工作区尚未创建或已被清理"
-		}
-	}
+	workspace, root, reason := h.localBrowseRoot(run, owner)
 	if reason != "" {
 		h.respondWorkspaceUnavailable(c, run, owner, http.StatusConflict, reason, true)
 		return
@@ -399,6 +400,20 @@ func respondWorkspaceGitUnavailable(c *gin.Context, operation string, run domain
 		return
 	}
 	c.JSON(http.StatusOK, payload)
+}
+
+func (h *runsHandlers) localBrowseRoot(run, owner domain.Run) (domain.Run, string, string) {
+	// A child can bind the checkout before the owner runs its first step.
+	if strings.TrimSpace(owner.WorkspaceRoot) == "" {
+		owner.WorkspaceHost, owner.WorkspaceRoot = run.WorkspaceHost, run.WorkspaceRoot
+	}
+	root, reason := h.engine.LocalRunWorkspace(owner)
+	if reason == "" {
+		if info, err := os.Stat(root); err != nil || !info.IsDir() {
+			reason = "工作区尚未创建或已被清理"
+		}
+	}
+	return owner, root, reason
 }
 
 func (h *runsHandlers) respondWorkspaceUnavailable(c *gin.Context, run, owner domain.Run, status int, reason string, allowRestore bool) {

@@ -645,6 +645,7 @@ func newWithNotifications(s *repo.Store, e *engine.Engine, syncSvc *tracker.Serv
 	g.GET("/api/runs/:id/workspace/log", api.runs.runWorkspace)
 	g.GET("/api/runs/:id/workspace/commit", api.runs.runWorkspace)
 	g.GET("/api/runs/:id/workspace/diff", api.runs.runWorkspace)
+	g.GET("/api/runs/:id/review-diff", api.runs.runWorkspace)
 	g.GET("/api/runs/:id/workspace/search", api.runs.runWorkspace)
 	g.POST("/api/runs/:id/signals", api.runs.run)
 	g.GET("/api/runs/:id/artifacts/:name", api.runs.run)
