@@ -152,22 +152,23 @@ func (s *Service) Stop() {
 }
 
 func (s *Service) recoverInterruptedJobs() {
-	for _, job := range s.repo.ScheduleJobs() {
-		if job.LastStatus != "running" {
-			continue
-		}
-		job.LastStatus = "failed"
-		job.LastError = interruptedReason
-		log.Printf("schedule job %s trace=%s: %s", job.ID, job.LastTraceID, interruptedReason)
-		s.saveResult(job)
-	}
-	// Executions started before this process cannot still be running here;
-	// executions this process already started are left alone.
+	// Recovery can be deferred while this process starts new jobs. Use the
+	// same cutoff for interrupted jobs and their execution records.
 	s.mu.Lock()
 	cutoff := s.startedAt
 	s.mu.Unlock()
 	if cutoff.IsZero() {
 		cutoff = time.Now().UTC()
+	}
+	for _, job := range s.repo.ScheduleJobs() {
+		if job.LastStatus != "running" || !job.LastRunAt.Before(cutoff) {
+			continue
+		}
+		job.LastStatus = "failed"
+		job.LastFinishedAt = cutoff
+		job.LastError = interruptedReason
+		log.Printf("schedule job %s trace=%s: %s", job.ID, job.LastTraceID, interruptedReason)
+		s.saveResult(job)
 	}
 	if err := s.repo.FailRunningScheduleJobExecutions(cutoff, interruptedReason); err != nil {
 		log.Printf("schedule executions recover: %v", err)
