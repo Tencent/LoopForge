@@ -3,14 +3,20 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { chromium } from '@playwright/test';
 
-test('a long prerequisite leaves the parent picker usable and exposes its full title', async t => {
-  const read = file => readFile(new URL('../../web/' + file, import.meta.url), 'utf8');
+const read = file => readFile(new URL('../../web/' + file, import.meta.url), 'utf8');
+
+async function editorPage(t, form) {
   const css = await Promise.all(['app/hui-controls.css', 'styles.css', 'platform.css', 'product-v3.css', 'product-v4.css'].map(read));
   const browser = await chromium.launch({ executablePath: process.env.E2E_CHROMIUM || undefined });
   t.after(() => browser.close());
   const page = await browser.newPage({ reducedMotion: 'reduce' });
   await page.setContent(`<!doctype html><html data-lang="en"><meta name="viewport" content="width=device-width"><style>${css.join('\n')}</style>
-    <form id="issueForm" class="modal-card issue-modal-card"><div id="issueRelationFields"></div></form>`);
+    ${form}`);
+  return page;
+}
+
+test('a long prerequisite leaves the parent picker usable and exposes its full title', async t => {
+  const page = await editorPage(t, '<form id="issueForm" class="modal-card issue-modal-card"><div id="issueRelationFields"></div></form>');
   for (const file of ['i18n-en.js', 'i18n.js', 'app/issues.js', 'app/hui-tooltip.js']) {
     await page.addScriptTag({ content: await read(file) });
   }
@@ -47,5 +53,48 @@ test('a long prerequisite leaves the parent picker usable and exposes its full t
     assert.equal(await page.locator('#huiTooltip').textContent(), 'ISS-2 ' + title);
     await page.keyboard.press('Escape');
     await page.mouse.move(0, 0);
+  }
+});
+
+test('long titles and assignees fit the issue editor without pushing priority off screen', async t => {
+  const html = await read('index.html');
+  const page = await editorPage(t, html.match(/<form id="issueForm"[\s\S]*?<\/form>/)[0]);
+  await page.addScriptTag({ content: await read('app/projects.js') });
+  const editor = page.locator('#issueForm');
+  for (const [title, assignee] of [
+    ['Routine update', 'Alex'],
+    ['W'.repeat(100), 'Alex'],
+    ['Routine update', 'W'.repeat(64) + '(' + 'W'.repeat(64) + ')'],
+    ['核对需求'.repeat(28), '项目负责人'.repeat(12)],
+  ]) {
+    await page.evaluate(({ title, assignee }) => {
+      window.state = { data: { users: [{ id: 1 }] } };
+      window.userById = () => state.data.users[0];
+      window.userDisplay = () => assignee;
+      window.escapeHTML = String;
+      document.querySelector('#issueModalTitle').textContent = title;
+      const picker = document.querySelector('#issueAssigneePicker');
+      picker.innerHTML = userCombobox('assigneeUserId', 1, '');
+      picker.querySelector('[data-user-combobox-panel]').hidden = false;
+    }, { title, assignee });
+    for (const width of [1100, 760, 390, 320]) {
+      await page.setViewportSize({ width, height: 660 });
+      await page.waitForFunction(() => document.querySelector('#issueForm').offsetWidth <= innerWidth);
+      const layout = await editor.evaluate(form => {
+        const fits = el => el.clientWidth > 0 && el.scrollWidth <= el.clientWidth + 1 && el.scrollHeight <= el.clientHeight + 1;
+        const priority = form.elements.priority.getBoundingClientRect();
+        const grid = form.elements.priority.closest('.form-grid').getBoundingClientRect();
+        const options = form.querySelector('#issueAssigneePicker .user-combobox-options');
+        return {
+          title: fits(form.querySelector('#issueModalTitle')),
+          assignee: fits(form.querySelector('#issueAssigneePicker .user-combobox-trigger span')),
+          option: options.scrollWidth <= options.clientWidth + 1 && fits(options.querySelector('.user-combobox-option span')),
+          priority: priority.right <= grid.right + 1 && priority.width >= grid.width * 0.45,
+          noHorizontalScroll: form.scrollWidth <= form.clientWidth + 1,
+        };
+      });
+      assert.deepEqual(layout, { title: true, assignee: true, option: true, priority: true, noHorizontalScroll: true },
+        `viewport ${width}px, title length ${title.length}, assignee length ${assignee.length}`);
+    }
   }
 });
