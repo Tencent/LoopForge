@@ -150,7 +150,11 @@ func (e *Engine) executeSOPNode(ctx context.Context, runID string, wf domain.Wor
 		return
 	}
 	if finished.Status != "succeeded" {
-		fail(fmt.Errorf(lang.Text("子 LOOP %s %s", "Child LOOP %s finished with status %s."), childID, finished.Status))
+		if detail := childFailureDetail(finished, lang); detail != "" {
+			fail(fmt.Errorf(lang.Text("子 LOOP %s %s：%s", "Child LOOP %s finished with status %s: %s"), childID, finished.Status, detail))
+		} else {
+			fail(fmt.Errorf(lang.Text("子 LOOP %s %s", "Child LOOP %s finished with status %s."), childID, finished.Status))
+		}
 		return
 	}
 	imported, err := importChildArtifacts(parent.ID, node, attempt, finished, lang)
@@ -354,4 +358,44 @@ func importChildArtifacts(parentID string, node domain.WorkflowNode, attempt int
 		}
 	}
 	return imported, nil
+}
+
+const maxChildFailureErrorRunes = 400
+
+func childFailureDetail(child domain.Run, lang locale.Language) string {
+	var picked *domain.NodeRun
+	var label string
+	for _, n := range child.WorkflowSnapshot.Nodes {
+		nr := child.Nodes[n.ID]
+		if nr != nil && (nr.Status == "failed" || nr.Status == "timed_out") && strings.TrimSpace(nr.Error) != "" {
+			picked = nr
+			label = strings.TrimSpace(n.Name)
+			if label == "" {
+				label = n.ID
+			}
+			break
+		}
+	}
+	if picked == nil {
+		var bestID string
+		for id, nr := range child.Nodes {
+			if nr == nil || (nr.Status != "failed" && nr.Status != "timed_out") || strings.TrimSpace(nr.Error) == "" {
+				continue
+			}
+			if bestID == "" || id < bestID {
+				bestID = id
+				picked = nr
+				label = id
+			}
+		}
+	}
+	if picked == nil {
+		return ""
+	}
+	msg := strings.Join(strings.Fields(picked.Error), " ")
+	runes := []rune(msg)
+	if len(runes) > maxChildFailureErrorRunes {
+		msg = string(runes[:maxChildFailureErrorRunes]) + "..."
+	}
+	return fmt.Sprintf(lang.Text("节点「%s」失败：%s", "node %q failed: %s"), label, msg)
 }
