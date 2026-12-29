@@ -112,6 +112,9 @@
       return listen.apply(this == null ? window : this, arguments);
     };
     listen.call(window, "load", function () {
+      // The dev intercept runs before blocking scripts in the head.
+      var dev = window.__AGENTFLOW_DEV_SERVER__;
+      if (booting && dev && dev.prefix === root && dev.failedScript) return later();
       setTimeout(function () {
         if (booting) restore();
       }, 10000);

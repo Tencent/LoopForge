@@ -63,3 +63,12 @@ test("paths already inside the preview are kept", () => {
   history.replaceState(null, "", "/devpreview/run-c/4000/app/x");
   expect(document.cookie).toContain("a=1");
 });
+
+test("remembers an entry script failure before the history shim loads", () => {
+  openPreview("run-script", 5173);
+  const script = document.createElement("script");
+  document.head.appendChild(script);
+  script.dispatchEvent(new Event("error"));
+  script.remove();
+  expect(window.__AGENTFLOW_DEV_SERVER__.failedScript).toBe(true);
+});

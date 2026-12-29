@@ -7,7 +7,11 @@
   var port = String(__AF_PORT__);
   var loc = window.location;
   if (window.__AGENTFLOW_DEV_SERVER__) return;
-  window.__AGENTFLOW_DEV_SERVER__ = { prefix: root, port: Number(port) };
+  var dev = window.__AGENTFLOW_DEV_SERVER__ = { prefix: root, port: Number(port) };
+  // Blocking scripts in <head> can fail before the history shim runs.
+  window.addEventListener("error", function (event) {
+    if (event.target && event.target.tagName === "SCRIPT") dev.failedScript = true;
+  }, true);
   var localHosts = { localhost: 1, "127.0.0.1": 1, "0.0.0.0": 1, "[::1]": 1 };
   function inside(path) {
     return path === root || path.indexOf(root + "/") === 0;
