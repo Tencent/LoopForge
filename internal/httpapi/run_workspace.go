@@ -190,6 +190,11 @@ func (h *runsHandlers) acquireWorkspaceFileSlot(c *gin.Context, ownerID string) 
 }
 
 func (h *runsHandlers) runWorkspace(c *gin.Context) {
+	run, ok := h.repo.RunState(c.Param("id"))
+	if !ok {
+		c.JSON(http.StatusNotFound, map[string]string{"error": "run not found"})
+		return
+	}
 	media := c.FullPath() == "/api/runs/:id/workspace/file" && c.Query("media") == "1"
 	if media {
 		c.Header("Cache-Control", "no-store")
@@ -197,11 +202,6 @@ func (h *runsHandlers) runWorkspace(c *gin.Context) {
 			c.JSON(http.StatusBadRequest, gin.H{"error": "media preview requires a workspace file"})
 			return
 		}
-	}
-	run, ok := h.repo.RunState(c.Param("id"))
-	if !ok {
-		c.JSON(http.StatusNotFound, map[string]string{"error": "run not found"})
-		return
 	}
 	owner, ok := h.workspaceOwner(run)
 	if !ok {
