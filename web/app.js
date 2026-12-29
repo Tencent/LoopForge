@@ -431,7 +431,9 @@ function renderMarkdown(md, options={}){
   const copyButton=options.copyCode===false?'':'<button type="button" class="md-code-copy">复制</button>';
   const lines=text.split('\n');
   const out=[];
-  let inCode=false, codeLang='', codeLines=[];
+  const fencePattern=options.extendedCodeBlocks?/^ {0,3}(`{3,}|~{3,})(.*)$/:/^\s*(```)(.*)$/;
+  const indent=/^(?: {4}|\t)/;
+  let codeFence='', codeLang='', codeLines=[];
   let inList=false, listType='', listItems=[];
   let inTable=false, tableRows=[];
 
@@ -459,23 +461,32 @@ function renderMarkdown(md, options={}){
   for(let i=0;i<lines.length;i++){
     const line=lines[i];
 
-    if(line.trim().startsWith('```')){
-      if(inCode){
+    const fence=line.match(fencePattern);
+    if(fence&&(!codeFence||!options.extendedCodeBlocks||(fence[1].startsWith(codeFence)&&!fence[2].trim()))){
+      if(codeFence){
         const rawCode=codeLines.join('\n');
         const highlighted=highlightCode(rawCode, codeLang);
         out.push(`<div class="md-code-block" data-lang="${escapeHTML((codeLang||'').toLowerCase())}"><div class="md-code-header"><span class="md-code-lang">${escapeHTML(codeLang||'TEXT')}</span>${copyButton}</div><pre><code>${highlighted}</code></pre></div>`);
-        inCode=false;codeLang='';codeLines=[];
+        codeFence='';codeLang='';codeLines=[];
       } else {
         flushList();
         flushTable();
-        inCode=true;
-        codeLang=line.trim().slice(3).trim();
+        codeFence=fence[1];
+        codeLang=fence[2].trim();
         codeLines=[];
       }
       continue;
     }
-    if(inCode){
+    if(codeFence){
       codeLines.push(line);
+      continue;
+    }
+    if(options.extendedCodeBlocks&&indent.test(line)){
+      flushList();
+      flushTable();
+      const block=[line.replace(indent,'')];
+      while(i+1<lines.length&&indent.test(lines[i+1]))block.push(lines[++i].replace(indent,''));
+      out.push(`<pre><code>${escapeHTML(block.join('\n'))}</code></pre>`);
       continue;
     }
 
@@ -578,7 +589,7 @@ function renderMarkdown(md, options={}){
 
   flushList();
   flushTable();
-  if(inCode){
+  if(codeFence){
     const rawCode=codeLines.join('\n');
     out.push(`<div class="md-code-block" data-lang="${escapeHTML((codeLang||'').toLowerCase())}"><pre><code>${highlightCode(rawCode, codeLang)}</code></pre></div>`);
   }
@@ -607,21 +618,32 @@ function parseInlineMarkdown(text, allowImages=false, resolveLink){
   }
   // Inline code is literal: hold each span aside so emphasis syntax inside it
   // (snake_case identifiers such as `todo_id`) is not rewritten.
-  const codeSpans=[];
-  let s=escapeHTML(text).replace(/`([^`]+)`/g,(match,code)=>{codeSpans.push(code);return `\u0000${codeSpans.length-1}\u0000`});
+  const literals=[];
+  let s=escapeHTML(text).replace(/`([^`]+)`|\u0000/g,(match,code)=>{
+    // A literal delimiter must never be mistaken for one of our spans.
+    literals.push(code===undefined?match:`<code>${code}</code>`);
+    return `\u0000${literals.length-1}\u0000`;
+  });
+  // Resolve destinations before emphasis can turn a filename such as
+  // _guide_ into markup. Leave the labels in place for inline formatting.
+  const linkPattern=/\[([^\]]+)\]\(([^)]+)\)/g, targets=[];
+  if(resolveLink)s=s.replace(linkPattern,(match,label,url,offset,source)=>{
+    targets.push(source[offset-1]==='!'?url.trim():resolveLink(url.trim()));
+    return `[${label}](${targets.length-1})`;
+  });
   s=s.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
   // Emphasis underscores must sit on word boundaries; intraword `_` is literal.
   s=s.replace(/(^|[^A-Za-z0-9_])__([^_\n]+?)__(?![\w])/g, '$1<strong>$2</strong>');
   s=s.replace(/\*([^*]+)\*/g, '<em>$1</em>');
   s=s.replace(/(^|[^A-Za-z0-9_])_([^_\n]+?)_(?![\w])/g, '$1<em>$2</em>');
   s=s.replace(/~~([^~]+)~~/g, '<del>$1</del>');
-  s=s.replace(/\[([^\]]+)\]\(([^)]+)\)/g, (match, label, url)=>{
-    const target=resolveLink?resolveLink(url.trim()):url.trim();
+  s=s.replace(linkPattern, (match, label, url)=>{
+    const target=resolveLink?targets[Number(url)]:url.trim();
     if(target===null)return `<span>${label}（${lfT('附件未归档或无法唯一匹配','Attachment not archived or ambiguous')}）</span>`;
     const cleanUrl=safeURL(target);
     return `<a href="${escapeHTML(cleanUrl)}" target="_blank" rel="noopener noreferrer">${label}</a>`;
   });
-  return s.replace(/\u0000(\d+)\u0000/g,(match,i)=>`<code>${codeSpans[Number(i)]}</code>`);
+  return s.replace(/\u0000(\d+)\u0000/g,(match,i)=>literals[Number(i)]);
 }
 
 function isHTMLArtifact(artifact, content){

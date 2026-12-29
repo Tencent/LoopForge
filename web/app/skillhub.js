@@ -353,16 +353,16 @@ function skillhubResolvePackagePath(base,href){
   }
   return segs.join('/');
 }
-function skillhubPackageMarkdown(md,docPath){
+function renderSkillhubPackageMarkdown(md,docPath){
   const base=String(docPath||'').split('/').slice(0,-1).join('/');
-  const rewrite=href=>{
+  // Inline Markdown has already escaped the text and separated code spans.
+  const resolveLink=href=>{
+    href=href.replace(/^&lt;(.*)&gt;$/,'$1').replace(/&#39;/g,"'").replace(/&amp;/g,'&');
     if(/^(?:[a-z][a-z0-9+.-]*:|\/|#)/i.test(href))return href;
     const path=skillhubResolvePackagePath(base,href);
     return path===null?href:SKILLHUB_PKG_LINK+encodeURIComponent(path);
   };
-  return String(md||'').split(/(^```[\s\S]*?^```)/m).map((part,i)=>i%2?part:part
-    .replace(/(!?)(\[[^\]\n]*\]\()(<?)([^)\s>]+)/g,(m,bang,open,lt,href)=>bang?m:open+lt+rewrite(href))
-    .replace(/^(\s{0,3}\[[^\]\n]+\]:\s*)(\S+)/gm,(m,head,href)=>head+rewrite(href))).join('');
+  return renderMarkdown(md,{resolveLink,extendedCodeBlocks:true});
 }
 function openSkillhubPackageLink(d,path){
   if(!path)return toast('这个链接指向技能包以外，无法在预览中打开','warn');
@@ -378,7 +378,7 @@ function skillhubOverviewHTML(d,view){
   const reports=versionRow?.securityReports||(d.version===view.latest?d.detail?.securityReports:null);
   const md=d.skillMd?.content;
   let mdHTML;
-  if(md){const {body}=skillhubSplitFrontMatter(md);mdHTML=`<div class="skillhub-panel skillhub-md markdown-body">${renderMarkdown(skillhubPackageMarkdown(body,d.skillMd?.path||'SKILL.md'))}</div>`}
+  if(md){const {body}=skillhubSplitFrontMatter(md);mdHTML=`<div class="skillhub-panel skillhub-md markdown-body">${renderSkillhubPackageMarkdown(body,d.skillMd?.path||'SKILL.md')}</div>`}
   else if(d.files&&!d.files.some(f=>/(^|\/)SKILL\.md$/i.test(f.path)))mdHTML='<p class="skillhub-none">该版本没有 SKILL.md</p>';
   else mdHTML='<div class="skillhub-loading">正在加载 SKILL.md…</div>';
   const mdRef=(d.files||[]).find(f=>f.path===d.skillMd?.path);
@@ -408,7 +408,7 @@ function skillhubFilesHTML(d){
   else if(!f.previewable)view=`<p class="skillhub-none">${escapeHTML(f.reason||'不支持预览')}</p>`;
   else{
     const isMd=/\.(md|markdown)$/i.test(f.path);
-    if(isMd&&d.fileMode==='preview'){const {front,body}=skillhubSplitFrontMatter(f.content);view=`<div class="skillhub-md markdown-body">${front?`<pre class="skillhub-front">${escapeHTML(front)}</pre>`:''}${renderMarkdown(skillhubPackageMarkdown(body,f.path))}</div>`}
+    if(isMd&&d.fileMode==='preview'){const {front,body}=skillhubSplitFrontMatter(f.content);view=`<div class="skillhub-md markdown-body">${front?`<pre class="skillhub-front">${escapeHTML(front)}</pre>`:''}${renderSkillhubPackageMarkdown(body,f.path)}</div>`}
     else view=`<pre class="skillhub-code">${highlightCode(f.content||'',skillFileLang(f.path))}</pre>`;
   }
   const isMd=/\.(md|markdown)$/i.test(d.filePath||'');
