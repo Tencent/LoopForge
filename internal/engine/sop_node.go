@@ -16,17 +16,17 @@ import (
 const maxSOPNesting = 6
 
 var errSOPArtifactWrite = errors.New("保存子 LOOP 产物失败")
+var errSOPHandoffRead = errors.New("读取子 LOOP 产物失败")
 
-type sopArtifactWriteError struct {
+type sopArtifactError struct {
+	kind  error
 	msg   string
 	cause error
 }
 
-func (e sopArtifactWriteError) Error() string { return e.msg + ": " + e.cause.Error() }
-func (e sopArtifactWriteError) Unwrap() error { return e.cause }
-func (e sopArtifactWriteError) Is(target error) bool {
-	return target == errSOPArtifactWrite
-}
+func (e sopArtifactError) Error() string        { return e.msg }
+func (e sopArtifactError) Unwrap() error        { return e.cause }
+func (e sopArtifactError) Is(target error) bool { return target == e.kind }
 
 // A failed setup or handoff says nothing about the outcome of an existing
 // child. Automatic retry and upstream rework would both clear its binding.
@@ -234,7 +234,7 @@ func (e *Engine) executeSOPNode(ctx context.Context, runID string, wf domain.Wor
 	if err != nil {
 		if ctx.Err() == nil {
 			prefix := lang.Text(errSOPArtifactWrite.Error(), "Could not save child LOOP artifacts")
-			e.nodeFailedAt(runID, node, attempt, generation, sopArtifactWriteError{msg: prefix, cause: err}, false)
+			e.nodeFailedAt(runID, node, attempt, generation, sopArtifactError{kind: errSOPArtifactWrite, msg: prefix + ": " + err.Error(), cause: err}, false)
 		}
 		return
 	}
@@ -332,21 +332,20 @@ func (e *Engine) waitChildRun(ctx context.Context, parentID, childID string, lan
 		case <-ctx.Done():
 			// Drain, pause or lease loss: the child is resumed on its own and the
 			// parent re-attaches to it. Only an explicit parent cancel stops it.
-			if parent, ok := e.repo.RunState(parentID); ok && (parent.CancelRequested || parent.Status == "cancelled") {
+			checkCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
+			cancelled, _, _, _ := e.repo.ReadChildRunWait(checkCtx, parentID, childID)
+			cancel()
+			if cancelled {
 				_ = e.Cancel(childID)
 			}
 			return domain.Run{}, ctx.Err()
 		case <-ticker.C:
-			if parent, ok := e.repo.RunProgress(parentID); ok && (parent.CancelRequested || parent.Status == "cancelled") {
-				_ = e.Cancel(childID)
-				return domain.Run{}, errors.New(lang.Text("父流程已取消", "Parent LOOP was canceled."))
-			}
-			// A failed poll must not unbind an existing child. It may still be
-			// writing to the parent's checkout.
-			status, found, err := e.repo.ReadRunStatus(ctx, childID)
+			// A failed poll says nothing about cancellation or completion.
+			// Retry the pair before acting on either run.
+			cancelled, status, found, err := e.repo.ReadChildRunWait(ctx, parentID, childID)
 			if err != nil {
 				if delay == poll && ctx.Err() == nil {
-					log.Printf("cannot read child LOOP %s status, retrying: %v", childID, err)
+					log.Printf("cannot poll parent and child LOOP %s, retrying: %v", childID, err)
 				}
 				delay = min(2*delay, 2*time.Second)
 				ticker.Reset(delay)
@@ -355,6 +354,10 @@ func (e *Engine) waitChildRun(ctx context.Context, parentID, childID string, lan
 			if delay != poll {
 				delay = poll
 				ticker.Reset(poll)
+			}
+			if cancelled {
+				_ = e.Cancel(childID)
+				return domain.Run{}, errors.New(lang.Text("父流程已取消", "Parent LOOP was canceled."))
 			}
 			if !found {
 				return domain.Run{}, errors.New(lang.Text("子 LOOP 运行消失", "Child LOOP run was not found."))
@@ -367,9 +370,15 @@ func (e *Engine) waitChildRun(ctx context.Context, parentID, childID string, lan
 			}
 			// Retry only the handoff. An unreadable artifact must never cause a
 			// successful child to run again, even with attempts left.
-			child, ok := readSOPState(ctx, childID, e.repo.RunState)
+			var readErr error
+			child, ok := readSOPState(ctx, childID, func(id string) (domain.Run, bool) {
+				var result domain.Run
+				result, readErr = e.repo.ReadChildRunHandoff(ctx, id)
+				return result, readErr == nil && result.ID != ""
+			})
 			if !ok {
-				return domain.Run{}, sopBindingError{fmt.Errorf(lang.Text("读取子 LOOP %s 的产物失败", "Could not read artifacts from child LOOP %s."), childID)}
+				msg := fmt.Sprintf(lang.Text("读取子 LOOP %s 的产物失败", "Could not read artifacts from child LOOP %s."), childID)
+				return domain.Run{}, sopBindingError{sopArtifactError{kind: errSOPHandoffRead, msg: msg, cause: readErr}}
 			}
 			// A manual replay may have started between the two reads.
 			if domain.TerminalRunStatus(child.Status) {

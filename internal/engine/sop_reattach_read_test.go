@@ -3,11 +3,13 @@ package engine
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"agentflow/internal/domain"
+	"agentflow/internal/locale"
 	"agentflow/internal/repo"
 	"agentflow/internal/runtime"
 
@@ -15,9 +17,9 @@ import (
 )
 
 type sopReadFault struct {
-	table, id          string
-	at                 int
-	persistent, paused bool
+	table, id                   string
+	at                          int
+	persistent, paused, missing bool
 }
 
 func TestSOPReattachAfterTransientChildRead(t *testing.T) {
@@ -36,6 +38,7 @@ func TestSOPPersistentReadFailureKeepsChild(t *testing.T) {
 	for name, fault := range map[string]sopReadFault{
 		"workflow":               {table: "workflows", id: "review", at: 1, persistent: true},
 		"handoff":                {table: "run_artifacts", id: "original", at: 1, persistent: true},
+		"missing at handoff":     {table: "runs", id: "original", at: 3, persistent: true, missing: true},
 		"resume after admission": {table: "run_artifacts", id: "original", at: 1, persistent: true, paused: true},
 	} {
 		t.Run(name, func(t *testing.T) { testSOPChildRead(t, fault) })
@@ -91,9 +94,13 @@ func testSOPChildRead(t *testing.T, fault sopReadFault) {
 		if fault.table == "run_artifacts" && len(q.Statement.Selects) != 0 {
 			return // only fail reads of the artifact bodies, not metadata
 		}
-		if q.Statement.Table == fault.table && len(q.Statement.Vars) > 0 && q.Statement.Vars[0] == fault.id {
+		if q.Statement.Table == fault.table && slices.Contains(q.Statement.Vars, any(fault.id)) {
 			reads++
-			if !fault.persistent && reads != fault.at {
+			if reads < fault.at || (!fault.persistent && reads != fault.at) {
+				return
+			}
+			if fault.missing {
+				q.AddError(gorm.ErrRecordNotFound)
 				return
 			}
 			q.AddError(errors.New("temporary read error"))
@@ -110,6 +117,9 @@ func testSOPChildRead(t *testing.T, fault sopReadFault) {
 	}
 	step := got.Nodes[invoke.ID]
 	if fault.persistent {
+		if fault.missing && reads != fault.at+2 {
+			t.Fatalf("expected three handoff reads, got %d", reads-fault.at+1)
+		}
 		if step.Status != "failed" || step.Attempt != 1 || step.ChildRunID != child.ID || !strings.Contains(step.Error, fault.id) ||
 			len(got.Artifacts) != 0 || got.Nodes["prepare"].Status != "succeeded" || childRunsOf(s, parent.ID) != 1 {
 			t.Fatalf("after read failure: status=%s child=%s error=%q artifacts=%d upstream=%s children=%d", step.Status, step.ChildRunID, step.Error, len(got.Artifacts), got.Nodes["prepare"].Status, childRunsOf(s, parent.ID))
@@ -133,7 +143,8 @@ func TestSOPPollingReadErrorKeepsLiveChildUntilCanceled(t *testing.T) {
 	}
 	reads := 0
 	if err := st.DB.Callback().Query().After("gorm:query").Register("test:sop_poll", func(q *gorm.DB) {
-		if q.Statement.Table == "runs" && len(q.Statement.Vars) > 0 && q.Statement.Vars[0] == "live" {
+		// The final drain check has its own context and is not a poll.
+		if ctx.Err() == nil && q.Statement.Table == "runs" && slices.Contains(q.Statement.Vars, any("live")) {
 			reads++
 			q.AddError(errors.New("transient poll error"))
 			if reads == 2 {
@@ -145,5 +156,34 @@ func TestSOPPollingReadErrorKeepsLiveChildUntilCanceled(t *testing.T) {
 	}
 	if _, err := e.waitChildRun(ctx, "root", "live"); !errors.Is(err, context.Canceled) || reads != 2 {
 		t.Fatalf("polling returned %v after %d reads", err, reads)
+	}
+}
+
+func TestSOPWaitHonorsCancelAfterParentReadError(t *testing.T) {
+	e, s := newRecoveryEngine(t)
+	for _, r := range []domain.Run{
+		{ID: "parent", Status: "running", CancelRequested: true},
+		{ID: "child", Status: "succeeded"},
+	} {
+		if err := s.PutRun(r); err != nil {
+			t.Fatal(err)
+		}
+	}
+	reads := 0
+	if err := s.DB.Callback().Query().After("gorm:query").Register("test:fail_parent_read", func(q *gorm.DB) {
+		if q.Statement.Table == "runs" && slices.Contains(q.Statement.Vars, any("parent")) {
+			reads++
+			if reads == 1 {
+				q.AddError(errors.New("temporary parent read error"))
+			}
+		}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	_, err := e.waitChildRun(ctx, "parent", "child", locale.English)
+	if err == nil || err.Error() != "Parent LOOP was canceled." || reads != 2 {
+		t.Fatalf("missed parent cancellation after %d reads: %v", reads, err)
 	}
 }
