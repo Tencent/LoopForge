@@ -182,12 +182,59 @@ func pushWorkBranch(ctx context.Context, workspace, branch, message string, requ
 			}
 			return "", fmt.Errorf("远程工作分支 %s 有本机没有的提交，拒绝覆盖（请检查是否有人手动推送过该分支）: %w", branch, pushErr)
 		}
+		if !isRetryablePushError(pushErr) {
+			break
+		}
 	}
 	if pushErr != nil {
-		return "", fmt.Errorf("push work branch %s: %w", branch, pushErr)
+		return "", fmt.Errorf("push work branch %s [%s]: %w", branch, classifyPushError(pushErr), pushErr)
 	}
 	_, _ = C(ctx, workspace, "update-ref", trackingRef, head)
 	return head, nil
+}
+
+func classifyPushError(err error) string {
+	if err == nil {
+		return ""
+	}
+	if IsNonFastForward(err) {
+		return "non_fast_forward"
+	}
+	msg := strings.ToLower(err.Error())
+	switch {
+	case strings.Contains(msg, "context canceled"):
+		return "canceled"
+	case strings.Contains(msg, "deadline exceeded"), strings.Contains(msg, "timed out"), strings.Contains(msg, "timeout"), strings.Contains(msg, "low speed limit"):
+		return "timeout"
+	case strings.Contains(msg, "authentication failed"),
+		strings.Contains(msg, "permission denied"),
+		strings.Contains(msg, "could not read username"),
+		strings.Contains(msg, "could not read password"),
+		strings.Contains(msg, "invalid username or token"),
+		strings.Contains(msg, "access denied"),
+		strings.Contains(msg, "returned error: 401"),
+		strings.Contains(msg, "returned error: 403"):
+		return "auth"
+	case strings.Contains(msg, "could not resolve host"),
+		strings.Contains(msg, "connection reset"),
+		strings.Contains(msg, "connection refused"),
+		strings.Contains(msg, "network is unreachable"),
+		strings.Contains(msg, "broken pipe"),
+		strings.Contains(msg, "tls"),
+		strings.Contains(msg, "ssl"),
+		strings.Contains(msg, "kex_exchange_identification"),
+		strings.Contains(msg, "early eof"),
+		strings.Contains(msg, "unexpected disconnect"),
+		strings.Contains(msg, "remote end hung up"):
+		return "network"
+	default:
+		return "unknown"
+	}
+}
+
+func isRetryablePushError(err error) bool {
+	kind := classifyPushError(err)
+	return kind == "timeout" || kind == "network"
 }
 
 // HasWork reports whether a checkout differs from its base branch: uncommitted

@@ -6,7 +6,9 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"time"
 
 	"agentflow/internal/procwatch"
 )
@@ -29,6 +31,11 @@ func Run(ctx context.Context, workspace string, args ...string) (string, error) 
 		return "", err
 	}
 	defer closeHome()
+	if isGitPushArgs(args) {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, gitNetworkTimeout())
+		defer cancel()
+	}
 	cmd := command(ctx, workspace, sshEnv, args)
 	if home != "" {
 		cmd.Env = WithEnvValue(cmd.Env, "HOME", home)
@@ -47,9 +54,40 @@ func Run(ctx context.Context, workspace string, args ...string) (string, error) 
 // Settings that bound a clone, read on whichever host runs it (the platform or
 // an execution machine). See docs/deployment.md.
 const (
-	CloneStallEnv   = "AGENTFLOW_GIT_CLONE_STALL_TIMEOUT"
-	CloneTimeoutEnv = "AGENTFLOW_GIT_CLONE_TIMEOUT"
+	CloneStallEnv         = "AGENTFLOW_GIT_CLONE_STALL_TIMEOUT"
+	CloneTimeoutEnv       = "AGENTFLOW_GIT_CLONE_TIMEOUT"
+	NetworkTimeoutEnv     = "AGENTFLOW_GIT_NETWORK_TIMEOUT"
+	defaultNetworkTimeout = 2 * time.Minute
 )
+
+func gitNetworkTimeout() time.Duration {
+	raw := strings.TrimSpace(os.Getenv(NetworkTimeoutEnv))
+	if raw == "" {
+		return defaultNetworkTimeout
+	}
+	if d, err := time.ParseDuration(raw); err == nil && d > 0 {
+		return d
+	}
+	if secs, err := strconv.Atoi(raw); err == nil && secs > 0 {
+		return time.Duration(secs) * time.Second
+	}
+	return defaultNetworkTimeout
+}
+
+func isGitPushArgs(args []string) bool {
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
+		if arg == "-c" || arg == "-C" {
+			i++
+			continue
+		}
+		if strings.HasPrefix(arg, "-") {
+			continue
+		}
+		return arg == "push"
+	}
+	return false
+}
 
 // Watch runs a long git command (clone) like Run, but through procwatch:
 // output is streamed to the context's observer, a command that stops printing
@@ -71,6 +109,11 @@ func Watch(ctx context.Context, workspace string, opts procwatch.Options, args .
 	}
 	defer closeHome()
 	text, err := procwatch.Run(ctx, func(ctx context.Context) *exec.Cmd {
+		if isGitPushArgs(args) {
+			var cancel context.CancelFunc
+			ctx, cancel = context.WithTimeout(ctx, gitNetworkTimeout())
+			defer cancel()
+		}
 		cmd := command(ctx, workspace, sshEnv, args)
 		if home != "" {
 			cmd.Env = WithEnvValue(cmd.Env, "HOME", home)
@@ -88,6 +131,9 @@ func command(ctx context.Context, workspace string, sshEnv map[string]string, ar
 	credential, endpoint, remote := httpCredentialForCommand(ctx, args)
 	authArgs := scopedHTTPAuthArgs(credential)
 	commandArgs := append([]string{"-c", "core.fsmonitor="}, authArgs...)
+	if isGitPushArgs(args) {
+		commandArgs = append(commandArgs, "-c", "http.lowSpeedLimit=1000", "-c", "http.lowSpeedTime=30")
+	}
 	cmd := exec.CommandContext(ctx, "git", append(commandArgs, args...)...)
 	cmd.Dir = dir
 	cmd.Env = WithEnvValue(Env(""), "PWD", dir)
