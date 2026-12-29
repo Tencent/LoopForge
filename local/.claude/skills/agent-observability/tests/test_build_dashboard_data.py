@@ -284,6 +284,36 @@ class TopSlowTests(unittest.TestCase):
             self.assertNotIn("top-slow", json.dumps(data_on))
 
 
+class StopUsageTests(unittest.TestCase):
+    def test_stop_request_counts_once_alongside_usage(self):
+        common = {"sid": "s1", "model": "gpt-4o", "task_slug": "task"}
+        events = [
+            {**common, "event": "usage", "ts": 1, "cost_usd": 0.01, "tokens": {"input": 100, "output": 10}},
+            {**common, "event": "stop", "ts": 2, "cost_usd": 0.02,
+             "tokens": {"input": 200, "output": 20, "cache_read": 80},
+             "session_total_tokens": 110, "cost_session_usd": 0.01},
+            {**common, "event": "stop", "ts": 3, "session_total_tokens": 330, "cost_session_usd": 0.03},
+        ]
+        daily, sessions = bdd.build_daily_and_sessions(events)
+        day, session = daily[0], sessions[0]
+        self.assertEqual((day["input"], day["output"], day["cache"], day["promptTokens"]), (300, 30, 80, 300))
+        self.assertEqual((day["cost"], session["cost"], session["tokens"]), (0.03, 0.03, 330))
+        self.assertEqual([e["tokens"] for e in session["timeline"][0]["events"]], [110, 220])
+        self.assertEqual(bdd.build_model_costs(events), [{"name": "gpt-4o", "cost": 0.03}])
+        self.assertEqual(bdd.build_cost_by_task_slug(events), {"task": 0.03})
+
+    def test_unpriced_stop_only_counts_requests_and_preserves_legacy_usage(self):
+        common = {"sid": "s1", "model": "zz-unpriced-stop"}
+        events = [
+            {**common, "event": "usage", "ts": 1, "cost_usd": 0.01},
+            {**common, "event": "stop", "ts": 2, "tokens": {"output": 5}},
+            {**common, "event": "stop", "ts": 3, "tokens": {}, "session_total_tokens": 5},
+            {**common, "event": "stop", "ts": 4, "cost_session_usd": 0.01},
+        ]
+        self.assertEqual(bdd.build_unpriced_models(events), [{"name": "zz-unpriced-stop", "usageEvents": 2}])
+        self.assertEqual(bdd.build_model_costs(events), [{"name": "zz-unpriced-stop", "cost": 0.01}])
+
+
 class PromptTokenTests(unittest.TestCase):
     def test_mixed_cache_accounting_keeps_reported_token_totals(self):
         # First record includes the cache. The second reports cache reads and writes separately.

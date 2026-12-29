@@ -122,6 +122,16 @@ def tool_call_failed(raw_response: Any) -> bool:
     return False
 
 
+def is_usage_event(rec: dict[str, Any]) -> bool:
+    """Stop 钩子也可能首次采集到请求。只计本次增量，忽略纯会话汇总。"""
+    if rec.get("event") == "usage":
+        return True
+    tokens = rec.get("tokens")
+    return rec.get("event") == "stop" and isinstance(tokens, dict) and any(
+        key in tokens for key in ("input", "output", "cache_read", "cache_creation")
+    )
+
+
 def build_daily_and_sessions(events: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     by_day: dict[str, dict[str, Any]] = {}
     by_sid: dict[str, dict[str, Any]] = {}
@@ -203,7 +213,7 @@ def build_daily_and_sessions(events: list[dict[str, Any]]) -> tuple[list[dict[st
                 "err": is_err,
                 "agent": str(agent) if agent else "main",
             })
-        elif event == "usage":
+        elif is_usage_event(rec):
             day = day_bucket(iso)
             tokens = rec.get("tokens") or {}
             raw_input = int(tokens.get("input") or 0)
@@ -269,7 +279,7 @@ def build_daily_and_sessions(events: list[dict[str, Any]]) -> tuple[list[dict[st
 def build_model_costs(events: list[dict[str, Any]]) -> list[dict[str, Any]]:
     totals: dict[str, float] = defaultdict(float)
     for rec in events:
-        if rec.get("event") != "usage":
+        if not is_usage_event(rec):
             continue
         model = rec.get("model")
         cost = rec.get("cost_usd")
@@ -293,7 +303,7 @@ def build_unpriced_models(events: list[dict[str, Any]]) -> list[dict[str, Any]]:
         return []
     counts: dict[str, int] = defaultdict(int)
     for rec in events:
-        if rec.get("event") != "usage":
+        if not is_usage_event(rec):
             continue
         model = rec.get("model")
         if not model or not str(model).strip():
