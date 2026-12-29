@@ -79,7 +79,7 @@ func PublicOperations() []Operation {
 		{Name: "sandboxes_save", Description: "Create or update a sandbox profile. A docker sandbox carries dockerfile {content, files}; a native sandbox carries only environment variables", Method: "PUT", Path: "/api/sandboxes"},
 		{Name: "sandboxes_delete", Description: "Delete a sandbox profile that is not shared and not referenced by any workflow", Method: "DELETE", Path: "/api/sandboxes"},
 		{Name: "workflows_list", Description: "List LOOP workflow definitions. Query object fields (pass as {\"query\":{...}}): projectId (owned LOOPs plus generic templates), includeShared=true (also include shared LOOPs), q (match id/name/description). Always pass projectId when a project is known.", Method: "GET", Path: "/api/workflows", ReadOnly: true},
-		{Name: "workflows_save", Description: "Create or update a LOOP workflow", Method: "PUT", Path: "/api/workflows"},
+		{Name: "workflows_save", Description: "Create or update a LOOP workflow. Set body.projectId when creating a LOOP for a project.", Method: "PUT", Path: "/api/workflows"},
 		{Name: "workflows_get", Description: "Get one LOOP workflow", Method: "GET", Path: "/api/workflows/{id}", ReadOnly: true},
 		{Name: "workflows_delete", Description: "Delete an unused LOOP workflow", Method: "DELETE", Path: "/api/workflows/{id}"},
 		{Name: "workflows_revisions_list", Description: "List LOOP workflow revisions", Method: "GET", Path: "/api/workflows/{id}/revisions", ReadOnly: true},

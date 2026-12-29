@@ -6420,6 +6420,9 @@ components:
           enum: [draft, published, archived]
         owner:
           type: string
+        projectId:
+          type: string
+          description: Set the owning project when creating a project LOOP. Updates that omit this field keep the saved project. Generic templates are independent of projects.
         sourceProjectName:
           type: string
           readOnly: true
