@@ -192,7 +192,11 @@ func workspaceCheckpointResponseError(response domain.RunnerWorkspaceResponse) e
 	return fmt.Errorf("workspace checkpoint request failed (HTTP %d): %s", response.Status, response.Error)
 }
 func (e *Engine) checkpointTransferRequest(ctx context.Context, run domain.Run, op string, transfer *domain.WorkspaceCheckpointTransfer) (domain.WorkspaceCheckpointTransfer, error) {
-	response, err := e.requestWorkspaceCheckpoint(ctx, run, domain.RunnerWorkspaceRequest{RunID: run.ID, RunStatus: run.Status, WorkspaceLayout: run.ExecutionContext.RunnerWorkspaceLayout, Operation: op, CheckpointTransfer: transfer})
+	return e.sendCheckpointTransfer(ctx, run, op, transfer, false)
+}
+
+func (e *Engine) sendCheckpointTransfer(ctx context.Context, run domain.Run, op string, transfer *domain.WorkspaceCheckpointTransfer, fingerprintOnly bool) (domain.WorkspaceCheckpointTransfer, error) {
+	response, err := e.requestWorkspaceCheckpoint(ctx, run, domain.RunnerWorkspaceRequest{RunID: run.ID, RunStatus: run.Status, WorkspaceLayout: run.ExecutionContext.RunnerWorkspaceLayout, Operation: op, CheckpointTransfer: transfer, CheckpointFingerprintOnly: fingerprintOnly})
 	if err != nil {
 		return domain.WorkspaceCheckpointTransfer{}, err
 	}
@@ -206,7 +210,11 @@ func (e *Engine) checkpointTransferRequest(ctx context.Context, run domain.Run, 
 	return result, nil
 }
 func (e *Engine) beginCheckpointExport(ctx context.Context, run domain.Run, offer *domain.WorkspaceCheckpointTransfer) (domain.RunnerWorkspaceResponse, error) {
-	response, err := e.requestWorkspaceCheckpoint(ctx, run, domain.RunnerWorkspaceRequest{RunID: run.ID, RunStatus: run.Status, WorkspaceLayout: run.ExecutionContext.RunnerWorkspaceLayout, Operation: domain.RunnerWorkspaceOperationCheckpointExport, CheckpointTransfer: offer})
+	return e.requestCheckpointExport(ctx, run, offer, false)
+}
+
+func (e *Engine) requestCheckpointExport(ctx context.Context, run domain.Run, offer *domain.WorkspaceCheckpointTransfer, fingerprintOnly bool) (domain.RunnerWorkspaceResponse, error) {
+	response, err := e.requestWorkspaceCheckpoint(ctx, run, domain.RunnerWorkspaceRequest{RunID: run.ID, RunStatus: run.Status, WorkspaceLayout: run.ExecutionContext.RunnerWorkspaceLayout, Operation: domain.RunnerWorkspaceOperationCheckpointExport, CheckpointTransfer: offer, CheckpointFingerprintOnly: fingerprintOnly})
 	if err != nil {
 		return response, err
 	}
@@ -248,21 +256,24 @@ func (e *Engine) receiveConversationCheckpoint(ctx context.Context, run domain.R
 		}
 		return err
 	}
+	return e.readCheckpointExport(ctx, run, response, destination)
+}
+func (e *Engine) readCheckpointExport(ctx context.Context, run domain.Run, response domain.RunnerWorkspaceResponse, destination io.Writer) error {
 	var manifest domain.WorkspaceCheckpointTransfer
-	if err = json.Unmarshal(response.Payload, &manifest); err != nil {
+	if err := json.Unmarshal(response.Payload, &manifest); err != nil {
 		return err
 	}
 	if manifest.ID == "" {
 		var legacy struct {
 			Checkpoint []byte `json:"checkpoint"`
 		}
-		if err = json.Unmarshal(response.Payload, &legacy); err != nil {
+		if err := json.Unmarshal(response.Payload, &legacy); err != nil {
 			return err
 		}
 		if len(legacy.Checkpoint) == 0 || len(legacy.Checkpoint) > runtime.WorkspaceCheckpointMaxBytes {
 			return fmt.Errorf("执行机器返回无效工作区快照；请更新执行器以支持分块快照")
 		}
-		_, err = destination.Write(legacy.Checkpoint)
+		_, err := destination.Write(legacy.Checkpoint)
 		return err
 	}
 	defer e.closeCheckpointTransfer(ctx, run, manifest.ID)
@@ -345,7 +356,7 @@ func (e *Engine) restoreOrReuseRemoteConversationCheckpoint(ctx context.Context,
 		}
 	}
 	if err == nil {
-		return e.verifyStoredCheckpoint(ctx, run.ID)
+		return e.verifySurvivingWorkspace(ctx, run)
 	}
 	if !errors.Is(err, os.ErrNotExist) {
 		return err

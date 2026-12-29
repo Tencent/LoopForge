@@ -34,6 +34,7 @@ func (d *Daemon) localCheckpoint(ctx context.Context, root string, request domai
 		return domain.RunnerWorkspaceResponse{Status: http.StatusConflict, Code: "local_checkpoint_failed", Error: "checkpoint owner mismatch"}
 	}
 	offer := *request.CheckpointTransfer
+	offer.ContentFingerprint = ""
 	runnerID := d.runnerID()
 	var err error
 	switch request.Operation {
@@ -54,6 +55,10 @@ func (d *Daemon) localCheckpoint(ctx context.Context, root string, request domai
 		}
 	case domain.RunnerWorkspaceOperationCheckpointRead, domain.RunnerWorkspaceOperationCheckpointCommit:
 		if request.Operation == domain.RunnerWorkspaceOperationCheckpointRead {
+			if request.CheckpointFingerprintOnly {
+				offer.ContentFingerprint, err = runtime.RunnerCheckpointFingerprint(ctx, d.cfg.DefaultWorkspaceRoot, runnerID, request.RunID, offer)
+				break
+			}
 			root = ""
 		}
 		err = runtime.ReadRunnerCheckpoint(ctx, d.cfg.DefaultWorkspaceRoot, root, runnerID, request.RunID, offer)

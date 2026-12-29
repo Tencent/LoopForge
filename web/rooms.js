@@ -358,7 +358,7 @@ function renderRoomThread(room, messages, keepScroll) {
     button.onclick = () => { location.hash = '#/runs/' + encodeURIComponent(button.dataset.openRun); };
   });
   log.querySelectorAll('[data-decide]').forEach(button => {
-    button.onclick = () => decideRoomStep(button.dataset.decide, button.dataset.run, button.dataset.node, button.dataset.name);
+    button.onclick = () => decideRoomStep(button.dataset.decide, button.dataset.run, button.dataset.node, button.dataset.name, Number(button.dataset.attempt));
   });
   if (keepScroll) log.scrollTop = previous;
   else log.scrollTop = log.scrollHeight;
@@ -421,7 +421,7 @@ function roomProgressHTML(message, prev) {
 }
 
 function roomApprovalHTML(message) {
-  const attrs = `data-run="${escapeHTML(message.runId)}" data-node="${escapeHTML(message.nodeId)}" data-name="${escapeHTML(message.nodeName || message.nodeId)}"`;
+  const attrs = `data-run="${escapeHTML(message.runId)}" data-node="${escapeHTML(message.nodeId)}" data-attempt="${Number(message.attempt)||0}" data-name="${escapeHTML(message.nodeName || message.nodeId)}"`;
   if (message.resolved) {
     return `<div class="room-decision">${escapeHTML(message.nodeName || '审批')} 已处理 · <button type="button" class="room-link" data-open-run="${escapeHTML(message.runId)}">看运行</button></div>`;
   }
@@ -606,7 +606,7 @@ function pickRoomMention(item) {
   if (item.kind === 'sop' && !input.value.trim()) toast('已选好 LOOP，第一行写 Issue 标题，回车建单');
 }
 
-async function decideRoomStep(action, runId, nodeId, name) {
+async function decideRoomStep(action, runId, nodeId, name, attempt) {
   const id = roomState().activeId;
   if (!id) return;
   let reason = '';
@@ -615,7 +615,7 @@ async function decideRoomStep(action, runId, nodeId, name) {
     if (reason == null) return;
   }
   try {
-    await api('/api/rooms/' + encodeURIComponent(id) + '/decisions', {method: 'POST', body: JSON.stringify({runId, nodeId, action, reason: String(reason || '').trim()})});
+    await api('/api/rooms/' + encodeURIComponent(id) + '/decisions', {method: 'POST', body: JSON.stringify({runId, nodeId, attempt, action, reason: String(reason || '').trim()})});
     toast(action === 'approve' ? '已批准' : '已打回');
     await refreshRoomMessages();
   } catch (error) {

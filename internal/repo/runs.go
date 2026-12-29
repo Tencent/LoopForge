@@ -44,6 +44,10 @@ func runFromRow(row runRow) domain.Run {
 		_ = json.Unmarshal(row.Repositories, &run.Repositories)
 	}
 	_ = json.Unmarshal(row.Snapshot, &run.WorkflowSnapshot)
+	if len(row.WorkspaceTakeover) > 0 {
+		run.WorkspaceTakeover = &domain.WorkspaceTakeover{}
+		_ = json.Unmarshal(row.WorkspaceTakeover, run.WorkspaceTakeover)
+	}
 	_ = json.Unmarshal(row.ExecutionContext, &run.ExecutionContext)
 	_ = json.Unmarshal(row.UsageJSON, &run.Usage)
 	if row.Created != nil {
@@ -272,7 +276,7 @@ func (r *RunsRepo) runSummariesFor(filter domain.AnalyticsFilter, issueID string
 	// Read each filtered header once. The final in-memory sort below
 	// preserves newest-first ordering and its ID tie-breaker without a
 	// MySQL filesort over JSON/TEXT columns or a second header fetch.
-	if err := q.Select("id", "kind", "workflow_id", "status", "admission_state", "queue_entered_at", "quota_exempt", "cancel_requested", "pause_requested", "human_context", "revision", "SUBSTR(input, 1, 500) AS input", "repository", "repositories", snapshotExpr, "execution_context", "usage_json", "tool_calls", "telemetry_sequence", "log_sequence", "owner_instance_id", "lease_until", "execution_generation", "workspace_host", "workspace_root", "workspace_cleaned_at", "created_at", "updated_at").Find(&rows).Error; err != nil {
+	if err := q.Select("id", "kind", "workflow_id", "status", "admission_state", "queue_entered_at", "quota_exempt", "cancel_requested", "pause_requested", "human_context", "revision", "SUBSTR(input, 1, 500) AS input", "repository", "repositories", snapshotExpr, "execution_context", "usage_json", "tool_calls", "telemetry_sequence", "log_sequence", "owner_instance_id", "lease_until", "execution_generation", "workspace_host", "workspace_root", "workspace_takeover", "workspace_cleaned_at", "created_at", "updated_at").Find(&rows).Error; err != nil {
 		return nil, nil, err
 	}
 	candidates := make([]domain.Run, 0, len(rows))
@@ -1270,6 +1274,7 @@ func (r *RunsRepo) PutRun(v domain.Run) error {
 type runWriteGuard struct {
 	revision      int
 	clearControls bool
+	handback      *HandbackGuard
 }
 
 // writeRun persists the run header plus whatever telemetry/logs/events arrived
@@ -1313,6 +1318,13 @@ func (r *RunsRepo) writeRunOnce(run domain.Run, lockKey string, guard ...runWrit
 		if err == nil {
 			if len(guard) > 0 && current.Revision != guard[0].revision {
 				return ErrRunDecisionStale
+			}
+			if len(guard) > 0 && guard[0].handback != nil {
+				if err := finishWorkspaceHandback(tx, current, *guard[0].handback); err != nil {
+					return err
+				}
+			} else if len(current.WorkspaceTakeover) > 0 {
+				return ErrWorkspaceTaken
 			}
 			if run.Generation != current.Generation {
 				return ErrRunLeaseLost
@@ -2382,6 +2394,12 @@ func (r *RunsRepo) RequestRunPause(id string) (domain.Run, error) {
 	return r.requestRunControl(id, false, true)
 }
 
+// RequestHandoffPause must not interrupt a different step, a cancellation,
+// or a gate reached while the confirmation dialog was open.
+func (r *RunsRepo) RequestHandoffPause(id string, revision int) (domain.Run, error) {
+	return r.requestRunControl(id, false, true, revision)
+}
+
 // RunControlRequested reads only the durable pause/cancel bits. The worker
 // uses this as a lease-heartbeat fallback and to ignore stray interrupts.
 func (r *RunsRepo) RunControlRequested(id string) bool {
@@ -2399,12 +2417,15 @@ func (r *RunsRepo) RunControlRequested(id string) bool {
 // observed by the run's owner instance.
 func (r *RunsRepo) ClearRunControl(id string) error {
 	return r.DB.Transaction(func(tx *gorm.DB) error {
-		_, err := r.takeRunForUpdate(tx, id)
+		row, err := r.takeRunForUpdate(tx, id)
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return fmt.Errorf("run not found")
 		}
 		if err != nil {
 			return err
+		}
+		if len(row.WorkspaceTakeover) > 0 {
+			return ErrWorkspaceTaken
 		}
 		return tx.Model(&runRow{}).Where("id = ?", id).Updates(map[string]any{
 			"cancel_requested": false, "pause_requested": false,
@@ -2430,10 +2451,14 @@ func (r *RunsRepo) SettleRunPauseAtGate(run domain.Run) (bool, error) {
 	return res.RowsAffected == 1, res.Error
 }
 
-func (r *RunsRepo) requestRunControl(id string, cancelRequested, pauseRequested bool) (domain.Run, error) {
+func (r *RunsRepo) requestRunControl(id string, cancelRequested, pauseRequested bool, revision ...int) (domain.Run, error) {
 	now := time.Now().UTC()
-	allowed := "status IN ('running', 'waiting')"
-	res := r.DB.Model(&runRow{}).Where("id = ? AND "+allowed, id).Updates(map[string]any{
+	allowed := "status IN ('running', 'waiting') AND workspace_takeover IS NULL"
+	q := r.DB.Model(&runRow{}).Where("id = ? AND "+allowed, id)
+	if len(revision) > 0 {
+		q = q.Where("revision = ? AND status = ? AND cancel_requested = ? AND pause_requested = ?", revision[0], "running", false, false)
+	}
+	res := q.Updates(map[string]any{
 		"cancel_requested": cancelRequested,
 		"pause_requested":  pauseRequested,
 		"revision":         gorm.Expr("revision + 1"),
@@ -2443,8 +2468,13 @@ func (r *RunsRepo) requestRunControl(id string, cancelRequested, pauseRequested 
 		return domain.Run{}, fmt.Errorf("request run control: %w", res.Error)
 	}
 	if res.RowsAffected == 0 {
-		if _, ok := takeRun(r.DB, id); !ok {
+		if len(revision) > 0 {
+			return domain.Run{}, ErrRunDecisionStale
+		}
+		if row, ok := takeRun(r.DB, id); !ok {
 			return domain.Run{}, fmt.Errorf("run not found")
+		} else if len(row.WorkspaceTakeover) > 0 {
+			return domain.Run{}, ErrWorkspaceTaken
 		}
 		return domain.Run{}, fmt.Errorf("run is not active")
 	}

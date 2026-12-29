@@ -155,7 +155,7 @@ func SaveRunnerCheckpoint(ctx context.Context, base, workspace, runnerID, runID 
 	if offer.SHA256 == ref.SHA256 && offer.Size == ref.Size && domain.OwnsRunnerCheckpoint(runnerID, offer.PreviousKey) {
 		prior := ref
 		prior.LocalKey = offer.PreviousKey
-		if err := readRunnerCheckpoint(ctx, dir, runID, "", prior); err == nil {
+		if err := readRunnerCheckpoint(ctx, dir, runID, prior, nil); err == nil {
 			return prior, nil
 		}
 	}
@@ -200,6 +200,26 @@ func SaveRunnerCheckpoint(ctx context.Context, base, workspace, runnerID, runID 
 
 // A blank target verifies an existing generation without restoring it.
 func ReadRunnerCheckpoint(ctx context.Context, base, workspace, runnerID, runID string, ref domain.WorkspaceCheckpointTransfer) error {
+	var restore func(io.Reader) error
+	if workspace != "" {
+		restore = func(source io.Reader) error { return RestoreWorkspaceCheckpointFrom(workspace, source) }
+	}
+	return withRunnerCheckpoint(ctx, base, runnerID, runID, ref, restore)
+}
+
+// RunnerCheckpointFingerprint uses the same verified file as a restore.
+// Neither the archive nor a filesystem path crosses the Runner connection.
+func RunnerCheckpointFingerprint(ctx context.Context, base, runnerID, runID string, ref domain.WorkspaceCheckpointTransfer) (string, error) {
+	var digest string
+	err := withRunnerCheckpoint(ctx, base, runnerID, runID, ref, func(source io.Reader) error {
+		var err error
+		digest, err = CheckpointContentFingerprint(ctx, source)
+		return err
+	})
+	return digest, err
+}
+
+func withRunnerCheckpoint(ctx context.Context, base, runnerID, runID string, ref domain.WorkspaceCheckpointTransfer, visit func(io.Reader) error) error {
 	if !domain.OwnsRunnerCheckpoint(runnerID, ref.LocalKey) || runID == "" || len(runID) > 64 || ref.Size <= 0 || ref.Size > WorkspaceCheckpointArchiveMaxBytes || len(ref.SHA256) != 64 {
 		return fmt.Errorf("invalid Runner checkpoint reference")
 	}
@@ -208,10 +228,10 @@ func ReadRunnerCheckpoint(ctx context.Context, base, workspace, runnerID, runID 
 		return err
 	}
 	defer dir.Close()
-	return readRunnerCheckpoint(ctx, dir, runID, workspace, ref)
+	return readRunnerCheckpoint(ctx, dir, runID, ref, visit)
 }
 
-func readRunnerCheckpoint(ctx context.Context, dir *os.Root, runID, workspace string, ref domain.WorkspaceCheckpointTransfer) error {
+func readRunnerCheckpoint(ctx context.Context, dir *os.Root, runID string, ref domain.WorkspaceCheckpointTransfer, visit func(io.Reader) error) error {
 	name := checkpointFilename(runID, ref.LocalKey)
 	// os.Root can resolve in-root links before applying open flags. Check
 	// the directory entry itself and match the descriptor to its inode.
@@ -242,13 +262,13 @@ func readRunnerCheckpoint(ctx context.Context, dir *os.Root, runID, workspace st
 	if n != ref.Size || hex.EncodeToString(digest.Sum(nil)) != ref.SHA256 {
 		return fmt.Errorf("Runner checkpoint checksum mismatch")
 	}
-	if workspace == "" {
+	if visit == nil {
 		return nil
 	}
 	if _, err = f.Seek(0, io.SeekStart); err != nil {
 		return err
 	}
-	return RestoreWorkspaceCheckpointFrom(workspace, checkpointContextReader{ctx, f})
+	return visit(checkpointContextReader{ctx, f})
 }
 
 func checkpointCandidate(name, runnerID string) (domain.RunnerCheckpointCandidate, bool) {

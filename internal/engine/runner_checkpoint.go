@@ -61,21 +61,29 @@ func (e *Engine) offerRunnerCheckpoint(ctx context.Context, run domain.Run, toke
 }
 
 func (e *Engine) readRunnerCheckpoint(ctx context.Context, run domain.Run, meta repo.WorkspaceCheckpoint, restore bool) error {
-	owner := run.ExecutionContext.ExecutionRunnerID
-	if run.ExecutionContext.ExecutionMode != domain.ExecutionModeRunner || !domain.OwnsRunnerCheckpoint(owner, meta.ArchiveID) {
-		return fmt.Errorf("快照仅保存在原执行机器，请先连接原 Runner")
-	}
 	op := domain.RunnerWorkspaceOperationCheckpointRead
 	if restore {
 		op = domain.RunnerWorkspaceOperationCheckpointCommit
 	}
+	_, err := e.accessRunnerCheckpoint(ctx, run, meta, op, false)
+	return err
+}
+
+func (e *Engine) accessRunnerCheckpoint(ctx context.Context, run domain.Run, meta repo.WorkspaceCheckpoint, op string, fingerprintOnly bool) (string, error) {
+	owner := run.ExecutionContext.ExecutionRunnerID
+	if run.ExecutionContext.ExecutionMode != domain.ExecutionModeRunner || !domain.OwnsRunnerCheckpoint(owner, meta.ArchiveID) {
+		return "", fmt.Errorf("快照仅保存在原执行机器，请先连接原 Runner")
+	}
 	ref := domain.WorkspaceCheckpointTransfer{LocalKey: meta.ArchiveID, Size: meta.ArchiveBytes, SHA256: meta.SHA256}
-	got, err := e.checkpointTransferRequest(ctx, run, op, &ref)
+	got, err := e.sendCheckpointTransfer(ctx, run, op, &ref, fingerprintOnly)
 	if err != nil {
-		return fmt.Errorf("无法读取执行机器本地快照，请确认原 Runner 在线、版本兼容且快照文件存在: %w", err)
+		return "", fmt.Errorf("无法读取执行机器本地快照，请确认原 Runner 在线、版本兼容且快照文件存在: %w", err)
 	}
 	if got.LocalKey != ref.LocalKey || got.SHA256 != ref.SHA256 || got.Size != ref.Size || got.ID != "" || len(got.Data) != 0 {
-		return fmt.Errorf("invalid Runner checkpoint acknowledgement")
+		return "", fmt.Errorf("invalid Runner checkpoint acknowledgement")
 	}
-	return nil
+	if fingerprintOnly && !validWorkspaceFingerprint(got.ContentFingerprint) {
+		return "", fmt.Errorf("原 Runner 未返回有效快照内容摘要，请升级原 Runner 后重试")
+	}
+	return got.ContentFingerprint, nil
 }

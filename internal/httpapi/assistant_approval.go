@@ -53,7 +53,7 @@ var assistantRiskyToolPattern = regexp.MustCompile(`(_delete|_publish|_dispatch|
 // 派发/启动类）。assisted 模式下这类工具在网关被拦截转为草稿。
 func assistantRiskyToolName(tool string) bool {
 	tool = strings.TrimSpace(tool)
-	if tool == "sync_start" {
+	if tool == "sync_start" || tool == "runs_workspace_handoff" {
 		return true
 	}
 	return assistantRiskyToolPattern.MatchString(tool)

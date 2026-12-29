@@ -19,7 +19,7 @@ var ErrCardDeliveryUnknown = errors.New("企业微信消息送达结果待核对
 
 func ActionsForDelivery(store *repo.Store, item domain.NotificationDelivery) []map[string]any {
 	run, ok := store.RunState(item.RunID)
-	if !ok {
+	if !ok || run.CardRetired(item.NodeID, item.Attempt) {
 		return nil
 	}
 	node := run.Nodes[item.NodeID]
@@ -82,7 +82,7 @@ func (s *Service) NodeQuestion(item domain.NotificationDelivery) string {
 		return ""
 	}
 	run, ok := s.Store.RunState(item.RunID)
-	if !ok {
+	if !ok || run.CardRetired(item.NodeID, item.Attempt) {
 		return ""
 	}
 	nr := run.Nodes[item.NodeID]

@@ -940,14 +940,30 @@ func scrubRunnerTaskCredentials(task *domain.RunnerTask) {
 // CancelRunnerTask asks for cancellation. Queued tasks are canceled outright;
 // live tasks are flagged and the flag reaches the runner on lease renewal.
 func (r *RunnersRepo) CancelRunnerTask(id string, now time.Time) error {
+	return r.cancelRunnerTask(id, now, false)
+}
+
+// Never interrupt an in-flight deletion: the caller must wait for it to
+// finish before writing restored files into the same directory.
+func (r *RunnersRepo) RetractQueuedCleanup(id string, now time.Time) error {
+	return r.cancelRunnerTask(id, now, true)
+}
+
+func (r *RunnersRepo) cancelRunnerTask(id string, now time.Time, queuedOnly bool) error {
 	return r.runnerTaskWrite(func(tx *gorm.DB) error {
 		var row runnerTaskRow
 		err := r.locking(tx).Select("id", "status").Where("id = ?", id).Take(&row).Error
 		if errors.Is(err, gorm.ErrRecordNotFound) {
+			if queuedOnly {
+				return ErrWorkspaceInUse
+			}
 			return nil
 		}
 		if err != nil {
 			return err
+		}
+		if queuedOnly && row.Status != domain.RunnerTaskQueued {
+			return ErrWorkspaceInUse
 		}
 		switch row.Status {
 		case domain.RunnerTaskQueued:
@@ -957,6 +973,9 @@ func (r *RunnersRepo) CancelRunnerTask(id string, now time.Time) error {
 				return err
 			}
 			task := runnerTaskFromRow(row)
+			if queuedOnly && task.Action != domain.RunnerTaskActionCleanupRun {
+				return ErrWorkspaceInUse
+			}
 			scrubRunnerTaskCredentials(&task)
 			task.CompletedAt = &now
 			return tx.Model(&runnerTaskRow{}).Where("id = ?", id).Updates(map[string]any{

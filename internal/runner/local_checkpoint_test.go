@@ -7,6 +7,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -25,6 +26,87 @@ func TestRunnerLocalCheckpointRoundTrip(t *testing.T) {
 	}
 	defer s.Close()
 	testRunnerCheckpointRoundTrip(t, s)
+}
+
+func TestRunnerLocalCheckpointSurvivingHandoff(t *testing.T) {
+	s, err := repo.OpenTest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	check := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("LOOPFORGE_RUNNER_CHECKPOINT_MAX_MIB", "32")
+	const owner, id = "owner", "handoff"
+	base := t.TempDir()
+	root := filepath.Join(base, "runs", id, "workspace")
+	note := filepath.Join(root, "dist", "only-copy")
+	check(os.MkdirAll(filepath.Dir(note), 0700))
+	check(os.WriteFile(note, []byte("saved"), 0600))
+	check(s.PutRunner(domain.Runner{ID: owner, Status: domain.RunnerStatusOnline}))
+	check(s.PutRun(domain.Run{ID: id, Status: "waiting", Nodes: map[string]*domain.NodeRun{
+		"gate": {NodeID: "gate", Status: "waiting_approval", Attempt: 1},
+	}, ExecutionContext: domain.TelemetryContext{
+		ExecutionMode: domain.ExecutionModeRunner, ExecutionRunnerID: owner, RunnerWorkspaceLayout: domain.RunnerWorkspaceLayoutShared,
+	}}))
+	e := engine.New(s, runtime.NewManager(t.TempDir()))
+	d := &Daemon{cfg: Config{DefaultWorkspaceRoot: base}, state: daemonState{RunnerID: owner}}
+	legacy := false
+	e.WorkspaceCheckpointTransport = func(ctx context.Context, run domain.Run, req domain.RunnerWorkspaceRequest) (domain.RunnerWorkspaceResponse, error) {
+		if req.Operation == domain.RunnerWorkspaceOperationCheckpointCommit {
+			t.Fatal("overwriting existing directory")
+		}
+		if legacy {
+			req.CheckpointFingerprintOnly = false
+		}
+		response := d.readRunnerWorkspace(ctx, req)
+		if len(response.Payload) > 1024 {
+			t.Fatal("unexpected archive transfer")
+		}
+		return response, nil
+	}
+	token, err := e.BeginConversationWorkspaceUse(id)
+	check(err)
+	check(e.EndConversationWorkspaceUse(t.Context(), id, token))
+	cp, ok := s.WorkspaceCheckpoint(id)
+	if !ok || !cp.RunnerLocal() {
+		t.Fatal("expected runner-only archive")
+	}
+	check(s.DB.Table("runs").Where("id = ?", id).Update("workspace_cleaned_at", time.Now().UTC()).Error)
+	restore := func() error {
+		token, err := e.BeginConversationWorkspaceUse(id)
+		check(err)
+		defer func() { check(s.FinishWorkspaceUse(id, token, time.Now().UTC(), nil, "")) }()
+		return e.EnsureConversationWorkspace(t.Context(), id, token)
+	}
+	legacy = true
+	if err := restore(); err == nil || !strings.Contains(err.Error(), "摘要") {
+		t.Fatalf("missing fingerprint accepted: %v", err)
+	}
+	legacy = false
+	check(os.WriteFile(note, []byte("local"), 0600))
+	if err := restore(); err == nil || !strings.Contains(err.Error(), "残留") {
+		t.Fatalf("different files accepted: %v", err)
+	}
+	run, err := s.RunHeader(id)
+	check(err)
+	current, ok := s.WorkspaceCheckpoint(id)
+	raw, err := os.ReadFile(note)
+	check(err)
+	if !ok || run.WorkspaceCleanedAt.IsZero() || current.ArchiveID != cp.ArchiveID || string(raw) != "local" {
+		t.Fatal("changed snapshot or surviving files")
+	}
+	check(os.WriteFile(note, []byte("saved"), 0600))
+	check(restore())
+	run, err = s.RunHeader(id)
+	check(err)
+	if !run.WorkspaceCleanedAt.IsZero() {
+		t.Fatal("identical workspace was not rebound")
+	}
 }
 
 func testRunnerCheckpointRoundTrip(t *testing.T, s *repo.Store) {

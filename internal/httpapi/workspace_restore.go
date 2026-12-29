@@ -127,6 +127,9 @@ func (h *runsHandlers) workspaceRestoreStatus(c *gin.Context) {
 
 func (h *runsHandlers) workspaceLifecycleInfo(c *gin.Context, run domain.Run, payload map[string]any, allowRestore bool) {
 	payload["idleTimeoutSeconds"] = int(engine.ConversationWorkspaceIdleTimeout().Seconds())
+	if run.WorkspaceTakeover != nil {
+		payload["workspaceTakeover"] = run.WorkspaceTakeover
+	}
 	meta, ok := h.engine.ConversationWorkspaceStatus(run.ID)
 	if !ok {
 		return

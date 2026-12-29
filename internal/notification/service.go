@@ -237,6 +237,9 @@ func (s *Service) Start(ctx context.Context) {
 // is no longer waiting for the same approval round (run finished, node gone,
 // status changed, or a newer attempt/rework has started).
 func waitingNodeStale(run domain.Run, item domain.NotificationDelivery) bool {
+	if run.CardRetired(item.NodeID, item.Attempt) {
+		return true
+	}
 	node := run.Nodes[item.NodeID]
 	if item.EventType == domain.NotificationEventWaitingReminder && !run.AcceptsApproval() {
 		return true

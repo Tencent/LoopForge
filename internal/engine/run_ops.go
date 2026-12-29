@@ -12,7 +12,7 @@ import (
 	"time"
 )
 
-func (e *Engine) persistControlDecision(runID string, r domain.Run, guardRevision bool) error {
+func (e *Engine) persistControlDecision(runID string, r domain.Run, guardRevision bool, expected ...NodeExpectation) error {
 	if r.Status == "running" {
 		r.CancelRequested = false
 		r.PauseRequested = false
@@ -26,7 +26,14 @@ func (e *Engine) persistControlDecision(runID string, r domain.Run, guardRevisio
 		}
 	}
 	var err error
-	if guardRevision {
+	if len(expected) > 0 && expected[0].handback != nil {
+		label := map[string]string{"review": "重新评审", "develop": "继续开发", "resume": "继续原步骤"}[expected[0].handback.Action]
+		e.event(&r, expected[0].NodeID, "workspace.takeover.handed_back", fmt.Sprintf("%s（%d）已交还工作区：%s", r.WorkspaceTakeover.OwnerName, r.WorkspaceTakeover.OwnerID, label))
+		err = e.repo.PutRunHandback(r, *expected[0].handback)
+		if err == nil {
+			markRunRelationsRunning(e.repo, r)
+		}
+	} else if guardRevision {
 		err = e.repo.PutRunAtRevision(r, r.Revision)
 	} else {
 		err = e.repo.PutRun(r)
@@ -124,6 +131,11 @@ func (e *Engine) Pause(runID string) error {
 	if err != nil {
 		return err
 	}
+	return e.interruptForPause(r)
+}
+
+func (e *Engine) interruptForPause(r domain.Run) error {
+	runID := r.ID
 	lang := locale.Language(r.ExecutionContext.Language)
 	full, _ := e.repo.RunState(runID)
 	for _, childID := range childRunIDs(full) {
@@ -142,7 +154,7 @@ func (e *Engine) Pause(runID string) error {
 	if r.OwnerInstanceID != "" && r.LeaseUntil.After(time.Now().UTC()) && !e.ownsRun(r) {
 		return nil
 	}
-	r, err = e.acquireLease(r)
+	r, err := e.acquireLease(r)
 	if err != nil {
 		return nil
 	}
@@ -157,6 +169,9 @@ func (e *Engine) Approve(runID, nodeID, humanContext string, expected ...NodeExp
 	r, ok := e.repo.RunState(runID)
 	if !ok {
 		return fmt.Errorf("run not found")
+	}
+	if r.WorkspaceTakeover != nil {
+		return repo.ErrWorkspaceTaken
 	}
 	lang := locale.Language(r.ExecutionContext.Language)
 	if e.executes() && e.workspaceBlocked(r) {
@@ -246,6 +261,9 @@ func (e *Engine) pass(runID, nodeID, humanContext string, expected ...NodeExpect
 	if !ok {
 		return fmt.Errorf("run not found")
 	}
+	if r.WorkspaceTakeover != nil {
+		return repo.ErrWorkspaceTaken
+	}
 	lang := locale.Language(r.ExecutionContext.Language)
 	if e.executes() && e.workspaceBlocked(r) {
 		return fmt.Errorf(lang.Text("run %s 的工作区绑定在 %s:%s，请在绑定实例上通过该节点（或清理该 run 的 workspace 绑定后重试）", "Run %s has its workspace bound to %s:%s. Pass the step on that instance, or clear its workspace binding and retry."), runID, r.WorkspaceHost, r.WorkspaceRoot)
@@ -330,6 +348,9 @@ func (e *Engine) Reject(runID string, req domain.RejectRequest, expected ...Node
 	if !ok {
 		return fmt.Errorf("run not found")
 	}
+	if r.WorkspaceTakeover != nil {
+		return repo.ErrWorkspaceTaken
+	}
 	if e.executes() && e.workspaceBlocked(r) {
 		return fmt.Errorf("run %s 的工作区绑定在 %s:%s，请在绑定实例上打回（或清理该 run 的 workspace 绑定后重试）", runID, r.WorkspaceHost, r.WorkspaceRoot)
 	}
@@ -395,6 +416,7 @@ func (e *Engine) Reject(runID string, req domain.RejectRequest, expected ...Node
 			}
 			nr.Status = "pending"
 			nr.Activity = ""
+			nr.ApprovalReviewOnly = false
 			nr.ResumeSessionID = ""
 			nr.GateResult = nil
 			nr.RouteDecision, nr.SkipReason = nil, ""
@@ -522,6 +544,9 @@ func (e *Engine) retryContext(ctx context.Context, runID, nodeID, reason, humanC
 	if !ok {
 		return fmt.Errorf("run not found")
 	}
+	if r.WorkspaceTakeover != nil && (len(expected) == 0 || expected[0].handback == nil) {
+		return repo.ErrWorkspaceTaken
+	}
 	if e.executes() && e.workspaceBlocked(r) {
 		return fmt.Errorf("run %s 的工作区绑定在 %s:%s，请在绑定实例上重试（或清理该 run 的 workspace 绑定后重试）", runID, r.WorkspaceHost, r.WorkspaceRoot)
 	}
@@ -537,6 +562,17 @@ func (e *Engine) retryContext(ctx context.Context, runID, nodeID, reason, humanC
 	}
 	if err := forbidClosedGongfengIssue(e.repo, r); err != nil {
 		return err
+	}
+	// The dialog can stay open while another reviewer makes a decision.
+	// Recheck both the gate and the frozen path under the same lock as retry.
+	approvalReplay := len(expected) > 0 && expected[0].ApprovalReplay
+	reviewOnly := false
+	if approvalReplay {
+		targets := r.ApprovalReplayTargets(expected[0].NodeID)
+		if !targets.Allows(nodeID) {
+			return ErrNodeDecisionChanged
+		}
+		reviewOnly = nodeID == targets.ReviewID
 	}
 	explicitNode := nodeID != ""
 	if nodeID == "" {
@@ -576,6 +612,9 @@ func (e *Engine) retryContext(ctx context.Context, runID, nodeID, reason, humanC
 		return fmt.Errorf("cannot replay node %s: an upstream node has not succeeded", nodeID)
 	}
 	cleaned := !r.WorkspaceCleanedAt.IsZero()
+	if approvalReplay && cleaned && !e.hasSavedWorkspaceCheckpoint(workspaceRunID(r)) {
+		return fmt.Errorf("原工作区已回收且无可用快照，无法基于本轮改动继续")
+	}
 	if !explicitNode && !replaySucceeded && (r.Status == "cancelled" || cleaned && !e.hasSavedWorkspaceCheckpoint(runID)) {
 		return fmt.Errorf("run workspace has been cleaned or scheduled for cleanup; this run can no longer be retried")
 	}
@@ -635,7 +674,7 @@ func (e *Engine) retryContext(ctx context.Context, runID, nodeID, reason, humanC
 			reason = "从中断处继续"
 		}
 	}
-	if e.executes() && !deferRestore && wholeWorkflow {
+	if e.executes() && !deferRestore && wholeWorkflow && !approvalReplay {
 		// Replaying the whole LOOP against the previous attempt's container
 		// inherits whatever that attempt broke or filled up, and the container
 		// would otherwise survive until the run finally succeeds. Dropping the
@@ -654,7 +693,15 @@ func (e *Engine) retryContext(ctx context.Context, runID, nodeID, reason, humanC
 			break
 		}
 	}
-	note := recordHumanContext(&r, nodeID, reason, humanContext)
+	// A review focus is feedback for the reviewer, not an instruction for
+	// all later steps (notably development or delivery).
+	reviewOnly = reviewOnly || (!approvalReplay && r.Nodes[nodeID].ApprovalReviewOnly)
+	var note string
+	if reviewOnly {
+		note = composeHumanFeedback(reason, humanContext)
+	} else {
+		note = recordHumanContext(&r, nodeID, reason, humanContext)
+	}
 	var stale []string
 	for id := range reset {
 		if nr := r.Nodes[id]; nr != nil {
@@ -662,6 +709,12 @@ func (e *Engine) retryContext(ctx context.Context, runID, nodeID, reason, humanC
 				stale = append(stale, nr.ChildRunID)
 			}
 			nr.Status = "pending"
+			nr.HandbackCancelled = false
+			nr.ApprovalReviewOnly = reviewOnly && id == nodeID
+			if approvalReplay {
+				nr.Activity, nr.ResumeSessionID = "", ""
+				nr.GateResult = nil
+			}
 			nr.RouteDecision, nr.SkipReason = nil, ""
 			nr.Error = ""
 			nr.Output = ""
@@ -689,22 +742,11 @@ func (e *Engine) retryContext(ctx context.Context, runID, nodeID, reason, humanC
 	r.CancelRequested = false
 	r.PauseRequested = false
 	r.Status = "running"
-	if issueID := r.ExecutionContext.IssueID; issueID != "" {
-		if issue, found := e.repo.Issue(issueID); found && issue.Status != "done" && issue.Status != "closed" {
-			issue.Status = "in_progress"
-			issue.UpdatedAt = time.Now().UTC()
-			_ = e.repo.PutIssue(issue)
-		}
-	}
-	if taskID := r.ExecutionContext.TaskID; taskID != "" {
-		if task, found := e.repo.Task(taskID); found {
-			task.Status = "running"
-			task.UpdatedAt = time.Now().UTC()
-			_ = e.repo.PutTask(task)
-		}
+	if r.WorkspaceTakeover == nil {
+		markRunRelationsRunning(e.repo, r)
 	}
 	e.cancelLiveChildRuns(stale)
-	return e.persistControlDecision(runID, r, len(expected) > 0)
+	return e.persistControlDecision(runID, r, len(expected) > 0, expected...)
 }
 
 func allSinksSkippedJoin(r domain.Run) bool {
@@ -866,7 +908,7 @@ func (e *Engine) resumePaused(runID, humanContext string, expected ...NodeExpect
 		if r.Status == "running" {
 			markRunRelationsRunning(e.repo, r)
 		}
-		return e.persistControlDecision(runID, r, len(expected) > 0)
+		return e.persistControlDecision(runID, r, len(expected) > 0, expected...)
 	}
 	if e.executes() {
 		var err error
@@ -909,6 +951,12 @@ func (e *Engine) resumePaused(runID, humanContext string, expected ...NodeExpect
 		if !isScriptNode(nodes[id]) {
 			nr.Feedback = strings.TrimSpace(restoredFeedback + "\n" + note)
 			nr.ResumeSessionID = strings.TrimSpace(nr.SessionID)
+			if len(expected) > 0 && expected[0].handback != nil && expected[0].handback.Modified {
+				nr.SessionID, nr.ResumeSessionID = "", ""
+				nr.GateResult, nr.RouteDecision = nil, nil
+				nr.Output = ""
+				nr.Feedback = strings.TrimSpace(handoffRescan + "\n" + nr.Feedback)
+			}
 		}
 	}
 	r.CancelRequested = false
@@ -920,8 +968,10 @@ func (e *Engine) resumePaused(runID, humanContext string, expected ...NodeExpect
 	}
 	e.event(&r, paused[0], "run.resumed", message)
 	appendControlTelemetry(&r, paused[0], "run.resumed", message)
-	markRunRelationsRunning(e.repo, r)
-	return e.persistControlDecision(runID, r, len(expected) > 0)
+	if r.WorkspaceTakeover == nil {
+		markRunRelationsRunning(e.repo, r)
+	}
+	return e.persistControlDecision(runID, r, len(expected) > 0, expected...)
 }
 
 // RefreshRunSOP replaces a stopped Run's frozen graph with the latest
@@ -933,6 +983,9 @@ func (e *Engine) RefreshRunSOP(runID string) error {
 	r, ok := e.repo.RunState(runID)
 	if !ok {
 		return fmt.Errorf("run not found")
+	}
+	if r.WorkspaceTakeover != nil {
+		return repo.ErrWorkspaceTaken
 	}
 	if r.Status == "running" || r.HasActiveNode() || (r.Status != "waiting" && !domain.TerminalRunStatus(r.Status)) {
 		return fmt.Errorf("only a stopped run can update its LOOP")

@@ -377,6 +377,7 @@ type runRow struct {
 	WorkspaceRoot      string     `gorm:"column:workspace_root;size:1024"`
 	WorkspaceEditorID  int64      `gorm:"column:workspace_editor_id"`
 	WorkspaceEditUntil *time.Time `gorm:"column:workspace_edit_until"`
+	WorkspaceTakeover  []byte     `gorm:"column:workspace_takeover;type:json"`
 	WorkspaceCleaned   *time.Time `gorm:"column:workspace_cleaned_at"`
 	CleanupNotBefore   *time.Time `gorm:"column:workspace_cleanup_not_before"`
 	Created            *time.Time `gorm:"column:created_at"`

@@ -21,15 +21,17 @@ func assistantControlScopeFrom(ctx context.Context) assistantControlScope {
 }
 
 func (h *runsHandlers) runControl(c *gin.Context) {
-	run, ok := h.repo.RunState(c.Param("id"))
-	if !ok {
+	run, err := h.repo.RunWithNodes(c.Param("id"))
+	if err != nil || run.ID == "" {
 		c.JSON(404, gin.H{"error": "任务不存在"})
 		return
 	}
 	if _, ok := h.projectRunUser(c, run.ExecutionContext.ProjectID); !ok {
 		return
 	}
-	c.JSON(200, h.runControlPayload(run))
+	payload := h.runControlPayload(run)
+	h.addWorkspaceHandoffControl(c, run, payload)
+	c.JSON(200, payload)
 }
 func (h *runsHandlers) runControlPayload(run domain.Run) gin.H {
 	mode, reason := "sop", ""
@@ -57,6 +59,10 @@ func (h *runsHandlers) runControlPayload(run domain.Run) gin.H {
 }
 func (h *runsHandlers) rejectNonSOPControl(c *gin.Context, id string) bool {
 	run, ok := h.repo.RunState(id)
+	if ok && run.WorkspaceTakeover != nil {
+		c.JSON(409, gin.H{"code": "WORKSPACE_TAKEN", "error": "工作区已由人工接管，请先交还 LOOP"})
+		return true
+	}
 	if !ok || (!run.IsWorkspace() && !run.HistoricalGroup()) {
 		return false
 	}

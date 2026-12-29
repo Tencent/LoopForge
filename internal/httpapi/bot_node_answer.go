@@ -224,7 +224,7 @@ func (h *assistantHandlers) submitBotNodeAnswer(ctx context.Context, bot domain.
 		return issue.ExecutionBlockedReason()
 	}
 	reason := botChannelName(bot) + "回答节点问题，平台账号：" + user.LoginName + "，发送者：" + h.botSenderNote(bot, item)
-	expected := engine.NodeExpectation{NodeID: d.NodeID, Status: "waiting_approval", Attempt: d.Attempt, ReworkCount: d.ReworkCount}
+	expected := engine.NodeExpectation{NodeID: d.NodeID, Status: "waiting_approval", Attempt: d.Attempt, ReworkCount: d.ReworkCount, FromCard: true}
 	if err := h.engine.RetryContext(ctx, d.RunID, d.NodeID, reason, answer, expected); err != nil {
 		if current, ok := h.repo.RunState(d.RunID); ok {
 			if stale := botNodeQuestionStale(current, d, lang); stale != "" {
@@ -244,6 +244,9 @@ func (h *assistantHandlers) submitBotNodeAnswer(ctx context.Context, bot domain.
 // botNodeQuestionStale explains why a question can no longer be answered,
 // or returns "" while its node still waits at the notified attempt.
 func botNodeQuestionStale(run domain.Run, d domain.NotificationDelivery, languages ...locale.Language) string {
+	if run.CardRetired(d.NodeID, d.Attempt) {
+		return "该问题已由人工接管，请查看最新运行状态。"
+	}
 	lang := locale.Chinese
 	if len(languages) > 0 {
 		lang = languages[0]

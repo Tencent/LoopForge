@@ -186,6 +186,11 @@ func (e *Engine) cleanupRunWorkspace(runID string) {
 }
 
 func (e *Engine) cleanupWorkspace(run domain.Run, now time.Time) {
+	// Emergency cancellation deliberately keeps the last checkpoint and any
+	// surviving files until an explicit retry or deletion of the run record.
+	if run.RetainsCancelledWorkspace() {
+		return
+	}
 	if run.Status == "running" || run.Status == "queued" {
 		return
 	}
@@ -198,10 +203,22 @@ func (e *Engine) cleanupWorkspace(run domain.Run, now time.Time) {
 		}
 		if runnerID != "" {
 			task, exists := e.repo.RunnerTask("rt-cleanup-" + safeRunnerPath(run.ID))
+			// A queued cleanup may have been retracted for a restore which
+			// subsequently found conflicting files. Never replace that snapshot.
+			if run.Status == "waiting" && task.Status == domain.RunnerTaskCanceled && e.hasSavedWorkspaceCheckpoint(run.ID) {
+				e.releaseCleanedRunAdmission(run, "")
+				return
+			}
 			_, runnerExists := e.repo.Runner(runnerID)
 			// Deregistration removes the workspace itself. A registered Runner
 			// with a missing or failed cleanup task needs another cleanup pass.
 			if !exists && runnerExists || task.Status == domain.RunnerTaskFailed || task.Status == domain.RunnerTaskCanceled {
+				if run.Status == "cancelled" && run.Nodes == nil {
+					full, err := e.repo.RunWithNodes(run.ID)
+					if err != nil || full.RetainsCancelledWorkspace() {
+						return
+					}
+				}
 				if err := e.repo.ResetSettledRunWorkspaceCleanup(run.ID, run.WorkspaceCleanedAt, now); err != nil {
 					log.Printf("reset failed Runner workspace cleanup %s: %v", run.ID, err)
 				}
@@ -479,9 +496,17 @@ func (e *Engine) releaseFailedCheckpointRunAdmission(run domain.Run, now time.Ti
 }
 
 func (e *Engine) liveSandboxRunIDs() []string {
-	// The repository already covers every uncleaned run, including shared
-	// sessions and failed saves, plus active leases during restoration.
-	return e.repo.LiveSandboxRunIDs()
+	ids := e.repo.LiveSandboxRunIDs()
+	if ids == nil {
+		return nil
+	}
+	// An editor can recreate files after reclamation, even after the
+	// restore lease has expired. Preserve them until comparison succeeds.
+	retained, err := e.repo.ReclaimedHandoffRunIDs()
+	if err != nil {
+		return nil
+	}
+	return append(ids, retained...)
 }
 
 // SupersedeIssueRuns releases the sandbox containers of an issue's earlier

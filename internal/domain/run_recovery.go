@@ -88,5 +88,5 @@ func (n *NodeRun) AwaitingRetryDecision() bool {
 // AcceptsApproval allows genuine waiting gates, including gates in a parallel
 // run that's still active. Paused and terminal runs use recovery actions.
 func (r Run) AcceptsApproval() bool {
-	return (r.Status == "running" || r.Status == "waiting") && !r.PauseRequested && !r.CancelRequested
+	return (r.Status == "running" || r.Status == "waiting") && !r.PauseRequested && !r.CancelRequested && r.WorkspaceTakeover == nil
 }
