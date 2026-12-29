@@ -60,8 +60,17 @@ func bindShellGateScript(script string, artifacts []domain.ArtifactContract) str
 		switch cmd := node.(type) {
 		case *syntax.Redirect, *syntax.Word:
 			return false
-		case *syntax.CallExpr:
-			if cmd.Pos().Line() != cmd.End().Line() {
+		case *syntax.BinaryCmd:
+			// A pipeline supplies its own input, including when its right
+			// side is a block or is written on a separate line.
+			return cmd.Op != syntax.Pipe && cmd.Op != syntax.PipeAll
+		case *syntax.Stmt:
+			if _, ok := cmd.Cmd.(*syntax.CallExpr); !ok {
+				return true
+			}
+			// Include a leading ! for verdict checks. Never redirect an
+			// explicit input or append arguments after a shell terminator.
+			if len(cmd.Redirs) > 0 || cmd.Semicolon.IsValid() || cmd.Pos().Line() != cmd.End().Line() {
 				return false
 			}
 			start, end := int(cmd.Pos().Offset()), int(cmd.End().Offset())

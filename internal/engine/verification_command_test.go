@@ -87,3 +87,30 @@ func TestShellGateCommandBoundaries(t *testing.T) {
 		t.Fatalf("lost fail-fast %q", got)
 	}
 }
+
+func TestShellGatePreservesVerdictsAndPipedInput(t *testing.T) {
+	if _, err := exec.LookPath("sh"); err != nil {
+		t.Skip("sh unavailable")
+	}
+	dir := t.TempDir()
+	artifacts := []domain.ArtifactContract{{Name: "report", Path: "report.md"}}
+	if err := os.WriteFile(filepath.Join(dir, "report.md"), []byte("Example: NEED_HUMAN = true\nPASS\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		commands []string
+		pass     bool
+	}{
+		{[]string{"test -f report.md", "! grep -Eqi 'NEED_HUMAN[[:space:]]*=[[:space:]]*true' report.md"}, true},
+		{[]string{"printf 'FAIL\\n' |\ngrep -q PASS"}, false},
+		{[]string{"printf 'FAIL\\n' | {\ngrep -q PASS\n}"}, false},
+		{[]string{"printf 'PASS\\n' |\ngrep -q PASS"}, true},
+	} {
+		script := verificationCommand(domain.VerificationGate{Commands: tc.commands}, artifacts)
+		cmd := exec.Command("sh", "-c", script)
+		cmd.Dir = dir
+		if out, err := cmd.CombinedOutput(); (err == nil) != tc.pass {
+			t.Errorf("gate %q: expected pass=%t, output %q, err %v", script, tc.pass, out, err)
+		}
+	}
+}
