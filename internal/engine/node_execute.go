@@ -18,6 +18,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -1759,10 +1760,20 @@ func (e *Engine) dropLostCLISession(lang locale.Language, runID, nodeID, output 
 	return dropped
 }
 
+// dsh prints this diagnostic on a failed --session-id resume. A successful
+// response can quote the same text when explaining an earlier failure.
+var missingDSHSession = regexp.MustCompile(`\bdsh: session "[^"\r\n]+" does not exist; omit --session-id to start a new session\b`)
+
 func lostCLISession(output string, err error) bool {
+	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) || errors.Is(err, runtime.ErrAgentExitUnconfirmed) {
+		return false
+	}
 	msg := strings.ToLower(output)
 	if err != nil {
 		msg += "\n" + strings.ToLower(err.Error())
+		if missingDSHSession.MatchString(msg) {
+			return true
+		}
 	}
 	return strings.Contains(msg, "no conversation found") ||
 		strings.Contains(msg, "session not found") ||
