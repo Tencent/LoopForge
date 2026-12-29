@@ -1027,6 +1027,12 @@ function shouldAutoSSORedirect({isGuest, hostname, bypassAutoAuth, authErr, logi
   return !!(isGuest && isOAHost(hostname) && !bypassAutoAuth && !authErr && loginUrl && !accountDisabled);
 }
 
+function passwordLoginURL({loginUrl, accountDisabled}){
+  if(accountDisabled)return '/login.html?reason=disabled';
+  // Keep the server's local return link intact. The login page validates its destination.
+  return typeof loginUrl==='string'&&loginUrl.startsWith('/login.html?return=') ? loginUrl : '/login.html';
+}
+
 async function boot(){
   state.data = {runs:[],issues:[],tasks:[],workflowMetrics:[],syncLogs:[],agents:[],workflows:[],projects:[],repositories:[],users:[],rules:[],skills:[],mcpServers:[],executors:[],sandboxes:[]};
   bind(); renderProjectSwitcher(); updateApprovalBadge();
@@ -1092,8 +1098,7 @@ async function boot(){
       return;
     }
   }
-  if(isGuest&&state.accountDisabled){location.replace('/login.html?reason=disabled');return}
-  if(isGuest&&state.authRequired){location.replace('/login.html');return}
+  if(isGuest&&(state.accountDisabled||state.authRequired)){location.replace(passwordLoginURL(state));return}
   renderUserBadge();
 
   // Home opens the chatbot while the rest of the shell catalog is still loading.
