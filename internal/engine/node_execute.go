@@ -962,6 +962,7 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 	invocationSeq := 0
 	requiresSubmit := false
 	var runOnce func(string) (string, error)
+	var localDSHDiagnostic *string
 	switch node.Type {
 	case "script", "command":
 		runOnce = func(string) (string, error) {
@@ -1076,6 +1077,7 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 		}
 		agentLockOwner := workspaceRunID(current)
 		runOnce = func(feedback string) (string, error) {
+			localDSHDiagnostic = nil
 			// Same-role nodes share the Agent's control directories in this
 			// checkout, so their CLI invocations take turns.
 			releaseAgent := e.lockAgentInvocation(agentLockOwner, agent.ID)
@@ -1232,6 +1234,13 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 			if bindErr != nil {
 				return "", bindErr
 			}
+			if ex.Kind == runtime.AgentCLIDeepSeek {
+				// A failed local invocation can return partial model text or
+				// combined stdout/stderr. Keep that output for the user, but
+				// only use this resume's stderr to decide whether to restart.
+				localDSHDiagnostic = new(string)
+				agentSink = dshResumeSink(resumeSessionID, agentSink, localDSHDiagnostic)
+			}
 			result, runErr := e.runner.Run(ctx, sb, invocationID, ex, agent, boundAssets, prompt, options, agentSink)
 			if ex.Kind == "codebuddy" && ctx.Err() == nil {
 				runErr = runtime.ExplainCodeBuddyCredentialRejection(sb.credentialSnapshot().CodeBuddy, result, runErr)
@@ -1253,6 +1262,13 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 	if requiresSubmit {
 		submitPath = gateResultPath(nodeControlKey(current, node.ID), executionAttempt)
 	}
+	dropLostSession := func() bool {
+		diagnostic := output
+		if localDSHDiagnostic != nil {
+			diagnostic = *localDSHDiagnostic
+		}
+		return e.dropLostCLISession(lang, runID, node.ID, diagnostic, err)
+	}
 	for iteration := 1; iteration <= maxIterations; iteration++ {
 		lastIteration = iteration
 		if requiresSubmit {
@@ -1270,7 +1286,7 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 			}
 		}
 		output, err = runOnce(loopFeedback)
-		if e.dropLostCLISession(lang, runID, node.ID, output, err) {
+		if dropLostSession() {
 			output, err = runOnce("")
 		}
 		if errors.Is(err, preview.ErrNoFrontendRepositories) {
@@ -1304,7 +1320,7 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 					e.observe(runID, node.ID, domain.TelemetryEvent{Category: "verification", Name: "gate.submit.missing", Phase: "progress", Level: "warn", Message: firstProblem + lang.Text("，恢复同一 CLI session 要求重新提交", ". Resuming the same CLI session to request a submission."), Attributes: map[string]any{"iteration": iteration, "sessionId": sessionID}})
 					prevOutput := output
 					output, err = runOnce(gateMissingRetryMarker)
-					if e.dropLostCLISession(lang, runID, node.ID, output, err) {
+					if dropLostSession() {
 						output, err = runOnce("")
 					} else if err == nil && domain.HasKnowledgeCitationMarkers(prevOutput) && !domain.HasKnowledgeCitationMarkers(output) {
 						output = prevOutput

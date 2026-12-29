@@ -402,13 +402,20 @@ func (e *Engine) dispatchRunnerTask(ctx context.Context, runnerID string, run do
 // Failed runner tasks can report just an exit status. Their stderr travels
 // separately as observations. Retain only the diagnostic for this resume.
 func runnerResumeSink(inv *domain.RunnerInvocation, next runtime.EventSink, diagnostic *string) runtime.EventSink {
-	if inv.Executor.Kind != runtime.AgentCLIDeepSeek || inv.ResumeSessionID == "" {
+	if inv.Executor.Kind != runtime.AgentCLIDeepSeek {
+		return next
+	}
+	return dshResumeSink(inv.ResumeSessionID, next, diagnostic)
+}
+
+func dshResumeSink(sessionID string, next runtime.EventSink, diagnostic *string) runtime.EventSink {
+	if sessionID == "" {
 		return next
 	}
 	return func(event domain.TelemetryEvent) {
 		if event.Name == "process.stderr" {
 			line := strings.TrimSpace(event.Message)
-			if m := missingDSHSession.FindStringSubmatch(line); m != nil && m[0] == line && m[1] == inv.ResumeSessionID {
+			if m := missingDSHSession.FindStringSubmatch(line); m != nil && m[0] == line && m[1] == sessionID {
 				*diagnostic = line
 			}
 		}
