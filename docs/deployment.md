@@ -163,6 +163,10 @@ Before retiring a Runner or reverting the platform, set its limit to 0, restart 
 
 Uninstall checks both the installation tree and the configured custom workspace. If the platform cannot confirm deregistration, the script keeps the Runner identity, binaries and configuration. Verify the canonical platform address and connectivity, restart the service if needed and retry. The script does not forward the session token through redirects.
 
+On a shared host, use a separate workspace root and installation directory for each Runner. Uninstall checks the executable and state path before stopping a foreground Runner. It keeps executables in use by another detected Runner. If you installed with a custom `--bin-dir`, pass the same path when uninstalling an older installation that cannot identify its binary directory.
+
+Docker cleanup checks the container’s `/workspace` bind against the installation’s task directories and saved checkout bindings. It only attempts to remove temporary images associated with matched containers. Review leftover images or containers with unverified ownership separately.
+
 ### Reusing checkout and image preparation
 
 The Docker sandbox reuses images for identical Dockerfiles and build-context files. Host-side Git preparation for new runs uses a private repository cache where available. Each checkout authenticates to its remote and is independent of the cache after preparation. Repository settings can select a preferred sandbox for LOOPs configured to choose a sandbox automatically. All repositories in one run share that run’s sandbox.

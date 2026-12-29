@@ -8,6 +8,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -313,14 +314,44 @@ func installBindCLIWithoutSystemd(t *testing.T, crontabScript string) (string, s
 	t.Helper()
 	home := t.TempDir()
 	binDir := filepath.Join(home, "bin")
-	marker := filepath.Join(home, "started")
+	started := filepath.Join(home, "started")
 	runner := filepath.Join(home, "runner-source")
-	if err := os.WriteFile(runner, []byte("#!/bin/sh\necho started >> "+marker+"\nsleep 60\n"), 0o755); err != nil {
+	const fakeRunner = `#!/bin/sh
+echo "$PPID" >> "$HOME/started"
+exec sleep 60
+`
+	if err := os.WriteFile(runner, []byte(fakeRunner), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	script := filepath.Join(home, ".agentflow-runner", "run-service.sh")
 	t.Cleanup(func() {
-		_ = exec.Command("pkill", "-f", script).Run()
+		if data, err := os.ReadFile(filepath.Join(home, "unexpected-pkill")); err == nil {
+			t.Errorf("installer attempted %d unscoped pkill calls", len(strings.Fields(string(data))))
+		} else if !os.IsNotExist(err) {
+			t.Error(err)
+		}
+
+		// Tests overwrite or remove service.pid. Remember each wrapper that
+		// started a runner, plus a replacement still starting at cleanup.
+		script := filepath.Join(home, ".agentflow-runner", "run-service.sh")
+		parents, _ := os.ReadFile(started)
+		current, _ := os.ReadFile(filepath.Join(home, ".agentflow-runner", "service.pid"))
+		seen := map[int]bool{}
+		for _, field := range strings.Fields(string(parents) + "\n" + string(current)) {
+			pid, err := strconv.Atoi(field)
+			if err != nil || pid <= 1 || seen[pid] {
+				continue
+			}
+			seen[pid] = true
+			args, err := exec.Command("ps", "-ww", "-p", strconv.Itoa(pid), "-o", "args=").Output()
+			shell, path, _ := strings.Cut(strings.TrimSpace(string(args)), " ")
+			if err != nil || filepath.Base(shell) != "bash" || path != script {
+				continue
+			}
+			if wrapper, err := os.FindProcess(pid); err == nil {
+				_ = wrapper.Signal(syscall.SIGTERM)
+				_ = wrapper.Release()
+			}
+		}
 	})
 	fakeBin := filepath.Join(home, "fake-bin")
 	if err := os.MkdirAll(fakeBin, 0o755); err != nil {
@@ -328,7 +359,15 @@ func installBindCLIWithoutSystemd(t *testing.T, crontabScript string) (string, s
 	}
 	cronFile := filepath.Join(home, "crontab")
 	for name, body := range map[string]string{
-		"uname": "#!/bin/sh\ncase \"$1\" in -s) echo Linux ;; -m) echo x86_64 ;; *) echo Linux ;; esac\n",
+		"pkill": `#!/bin/sh
+if [ "$#" != 2 ] || [ "$1" != -P ]; then
+  echo rejected >> "$HOME/unexpected-pkill"
+fi
+exit 1
+`,
+		"pgrep":  "#!/bin/sh\nexit 1\n",
+		"docker": "#!/bin/sh\nexit 1\n",
+		"uname":  "#!/bin/sh\ncase \"$1\" in -s) echo Linux ;; -m) echo x86_64 ;; *) echo Linux ;; esac\n",
 		"curl": `#!/bin/sh
 case "$*" in
   *agentflow-gate-mcp*)
@@ -383,7 +422,7 @@ exit 22
 	}
 	deadline := time.Now().Add(5 * time.Second)
 	for {
-		if body, readErr := os.ReadFile(marker); readErr == nil && strings.Contains(string(body), "started") {
+		if body, readErr := os.ReadFile(started); readErr == nil && len(body) > 0 {
 			break
 		}
 		if time.Now().After(deadline) {
