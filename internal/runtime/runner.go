@@ -247,7 +247,9 @@ func (r *ExecutorRunner) Run(ctx context.Context, sb Sandbox, invocationID strin
 		return clipExecutorOutput(output), err
 	}
 	if output != "" {
-		if command.codexSOP != nil {
+		// A dsh text frame can precede more tool or model work. Until its
+		// final frame arrives, keep the exit error alongside partial output.
+		if command.codexSOP != nil || (ex.Kind == AgentCLIDeepSeek && !adapter.Finished()) {
 			return clipExecutorOutput(output), err
 		}
 		return clipExecutorOutput(output), nil
