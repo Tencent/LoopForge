@@ -1395,12 +1395,8 @@ assert.equal(state.obsUserFilter, '7');
 state.obsUserFilterReady=false;state.obsUserFilter='';state.obsScope='project';
 ensureObsUserFilter();
 assert.equal(state.obsUserFilter, '', 'project dimension must not default to current user');
-assert.ok(code.includes("api('/api/analytics'+analyticsQuery"));
-assert.ok(code.includes("obsScope()==='user'&&state.obsUserFilter"));
-assert.ok(code.includes('grain='));
-assert.ok(code.includes('crossProject'));
 assert.ok(!code.includes('function obsQuality('));
-eval(code.slice(code.indexOf('function obsTrendGrain(){'), code.indexOf('function ensureObsUserFilter')));
+eval(code.slice(code.indexOf('function obsScope(){'), code.indexOf('function ensureObsUserFilter')));
 function formatTokens(n){return String(n)}
 function escapeHTML(s){return String(s)}
 function lfT(zh){return zh}
@@ -1430,7 +1426,32 @@ const scoped=obsScopedView();
 assert.equal(scoped.total, 1);
 assert.equal(scoped.tokens, 100);
 assert.equal(scoped.demo.humanInterventions, 0);
-assert.ok(!code.slice(code.indexOf('async function refreshObs(){'), code.indexOf('function runCost(')).includes("api('/api/runs"));
+// Exercise the request rather than matching the spelling of the export call.
+const requests=[];
+function api(path){requests.push(new URL(path,'http://localhost'));return {}}
+function projectQuery(){return '?projectId=project-a'}
+function obsTimeZone(){return 'UTC'}
+function renderObservability(){}
+const loader=code.slice(code.indexOf('function obsAnalyticsContext('),code.indexOf('function obsUserName(id){'));
+(async()=>{
+  state.obsTab='overview';state.obsTrendGrain='week';
+  const across=new URLSearchParams(eval(loader+'\nanalyticsQuery({crossProject:true})'));
+  assert.equal(across.has('projectId'),false);
+  assert.equal(across.has('dashboard'),false);
+  await eval(loader+'\nrefreshObs()');
+  state.obsScope='user';state.obsUserFilter='7';state.obsTab='delivery';
+  await eval(loader+'\nrefreshObs()');
+  assert.deepEqual(requests.map(r=>r.pathname),['/api/analytics','/api/analytics']);
+  const [overview,delivery]=requests.map(r=>r.searchParams);
+  assert.equal(overview.get('projectId'),'project-a');
+  assert.equal(overview.get('scope'),'overview');
+  assert.equal(overview.get('dashboard'),'1');
+  assert.equal(overview.get('grain'),'week');
+  assert.equal(overview.has('userId'),false);
+  assert.equal(delivery.has('projectId'),false);
+  assert.equal(delivery.has('scope'),false);
+  assert.equal(delivery.get('userId'),'7');
+})().catch(error=>{console.error(error);process.exitCode=1});
 `
 	out, err := exec.Command(node, "-e", script).CombinedOutput()
 	if err != nil {
