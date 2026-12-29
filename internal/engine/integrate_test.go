@@ -824,3 +824,62 @@ func TestIntegrateScheduledRunMultiRepository(t *testing.T) {
 		t.Fatalf("both repositories must integrate: %v", calls)
 	}
 }
+
+// Scheduled integration must stage by the same rules as an ordinary work
+// branch push: sources reach both remote branches, a local .env reaches none.
+func TestIntegrateScheduledRunSkipsExcludedFiles(t *testing.T) {
+	t.Parallel()
+	const source = "package app\nfunc Scheduled() {}"
+	for _, mode := range []string{"pending-work", "pending-merge"} {
+		t.Run(mode, func(t *testing.T) {
+			t.Parallel()
+			work, remote := setupIntegrateRepo(t)
+			if mode == "pending-merge" {
+				testGit(t, work, "checkout", "-q", "-b", "other")
+				testGit(t, work, "commit", "--allow-empty", "-qm", "other change")
+				testGit(t, work, "checkout", "-q", "feature/fix-issue-30")
+				testGit(t, work, "merge", "--no-ff", "--no-commit", "other")
+				testGit(t, work, "rev-parse", "--verify", "MERGE_HEAD")
+			}
+			for name, content := range map[string]string{"app.go": source + "\n", ".env": "APP_MODE=demo\n"} {
+				if err := os.WriteFile(filepath.Join(work, name), []byte(content), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			st, err := repo.OpenTest()
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(st.Close)
+			run := domain.Run{
+				ID: "run", Status: "running",
+				ExecutionContext: domain.TelemetryContext{ScheduleJobID: "job"},
+				Repository: domain.RepositoryContext{
+					RepositoryID: "repo", WorkBranch: "feature/fix-issue-30", IntegrateBranch: "agentflow/integration",
+				},
+				Nodes: map[string]*domain.NodeRun{},
+			}
+			if err := st.PutRun(run); err != nil {
+				t.Fatal(err)
+			}
+			e := New(st, runtime.NewManager(t.TempDir()))
+			e.runEnvMu.Lock()
+			e.runEnvs[run.ID] = &runEnvironment{sandbox: stubWorkspaceSandbox{workspace: work}}
+			e.runEnvMu.Unlock()
+			if rework, err := e.integrateScheduledRun(run.ID); err != nil || rework {
+				t.Fatalf("rework=%v err=%v", rework, err)
+			}
+			for _, branch := range []string{run.Repository.WorkBranch, run.Repository.IntegrateBranch} {
+				if got := testGit(t, remote, "show", branch+":app.go"); got != source {
+					t.Errorf("%s: app.go = %q", branch, got)
+				}
+				if got := testGit(t, remote, "ls-tree", "--name-only", branch, "--", ".env"); got != "" {
+					t.Errorf("%s: excluded file committed: %s", branch, got)
+				}
+			}
+			if got, err := os.ReadFile(filepath.Join(work, ".env")); err != nil || string(got) != "APP_MODE=demo\n" {
+				t.Errorf("local .env = %q, %v", got, err)
+			}
+		})
+	}
+}
