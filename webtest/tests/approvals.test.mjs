@@ -239,3 +239,103 @@ test('skip reasons keep route labels verbatim while naming upstream nodes', asyn
   assert.equal(texts.punctuationId, '上游Build Check 已跳过，因此跳过 Join');
   assert.equal(texts.punctuationPointer, '上游Build Check 的产物 classification 字段 /field；0 已跳过 未匹配条件 true；零点节点 已跳过，因此跳过 Join');
 });
+
+test('approval list refreshes preserve full gateResult instead of overwriting nodes with summary payloads', async (t) => {
+  const app = await loadApp();
+  t.after(app.close);
+
+  const summaryV1 = {
+    id: 'run-gate-cache', projectId: 'project-1', status: 'waiting', workflowId: 'flow-gate',
+    createdAt: '2026-12-15T07:00:00Z', updatedAt: '2026-12-15T07:30:00Z', artifactCount: 1,
+    executionContext: { responsibleUserId: 7, projectId: 'project-1' },
+    // Matches publicRun(..., summary=true): workflowSnapshot.id present, nodes/artifacts/gateResult stripped.
+    workflowSnapshot: { id: 'flow-gate', name: '交付 LOOP' },
+    nodes: {
+      reconcile: {
+        nodeId: 'reconcile', status: 'waiting_approval', attempt: 1, reworkCount: 0,
+        error: 'agent requested human confirmation: 缺少可写仓库配置',
+      },
+    },
+  };
+  const fullV1 = {
+    ...summaryV1,
+    workflowSnapshot: {
+      id: 'flow-gate', name: '交付 LOOP', version: 1, revision: 1,
+      nodes: [{ id: 'reconcile', name: '复跑收敛与方案对照', type: 'agent' }], edges: [],
+    },
+    artifacts: [{ id: 'art-1', nodeId: 'reconcile', name: 'review-reconcile', path: 'review-reconcile.md', attempt: 1 }],
+    nodes: {
+      reconcile: {
+        nodeId: 'reconcile', status: 'waiting_approval', attempt: 1, reworkCount: 0,
+        error: 'agent requested human confirmation: 缺少可写仓库配置',
+        gateResult: {
+          decision: 'human',
+          actionRequired: '先看 review-reconcile.md，再补充可写仓库并重跑当前节点。',
+          summary: '背景与现状已整理完毕，当前等待补充仓库登记。',
+          reason: '详细判断依据',
+          findings: [{ title: '必看文档：review-reconcile.md', evidence: '核对第 1 节' }],
+        },
+      },
+    },
+  };
+  const summaryV2 = {
+    ...summaryV1,
+    updatedAt: '2026-12-15T07:35:00Z',
+  };
+  const fullV2 = {
+    ...fullV1,
+    updatedAt: '2026-12-15T07:35:00Z',
+    nodes: {
+      reconcile: {
+        ...fullV1.nodes.reconcile,
+        gateResult: {
+          ...fullV1.nodes.reconcile.gateResult,
+          actionRequired: '更新后的确认提示：请复核最新改动。',
+        },
+      },
+    },
+  };
+
+  let currentSummary = summaryV1;
+  let currentFull = fullV1;
+  let detailCalls = 0;
+  app.router.get('/api/runs', () => [currentSummary]);
+  app.router.get('/api/runs/run-gate-cache', () => {
+    detailCalls += 1;
+    return currentFull;
+  });
+  app.router.get('/api/tasks', []);
+  app.router.get('/api/issues', []);
+  app.evaluate(`state.currentUser={id:7,loginName:'reviewer'};state.data.runs=[];state.data.tasks=[];state.data.issues=[];`);
+
+  // First load fetches full run detail and shows gateResult fields.
+  await app.evaluate(`renderApprovals(false)`);
+  let text = app.document.querySelector('#approvalList .ap-card').textContent;
+  assert.equal(detailCalls, 1);
+  assert.match(text, /先看 review-reconcile\.md/);
+  assert.match(text, /背景与现状已整理完毕/);
+  assert.match(text, /必看文档：review-reconcile\.md/);
+  assert.doesNotMatch(text, /请核对交付物和依据，再决定下一步。/);
+
+  // Second load gets stripped summary with identical updatedAt: must reuse cache AND keep gateResult.
+  await app.evaluate(`renderApprovals(false)`);
+  text = app.document.querySelector('#approvalList .ap-card').textContent;
+  assert.equal(detailCalls, 1);
+  assert.match(text, /先看 review-reconcile\.md/);
+  assert.match(text, /背景与现状已整理完毕/);
+  assert.doesNotMatch(text, /请核对交付物和依据，再决定下一步。/);
+
+  // Background refresh after summary list update with same updatedAt must also keep gateResult.
+  await app.evaluate(`renderApprovals(true)`);
+  text = app.document.querySelector('#approvalList .ap-card').textContent;
+  assert.equal(detailCalls, 1);
+  assert.match(text, /先看 review-reconcile\.md/);
+
+  // When updatedAt advances, must re-fetch full run detail and render updated actionRequired.
+  currentSummary = summaryV2;
+  currentFull = fullV2;
+  await app.evaluate(`renderApprovals(false)`);
+  text = app.document.querySelector('#approvalList .ap-card').textContent;
+  assert.equal(detailCalls, 2);
+  assert.match(text, /更新后的确认提示：请复核最新改动。/);
+});

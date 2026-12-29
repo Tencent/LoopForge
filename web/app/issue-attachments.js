@@ -572,6 +572,136 @@ function enhanceMarkdownHtmlBlocks(root) {
       setShowing(true);
     }
   });
+  enhanceMarkdownMermaidBlocks(root);
+}
+
+function parseMarkdownMermaidBlockMeta(dataLang) {
+  const raw = String(dataLang || '').trim();
+  if (!raw) return null;
+  const parts = raw.split(/\s+/);
+  const lang = (parts[0] || '').toLowerCase();
+  if (lang !== 'mermaid') return null;
+  let filename = '';
+  for (const part of parts.slice(1)) {
+    const match = part.match(/^(?:filename|file|title)=["']?([^"']+)["']?$/i);
+    if (match && match[1]) {
+      filename = match[1].trim();
+      break;
+    }
+  }
+  return { lang, filename };
+}
+
+let markdownMermaidDiagramSeq = 0;
+
+// 将 Markdown 渲染结果中的 ```mermaid 代码块增强为内嵌 Mermaid 图表，并保留源码切换与降级显示。
+function enhanceMarkdownMermaidBlocks(root, opts = {}) {
+  if (!root || typeof root.querySelectorAll !== 'function') return;
+  const loadRenderer = typeof opts.loadRenderer === 'function'
+    ? opts.loadRenderer
+    : () => import('/chatbot/render-diagram.js');
+  root.querySelectorAll('.md-code-block[data-lang]').forEach(block => {
+    const meta = parseMarkdownMermaidBlockMeta(block.dataset.lang);
+    if (!meta) return;
+    if (block.dataset.mermaidEnhanced === '1') return;
+    block.dataset.mermaidEnhanced = '1';
+    const pre = block.querySelector('pre');
+    const codeEl = pre?.querySelector('code');
+    const source = codeEl?.textContent || '';
+    if (!source.trim()) return;
+
+    block.classList.add('is-mermaid');
+    const heading = block.previousElementSibling?.matches?.('h1,h2,h3,h4,h5,h6')
+      ? block.previousElementSibling.textContent.trim()
+      : '';
+    const title = meta.filename || heading || reqAttText('架构图', 'Diagram');
+    const label = meta.filename ? `Mermaid · ${meta.filename}` : 'Mermaid';
+
+    let header = block.querySelector('.md-code-header');
+    if (!header) {
+      header = document.createElement('div');
+      header.className = 'md-code-header';
+      header.innerHTML = `<span class="md-code-lang">${escapeHTML(label)}</span>`;
+      block.prepend(header);
+    } else {
+      const langEl = header.querySelector('.md-code-lang');
+      if (langEl) langEl.textContent = label;
+    }
+
+    const actions = document.createElement('div');
+    actions.className = 'md-html-actions';
+    const toggleBtn = document.createElement('button');
+    toggleBtn.type = 'button';
+    toggleBtn.className = 'md-html-btn is-active';
+    toggleBtn.textContent = reqAttText('查看源码', 'View source');
+    actions.append(toggleBtn);
+    const copyBtn = header.querySelector('.md-code-copy');
+    if (copyBtn) header.insertBefore(actions, copyBtn);
+    else header.appendChild(actions);
+
+    const figure = document.createElement('figure');
+    figure.className = 'artifact-mermaid';
+    figure.setAttribute('data-i18n-skip', '');
+    const status = document.createElement('span');
+    status.className = 'artifact-mermaid-status';
+    status.setAttribute('role', 'status');
+    status.textContent = reqAttText('正在绘制图表…', 'Rendering diagram…');
+    figure.appendChild(status);
+    block.appendChild(figure);
+
+    let showingDiagram = true;
+    const setShowingDiagram = next => {
+      showingDiagram = !!next;
+      toggleBtn.textContent = showingDiagram
+        ? reqAttText('查看源码', 'View source')
+        : reqAttText('查看图表', 'View diagram');
+      toggleBtn.classList.toggle('is-active', showingDiagram);
+      figure.hidden = !showingDiagram;
+      if (pre) pre.hidden = showingDiagram;
+    };
+    toggleBtn.onclick = () => setShowingDiagram(!showingDiagram);
+    setShowingDiagram(true);
+
+    const diagramId = `artifact-diagram-${++markdownMermaidDiagramSeq}`;
+    Promise.resolve()
+      .then(() => loadRenderer())
+      .then(mod => {
+        if (!mod || typeof mod.renderDiagram !== 'function') {
+          throw new Error('renderDiagram unavailable');
+        }
+        return mod.renderDiagram(diagramId, source);
+      })
+      .then(async svg => {
+        if (!block.isConnected || !svg) return;
+        const img = new Image();
+        img.alt = title;
+        img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg);
+        if (typeof img.decode === 'function') {
+          try { await img.decode(); } catch {}
+        }
+        if (!block.isConnected) return;
+        if (typeof DOMParser === 'function') {
+          const parsed = new DOMParser().parseFromString(svg, 'image/svg+xml');
+          const box = parsed?.documentElement?.viewBox?.baseVal;
+          if (box && box.width > 0 && box.height > 0) {
+            img.width = Math.ceil(box.width);
+            img.height = Math.ceil(box.height);
+            img.style.minWidth = `${Math.min(Math.ceil(box.width * 0.85), 960)}px`;
+          }
+        }
+        figure.replaceChildren(img);
+      })
+      .catch(() => {
+        if (!block.isConnected) return;
+        status.className = 'artifact-mermaid-error';
+        status.textContent = reqAttText('图表未能渲染，已保留源码供核对。', 'Could not render diagram; source is shown below.');
+        figure.replaceChildren(status);
+        figure.hidden = false;
+        if (pre) pre.hidden = false;
+        showingDiagram = false;
+        toggleBtn.hidden = true;
+      });
+  });
 }
 
 const reqAttText = (zh, en) => (typeof lfT === 'function' ? lfT(zh, en) : zh);
