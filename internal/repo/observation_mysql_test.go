@@ -7,6 +7,7 @@ import (
 
 	"gorm.io/driver/mysql"
 	"gorm.io/gorm"
+	"gorm.io/gorm/logger"
 )
 
 // Exercise missing, partially migrated and fully migrated schemas without
@@ -18,7 +19,7 @@ func TestMySQLObservationColumns(t *testing.T) {
 	}
 	// The application Open path runs incremental DDL. Keep the entire
 	// fixture on one connection so its temporary tables shadow real ones.
-	db, err := gorm.Open(mysql.Open(dsn), &gorm.Config{})
+	db, err := gorm.Open(mysql.Open(dsn), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -28,7 +29,9 @@ func TestMySQLObservationColumns(t *testing.T) {
 	}
 	defer pool.Close()
 	if err := db.Connection(func(conn *gorm.DB) error {
-		checkMySQLObservationColumns(t, newStore(conn))
+		// Isolate query errors like the normal store (the missing-column
+		// checks deliberately fail before falling back to JSON expressions).
+		checkMySQLObservationColumns(t, newStore(conn.Session(&gorm.Session{NewDB: true})))
 		return nil
 	}); err != nil {
 		t.Fatal(err)
