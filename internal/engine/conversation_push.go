@@ -66,6 +66,7 @@ func (e *Engine) PushConversationWorkspace(ctx context.Context, runID string, re
 		return nil, errors.New(reason)
 	}
 	heads := []domain.RunnerWorkBranchHead{}
+	var states []domain.RunnerWorkBranchState
 	for _, rc := range repositories {
 		ctx := withRepositoryGit(ctx, rc)
 		dir := repositoryWorkspacePath(root, rc)
@@ -73,12 +74,15 @@ func (e *Engine) PushConversationWorkspace(ctx context.Context, runID string, re
 			continue
 		}
 		if err := gitwork.RequireOnWorkBranch(ctx, dir, rc.WorkBranch); err != nil {
+			e.recordWorkBranchStatesList(run.ID, states)
 			return heads, fmt.Errorf("%s: %w", rc.Name, err)
 		}
 		if err := applyWorkspaceGitAuth(ctx, dir); err != nil {
+			e.recordWorkBranchStatesList(run.ID, states)
 			return heads, err
 		}
 		if err := applyWorkspaceGitIdentity(ctx, dir); err != nil {
+			e.recordWorkBranchStatesList(run.ID, states)
 			return heads, err
 		}
 		ensureGitIdentity(ctx, dir)
@@ -90,24 +94,37 @@ func (e *Engine) PushConversationWorkspace(ctx context.Context, runID string, re
 			head, err = gitwork.PushWorkBranch(ctx, dir, rc.WorkBranch, message)
 		}
 		if err != nil {
+			e.recordWorkBranchStatesList(run.ID, states)
 			return heads, explainGitAuthFailure(fmt.Errorf("%s: git push %s: %w", rc.Name, rc.WorkBranch, err), true)
 		}
 		if head == "" {
 			head, _ = gitwork.RevParse(ctx, dir, "HEAD")
 		}
+		if rc.CreateNewWorkBranch && strings.TrimSpace(head) != "" {
+			states = append(states, domain.RunnerWorkBranchState{
+				RepositoryID:          rc.RepositoryID,
+				Dir:                   normalizeRepoDir(rc.WorkspaceDir),
+				WorkBranch:            strings.TrimSpace(rc.WorkBranch),
+				WorkBranchEstablished: true,
+				WorkBranchHead:        strings.TrimSpace(head),
+			})
+		}
 		entry := domain.RunnerWorkBranchHead{RepositoryID: rc.RepositoryID, Name: rc.Name, WorkBranch: rc.WorkBranch, Head: head}
 		if sharedTarget != "" {
 			merged, conflicts, mergeErr := gitwork.MergeWorkIntoSharedBranch(ctx, dir, rc.WorkBranch, sharedTarget)
 			if mergeErr != nil {
+				e.recordWorkBranchStatesList(run.ID, states)
 				return heads, explainGitAuthFailure(fmt.Errorf("%s: 直推 %s: %w", rc.Name, sharedTarget, mergeErr), true)
 			}
 			if len(conflicts) > 0 {
+				e.recordWorkBranchStatesList(run.ID, states)
 				return heads, fmt.Errorf("%s: 合并 %s 进 %s 有冲突，没有推送：%s", rc.Name, rc.WorkBranch, sharedTarget, strings.Join(conflicts, ", "))
 			}
 			entry.SharedBranch, entry.SharedHead = sharedTarget, merged
 		}
 		heads = append(heads, entry)
 	}
+	e.recordWorkBranchStatesList(run.ID, states)
 	e.observeConversationPush(run.ID, heads, "")
 	return heads, nil
 }
@@ -169,6 +186,7 @@ func (e *Engine) pushConversationOnRunner(ctx context.Context, runnerID string, 
 	if err != nil {
 		return nil, err
 	}
+	e.recordWorkBranchStates(run.ID, final.Outputs)
 	if final.Status != domain.RunnerTaskSuccess {
 		msg := strings.TrimSpace(final.Error)
 		if msg == "" {
@@ -181,6 +199,9 @@ func (e *Engine) pushConversationOnRunner(ctx context.Context, runnerID string, 
 		if err := json.Unmarshal([]byte(final.Result), &heads); err != nil {
 			return nil, fmt.Errorf("decode push result: %w", err)
 		}
+	}
+	if final.Outputs == nil || len(final.Outputs.WorkBranches) == 0 {
+		e.recordWorkBranchHeads(run.ID, heads)
 	}
 	e.observeConversationPush(run.ID, heads, runnerID)
 	return heads, nil

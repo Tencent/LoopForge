@@ -2,6 +2,7 @@ package runner
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -150,5 +151,233 @@ func TestExplicitBaseBranchCreatesFromReleaseHead(t *testing.T) {
 	repository := &domain.RunnerRepository{CloneURL: remote, Ref: "tag-only", WorkBranch: "fix/issue", ExplicitBaseBranch: true, CreateNewWorkBranch: true}
 	if err := checkoutRepositoryForPreparation(context.Background(), t.TempDir(), repository, false); err == nil || !strings.Contains(err.Error(), "tag-only") {
 		t.Fatalf("a Git tag must not be accepted as a base branch: %v", err)
+	}
+}
+
+func TestCheckoutSameRunPushedBranchOnFreshAndCachedCheckouts(t *testing.T) {
+	remote := bareRemoteWithBaseline(t)
+	firstWS := t.TempDir()
+	inv := &domain.RunnerInvocation{
+		Repositories: []domain.RunnerRepository{{
+			RepositoryID:        "repo-a",
+			Name:                "app",
+			CloneURL:            remote,
+			Ref:                 "master",
+			WorkBranch:          "feature/same-run",
+			CreateNewWorkBranch: true,
+			ShallowClone:        true,
+			Dir:                 "app",
+		}},
+	}
+	initialHeads := snapshotWorkBranchHeads(inv)
+	if err := checkoutInvocationRepositories(context.Background(), firstWS, inv); err != nil {
+		t.Fatalf("initial checkout: %v", err)
+	}
+	if !inv.Repositories[0].WorkBranchEstablished {
+		t.Fatal("expected WorkBranchEstablished to be set after initial checkout")
+	}
+	appDir := filepath.Join(firstWS, "app")
+	if err := os.WriteFile(filepath.Join(appDir, "step1.txt"), []byte("from mr\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	runGitT(t, appDir, "add", "step1.txt")
+	runGitT(t, appDir, "-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-qm", "step1")
+	firstSHA := runGitT(t, appDir, "rev-parse", "HEAD")
+	runGitT(t, appDir, "push", "-u", "-q", "origin", "feature/same-run")
+
+	// Advance master remotely so resuming must check out the pushed branch head, not base.
+	advanceCheckoutRemote(t, remote)
+
+	// Collect outputs even when ReportOutputs is false (e.g. failure after push).
+	out := applyWorkBranchOutputs(firstWS, inv, initialHeads, collectTaskOutputs(firstWS, inv))
+	if out == nil || len(out.WorkBranches) != 1 {
+		t.Fatalf("expected 1 work-branch state, got %+v", out)
+	}
+	gotState := out.WorkBranches[0]
+	if !gotState.WorkBranchEstablished || gotState.WorkBranchHead != firstSHA || gotState.Dir != "app" || gotState.WorkBranch != "feature/same-run" {
+		t.Fatalf("unexpected work-branch state: %+v (want sha %s)", gotState, firstSHA)
+	}
+
+	// Downstream node runs on a brand-new checkout missing local refs/heads/feature/same-run.
+	for _, attempt := range []string{"fresh-deliver", "retry-deliver"} {
+		deliverWS := t.TempDir()
+		deliverInv := &domain.RunnerInvocation{
+			Repositories: []domain.RunnerRepository{{
+				RepositoryID:          "repo-a",
+				Name:                  "app",
+				CloneURL:              remote,
+				Ref:                   "master",
+				WorkBranch:            "feature/same-run",
+				CreateNewWorkBranch:   true,
+				WorkBranchEstablished: gotState.WorkBranchEstablished,
+				WorkBranchHead:        gotState.WorkBranchHead,
+				ShallowClone:          true,
+				Dir:                   "app",
+			}},
+		}
+		deliverInitial := snapshotWorkBranchHeads(deliverInv)
+		if err := checkoutInvocationRepositories(context.Background(), deliverWS, deliverInv); err != nil {
+			t.Fatalf("%s checkout failed: %v", attempt, err)
+		}
+		deliverDir := filepath.Join(deliverWS, "app")
+		if branch := runGitT(t, deliverDir, "branch", "--show-current"); branch != "feature/same-run" {
+			t.Fatalf("%s branch = %q", attempt, branch)
+		}
+		if head := runGitT(t, deliverDir, "rev-parse", "HEAD"); head != firstSHA {
+			t.Fatalf("%s HEAD = %q, want %q", attempt, head, firstSHA)
+		}
+		// Without a new push, unchanged HEAD is omitted so parallel siblings cannot regress a newer head.
+		unchanged := collectWorkBranchStates(deliverWS, deliverInv, deliverInitial)
+		if len(unchanged) != 1 || unchanged[0].WorkBranchHead != "" {
+			t.Fatalf("%s expected empty WorkBranchHead when unchanged, got %+v", attempt, unchanged)
+		}
+	}
+
+	// Cached checkout missing the local branch resumes cleanly with matching provenance.
+	cachedWS := t.TempDir()
+	runGitT(t, cachedWS, "clone", "-q", "--single-branch", "-b", "master", remote, ".")
+	cachedRepo := &domain.RunnerRepository{
+		RepositoryID:          "repo-a",
+		Name:                  "app",
+		CloneURL:              remote,
+		Ref:                   "master",
+		WorkBranch:            "feature/same-run",
+		CreateNewWorkBranch:   true,
+		WorkBranchEstablished: true,
+		WorkBranchHead:        firstSHA,
+	}
+	if err := checkoutRepositoryForPreparation(context.Background(), cachedWS, cachedRepo, false); err != nil {
+		t.Fatalf("cached checkout with matching provenance failed: %v", err)
+	}
+	if head := runGitT(t, cachedWS, "rev-parse", "HEAD"); head != firstSHA {
+		t.Fatalf("cached HEAD = %q, want %q", head, firstSHA)
+	}
+
+	// Pushing a second commit advances the reported head.
+	if err := os.WriteFile(filepath.Join(cachedWS, "step2.txt"), []byte("from deliver\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	runGitT(t, cachedWS, "add", "step2.txt")
+	runGitT(t, cachedWS, "-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-qm", "step2")
+	secondSHA := runGitT(t, cachedWS, "rev-parse", "HEAD")
+	runGitT(t, cachedWS, "push", "-q", "origin", "feature/same-run")
+	advancedInv := &domain.RunnerInvocation{Repositories: []domain.RunnerRepository{*cachedRepo}}
+	advanced := collectWorkBranchStates(cachedWS, advancedInv, []string{firstSHA})
+	if len(advanced) != 1 || advanced[0].WorkBranchHead != secondSHA {
+		t.Fatalf("expected advanced head %s, got %+v", secondSHA, advanced)
+	}
+
+	// PreserveCheckout with missing local branch also honors provenance.
+	preserveWS := t.TempDir()
+	runGitT(t, preserveWS, "clone", "-q", remote, ".")
+	preserveCtx := gitwork.WithWorkspaceExecutor(context.Background(), func(_ context.Context, dir string, command gitwork.WorkspaceCommand) (string, error) {
+		return gitwork.RunWorkspaceCommand(context.Background(), dir, command)
+	})
+	preserveRepo := *cachedRepo
+	preserveRepo.PreserveCheckout = true
+	preserveRepo.WorkBranchHead = secondSHA
+	if err := checkoutRepositoryForPreparation(preserveCtx, preserveWS, &preserveRepo, false); err != nil {
+		t.Fatalf("preserve checkout failed: %v", err)
+	}
+	if head := runGitT(t, preserveWS, "rev-parse", "HEAD"); head != secondSHA {
+		t.Fatalf("preserve HEAD = %q, want %q", head, secondSHA)
+	}
+
+	// Diverged remote SHA fails closed without attaching.
+	divergedRepo := *cachedRepo
+	divergedRepo.WorkBranchHead = firstSHA // remote is now at secondSHA
+	divergedWS := t.TempDir()
+	if err := checkoutRepositoryForPreparation(context.Background(), divergedWS, &divergedRepo, false); !errors.Is(err, gitwork.ErrWorkBranchDiverged) {
+		t.Fatalf("diverged checkout error = %v, want ErrWorkBranchDiverged", err)
+	}
+	if branch := runGitT(t, divergedWS, "branch", "--show-current"); branch == divergedRepo.WorkBranch {
+		t.Fatal("diverged checkout attached to work branch")
+	}
+
+	// Empty WorkBranchHead (legacy runner) fails closed with ErrWorkBranchExists.
+	legacyRepo := *cachedRepo
+	legacyRepo.WorkBranchHead = ""
+	if err := checkoutRepositoryForPreparation(context.Background(), t.TempDir(), &legacyRepo, false); !errors.Is(err, gitwork.ErrWorkBranchExists) {
+		t.Fatalf("empty WorkBranchHead error = %v, want ErrWorkBranchExists", err)
+	}
+}
+
+func TestCheckoutMultiRepoPartialPushPreservesEstablishedRepo(t *testing.T) {
+	remoteA := bareRemoteWithBaseline(t)
+	remoteB := bareRemoteWithBaseline(t)
+
+	// Push repo A's branch as part of this run.
+	pubA := t.TempDir()
+	runGitT(t, pubA, "clone", "-q", remoteA, ".")
+	runGitT(t, pubA, "checkout", "-q", "-b", "feature/multi")
+	runGitT(t, pubA, "-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "--allow-empty", "-qm", "repo-a")
+	shaA := runGitT(t, pubA, "rev-parse", "HEAD")
+	runGitT(t, pubA, "push", "-q", "origin", "feature/multi")
+
+	// Externally create a colliding branch on repo B.
+	pubB := t.TempDir()
+	runGitT(t, pubB, "clone", "-q", remoteB, ".")
+	runGitT(t, pubB, "checkout", "-q", "-b", "feature/multi")
+	runGitT(t, pubB, "-c", "user.name=Other", "-c", "user.email=other@example.com", "commit", "--allow-empty", "-qm", "external-b")
+	runGitT(t, pubB, "push", "-q", "origin", "feature/multi")
+
+	workspace := t.TempDir()
+	inv := &domain.RunnerInvocation{
+		Repositories: []domain.RunnerRepository{
+			{RepositoryID: "repo-a", Name: "a", CloneURL: remoteA, Ref: "master", WorkBranch: "feature/multi", CreateNewWorkBranch: true, WorkBranchEstablished: true, WorkBranchHead: shaA, Dir: "a"},
+			{RepositoryID: "repo-b", Name: "b", CloneURL: remoteB, Ref: "master", WorkBranch: "feature/multi", CreateNewWorkBranch: true, Dir: "b"},
+		},
+	}
+	err := checkoutInvocationRepositories(context.Background(), workspace, inv)
+	if !errors.Is(err, gitwork.ErrWorkBranchExists) {
+		t.Fatalf("expected repo-b collision error, got %v", err)
+	}
+	if !inv.Repositories[0].WorkBranchEstablished || inv.Repositories[1].WorkBranchEstablished {
+		t.Fatalf("unexpected established flags: repoA=%t repoB=%t", inv.Repositories[0].WorkBranchEstablished, inv.Repositories[1].WorkBranchEstablished)
+	}
+	if head := runGitT(t, filepath.Join(workspace, "a"), "rev-parse", "HEAD"); head != shaA {
+		t.Fatalf("repo-a HEAD = %q, want %q", head, shaA)
+	}
+	states := collectWorkBranchStates(workspace, inv, nil)
+	if len(states) != 1 || states[0].RepositoryID != "repo-a" || states[0].WorkBranchHead != shaA {
+		t.Fatalf("unexpected partial provenance states: %+v", states)
+	}
+}
+
+func TestSyncTaskWorkBranchesReportsCreateProvenanceOnPartialFailure(t *testing.T) {
+	remoteA := bareRemoteWithBaseline(t)
+	remoteB := bareRemoteWithBaseline(t)
+	workspace := t.TempDir()
+	dirA := filepath.Join(workspace, "a")
+	dirB := filepath.Join(workspace, "b")
+	runGitT(t, workspace, "clone", "-q", remoteA, dirA)
+	runGitT(t, dirA, "checkout", "-q", "-b", "feature/sync")
+	if err := os.WriteFile(filepath.Join(dirA, "a.txt"), []byte("a\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	runGitT(t, dirA, "add", "a.txt")
+	runGitT(t, dirA, "-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-qm", "a")
+	shaA := runGitT(t, dirA, "rev-parse", "HEAD")
+
+	// Repo B has changes on the wrong branch, so RequireOnWorkBranch fails after Repo A pushes.
+	runGitT(t, workspace, "clone", "-q", remoteB, dirB)
+	if err := os.WriteFile(filepath.Join(dirB, "b.txt"), []byte("b\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	inv := &domain.RunnerInvocation{
+		Repositories: []domain.RunnerRepository{
+			{RepositoryID: "repo-a", Name: "a", CloneURL: remoteA, Ref: "master", WorkBranch: "feature/sync", CreateNewWorkBranch: true, SyncWorkBranch: true, Dir: "a"},
+			{RepositoryID: "repo-b", Name: "b", CloneURL: remoteB, Ref: "master", WorkBranch: "feature/sync", CreateNewWorkBranch: true, SyncWorkBranch: true, Dir: "b"},
+		},
+	}
+	heads, states, err := syncTaskWorkBranchesWithState(context.Background(), workspace, inv, true, "sync")
+	if err == nil {
+		t.Fatal("expected repo-b push failure")
+	}
+	if len(heads) != 1 || heads[0].Head != shaA {
+		t.Fatalf("heads = %+v, want repo-a %s", heads, shaA)
+	}
+	if len(states) != 1 || !states[0].WorkBranchEstablished || states[0].WorkBranchHead != shaA || states[0].Dir != "a" {
+		t.Fatalf("states = %+v, want repo-a %s", states, shaA)
 	}
 }

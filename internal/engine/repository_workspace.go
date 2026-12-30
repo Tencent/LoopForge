@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -55,10 +56,11 @@ func repositoryWorkspaceDirs(workspace string, repositories []domain.RepositoryC
 }
 
 // prepareRepositories checks out every run repository into its WorkspaceDir
-// (a first-level sub-directory of the run workspace).
+// (a first-level sub-directory of the run workspace). It updates each entry's
+// WorkBranchEstablished provenance in place once checkout succeeds.
 func prepareRepositories(ctx context.Context, workspace string, repositories []domain.RepositoryContext, preserveCheckout ...bool) error {
 	ctx = gitwork.WithWorkspaceCheckoutRoot(ctx, workspace)
-	prepare := prepareRepository
+	prepare := prepareRepositoryState
 	if len(preserveCheckout) > 0 && preserveCheckout[0] {
 		if !gitwork.HasWorkspaceExecutor(ctx) {
 			return fmt.Errorf("shared checkout preparation requires the LOOP sandbox")
@@ -71,9 +73,10 @@ func prepareRepositories(ctx context.Context, workspace string, repositories []d
 	return gitwork.PrepareCheckouts(ctx, workspace, repositories, func(ctx context.Context, i int) error {
 		rc := repositories[i]
 		dir := repositoryWorkspacePath(workspace, rc)
-		if err := prepare(ctx, dir, rc); err != nil {
+		if err := prepare(ctx, dir, &rc); err != nil {
 			return fmt.Errorf("repository %s: %w", rc.Name, err)
 		}
+		repositories[i] = rc
 		return nil
 	})
 }
@@ -85,8 +88,8 @@ func repositoryCheckoutRemote(repository domain.RepositoryContext) string {
 	return strings.TrimSpace(repository.LocalPath)
 }
 
-func prepareSharedRepository(ctx context.Context, dir string, repository domain.RepositoryContext) error {
-	existing, err := gitwork.ExistingSOPCheckout(ctx, dir, repositoryCheckoutRemote(repository))
+func prepareSharedRepository(ctx context.Context, dir string, repository *domain.RepositoryContext) error {
+	existing, err := gitwork.ExistingSOPCheckout(ctx, dir, repositoryCheckoutRemote(*repository))
 	if err != nil {
 		return err
 	}
@@ -96,9 +99,9 @@ func prepareSharedRepository(ctx context.Context, dir string, repository domain.
 		}
 	}
 	if !existing || repository.RequireExistingWorkBranch {
-		return prepareRepository(ctx, dir, repository)
+		return prepareRepositoryState(ctx, dir, repository)
 	}
-	ctx = withRepositoryGit(ctx, repository)
+	ctx = withRepositoryGit(ctx, *repository)
 	if err := applyWorkspaceGitAuth(ctx, dir); err != nil {
 		return err
 	}
@@ -107,7 +110,7 @@ func prepareSharedRepository(ctx context.Context, dir string, repository domain.
 	}
 	if repository.CreateNewWorkBranch {
 		if _, created := gitRevParse(ctx, dir, "refs/heads/"+repository.WorkBranch); !created {
-			if err := gitwork.RequireNewRemoteWorkBranch(ctx, dir, repository.WorkBranch); err != nil {
+			if _, err := gitwork.EnsureNewOrEstablishedWorkBranch(ctx, dir, repository.WorkBranch, repository.WorkBranchEstablished, repository.WorkBranchHead); err != nil {
 				return err
 			}
 		}
@@ -115,7 +118,10 @@ func prepareSharedRepository(ctx context.Context, dir string, repository domain.
 	if err := gitwork.ContinueSOPCheckout(ctx, dir, repository.WorkBranch); err != nil {
 		return err
 	}
-	return gitwork.RecordBaselineContext(ctx, dir, repositoryBaseBranch(repository))
+	if repository.CreateNewWorkBranch {
+		repository.WorkBranchEstablished = true
+	}
+	return gitwork.RecordBaselineContext(ctx, dir, repositoryBaseBranch(*repository))
 }
 
 func repositoryBaseBranch(repository domain.RepositoryContext) string {
@@ -146,18 +152,22 @@ func shouldShallowClone(repository domain.RepositoryContext) bool {
 }
 
 func prepareRepository(ctx context.Context, workspace string, repository domain.RepositoryContext) error {
+	return prepareRepositoryState(ctx, workspace, &repository)
+}
+
+func prepareRepositoryState(ctx context.Context, workspace string, repository *domain.RepositoryContext) error {
 	if repository.RepositoryID == "" {
 		return nil
 	}
-	ctx = withRepositoryGit(ctx, repository)
-	if repository.RequireExistingWorkBranch && !existingDevelopmentBranch(repository) {
+	ctx = withRepositoryGit(ctx, *repository)
+	if repository.RequireExistingWorkBranch && !existingDevelopmentBranch(*repository) {
 		return fmt.Errorf("continuing an existing branch requires a development branch distinct from the main and integration branches")
 	}
 	if repository.CreateNewWorkBranch {
 		if repository.RequireExistingWorkBranch {
 			return fmt.Errorf("a work branch cannot both continue an existing branch and be newly created")
 		}
-		if !existingDevelopmentBranch(repository) {
+		if !existingDevelopmentBranch(*repository) {
 			return fmt.Errorf("creating a work branch requires a development branch name distinct from the main and integration branches")
 		}
 	}
@@ -191,7 +201,7 @@ func prepareRepository(ctx context.Context, workspace string, repository domain.
 		if repository.ExplicitBaseBranch {
 			return fmt.Errorf("基线分支 %q 需要 Git 仓库", repository.BaseBranch)
 		}
-		return prepareLocalSnapshotRepository(ctx, workspace, localPath, repository)
+		return prepareLocalSnapshotRepository(ctx, workspace, localPath, *repository)
 	}
 	remote := cloneURL
 	if remote == "" {
@@ -203,19 +213,19 @@ func prepareRepository(ctx context.Context, workspace string, repository domain.
 	if err := gitwork.ValidateRemoteURL(remote, true); err != nil {
 		return fmt.Errorf("git clone: %w", err)
 	}
-	baseBranch := repositoryBaseBranch(repository)
+	baseBranch := repositoryBaseBranch(*repository)
 	options := gitwork.CloneOptions{
 		SingleBranch: true,
-		Shallow:      shouldShallowClone(repository),
+		Shallow:      shouldShallowClone(*repository),
 	}
 	clone := func(branch string, useReference bool) error {
 		if useReference {
-			if cloned, err := cloneFromRepositoryCache(ctx, workspace, repository, branch, options); cloned || err != nil {
+			if cloned, err := cloneFromRepositoryCache(ctx, workspace, *repository, branch, options); cloned || err != nil {
 				return err
 			}
 		}
 		args := []string{"--no-hardlinks", "--branch", branch}
-		watch := cloneWatch(repository)
+		watch := cloneWatch(*repository)
 		if useReference && localIsGit && cloneURL != "" && localPath != cloneURL {
 			args = append(args, "--reference", localPath, "--dissociate")
 			// --dissociate repacks silently after the transfer; a large local
@@ -268,7 +278,7 @@ func prepareRepository(ctx context.Context, workspace string, repository domain.
 				if seedErr != nil {
 					return seedErr
 				}
-			} else if !shouldSeedIntegrateBranch(repository, baseBranch) {
+			} else if !shouldSeedIntegrateBranch(*repository, baseBranch) {
 				return err
 			} else {
 				if mk := reset(workspace); mk != nil {
@@ -323,7 +333,7 @@ func prepareRepository(ctx context.Context, workspace string, repository domain.
 		return fmt.Errorf("checkout base branch %s: %w", baseBranch, err)
 	}
 	if repository.WorkBranch != "" {
-		if err := fetchRepositoryWorkBranch(ctx, workspace, repository, options.Shallow); err != nil {
+		if err := fetchRepositoryWorkBranch(ctx, workspace, *repository, options.Shallow); err != nil {
 			return err
 		}
 		checkout := func() error { return checkoutWorkBranch(ctx, workspace, repository.WorkBranch, baseBranch, true) }
@@ -331,9 +341,9 @@ func prepareRepository(ctx context.Context, workspace string, repository domain.
 			checkout = func() error { return checkoutContinuedWorkBranch(ctx, workspace, repository.WorkBranch) }
 		}
 		if repository.CreateNewWorkBranch {
-			// A freshly cloned workspace is where a named branch is created, so this
-			// is the one place that must refuse an already existing remote branch.
-			checkout = func() error { return checkoutNewWorkBranch(ctx, workspace, repository.WorkBranch, "") }
+			// Create a fresh named branch, or resume it if this run already
+			// established and pushed the exact remote commit.
+			checkout = func() error { return checkoutNewWorkBranch(ctx, workspace, repository, "") }
 		}
 		if err := checkout(); err != nil {
 			return err
@@ -457,7 +467,7 @@ func resetCloneDestination(workspace string) error {
 	return nil
 }
 
-func resumeRepository(ctx context.Context, workspace string, repository domain.RepositoryContext) error {
+func resumeRepository(ctx context.Context, workspace string, repository *domain.RepositoryContext) error {
 	if err := applyWorkspaceGitAuth(ctx, workspace); err != nil {
 		return err
 	}
@@ -470,7 +480,7 @@ func resumeRepository(ctx context.Context, workspace string, repository domain.R
 		}
 		_, _ = gitC(ctx, workspace, "remote", "set-url", "--", "origin", origin)
 	}
-	baseBranch := repositoryBaseBranch(repository)
+	baseBranch := repositoryBaseBranch(*repository)
 	if repository.IntegrateBranch != "" && repository.WorkBranch != "" {
 		branch, _ := gitC(ctx, workspace, "branch", "--show-current")
 		if strings.TrimSpace(branch) == repository.WorkBranch {
@@ -496,7 +506,7 @@ func resumeRepository(ctx context.Context, workspace string, repository domain.R
 				}
 			}
 			_, branchExists := gitRevParse(ctx, workspace, "refs/heads/"+strings.TrimSpace(repository.WorkBranch))
-			if err := fetchRepositoryWorkBranch(ctx, workspace, repository, shallow && !branchExists); err != nil {
+			if err := fetchRepositoryWorkBranch(ctx, workspace, *repository, shallow && !branchExists); err != nil {
 				return err
 			}
 		}
@@ -509,20 +519,23 @@ func resumeRepository(ctx context.Context, workspace string, repository domain.R
 			checkout = func() error { return checkoutContinuedWorkBranch(ctx, workspace, repository.WorkBranch) }
 		} else if repository.CreateNewWorkBranch {
 			// A local branch in this cached workspace is the one this run created
-			// (and may have pushed), so it is resumed. Without it the branch is
-			// still to be created here, and a same-named remote branch belongs to
-			// someone else: refuse it exactly as a fresh clone does.
+			// (and may have pushed), so it is resumed. Without it, only a remote
+			// head matching this run's recorded commit may be resumed; unestablished
+			// or diverged remote heads fail closed.
 			if _, created := gitRevParse(ctx, workspace, "refs/heads/"+strings.TrimSpace(repository.WorkBranch)); created {
 				checkout = func() error {
-					_, err := gitC(ctx, workspace, "checkout", "--quiet", repository.WorkBranch)
-					return err
+					if _, err := gitC(ctx, workspace, "checkout", "--quiet", repository.WorkBranch); err != nil {
+						return err
+					}
+					repository.WorkBranchEstablished = true
+					return nil
 				}
 			} else {
 				explicitBase := ""
 				if repository.ExplicitBaseBranch {
 					explicitBase = baseBranch
 				}
-				checkout = func() error { return checkoutNewWorkBranch(ctx, workspace, repository.WorkBranch, explicitBase) }
+				checkout = func() error { return checkoutNewWorkBranch(ctx, workspace, repository, explicitBase) }
 			}
 		}
 		if err := checkout(); err != nil {
@@ -563,22 +576,31 @@ func checkoutContinuedWorkBranch(ctx context.Context, workspace, branch string) 
 	return nil
 }
 
-// checkoutNewWorkBranch creates the caller-named work branch. The caller asked
-// for a new branch, so a same-named remote (or leftover local) branch is an
-// error: silently checking it out would put the run on other people's work.
-func checkoutNewWorkBranch(ctx context.Context, workspace, workBranch, explicitBase string) error {
-	workBranch = strings.TrimSpace(workBranch)
+// checkoutNewWorkBranch creates the caller-named work branch, or resumes it
+// when this run previously established and pushed the exact remote commit.
+// Unestablished or diverged remote heads fail closed.
+func checkoutNewWorkBranch(ctx context.Context, workspace string, repository *domain.RepositoryContext, explicitBase string) error {
+	workBranch := strings.TrimSpace(repository.WorkBranch)
 	if workBranch == "" {
 		return fmt.Errorf("creating a work branch requires its name")
 	}
 	if _, ok := gitRevParse(ctx, workspace, "refs/heads/"+workBranch); ok {
 		return fmt.Errorf("本地已存在分支 %s，不能按新建分支处理", workBranch)
 	}
-	if err := gitwork.RequireNewRemoteWorkBranch(ctx, workspace, workBranch); err != nil {
+	resumed, err := gitwork.EnsureNewOrEstablishedWorkBranch(ctx, workspace, workBranch, repository.WorkBranchEstablished, repository.WorkBranchHead)
+	if err != nil {
 		return err
 	}
+	if resumed {
+		repository.WorkBranchEstablished = true
+		return nil
+	}
 	if explicitBase == "" {
-		return createWorkBranchFromBase(ctx, workspace, workBranch)
+		if err := createWorkBranchFromBase(ctx, workspace, workBranch); err != nil {
+			return err
+		}
+		repository.WorkBranchEstablished = true
+		return nil
 	}
 	// An interrupted checkout can retain an older local agentflow-base.
 	// Branch directly from the freshly fetched remote head.
@@ -588,7 +610,189 @@ func checkoutNewWorkBranch(ctx context.Context, workspace, workBranch, explicitB
 	if _, err := gitC(ctx, workspace, "checkout", "--quiet", "-b", workBranch, "refs/remotes/origin/"+explicitBase); err != nil {
 		return fmt.Errorf("create work branch %s: %w", workBranch, err)
 	}
+	repository.WorkBranchEstablished = true
 	return nil
+}
+
+func normalizeRepoDir(dir string) string {
+	clean := path.Clean(filepath.ToSlash(strings.TrimSpace(dir)))
+	if clean == "." {
+		return ""
+	}
+	return clean
+}
+
+func matchRepositoryContext(rc domain.RepositoryContext, repoID, dir, workBranch string, matchDir bool) bool {
+	if !rc.CreateNewWorkBranch {
+		return false
+	}
+	if workBranch != "" && strings.TrimSpace(rc.WorkBranch) != strings.TrimSpace(workBranch) {
+		return false
+	}
+	if repoID != "" && rc.RepositoryID != repoID {
+		return false
+	}
+	if repoID == "" && dir == "" && workBranch == "" {
+		return false
+	}
+	if matchDir {
+		return normalizeRepoDir(rc.WorkspaceDir) == normalizeRepoDir(dir)
+	}
+	return true
+}
+
+func mergeWorkBranchState(rc *domain.RepositoryContext, state domain.RunnerWorkBranchState) bool {
+	changed := false
+	if state.WorkBranchEstablished && !rc.WorkBranchEstablished {
+		rc.WorkBranchEstablished = true
+		changed = true
+	}
+	if head := strings.TrimSpace(state.WorkBranchHead); head != "" && head != strings.TrimSpace(rc.WorkBranchHead) {
+		rc.WorkBranchHead = head
+		changed = true
+	}
+	return changed
+}
+
+func applyWorkBranchStates(r *domain.Run, states []domain.RunnerWorkBranchState) bool {
+	changed := false
+	for _, state := range states {
+		if !state.WorkBranchEstablished && strings.TrimSpace(state.WorkBranchHead) == "" {
+			continue
+		}
+		if len(r.Repositories) > 0 {
+			for i := range r.Repositories {
+				if matchRepositoryContext(r.Repositories[i], state.RepositoryID, state.Dir, state.WorkBranch, true) {
+					if mergeWorkBranchState(&r.Repositories[i], state) {
+						changed = true
+					}
+				}
+			}
+		}
+		if !r.Repository.IsZero() && matchRepositoryContext(r.Repository, state.RepositoryID, state.Dir, state.WorkBranch, len(r.Repositories) == 0 || normalizeRepoDir(r.Repository.WorkspaceDir) == normalizeRepoDir(state.Dir)) {
+			if mergeWorkBranchState(&r.Repository, state) {
+				changed = true
+			}
+		}
+	}
+	return changed
+}
+
+func applyWorkBranchHeads(r *domain.Run, heads []domain.RunnerWorkBranchHead) bool {
+	changed := false
+	for _, head := range heads {
+		sha := strings.TrimSpace(head.Head)
+		if sha == "" {
+			continue
+		}
+		state := domain.RunnerWorkBranchState{
+			RepositoryID:          head.RepositoryID,
+			WorkBranch:            head.WorkBranch,
+			WorkBranchEstablished: true,
+			WorkBranchHead:        sha,
+		}
+		if len(r.Repositories) > 0 {
+			matched := -1
+			ambiguous := false
+			for i := range r.Repositories {
+				if matchRepositoryContext(r.Repositories[i], head.RepositoryID, "", head.WorkBranch, false) {
+					if matched >= 0 {
+						ambiguous = true
+						break
+					}
+					matched = i
+				}
+			}
+			if matched >= 0 && !ambiguous && mergeWorkBranchState(&r.Repositories[matched], state) {
+				changed = true
+			}
+		}
+		if !r.Repository.IsZero() && matchRepositoryContext(r.Repository, head.RepositoryID, "", head.WorkBranch, false) {
+			if mergeWorkBranchState(&r.Repository, state) {
+				changed = true
+			}
+		}
+	}
+	return changed
+}
+
+func (e *Engine) persistWorkBranchProvenance(runID string, repos []domain.RepositoryContext) {
+	var states []domain.RunnerWorkBranchState
+	for _, rc := range repos {
+		if !rc.CreateNewWorkBranch || (!rc.WorkBranchEstablished && strings.TrimSpace(rc.WorkBranchHead) == "") {
+			continue
+		}
+		states = append(states, domain.RunnerWorkBranchState{
+			RepositoryID:          rc.RepositoryID,
+			Dir:                   normalizeRepoDir(rc.WorkspaceDir),
+			WorkBranch:            strings.TrimSpace(rc.WorkBranch),
+			WorkBranchEstablished: rc.WorkBranchEstablished,
+			WorkBranchHead:        strings.TrimSpace(rc.WorkBranchHead),
+		})
+	}
+	e.recordWorkBranchStatesList(runID, states)
+}
+
+func (e *Engine) recordWorkBranchStates(runID string, outputs *domain.RunnerTaskOutputs) {
+	if outputs == nil || len(outputs.WorkBranches) == 0 {
+		return
+	}
+	e.recordWorkBranchStatesList(runID, outputs.WorkBranches)
+}
+
+func (e *Engine) recordWorkBranchStatesList(runID string, states []domain.RunnerWorkBranchState) {
+	if e == nil || e.repo == nil || len(states) == 0 {
+		return
+	}
+	probe, ok := e.repo.RunProgress(runID)
+	if !ok || !applyWorkBranchStates(&probe, states) {
+		return
+	}
+	e.updateRun(runID, func(r *domain.Run) {
+		applyWorkBranchStates(r, states)
+	})
+}
+
+func (e *Engine) recordWorkBranchHeads(runID string, heads []domain.RunnerWorkBranchHead) {
+	if e == nil || e.repo == nil || len(heads) == 0 {
+		return
+	}
+	probe, ok := e.repo.RunProgress(runID)
+	if !ok || !applyWorkBranchHeads(&probe, heads) {
+		return
+	}
+	e.updateRun(runID, func(r *domain.Run) {
+		applyWorkBranchHeads(r, heads)
+	})
+}
+
+func (e *Engine) captureLocalWorkBranchProvenance(ctx context.Context, runID, workspace string) {
+	if e == nil || e.repo == nil || strings.TrimSpace(workspace) == "" {
+		return
+	}
+	run, ok := e.repo.RunProgress(runID)
+	if !ok {
+		return
+	}
+	ctx = gitwork.WithWorkspaceCheckoutRoot(ctx, workspace)
+	var states []domain.RunnerWorkBranchState
+	for _, rc := range run.RepositoryContexts() {
+		branch := strings.TrimSpace(rc.WorkBranch)
+		if !rc.CreateNewWorkBranch || !rc.WorkBranchEstablished || branch == "" {
+			continue
+		}
+		dir := repositoryWorkspacePath(workspace, rc)
+		if head, ok := gitwork.RevParse(ctx, dir, "refs/remotes/origin/"+branch); ok && head != "" && head != strings.TrimSpace(rc.WorkBranchHead) {
+			states = append(states, domain.RunnerWorkBranchState{
+				RepositoryID:          rc.RepositoryID,
+				Dir:                   normalizeRepoDir(rc.WorkspaceDir),
+				WorkBranch:            branch,
+				WorkBranchEstablished: true,
+				WorkBranchHead:        head,
+			})
+		}
+	}
+	e.recordWorkBranchStatesList(runID, states)
 }
 
 func fetchRepositoryWorkBranch(ctx context.Context, workspace string, repository domain.RepositoryContext, shallowClone bool) error {

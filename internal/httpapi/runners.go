@@ -1576,7 +1576,34 @@ func validateRunnerTaskOutputs(outputs *domain.RunnerTaskOutputs) string {
 	if len(outputs.Recovered) > 64 {
 		return "单次最多上报 64 条收回记录"
 	}
+	if len(outputs.WorkBranches) > 64 {
+		return "单次最多上报 64 个仓库的工作分支状态"
+	}
+	for _, state := range outputs.WorkBranches {
+		if state.Dir != "" && !domain.SafeWorkspaceRelPath(state.Dir) {
+			return fmt.Sprintf("仓库目录 %q 不合法", state.Dir)
+		}
+		if len(state.WorkBranch) > 256 {
+			return "工作分支名称过长"
+		}
+		if state.WorkBranchHead != "" && !validGitCommitSHA(state.WorkBranchHead) {
+			return fmt.Sprintf("工作分支提交 SHA %q 不合法", state.WorkBranchHead)
+		}
+	}
 	return ""
+}
+
+func validGitCommitSHA(sha string) bool {
+	if len(sha) != 40 && len(sha) != 64 {
+		return false
+	}
+	for i := 0; i < len(sha); i++ {
+		c := sha[i]
+		if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')) {
+			return false
+		}
+	}
+	return true
 }
 
 func isRunnerAgentPath(path string) bool {

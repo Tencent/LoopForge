@@ -17,6 +17,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -778,15 +779,18 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 		if !stagingCheckout {
 			return nil
 		}
-		if err := prepareRepositories(checkoutCtx, sb.Workspace(), current.RepositoryContexts(), current.UsesConversationWorkspace()); err != nil {
-			return explainGitAuthFailure(fmt.Errorf("repository checkout: %w", err), strings.TrimSpace(gitTok) != "" || len(gitCredentials.GitHTTPCredentials) > 0)
+		repos := slices.Clone(current.RepositoryContexts())
+		prepErr := prepareRepositories(checkoutCtx, sb.Workspace(), repos, current.UsesConversationWorkspace())
+		e.persistWorkBranchProvenance(runID, repos)
+		if prepErr != nil {
+			return explainGitAuthFailure(fmt.Errorf("repository checkout: %w", prepErr), strings.TrimSpace(gitTok) != "" || len(gitCredentials.GitHTTPCredentials) > 0)
 		}
-		for _, rc := range current.RepositoryContexts() {
+		for _, rc := range repos {
 			e.observe(runID, node.ID, domain.TelemetryEvent{Category: "sandbox", Name: "repository.checked_out", Phase: "finish", Message: rc.Name + " @ " + rc.WorkBranch, Attributes: map[string]any{"repositoryId": rc.RepositoryID, "repositoryDir": rc.WorkspaceDir, "baseBranch": rc.BaseBranch, "workBranch": rc.WorkBranch}})
 		}
 		return nil
 	}); err != nil {
-		if ctx.Err() != nil || errors.Is(err, gitwork.ErrWorkBranchExists) || !allowRepositoryPreparationFallback(current, node) {
+		if ctx.Err() != nil || errors.Is(err, gitwork.ErrWorkBranchExists) || errors.Is(err, gitwork.ErrWorkBranchDiverged) || !allowRepositoryPreparationFallback(current, node) {
 			failNode(err, nodeRejects(node))
 			return
 		}
@@ -1000,7 +1004,9 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 				if err != nil {
 					return "", err
 				}
-				return sb.Exec(ctx, scriptSpec, targetSink)
+				raw, execErr := sb.Exec(ctx, scriptSpec, targetSink)
+				e.captureLocalWorkBranchProvenance(checkoutCtx, runID, sb.Workspace())
+				return raw, execErr
 			})
 			if execMachine := e.defaultExecutionRunner(current); execMachine != "" {
 				workspace := runnerWorkspaceRel(current, node.ID)
@@ -1231,6 +1237,7 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 				return "", bindErr
 			}
 			result, runErr := e.runner.Run(ctx, sb, invocationID, ex, agent, boundAssets, prompt, options, agentSink)
+			e.captureLocalWorkBranchProvenance(checkoutCtx, runID, sb.Workspace())
 			if ex.Kind == "codebuddy" && ctx.Err() == nil {
 				runErr = runtime.ExplainCodeBuddyCredentialRejection(sb.credentialSnapshot().CodeBuddy, result, runErr)
 			}
