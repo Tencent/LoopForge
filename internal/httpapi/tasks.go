@@ -22,7 +22,8 @@ type tasksHandlers struct {
 func (h *tasksHandlers) tasks(c *gin.Context) {
 	h.syncTasks()
 	tasks := h.repo.Tasks()
-	if allowedProjects, restricted := h.visibleProjectIDSet(c.Request); restricted {
+	projectFilter := strings.TrimSpace(c.Query("projectId"))
+	if allowedProjects, restricted := h.visibleProjectIDSet(c.Request); restricted || projectFilter != "" {
 		user, authenticated := h.requestUser(c.Request, true)
 		issueProjects := map[string]string{}
 		for _, issue := range h.repo.Issues() {
@@ -33,7 +34,7 @@ func (h *tasksHandlers) tasks(c *gin.Context) {
 		for _, task := range tasks {
 			projectID := issueProjects[task.IssueID]
 			if projectID != "" {
-				if !allowedProjects[projectID] {
+				if (restricted && !allowedProjects[projectID]) || (projectFilter != "" && projectID != projectFilter) {
 					continue
 				}
 			} else if task.RunID != "" {
@@ -50,10 +51,10 @@ func (h *tasksHandlers) tasks(c *gin.Context) {
 					continue
 				}
 				if rp := domain.RunProjectID(run, ""); rp != "" {
-					if !allowedProjects[rp] {
+					if (restricted && !allowedProjects[rp]) || (projectFilter != "" && rp != projectFilter) {
 						continue
 					}
-				} else if !authenticated || user.ID <= 0 || run.ExecutionContext.ResponsibleUserID != user.ID {
+				} else if projectFilter != "" || !authenticated || user.ID <= 0 || run.ExecutionContext.ResponsibleUserID != user.ID {
 					continue
 				}
 			} else {
