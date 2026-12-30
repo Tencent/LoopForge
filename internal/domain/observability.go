@@ -26,10 +26,15 @@ type TelemetrySource struct {
 // TelemetryContext correlates all three platform layers plus product context.
 type TelemetryContext struct {
 	// Language is pinned when the run starts so retries and child runs use the same language.
-	Language        string `json:"language,omitempty"`
-	ExecutionPinned bool   `json:"executionPinned,omitempty"`
-	ProjectID       string `json:"projectId,omitempty"`
-	IssueID         string `json:"issueId,omitempty"`
+	Language string `json:"language,omitempty"`
+	// ManualRunnerUserID is set by the authenticated start endpoint only.
+	// An assignee, a saved run, or a client-supplied context cannot confer it.
+	ManualRunnerUserID int64 `json:"-"`
+	// PrivateRunnerOwnerID freezes who may restart an owner-only run.
+	PrivateRunnerOwnerID int64  `json:"privateRunnerOwnerId,omitempty"`
+	ExecutionPinned      bool   `json:"executionPinned,omitempty"`
+	ProjectID            string `json:"projectId,omitempty"`
+	IssueID              string `json:"issueId,omitempty"`
 	// TAPDID is the external requirement key; local IssueID may differ across imports.
 	TAPDID            string `json:"tapdId,omitempty"`
 	ResponsibleUserID int64  `json:"responsibleUserId,omitempty"`

@@ -92,6 +92,8 @@ func canUseRunnerInConversation(projectID string, owned, shared, writable bool) 
 
 type RunnerProjectView struct {
 	domain.Runner
+	// Personal defaults do not grant project bindings or automatic assignment.
+	CanUseForOwnRuns     bool               `json:"canUseForOwnRuns,omitempty"`
 	CanUseInProject      bool               `json:"canUseInProject,omitempty"`
 	CanUseInConversation bool               `json:"canUseInConversation"`
 	SupportsConversation bool               `json:"supportsConversation"`
@@ -108,6 +110,7 @@ func (r *RunnersRepo) RunnersForUser(userID int64, projectID string) []RunnerPro
 		if owned || shared {
 			out = append(out, RunnerProjectView{
 				Runner:               runner,
+				CanUseForOwnRuns:     owned && writable,
 				CanUseInProject:      shared,
 				CanUseInConversation: canUseRunnerInConversation(projectID, owned, shared, writable),
 				SupportsConversation: runner.SupportsConversationCLI(),
@@ -145,7 +148,7 @@ func (r *RunnersRepo) SetRunnerSharedProjects(id string, userID int64, projectID
 		}).Error; err != nil {
 			return err
 		}
-		revoked := tx.Where("default_runner_id = ?", id)
+		revoked := tx.Where("default_runner_id = ? AND user_id <> ?", id, userID)
 		if len(projectIDs) > 0 {
 			revoked = revoked.Where("project_id NOT IN ?", projectIDs)
 		}
@@ -156,11 +159,11 @@ func (r *RunnersRepo) SetRunnerSharedProjects(id string, userID int64, projectID
 // ProjectDefaultRunner rechecks both memberships and the grant on each resolution
 // so a stale preference cannot allocate a new run on a revoked machine.
 func (r *RunnersRepo) ProjectDefaultRunner(userID int64, projectID string) domain.Runner {
-	runner, _ := r.projectRunnerPreference(userID, projectID)
+	runner, _ := r.projectRunnerPreference(userID, projectID, false)
 	return runner
 }
 
-func (r *RunnersRepo) projectRunnerPreference(userID int64, projectID string) (domain.Runner, string) {
+func (r *RunnersRepo) projectRunnerPreference(userID int64, projectID string, allowOwned bool) (domain.Runner, string) {
 	project, writable := r.writableRunnerProject(projectID, userID)
 	if !writable {
 		return domain.Runner{}, ""
@@ -174,6 +177,9 @@ func (r *RunnersRepo) projectRunnerPreference(userID int64, projectID string) (d
 		return domain.Runner{}, pref.SelectionMode
 	}
 	runner, ok := r.Runner(pref.DefaultRunnerID)
+	if allowOwned && ok && runner.OwnerUserID == userID {
+		return runner, ""
+	}
 	if !ok || !runnerSharedByWritableOwner(runner, project) {
 		return domain.Runner{}, ""
 	}
@@ -190,18 +196,24 @@ type RunnerDefaults struct {
 // ResolveRunnerDefaults chooses the effective machine and returns the preference
 // IDs used by the machine settings, even when a project cannot use the personal default.
 func (r *RunnersRepo) ResolveRunnerDefaults(userID int64, projectID string) RunnerDefaults {
-	return r.resolveRunnerDefaults(userID, projectID, false)
+	return r.resolveRunnerDefaults(userID, projectID, false, false)
+}
+
+// ResolveManualRunnerDefaults is for a user's own interactive LOOPs and the
+// settings UI. Background jobs must use ResolveRunnerDefaults.
+func (r *RunnersRepo) ResolveManualRunnerDefaults(userID int64, projectID string) RunnerDefaults {
+	return r.resolveRunnerDefaults(userID, projectID, false, true)
 }
 
 // ResolveConversationRunnerDefaults applies the conversation runtime requirement
 // while preserving the saved preference IDs used by the machine settings.
 func (r *RunnersRepo) ResolveConversationRunnerDefaults(userID int64, projectID string) RunnerDefaults {
-	return r.resolveRunnerDefaults(userID, projectID, true)
+	return r.resolveRunnerDefaults(userID, projectID, true, true)
 }
 
-func (r *RunnersRepo) resolveRunnerDefaults(userID int64, projectID string, conversation bool) RunnerDefaults {
+func (r *RunnersRepo) resolveRunnerDefaults(userID int64, projectID string, conversation, allowOwned bool) RunnerDefaults {
 	defaults := RunnerDefaults{PersonalRunnerID: r.DefaultRunner(userID)}
-	runner, mode := r.projectRunnerPreference(userID, projectID)
+	runner, mode := r.projectRunnerPreference(userID, projectID, allowOwned)
 	if mode != "" {
 		// Both modes suppress the personal fallback. Conversations use the
 		// platform even when SOPs in the same project are assigned automatically.
@@ -225,6 +237,8 @@ func (r *RunnersRepo) resolveRunnerDefaults(userID int64, projectID string, conv
 			if runner.SupportsConversationCLI() && r.CanUseConversationRunner(runner, projectID, userID) {
 				defaults.Runner = runner
 			}
+		case allowOwned && runner.OwnerUserID == userID && r.CanUseConversationRunner(runner, projectID, userID):
+			defaults.Runner = runner
 		case (projectID == "" && runner.OwnerUserID == 0) || r.CanUseRunner(runner, projectID, userID):
 			defaults.Runner = runner
 		}
@@ -260,6 +274,9 @@ func (r *RunnersRepo) SetProjectRunnerPreference(userID int64, projectID, runner
 		row, err := r.lockRunner(tx, runnerID)
 		if err != nil {
 			return err
+		}
+		if row.OwnerUserID != nil && *row.OwnerUserID == userID {
+			return upsert(tx, "user_project_runner_prefs", values)
 		}
 		if !runnerSharedByWritableOwner(runnerFromRow(row), project) {
 			return ErrRunnerProjectDenied

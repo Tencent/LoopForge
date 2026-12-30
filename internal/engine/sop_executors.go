@@ -48,7 +48,7 @@ func newSOPExecutorAccess(s *repo.Store, ec domain.TelemetryContext) sopExecutor
 // the run's machine is known, so the run-time check still verifies that the
 // machine provides the CLI.
 func ExecutorCredentials(s *repo.Store, userID int64, projectID string) func(kind string) bool {
-	runnerID := s.ResolveRunnerDefaults(userID, projectID).Runner.ID
+	runnerID := s.ResolveManualRunnerDefaults(userID, projectID).Runner.ID
 	return newSOPExecutorAccess(s, domain.TelemetryContext{ResponsibleUserID: userID, ProjectID: projectID, ExecutionRunnerID: runnerID}).hasCredential
 }
 
@@ -64,7 +64,7 @@ func RunnerExecutorAccess(s *repo.Store, userID int64, projectID, runnerID strin
 // the run-time check still verifies the machine it lands on.
 func (e *Engine) ExecutorCredentials(userID int64, projectID string) func(kind string) bool {
 	ec := domain.TelemetryContext{ResponsibleUserID: userID, ProjectID: projectID}
-	ec.ExecutionRunnerID = e.repo.ResolveRunnerDefaults(userID, projectID).Runner.ID
+	ec.ExecutionRunnerID = e.repo.ResolveManualRunnerDefaults(userID, projectID).Runner.ID
 	access := newSOPExecutorAccess(e.repo, ec)
 	if ec.ExecutionRunnerID != "" {
 		return access.hasCredential

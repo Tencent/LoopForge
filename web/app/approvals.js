@@ -212,6 +212,7 @@ function runWriteProjectId(run){
   return String(issue?.projectId||'').trim();
 }
 function runDecisionBlock(run){
+  if(run?.runnerControlDenied)return 'runner';
   if(!state.authRequired)return '';
   const user=state.currentUser;
   if(!user)return '';
@@ -283,6 +284,7 @@ function runReadOnlyHTML(run,nodeId){
   const shown=nodeApprovers(run,nodeId);
   const names=block==='approver'&&approversDesignated(shown)?approversText(shown,run):'';
   const text={
+    runner:lfT('你没有这台执行机器的使用权限，请联系机主。','Ask the machine owner for access to this runner.'),
     guest:lfT('登录后才能审批或取消这次运行。','Sign in to approve or cancel this run.'),
     outsider:lfT('你不是该项目的成员，不能审批或取消这次运行。','You are not a member of this project, so you cannot approve or cancel this run.'),
     viewer:lfT('你是该项目的只读成员，不能审批或取消这次运行。','You are a read-only member of this project, so you cannot approve or cancel this run.'),

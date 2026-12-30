@@ -498,7 +498,8 @@ function renderRunnersView(){
     const shared=!own(r);
     const isPersonalDefault=r.id===personalDefaultId;
     const isProjectDefault=r.id===projectDefaultId;
-    const canSetProjectDefault=projectLoaded&&projectId&&r.canUseInProject&&!isProjectDefault;
+    const privateRunner=projectLoaded&&projectId&&own(r)&&r.canUseForOwnRuns&&!r.canUseInProject;
+    const canSetProjectDefault=projectLoaded&&projectId&&(r.canUseInProject||privateRunner)&&!isProjectDefault;
     const cliRows=discoveredCLIs.map(rt=>runnerRuntimeHTML(r,rt,shared)).join('');
     const cliSection=cliRows||`<div class="runner-runtime-empty">${lfT('未发现支持的 Agent CLI','No supported Agent CLI found')}</div>`;
     const osLabel=runnerOSLabels[r.os]||r.os||'?';
@@ -527,6 +528,7 @@ function renderRunnersView(){
         <div class="runner-card-title">
           <div class="runner-card-name"><span class="runner-card-name-line"><b title="${name}" data-i18n-data>${name}</b>${rename}</span>${isProjectDefault?`<span class="runner-tag default">${lfT('此项目默认','Project default')}</span>`:isPersonalDefault?`<span class="runner-tag default">${lfT('个人默认','Personal default')}</span>`:''}${shared?`<span class="runner-tag">${lfT('项目共享','Shared with project')}</span>`:''}</div>
           <small>${escapeHTML(osLabel)} · ${escapeHTML(r.arch||'?')} · Runner ${escapeHTML(r.runnerVersion||lfT('未知','unknown'))}</small>
+          ${privateRunner?`<small>${lfT('仅本人手动运行可用，不参与项目自动分配','Only for your manual runs. Excluded from project auto-assignment.')}</small>`:''}
           ${runnerLoadHTML(r)}
         </div>
         <div class="runner-head-actions">${runnerStatusLabel(r.status,r.lastSeenAt)}${shared?'':`<button class="button ghost runner-check-update" type="button" data-runner-check-update="${escapeHTML(r.id)}" ${r.status!=='online'?'disabled':checking?'aria-disabled="true"':''}>${huiIcon(checking?'arc-spinner':'refresh')}${checking?lfT('处理中…','Working…'):lfT('检查更新','Check for updates')}</button>`}</div>

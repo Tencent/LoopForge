@@ -77,6 +77,7 @@ func (h issuesHandlers) issueRuns(c *gin.Context, issue domain.Issue) {
 			issueRuns = append(issueRuns, r)
 		}
 	}
+	h.markRunnerControls(c, issueRuns)
 	c.JSON(200, runSummaries(issueRuns, locale.Request(c.Request)))
 }
 
@@ -360,8 +361,9 @@ func (h issuesHandlers) dispatchIssueRoute(c *gin.Context, issue domain.Issue) {
 	req := dispatchRequest{
 		Language: string(locale.Request(c.Request)),
 		IssueID:  issue.ID, WorkflowID: request.WorkflowID, Rerun: request.Rerun, TriggerUserID: triggerUserID,
-		Clarification:  request.Clarification,
-		WorkspaceRunID: dispatchConversationWorkspace(h.deps, c.Request, triggerUserID, issue.ProjectID),
+		Clarification:      request.Clarification,
+		WorkspaceRunID:     dispatchConversationWorkspace(h.deps, c.Request, triggerUserID, issue.ProjectID),
+		manualRunnerUserID: manualRunnerActor(c.Request, triggerUserID),
 	}
 	if c.FullPath() == "/api/issues/:id/dispatch-preflight" {
 		issue, responsibleUserID, err := loadIssueForDispatch(h.deps, issue.ID, request.Reopen, locale.Language(req.Language))

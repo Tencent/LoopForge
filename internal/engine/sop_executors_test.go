@@ -442,7 +442,7 @@ func TestExecutorCredentialsFollowTheProjectDefaultRunner(t *testing.T) {
 	}
 	check := func(projectID string, want map[string]bool) {
 		t.Helper()
-		execution := domain.TelemetryContext{ProjectID: projectID, ResponsibleUserID: 42}
+		execution := domain.TelemetryContext{ProjectID: projectID, ResponsibleUserID: 42, ManualRunnerUserID: 42}
 		(&Engine{repo: st}).selectSOPExecutionTarget(&execution, true)
 		hasCredential := ExecutorCredentials(st, 42, projectID)
 		for kind, expected := range want {
@@ -455,13 +455,13 @@ func TestExecutorCredentialsFollowTheProjectDefaultRunner(t *testing.T) {
 	check("picker-shared", map[string]bool{"codex": true, "claude-code": false})
 	check("", map[string]bool{"codex": false, "claude-code": false})
 
-	// The personal default is not shared with either project, so a project run
-	// does not use it, while a personal SOP does.
+	// An owner can use their personal default in a writable project without
+	// changing the project's shared machine set.
 	if err := st.SetDefaultRunner(42, personalMachine.ID, time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	check("picker-shared", map[string]bool{"codex": true, "claude-code": false})
-	check("picker-other", map[string]bool{"codex": false, "claude-code": false})
+	check("picker-other", map[string]bool{"codex": false, "claude-code": true})
 	check("", map[string]bool{"codex": false, "claude-code": true})
 }
 

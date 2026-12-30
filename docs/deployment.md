@@ -359,6 +359,18 @@ Use `-admin` only when granting platform administration. Running the command aga
 
 ## Workers and runners
 
+For manual LOOPs, a project writer can use their own machine without sharing it.
+Choose a personal default or set a default for yourself in the project. An
+explicit platform or auto-assign preference still takes precedence. Project
+bindings, the automatic pool, scheduled starts and runs assigned by someone
+else still require sharing. Only the owner can continue an owner-only run.
+The runner list exposes `canUseForOwnRuns` separately from `canUseInProject`.
+This applies to manual room dispatches as well. Workspace writes, terminal
+access, restoration and continuation also require a current machine grant.
+Project administration alone does not authorize a personal machine. A
+mandatory approval without an eligible approver blocks the start. Conditional
+approval conflicts appear as preflight warnings.
+
 The upstream process roles remain `-role api`, `-role worker` and `-role all`. API and worker instances must share the MySQL database and configuration appropriate to their deployment. Set `AGENTFLOW_CONTROL_TOKEN`, `AGENTFLOW_CONTROL_URL` and `AGENTFLOW_WORKER_URL` when separating control and execution. Set `AGENTFLOW_PLATFORM_MCP_URL` to the actual platform URL reachable from execution containers.
 
 After a gated LOOP Agent submits a valid result, its CLI has 15 seconds to exit before the executor stops it. Rewriting the same decision leaves that grace period unchanged. The engine still applies the submitted decision and verification checks. Set `AGENTFLOW_GATE_SUBMIT_GRACE=0` to disable this fallback. Set `AGENTFLOW_AGENT_TIMEOUT` to a duration such as `2h` to cap total runtime, including the grace period. This deadline still applies when the fallback is disabled. It is disabled by default and separate from the silence timeout. An explicit timeout or an unconfirmed Docker exit requires manual review before retrying.
