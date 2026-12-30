@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"compress/gzip"
 	"context"
 	"encoding/json"
 	"net"
@@ -60,6 +61,12 @@ func TestDevServerPreviewProxiesTheSandboxPort(t *testing.T) {
 			w.Header().Set("X-Frame-Options", "DENY")
 			w.Header().Set("Content-Type", "text/html")
 			_, _ = w.Write([]byte(`<!doctype html><html><head><title>app</title></head><body><script type="module" src="/src/main.ts"></script></body></html>`))
+		case "/vendor.js":
+			w.Header().Set("Content-Type", "text/javascript")
+			w.Header().Set("Content-Encoding", "gzip")
+			out := gzip.NewWriter(w)
+			_, _ = out.Write([]byte("/*" + strings.Repeat("a", runtime.DevServerBodyLimit) + "*/"))
+			_ = out.Close()
 		case "/login":
 			http.Redirect(w, r, "http://localhost:"+r.Host[strings.LastIndex(r.Host, ":")+1:]+"/home?x=1", http.StatusFound)
 		default:
@@ -182,6 +189,17 @@ func TestDevServerPreviewProxiesTheSandboxPort(t *testing.T) {
 		t.Fatalf("English idle port: %d %s", rec.Code, rec.Body.String())
 	}
 
+	for _, tc := range []struct{ mode, lang, hint string }{
+		{"no-cors", "zh-CN", "Agent 浏览器"},
+		{"navigate", "en", "Agent Browser"},
+	} {
+		rec := serve("GET", prefix+"/vendor.js", map[string]string{"Sec-Fetch-Mode": tc.mode, "Cookie": "loopforge_lang=" + tc.lang})
+		if rec.Code != 502 || rec.Header().Get("Cache-Control") != "no-store" || rec.Header().Get("Server-Timing") != "af-preview-too-large" ||
+			!strings.Contains(rec.Body.String(), tc.hint) || strings.Contains(rec.Body.String(), `http-equiv="refresh"`) {
+			t.Fatalf("large asset: %d %v %s", rec.Code, rec.Header(), rec.Body.Bytes()[:min(180, rec.Body.Len())])
+		}
+	}
+
 	user = outsider
 	if rec := serve("GET", prefix+"/", nil); rec.Code != 403 {
 		t.Fatalf("outsider: %d", rec.Code)
@@ -214,10 +232,10 @@ func TestParseDevServerPath(t *testing.T) {
 }
 
 func TestDevServerETagsCarryTheRewriteVersion(t *testing.T) {
-	if got := devServerETag(`W/"12-abc"`); got != `W/"12-abc-af1"` {
+	if got := devServerETag(`W/"12-abc"`); got != `W/"12-abc-af3"` {
 		t.Fatal(got)
 	}
-	if got := devServerUpstreamETags([]string{`W/"12-abc-af1", "old"`, `"x-af1"`}); got != `W/"12-abc", "x"` {
+	if got := devServerUpstreamETags([]string{`W/"12-abc-af3", "old-af2"`, `"x-af3"`}); got != `W/"12-abc", "x"` {
 		t.Fatal(got)
 	}
 	if got := devServerUpstreamETags([]string{`"old"`}); got != "" {

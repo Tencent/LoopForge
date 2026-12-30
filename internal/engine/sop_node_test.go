@@ -173,7 +173,7 @@ func TestSOPNodeArtifactWriteFailureKeepsSuccessfulChild(t *testing.T) {
 	run := startSOPArtifactHandoff(t, s)
 	finished := waitRun(t, s, run.ID, 5*time.Second, func(r domain.Run) bool { return r.Status == "failed" })
 	node := finished.Nodes["prd-sop"]
-	if node.Status != "failed" || node.Attempt != 1 || !strings.Contains(node.Error, "artifact write rejected") {
+	if node.Status != "failed" || node.Attempt != 1 || strings.Count(node.Error, "artifact write rejected") != 1 {
 		t.Fatalf("sop node did not report the first attempt's write error: %#v", node)
 	}
 	child, ok := s.RunState(node.ChildRunID)

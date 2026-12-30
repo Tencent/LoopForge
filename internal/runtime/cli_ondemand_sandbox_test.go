@@ -317,3 +317,209 @@ func TestSensitiveProcessEnvironmentKeyMatchesCredentialSuffixes(t *testing.T) {
 		}
 	}
 }
+
+func TestDockerConversationMountedNPMCLI(t *testing.T) {
+	for _, tc := range []struct{ engine, scenario string }{
+		{"claude-code", "shared"}, {"kimi", "shared"}, {"kimi", "incompatible"},
+		{"kimi", "in-image"}, {"kimi", "missing"}, {"codex", "bundled"},
+	} {
+		t.Run(tc.engine+"/"+tc.scenario, func(t *testing.T) {
+			t.Setenv("AGENTFLOW_RUNTIME_CLI_DIR", filepath.Join(t.TempDir(), "mounted cli"))
+			t.Setenv("AGENTFLOW_ISOLATED_IMAGE", "loopforge:fixture")
+			t.Setenv("NPM_TEST_LOG", filepath.Join(t.TempDir(), "npm.log"))
+			binary := conversationBinary(tc.engine)
+			t.Setenv("NPM_TEST_BIN", binary)
+			npm := genericFakeNPM
+			if tc.engine == "claude-code" {
+				npm = fakeNPM
+			}
+			t.Setenv("TEST_SCENARIO", tc.scenario)
+			t.Setenv("TEST_CLI_PROBE", dockerCLIProbe)
+			probe := filepath.Join(t.TempDir(), "version-probe")
+			t.Setenv("TEST_PROBE_LOG", probe)
+			useFakeCommands(t, map[string]string{"npm": npm, "docker": `#!/bin/sh
+set -eu
+for last do :; done
+case "$*" in
+  *"id -u; id -g"*) printf '1000\n1000\n' ;;
+  *loopforge-cli-available*) [ "$TEST_SCENARIO" = in-image ] || exit 127 ;;
+  inspect*) printf '%064d\n' 12 ;;
+  *loopforge-cli-version*)
+    case "$*" in *--user*) exit 1 ;; *"$TEST_MOUNTED_CLI"*) : ;; *) exit 1 ;; esac
+    touch "$TEST_PROBE_LOG"
+    [ "$TEST_SCENARIO" != incompatible ] || exit 126
+    echo 2.1.326 ;;
+  *loopforge-cli-setup*) test "$last" = "$TEST_MODE" ;;
+  *loopforge-cli-verify*)
+    if [ "$last" = "$NPM_TEST_BIN" ]; then
+      printf '/opt/fixture/%s\n' "$last"
+    else
+      sh -c "$TEST_CLI_PROBE" verify "$last"
+    fi ;;
+  *) exit 1 ;;
+esac
+`})
+			var mounted string
+			if tc.scenario != "missing" {
+				path, err := InstallOnDemandCLI(t.Context(), tc.engine)
+				if err != nil {
+					t.Fatal(err)
+				}
+				mounted = path
+			}
+			t.Setenv("TEST_MOUNTED_CLI", mounted)
+			mode, want := "install", "/opt/fixture/"+binary
+			if tc.scenario == "in-image" {
+				mode = "reuse"
+			} else if goruntime.GOOS == "linux" && tc.scenario == "shared" {
+				mode, want = "reuse", mounted
+			}
+			t.Setenv("TEST_MODE", mode)
+			s := &dockerSandbox{name: "box", started: true, dockerfile: domain.DockerfileDefinition{Content: IsolatedDockerfile}}
+			got, err := ensureConversationCLI(t.Context(), s, tc.engine, "/workspace/home")
+			if err != nil || got != want {
+				t.Fatalf("CLI = %q, want %q (%s): %v", got, want, mode, err)
+			}
+			wantProbe := goruntime.GOOS == "linux" && (tc.scenario == "shared" || tc.scenario == "incompatible")
+			if _, err := os.Stat(probe); (err == nil) != wantProbe {
+				t.Fatalf("expected mounted CLI version probe = %v, stat error = %v", wantProbe, err)
+			}
+		})
+	}
+}
+
+// Use the task user's view of the container. A broken host must not trigger
+// a second install on registry failures, or run an agent twice.
+func TestDockerSOPOpenCodeHostTools(t *testing.T) {
+	for _, tc := range []struct {
+		name, want, failure string
+	}{
+		{"old-node", "probe node setup verify ", ""},
+		{"slow-node", "probe node setup verify ", ""},
+		{"no-npm", "probe setup verify ", ""},
+		{"no-node", "probe setup verify ", ""},
+		{"cached", "probe ", ""},
+		{"image", "probe ", ""},
+		{"supported", "probe node npm ", ""},
+		{"registry", "probe node npm ", "registry unavailable"},
+		{"unknown", "probe node ", "exit status 42"},
+		{"both", "probe node setup ", "container install failed"},
+		{"cancel-probe", "probe ", ""},
+		{"cancel-node", "probe node ", ""},
+		{"cancel-setup", "probe node setup ", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			log := filepath.Join(root, "steps")
+			t.Setenv("TEST_CASE", tc.name)
+			t.Setenv("STEP_LOG", log)
+			t.Setenv("AGENTFLOW_RUNTIME_CLI_DIR", root)
+			t.Setenv("AGENTFLOW_ISOLATED_IMAGE", "loopforge-platform:tested")
+			const binary = "/opt/loopforge/conversation-cli/bin/opencode"
+			commands := map[string]string{
+				"docker": `#!/bin/sh
+set -eu
+case "$*" in
+  *loopforge-cli-probe*)
+    printf 'probe ' >> "$STEP_LOG"
+    if [ "$TEST_CASE" = cancel-probe ]; then exec sleep 20; fi
+    [ "$TEST_CASE" = image ] || exit 127 ;;
+  *"id -u; id -g"*) printf '1000\n1000\n' ;;
+  *loopforge-cli-available*) exit 127 ;;
+  *loopforge-cli-setup*)
+    printf 'setup ' >> "$STEP_LOG"
+    if [ "$TEST_CASE" = cancel-setup ]; then exec sleep 20; fi
+    for mode do :; done
+    [ "$mode" = install ]
+    if [ "$TEST_CASE" = both ]; then echo 'container install failed'; exit 1; fi ;;
+  *loopforge-cli-verify*) printf 'verify ' >> "$STEP_LOG"; echo /opt/loopforge/conversation-cli/bin/opencode ;;
+  *) exit 64 ;;
+esac
+`,
+				"node": `#!/bin/sh
+printf 'node ' >> "$STEP_LOG"
+[ "$*" = "--input-type=module --check" ] || exit 42
+IFS= read -r source && [ "$source" = "export {};" ] || exit 43
+case "$TEST_CASE" in old-node|both|cancel-setup) exit 9 ;; slow-node|cancel-node) exec sleep 20 ;; unknown) exit 42 ;; esac
+`,
+				"npm": `#!/bin/sh
+set -eu
+printf 'npm ' >> "$STEP_LOG"
+[ "$TEST_CASE" = supported ] || { echo 'registry unavailable'; exit 1; }
+mkdir -p node_modules/.bin
+touch node_modules/.bin/opencode
+chmod 755 node_modules/.bin/opencode
+`,
+			}
+			noTool := strings.HasPrefix(tc.name, "no-")
+			if noTool {
+				delete(commands, strings.TrimPrefix(tc.name, "no-"))
+			}
+			useFakeCommands(t, commands)
+			if noTool {
+				t.Setenv("PATH", filepath.SplitList(os.Getenv("PATH"))[0])
+			}
+			dir := filepath.Join(root, "opencode", "current", "node_modules", ".bin")
+			if tc.name == "cached" {
+				if err := os.MkdirAll(dir, 0o755); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(filepath.Join(dir, "opencode"), []byte("#!/bin/sh\n"), 0o755); err != nil {
+					t.Fatal(err)
+				}
+			}
+			s := &dockerSandbox{name: "workspace", dockerfile: domain.DockerfileDefinition{Content: IsolatedDockerfile}}
+			in := CommandSpec{Provider: AgentCLIOpenCode, Argv: []string{"opencode", "run"}}
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			cancelling := strings.HasPrefix(tc.name, "cancel-")
+			if cancelling {
+				go func() {
+					for ctx.Err() == nil {
+						if steps, _ := os.ReadFile(log); string(steps) == tc.want {
+							cancel()
+							return
+						}
+						time.Sleep(10 * time.Millisecond)
+					}
+				}()
+			}
+			cmd, path, err := s.prepareSOPCLI(ctx, in)
+			got, readErr := os.ReadFile(log)
+			if readErr != nil || string(got) != tc.want {
+				t.Fatalf("steps %q (%v), want %q, err %v", got, readErr, tc.want, err)
+			}
+			if cancelling {
+				if err != context.Canceled {
+					t.Fatalf("canceled during %q, got %v", tc.want, err)
+				}
+				return
+			}
+			if tc.failure != "" {
+				if err == nil || !strings.Contains(err.Error(), tc.failure) || tc.name == "both" && !strings.Contains(err.Error(), "Node.js") {
+					t.Fatalf("error = %v", err)
+				}
+				return
+			}
+			wantBinary, wantPath := "opencode", ""
+			switch tc.name {
+			case "old-node", "slow-node", "no-npm", "no-node":
+				wantBinary = binary
+			case "cached", "supported":
+				wantPath = dir
+			}
+			if err != nil || path != wantPath || strings.Join(cmd.Argv, " ") != wantBinary+" run" || in.Argv[0] != "opencode" {
+				t.Fatalf("argv %q, path %q, error %v", cmd.Argv, path, err)
+			}
+		})
+	}
+}
+
+func TestOpenCodeHostProbePreservesCancellation(t *testing.T) {
+	useFakeCommands(t, map[string]string{"node": "#!/bin/sh\nexit 9\n", "npm": "#!/bin/sh\nexit 1\n"})
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if err := checkOpenCodeHostTools(ctx); err != context.Canceled {
+		t.Fatalf("canceled probe returned %v", err)
+	}
+}

@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -145,6 +146,8 @@ func shouldShallowClone(repository domain.RepositoryContext) bool {
 	return !repository.ReadOnly && !repository.RequireExistingWorkBranch && existingDevelopmentBranch(repository)
 }
 
+type nativeCheckoutRootKey struct{}
+
 func prepareRepository(ctx context.Context, workspace string, repository domain.RepositoryContext) error {
 	if repository.RepositoryID == "" {
 		return nil
@@ -161,8 +164,14 @@ func prepareRepository(ctx context.Context, workspace string, repository domain.
 			return fmt.Errorf("creating a work branch requires a development branch name distinct from the main and integration branches")
 		}
 	}
-	if err := os.MkdirAll(workspace, 0o755); err != nil {
-		return fmt.Errorf("create repository directory: %w", err)
+	// Only a successful Mkdir proves we created an empty checkout. Existing
+	// directories and legacy workspace-root checkouts keep the mount check.
+	nativeRoot, _ := ctx.Value(nativeCheckoutRootKey{}).(string)
+	freshNative := nativeRoot != "" && filepath.Dir(workspace) == nativeRoot && os.Mkdir(workspace, 0o755) == nil
+	if !freshNative {
+		if err := os.MkdirAll(workspace, 0o755); err != nil {
+			return fmt.Errorf("create repository directory: %w", err)
+		}
 	}
 	if _, err := os.Stat(filepath.Join(workspace, ".git")); err == nil {
 		return resumeRepository(ctx, workspace, repository)
@@ -230,20 +239,24 @@ func prepareRepository(ctx context.Context, workspace string, repository domain.
 		}
 		return nil
 	}
-	// Docker bind-mounts this directory. Replacing it (RemoveAll + MkdirAll)
-	// changes the inode; runc then rejects `docker exec -w /workspace`.
-	reset := resetCloneDestination
-	if liveDockerSandbox(workspace) {
-		reset = func(string) error { return nil }
+	// A fresh native directory needs no initial reset. Always check for a
+	// Docker bind mount before clearing files, including after a failed clone.
+	mounted := sync.OnceValue(func() bool { return liveDockerSandbox(workspace) })
+	reset := func(dir string) error {
+		if mounted() {
+			return nil
+		}
+		return resetCloneDestination(dir)
 	}
-	if err := reset(workspace); err != nil {
-		return err
+	if !freshNative {
+		if err := reset(workspace); err != nil {
+			return err
+		}
 	}
 	if err := clone(baseBranch, true); err != nil {
-		// The retries below recover from a bad --reference cache or an empty
-		// remote. A clone that stalled, timed out or outlived the caller would
-		// only repeat the same wait on the same network.
-		if procwatch.Stopped(err) || ctx.Err() != nil {
+		// Only local reference errors or missing branches can benefit from
+		// trying without a reference or initializing an empty remote.
+		if !gitwork.CanFallbackCheckout(ctx, err) {
 			return err
 		}
 		if gitwork.UsesSSH(ctx) && !localIsGit {
@@ -253,6 +266,9 @@ func prepareRepository(ctx context.Context, workspace string, repository domain.
 			return clearErr
 		}
 		if retryErr := clone(baseBranch, false); retryErr != nil {
+			if !gitwork.CanFallbackCheckout(ctx, retryErr) {
+				return retryErr
+			}
 			if repository.ExplicitBaseBranch {
 				return fmt.Errorf("无法检出基线分支 %q: %w", baseBranch, retryErr)
 			}

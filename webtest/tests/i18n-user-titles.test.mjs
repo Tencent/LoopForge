@@ -59,6 +59,23 @@ test('English mode keeps a requirement title as typed in the run list, the kanba
   assert.equal(approval.querySelector('.ap-head b').textContent, TITLE);
 });
 
+test('the English issue editor preserves a typed title and translates the same heading for creation', async (t) => {
+  const { app, window } = await fixture(t);
+  const heading = app.document.querySelector('#issueModalTitle');
+  const input = app.document.querySelector('#issueForm [name="title"]');
+  app.evaluate(`state.data.projects[0].key='SWP'; openIssue(state.data.issues[0])`);
+  const edit = await rendered(window, heading.outerHTML);
+  assert.equal(edit.textContent, `SWP-7 ${TITLE}`);
+  assert.equal(input.value, TITLE);
+
+  app.evaluate('openIssue()');
+  const create = await rendered(window, heading.outerHTML);
+  assert.equal(create.textContent, 'New work item');
+  assert.equal(heading.hasAttribute('data-i18n-data'), false);
+  assert.equal(input.value, '');
+  assert.equal(app.evaluate('state.data.issues[0].title'), TITLE);
+});
+
 test('English mode keeps the requirement description as typed in the run header', async (t) => {
   const { app, window } = await fixture(t);
   const header = await rendered(window, app.evaluate(`runHeaderDescription(${JSON.stringify(DESCRIPTION)},${JSON.stringify(TITLE)},false)`));

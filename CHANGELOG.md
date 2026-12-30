@@ -14,6 +14,7 @@ Platform releases use `vX.Y.Z` tags and publish `ghcr.io/tencent/loopforge`. Loo
 - Unchanged workspace checkpoints avoid duplicate writes. Cleanup preserves recoverable work and retries failed Runner cleanup. New bundled MySQL installations use a three-day binary log retention period and a 64 MiB rotation target. Upgrades preserve the current policy.
 - Independent repositories can be prepared in parallel. Shared checkouts serialize Git writes, and branch checks avoid enumerating unrelated history when the required refs are known.
 - Runner 0.13.9 batches bursts of output. Agent execution distinguishes inactivity from a valid gate submission. The administration task list omits large payloads unless requested with `?includePayload=true`.
+- Update execution machines to the bundled Runner 0.13.10 build. Native Agent browsers on macOS can navigate without a login keychain prompt. The task panel keeps an active browser command connected until it finishes, times out or is cancelled.
 
 **Upgrading from v0.4.6.** Drain work, back up the database and data directory, and review the [upgrade procedure](docs/deployment.md#upgrading-from-v046-to-v047). Check the existing Runner event column before sending large events. Review replica lag and point-in-time recovery needs before shortening binary log retention.
 

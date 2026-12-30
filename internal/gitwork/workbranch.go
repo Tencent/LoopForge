@@ -8,7 +8,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
-	"time"
 
 	"agentflow/internal/procwatch"
 )
@@ -199,18 +198,7 @@ func pushWorkBranch(ctx context.Context, workspace, branch, message string, requ
 		// The exact lease additionally rejects a deleted or moved head.
 		pushArgs = []string{"push", "--force-with-lease=refs/heads/" + branch + ":" + expectedRemote, "origin", "HEAD:refs/heads/" + branch}
 	}
-	var pushErr error
-	for attempt := 0; attempt < 3; attempt++ {
-		if attempt > 0 {
-			select {
-			case <-ctx.Done():
-				return "", ctx.Err()
-			case <-time.After(time.Duration(attempt) * 2 * time.Second):
-			}
-		}
-		if _, pushErr = C(ctx, workspace, pushArgs...); pushErr == nil {
-			break
-		}
+	if pushErr := pushBranch(ctx, workspace, workspace, pushArgs); pushErr != nil {
 		message := strings.ToLower(pushErr.Error())
 		if IsNonFastForward(pushErr) || (requireExisting && (strings.Contains(message, "stale info") || strings.Contains(message, "remote rejected"))) {
 			if requireExisting {
@@ -218,8 +206,6 @@ func pushWorkBranch(ctx context.Context, workspace, branch, message string, requ
 			}
 			return "", fmt.Errorf("远程工作分支 %s 有本机没有的提交，拒绝覆盖（请检查是否有人手动推送过该分支）: %w", branch, pushErr)
 		}
-	}
-	if pushErr != nil {
 		return "", fmt.Errorf("push work branch %s: %w", branch, pushErr)
 	}
 	_, _ = C(ctx, workspace, "update-ref", trackingRef, head)

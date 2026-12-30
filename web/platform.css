@@ -168,7 +168,7 @@
 .upp-name{font-size:13px;font-weight:700;color:var(--text);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .upp-badge-tag{font-size:9.5px;padding:1px 6px;border-radius:4px;font-weight:600;background:rgba(52,211,153,.15);color:var(--green);border:1px solid rgba(52,211,153,.3)}
 .upp-badge-tag.is-guest{background:rgba(251,191,36,.12);color:var(--amber);border:1px solid rgba(251,191,36,.3)}
-.upp-login-sub{font-size:11px;color:var(--muted);margin-top:2px;font-family:var(--mono)}
+.upp-login-sub{font-size:11px;color:var(--muted);margin-top:2px;font-family:var(--mono);overflow-wrap:anywhere}
 
 .upp-divider{height:1px;background:var(--line);margin:9px 0}
 
@@ -181,7 +181,7 @@
 .upp-guest-desc{font-size:11.5px;color:var(--muted);line-height:1.55;margin:0}
 .upp-alert-warn{font-size:11px;color:var(--amber);background:rgba(251,191,36,.1);border:1px solid rgba(251,191,36,.25);border-radius:6px;padding:6px 8px;line-height:1.45}
 
-.upp-theme{display:flex;align-items:center;justify-content:space-between;gap:10px}
+.upp-theme{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:6px 10px;container-type:inline-size}
 .upp-theme>.upp-label{flex-shrink:0}
 .upp-theme-seg{display:inline-flex;flex:0 0 auto;align-items:center;gap:0;padding:3px;border-radius:9px;background:color-mix(in srgb,var(--text) 6%,var(--panel))}
 .upp-theme-seg>button{display:inline-flex;align-items:center;gap:5px;height:26px;padding:0 9px;border:0;border-radius:6px;background:transparent;color:var(--muted);font:inherit;font-size:12px;white-space:nowrap;cursor:pointer}
@@ -189,6 +189,9 @@
 .upp-theme-seg>button svg{width:14px;height:14px;flex-shrink:0}
 .upp-theme-seg.sliding-tabs[data-sliding-tabs][data-sliding-compact]{height:32px!important;min-height:32px!important;padding:3px!important;border-radius:9px!important;background:color-mix(in srgb,var(--text) 6%,var(--panel))!important;overflow:hidden}
 .upp-theme-seg.sliding-tabs[data-sliding-tabs][data-sliding-compact]>[data-sliding-tab]{flex:0 0 auto;height:26px!important;min-height:26px!important;padding:0 9px!important;gap:5px!important;font-size:12px!important;line-height:26px!important}
+@container (max-width:260px){
+  .upp-theme-seg.sliding-tabs[data-sliding-tabs][data-sliding-compact]>[data-sliding-tab]{padding-inline:2px!important;gap:3px!important}
+}
 .upp-theme-seg.sliding-tabs[data-sliding-tabs]>[data-sliding-tab]:focus-visible{outline:2px solid var(--blue);outline-offset:-2px}
 [data-theme="dark"] .upp-theme-seg.sliding-tabs[data-sliding-tabs]>[data-sliding-indicator]{background:color-mix(in srgb,var(--text) 14%,var(--panel));border-color:color-mix(in srgb,var(--text) 8%,transparent);box-shadow:0 1px 3px rgba(0,0,0,.35)}
 html.theme-fading body,html.theme-fading body *:not([data-sliding-indicator]){transition:background-color .28s ease,border-color .28s ease,color .28s ease,fill .28s ease,stroke .28s ease,box-shadow .28s ease!important}
@@ -2211,6 +2214,12 @@ html[data-theme="dark"] .edge-delete-btn:hover path{stroke:#ffffff !important}
 .toggle-row{display:flex;align-items:center;gap:7px;font-size:11.5px;color:var(--text);cursor:pointer;margin:10px 0}
 .issue-task-state{margin-top:14px;padding:10px 12px;border:1px solid var(--line);border-radius:9px;background:var(--bg-soft);color:var(--muted);font-size:11px;line-height:1.7}
 .issue-modal-card{width:min(650px,92vw)}
+#issueModalTitle{overflow-wrap:anywhere}
+/* Long options and names must not push adjacent fields out of the editor. */
+#issueForm .form-grid>div{min-width:0}
+#issueRelationFields .form-grid{grid-template-columns:repeat(auto-fit,minmax(min(100%,200px),1fr))}
+#issueForm .form-grid>div:has(>#issueAssigneePicker){grid-column:1/-1}
+#issueAssigneePicker .user-combobox-trigger>span,#issueAssigneePicker .user-combobox-option>span{white-space:normal;overflow-wrap:anywhere}
 .issue-modal-card>label,.issue-modal-card .form-grid label{display:block;color:var(--muted);font-size:11px;font-weight:650;margin:12px 0 6px}
 .issue-modal-card input:not([type="checkbox"]):not([type="radio"]),.issue-modal-card textarea{width:100%;border:1px solid var(--line-strong);border-radius:8px;padding:9px 10px;background:var(--bg-soft);color:var(--text)}
 #issueRepositoryBaselineFields[hidden]{display:none}
@@ -2220,6 +2229,12 @@ html[data-theme="dark"] .edge-delete-btn:hover path{stroke:#ffffff !important}
 .issue-modal-card .issue-runner-hint{align-self:end;padding-bottom:6px;color:var(--muted);font-size:11px;line-height:1.5}
 /* 长表单滚动时，取消/启动 SOP/保存始终固定在弹窗底部可见 */
 .issue-modal-card>.modal-actions{position:sticky;bottom:calc(-1 * var(--sp-6));z-index:4;margin:var(--sp-4) calc(-1 * var(--sp-6)) calc(-1 * var(--sp-6));padding:12px var(--sp-6) var(--sp-6);background:var(--v3-surface,var(--panel));border-top:1px solid var(--line-strong)}
+@media(max-width:359px){
+  #issueForm .issue-edit-att-head{flex-wrap:wrap}
+}
+@media(max-width:319px){
+  #issueForm>.modal-actions{padding-inline:8px;gap:4px;flex-wrap:wrap}
+}
 
 /* ================= 响应式 ================= */
 @media (max-width:1100px){

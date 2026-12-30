@@ -9,6 +9,8 @@ import (
 	"time"
 
 	"agentflow/internal/domain"
+	"agentflow/internal/gitwork"
+	"agentflow/internal/procwatch"
 	"agentflow/internal/repo"
 	"agentflow/internal/runtime"
 )
@@ -80,6 +82,41 @@ func TestPrepareNodeWorkspaceBusyWaitIsBoundedAndTerminalFailsFast(t *testing.T)
 	}
 	if _, err := e.PrepareNodeWorkspace(ctx, run, nil); !errors.Is(err, context.Canceled) {
 		t.Fatalf("pause/cancel must stop the wait: %v", err)
+	}
+}
+
+func TestPrepareNodeWorkspaceCheckoutFallback(t *testing.T) {
+	e, st := cvEEngine(t)
+	run := busyPreparationRun(t, e, st, "checkout-run")
+	for _, tc := range []struct {
+		code, reason string
+		cause        error
+		fallback     bool
+	}{
+		{"workspace_checkout_stopped", "signal: killed", nil, false},
+		{"workspace_checkout_canceled", "canceled", context.Canceled, false},
+		{"workspace_checkout_deadline", "time limit", context.DeadlineExceeded, false},
+		{"workspace_work_branch_exists", "branch conflict", gitwork.ErrWorkBranchExists, false},
+		{"workspace_ssh_key_required", "key required", gitwork.ErrSSHKeyRequired, false},
+		{"", "remote branch feature/403 not found", nil, true},
+		{"", "fatal: Authentication failed", nil, false},
+		{"", "connection reset by peer", nil, false},
+		{"unknown_code", "bad local reference", nil, true},
+	} {
+		message := "prepare workspace repositories: " + tc.reason
+		e.WorkspaceCheckpointTransport = func(context.Context, domain.Run, domain.RunnerWorkspaceRequest) (domain.RunnerWorkspaceResponse, error) {
+			return domain.RunnerWorkspaceResponse{Status: 400, Code: tc.code, Error: message}, nil
+		}
+		state, err := e.PrepareNodeWorkspace(t.Context(), run, nil)
+		if err == nil || err.Error() != message || state.Status != "failed" || state.Error != message {
+			t.Fatalf("%q: state=%+v error=%v", tc.code, state, err)
+		}
+		if got := gitwork.CanFallbackCheckout(t.Context(), err); got != tc.fallback {
+			t.Errorf("code %q: checkout fallback=%t for %v", tc.code, got, err)
+		}
+		if procwatch.Stopped(err) != (tc.code == "workspace_checkout_stopped") || tc.cause != nil && !errors.Is(err, tc.cause) {
+			t.Errorf("code %q lost checkout classification: %v", tc.code, err)
+		}
 	}
 }
 

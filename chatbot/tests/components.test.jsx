@@ -427,6 +427,26 @@ describe("content and panels", () => {
     expect(chat.linkIssue).toHaveBeenCalledWith("ISSUE-1");
   });
 
+  test("reopening the linked requirement shows the latest description without writing to the chat", async () => {
+    const original = apiMock.getMockImplementation();
+    const writes = writeMock.mock.calls.length;
+    let description = "初版方案";
+    apiMock.mockImplementation(async (path) => path === "/api/issues/ISSUE-1"
+      ? { issue: { id: "ISSUE-1", title: "需求一", description } }
+      : original(path));
+    try {
+      const view = (open) => <IssueContext chat={{ ...chat, issueId: "ISSUE-1" }} open={open} hideTrigger />;
+      const { rerender } = render(view(true));
+      expect(await screen.findByText("初版方案")).toBeInTheDocument();
+      rerender(view(false));
+      description = "开发补充验收细节";
+      rerender(view(true));
+      expect(await screen.findByText("开发补充验收细节")).toBeInTheDocument();
+      expect(screen.queryByText("初版方案")).not.toBeInTheDocument();
+      expect(writeMock).toHaveBeenCalledTimes(writes);
+    } finally { apiMock.mockImplementation(original); }
+  });
+
   test("unlinks an existing issue", async () => {
     const user = userEvent.setup();
     const existingChat = { ...chat, issueId: "ISSUE-1", linkIssue: vi.fn(async () => true) };
@@ -836,6 +856,36 @@ describe("content and panels", () => {
   const dispatchCard = (id) => ({
     id: `dispatch-${id}`, kind: "operation", name: "派发 LOOP",
     draft: { tool: "issues_dispatch", path: { id }, body: { rerun: false } },
+  });
+
+  test("a LOOP rerun requires explicit review and never follows a different draft", async () => {
+    const user = userEvent.setup();
+    const apply = vi.fn();
+    const card = dispatchCard("existing");
+    const view = (artifact) => <DraftCard artifact={artifact} onApply={apply} onPreview={vi.fn()} />;
+    const { rerender } = render(view(card));
+    const choice = () => screen.getByRole("checkbox", { name: /重新运行/ });
+    expect(choice()).not.toBeChecked();
+    await user.click(choice());
+    expect(apply).not.toHaveBeenCalled();
+    expect(screen.getByRole("button", { name: "确认重新运行 LOOP" })).toBeEnabled();
+    rerender(view(dispatchCard("different")));
+    expect(choice()).not.toBeChecked();
+    await user.click(choice());
+    await user.click(screen.getByRole("button", { name: "确认重新运行 LOOP" }));
+    expect(apply).toHaveBeenCalledTimes(1);
+    expect(apply.mock.calls[0][2]).toMatchObject({
+      expected: { path: { id: "different" }, body: { rerun: false } },
+      bodyPatch: { rerun: true },
+    });
+    rerender(view({ ...card, draft: { ...card.draft, saved: true, savedResult: { dispatchMode: "rerun" } } }));
+    expect(screen.queryByRole("checkbox")).not.toBeInTheDocument();
+    expect(screen.getByText(/保留原运行记录/)).toBeInTheDocument();
+    rerender(view({ ...card, draft: { ...card.draft, body: { rerun: true } } }));
+    expect(choice()).not.toBeChecked();
+    expect(screen.getByRole("button", { name: "确认重新运行 LOOP" })).toBeDisabled();
+    await user.click(choice());
+    expect(screen.getByRole("button", { name: "确认重新运行 LOOP" })).toBeEnabled();
   });
 
   test("a requirement created with its own ID is named on the next card", async () => {

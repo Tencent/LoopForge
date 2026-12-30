@@ -46,7 +46,7 @@ export function reviewedOperation(draft, review = {}) {
     throw Object.assign(Error("操作内容已更新，请重新核对后再确认。"), {
       draftChanged: true,
     });
-  const result =
+  let result =
     review.bodyPatch && draft.tool === "issues_import_tapd"
       ? {
           ...draft,
@@ -57,6 +57,8 @@ export function reviewedOperation(draft, review = {}) {
           },
         }
       : draft;
+  if (draft.tool === "issues_dispatch" && review.expected && review.bodyPatch?.rerun === true)
+    result = { ...draft, body: { ...draft.body, rerun: true } };
   const invalid = operationValidation(result);
   if (invalid) throw Error(invalid);
   return result;
@@ -177,7 +179,9 @@ export function operationSummary(
     {
       issues_import_tapd:
         "从 TAPD 导入需求并关联所选仓库，导入后继续当前对话。",
-      issues_dispatch: "为这条需求派发 LOOP，创建新的运行。",
+      issues_dispatch: body.rerun === true
+        ? uiText("按当前需求重新运行这条 LOOP，保留原运行记录。", "Rerun this LOOP with the current requirement and keep previous runs.")
+        : "为这条需求派发 LOOP，创建新的运行。",
       runs_start: "启动一次新的 LOOP 运行。",
       runs_approve: "批准此节点，流程将继续执行后续节点。",
       runs_reject: "退回此节点，流程将按 LOOP 的退回路径继续。",

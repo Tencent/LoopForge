@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"io/fs"
 	"net"
 	"net/http"
@@ -24,7 +23,7 @@ import (
 
 const (
 	runnerWorkspaceTreeLimit = 50000
-	runnerWorkspaceFileLimit = 1024 * 1024
+	runnerWorkspaceFileLimit = runtime.WorkspaceFilePreviewLimit
 )
 
 type runnerWorkspaceEntry struct {
@@ -375,6 +374,17 @@ func (d *Daemon) readRunnerWorkspace(ctx context.Context, request domain.RunnerW
 			}
 			return runnerWorkspacePayload(map[string]any{"path": filepath.ToSlash(request.Path), "content": content, "size": size, "ref": request.Ref})
 		}
+		if request.MediaPreview {
+			_, rel, err := runnerResolveWorkspacePath(root, request.Path, false)
+			if err != nil {
+				return runnerWorkspaceError(err)
+			}
+			data, _, err := runtime.ReadWorkspacePreview(root, rel, true)
+			if err != nil {
+				return runnerWorkspaceError(err)
+			}
+			return runnerWorkspacePayload(data)
+		}
 		content, size, readErr := runnerReadWorkspaceFile(root, request.Path)
 		if readErr != nil {
 			return runnerWorkspaceError(readErr)
@@ -630,37 +640,8 @@ func runnerReadWorkspaceFile(root, raw string) (string, int64, error) {
 	if err != nil {
 		return "", 0, err
 	}
-	rootHandle, err := os.OpenRoot(root)
-	if err != nil {
-		return "", 0, err
-	}
-	defer rootHandle.Close()
-	file, err := rootHandle.Open(filepath.FromSlash(rel))
-	if err != nil {
-		return "", 0, err
-	}
-	defer file.Close()
-	info, err := file.Stat()
-	if err != nil {
-		return "", 0, err
-	}
-	if !info.Mode().IsRegular() {
-		return "", 0, fmt.Errorf("workspace path is not a regular file")
-	}
-	if info.Size() > runnerWorkspaceFileLimit {
-		return "", info.Size(), fmt.Errorf("file exceeds the 1 MiB preview limit")
-	}
-	body, err := io.ReadAll(io.LimitReader(file, runnerWorkspaceFileLimit+1))
-	if err != nil {
-		return "", 0, err
-	}
-	if len(body) > runnerWorkspaceFileLimit {
-		return "", info.Size(), fmt.Errorf("file exceeds the 1 MiB preview limit")
-	}
-	if bytes.IndexByte(body, 0) >= 0 {
-		return "", info.Size(), fmt.Errorf("binary files cannot be previewed")
-	}
-	return string(body), info.Size(), nil
+	body, size, err := runtime.ReadWorkspacePreview(root, rel, false)
+	return string(body), size, err
 }
 
 func runnerSearchWorkspace(ctx context.Context, root, query string) ([]runnerWorkspaceSearchResult, bool, error) {

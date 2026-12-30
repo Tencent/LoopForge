@@ -131,6 +131,28 @@ func TestApprovalNodeDesignatedUsersDecide(t *testing.T) {
 	}
 }
 
+func TestGateTraceRecordsActingUser(t *testing.T) {
+	f := newApproverFixture(t)
+	for action, want := range map[string]string{"approve": "gate.approved", "reject": "gate.rejected"} {
+		t.Run(action, func(t *testing.T) {
+			run := f.waitingRun(t, "actor-"+action)
+			run.ExecutionContext.ResponsibleUserID = f.owner.ID
+			if err := f.store.PutRun(run); err != nil {
+				t.Fatal(err)
+			}
+			path := "/api/runs/" + run.ID
+			body := map[string]any{"nodeId": "gate", "reason": "review", "context": "handoff"}
+			requestJSONAuthed[map[string]any](t, f.api, f.designated, http.MethodPost, path+"/"+action, body, http.StatusOK)
+			for _, query := range []string{"", "&expanded=true"} {
+				page := requestJSONAuthed[repo.TelemetryPage](t, f.api, f.owner, http.MethodGet, path+"/telemetry?nodeId=gate"+query, nil, http.StatusOK)
+				if len(page.Events) != 1 || page.Events[0].Name != want || page.Events[0].ActorUserID != f.designated.ID {
+					t.Fatalf("decision trace %s = %+v, want reviewer %d", query, page.Events, f.designated.ID)
+				}
+			}
+		})
+	}
+}
+
 func TestApprovalNodeApproversPlatformAdminAndOpenNodes(t *testing.T) {
 	f := newApproverFixture(t)
 	if _, err := f.store.GrantPlatformAdmin(f.bystander.LoginName); err != nil {

@@ -144,10 +144,12 @@ export async function tokenOwner(token = cfg.token) {
   if (owners.has(token)) return owners.get(token);
   const probe = await post('/api/knowledge/submissions', { title: 'e2e-auto whoami', content: 'noop' }, { token });
   await del(`/api/knowledge/submissions/${probe.id}`, { token });
-  const user = list(await get('/api/users')).find(u => u.loginName === probe.createdBy);
+  const user = list(await get('/api/users', { token })).find(u => u.loginName === probe.createdBy);
   if (!user) throw new Error(`token owner ${probe.createdBy} not found in /api/users`);
-  const admins = list(await get('/api/platform/admins'));
-  user.isPlatformAdmin = user.platformRole === 'admin' || admins.some(a => a.loginName === user.loginName);
+  // Only admins can read the roster. Ask as the same user, including when
+  // the primary suite account is a regular project owner.
+  const roster = await get('/api/platform/admins', { token, raw: true, expect: [200, 403] });
+  user.isPlatformAdmin = roster.status === 200;
   owners.set(token, user);
   return user;
 }

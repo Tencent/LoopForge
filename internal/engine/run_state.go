@@ -44,12 +44,26 @@ func (e *Engine) updateRunAt(id string, settling bool, mutate func(*domain.Run))
 // rejected the write, that error. A skipped update (missing run or a lease
 // held elsewhere) is not an error.
 func (e *Engine) updateRunAtErr(id string, settling bool, mutate func(*domain.Run)) (bool, error) {
-	return e.updateRunAfterCheck(id, settling, nil, mutate)
+	return e.updateRunAfterCheck(id, runUpdateOptions{settling: settling}, nil, mutate)
+}
+
+type runUpdateOptions struct {
+	settling   bool
+	sopOutcome bool
+}
+
+func sopParentCancelled(r *domain.Run) bool {
+	return r.CancelRequested || r.Status == "cancelled"
+}
+
+func (e *Engine) updateNodeOutcome(id string, node domain.WorkflowNode, mutate func(*domain.Run)) error {
+	_, err := e.updateRunAfterCheck(id, runUpdateOptions{sopOutcome: node.Type == "sop"}, nil, mutate)
+	return err
 }
 
 // updateRunAfterCheck also allows a caller to handle a snapshot with a
 // guarded header update before taking observations or writing the full run.
-func (e *Engine) updateRunAfterCheck(id string, settling bool, check func(domain.Run) (handled, updated bool, err error), mutate func(*domain.Run)) (bool, error) {
+func (e *Engine) updateRunAfterCheck(id string, opts runUpdateOptions, check func(domain.Run) (handled, updated bool, err error), mutate func(*domain.Run)) (bool, error) {
 	e.stateMu.Lock()
 	defer e.stateMu.Unlock()
 	r, ok := e.repo.RunProgress(id)
@@ -57,8 +71,12 @@ func (e *Engine) updateRunAfterCheck(id string, settling bool, check func(domain
 		_ = e.takePendingObservations(id)
 		return false, nil
 	}
-	if isLiveStatus(r.Status) && r.OwnerInstanceID != "" && !e.ownsRun(r) && !settling {
+	if isLiveStatus(r.Status) && r.OwnerInstanceID != "" && !e.ownsRun(r) && !opts.settling {
 		_ = e.takePendingObservations(id)
+		return false, nil
+	}
+	// Keep the running node and its child for normal cancellation settlement.
+	if opts.sopOutcome && sopParentCancelled(&r) {
 		return false, nil
 	}
 	if check != nil {
@@ -83,9 +101,12 @@ func (e *Engine) updateRunAfterCheck(id string, settling bool, check func(domain
 		mutate(&r)
 	}
 	var err error
-	if settling {
+	switch {
+	case opts.settling:
 		err = e.repo.PutRunSettlement(r)
-	} else {
+	case opts.sopOutcome:
+		err = e.repo.PutRunSOPOutcome(r)
+	default:
 		err = e.repo.PutRun(r)
 	}
 	if err != nil {

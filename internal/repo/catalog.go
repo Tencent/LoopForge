@@ -270,6 +270,8 @@ var ErrMCPImportDuplicateID = errors.New("导入批次中存在重复的 MCP id�
 type MCPServerChange struct {
 	Definition domain.MCPServerDefinition
 	Previous   domain.MCPServerDefinition
+	// CopyFilesFrom is the authorized source of a new project clone.
+	CopyFilesFrom *domain.MCPServerDefinition
 }
 
 // SaveMCPServers checks the authorized scope and owner under the write lock.
@@ -286,6 +288,11 @@ func (r *CatalogRepo) SaveMCPServers(changes ...MCPServerChange) ([]domain.MCPSe
 			v, err := r.saveMCPServer(tx, change, writtenIDs)
 			if err != nil {
 				return err
+			}
+			if source := change.CopyFilesFrom; source != nil {
+				if err := r.copyMCPFiles(tx, *source, v); err != nil {
+					return err
+				}
 			}
 			writtenIDs[v.ID] = struct{}{}
 			saved = append(saved, v)

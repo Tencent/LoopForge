@@ -117,16 +117,23 @@ func (m *Manager) open(ctx context.Context, id, dir string, profile domain.Sandb
 // git checkout and any per-node directories. Artifacts must already be in the
 // store before calling this.
 func (m *Manager) DestroyRun(runID string) error {
-	return m.removeRunWorkspace(runID, false)
+	return m.removeRunWorkspace(runID, false, false)
 }
 
 // RecycleRun removes a checkpointed workspace while keeping its local
 // package downloads available for a later restore on this host.
 func (m *Manager) RecycleRun(runID string) error {
-	return m.removeRunWorkspace(runID, true)
+	return m.removeRunWorkspace(runID, true, false)
 }
 
-func (m *Manager) removeRunWorkspace(runID string, retainDependencyCache bool) error {
+// ReclaimNativeRun skips Docker only for runs known to have used the same
+// native sandbox from their first binding. Use DestroyRun or RecycleRun for
+// older runs or after losing the original sandbox handle.
+func (m *Manager) ReclaimNativeRun(runID string, retainDependencyCache bool) error {
+	return m.removeRunWorkspace(runID, retainDependencyCache, true)
+}
+
+func (m *Manager) removeRunWorkspace(runID string, retainDependencyCache, nativeOnly bool) error {
 	if m == nil || strings.TrimSpace(m.root) == "" {
 		return nil
 	}
@@ -137,7 +144,9 @@ func (m *Manager) removeRunWorkspace(runID string, retainDependencyCache bool) e
 	// Removing the directory alone leaves the container running against a bind
 	// that no longer exists. Docker reports such a container as active, so no
 	// prune can reclaim its writable layer afterwards.
-	removeDockerSandbox(context.Background(), dockerContainerName(id), tempDockerImageName(id))
+	if !nativeOnly {
+		removeDockerSandbox(context.Background(), dockerContainerName(id), tempDockerImageName(id))
+	}
 	_, err := m.removeMatching(func(name string) bool {
 		return name == id || strings.HasPrefix(name, id+"-") || name == "persist-"+id || strings.HasPrefix(name, "persist-"+id+"-")
 	})

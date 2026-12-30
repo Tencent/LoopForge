@@ -88,6 +88,9 @@
     el.removeAttribute('title');
     describe(el, true);
     const node = bubble();
+    // The shared bubble lives outside the element that opted out of title translation.
+    if ((el.getAttribute('data-i18n-skip-attrs') || '').split(/\s+/).includes('title')) node.setAttribute('data-i18n-skip', '');
+    else node.removeAttribute('data-i18n-skip');
     node.textContent = raw.trim();
     node.hidden = false;
     node.classList.remove('is-visible');

@@ -348,7 +348,8 @@ func (e *Engine) dispatchRunnerTask(ctx context.Context, runnerID string, run do
 			Attributes: map[string]any{"provider": ex.Kind, "runnerId": runnerID, "taskId": task.ID},
 		})
 	}
-	final, err := e.awaitDispatchedRunnerTask(ctx, task, sink)
+	var resumeDiagnostic string
+	final, err := e.awaitDispatchedRunnerTask(ctx, task, runnerResumeSink(invocation, sink, &resumeDiagnostic))
 	if err != nil {
 		return "", err
 	}
@@ -390,11 +391,37 @@ func (e *Engine) dispatchRunnerTask(ctx context.Context, runnerID string, run do
 		if final.ExitCode != nil {
 			msg = fmt.Sprintf("%s (exit %d)", msg, *final.ExitCode)
 		}
-		return "", explainGitAuthFailure(runnerNodeError(final.Outputs, msg), strings.TrimSpace(sb.credentialSnapshot().GitHTTPCredentials["github.com"].Token) != "")
+		return resumeDiagnostic, explainGitAuthFailure(runnerNodeError(final.Outputs, msg), strings.TrimSpace(sb.credentialSnapshot().GitHTTPCredentials["github.com"].Token) != "")
 	case domain.RunnerTaskCanceled:
 		return "", errors.New("runner task canceled")
 	default:
 		return "", fmt.Errorf("runner task ended in unexpected state %q", final.Status)
+	}
+}
+
+// Failed runner tasks can report just an exit status. Their stderr travels
+// separately as observations. Retain only the diagnostic for this resume.
+func runnerResumeSink(inv *domain.RunnerInvocation, next runtime.EventSink, diagnostic *string) runtime.EventSink {
+	if inv.Executor.Kind != runtime.AgentCLIDeepSeek {
+		return next
+	}
+	return dshResumeSink(inv.ResumeSessionID, next, diagnostic)
+}
+
+func dshResumeSink(sessionID string, next runtime.EventSink, diagnostic *string) runtime.EventSink {
+	if sessionID == "" {
+		return next
+	}
+	return func(event domain.TelemetryEvent) {
+		if event.Name == "process.stderr" {
+			line := strings.TrimSpace(event.Message)
+			if m := missingDSHSession.FindStringSubmatch(line); m != nil && m[0] == line && m[1] == sessionID {
+				*diagnostic = line
+			}
+		}
+		if next != nil {
+			next(event)
+		}
 	}
 }
 
