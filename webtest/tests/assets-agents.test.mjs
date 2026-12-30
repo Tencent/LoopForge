@@ -71,6 +71,15 @@ test('sandbox form saves Docker limits and privilege and clears them when omitte
   assert.equal(form.elements.privileged.disabled, true);
   assert.match(nativeFields.textContent, /系统轻量隔离直接使用执行机器上已安装的语言和工具/);
   assert.equal(form.elements.installScript, undefined);
+  assert.equal(form.elements.nativeWritablePaths.disabled, false);
+  assert.equal(form.elements.nativeWritablePaths.closest('[data-sandbox-drivers]'), nativeFields);
+  const nativeAdvanced = form.elements.nativeWritablePaths.closest('details.sandbox-advanced');
+  assert.equal(nativeAdvanced?.querySelector('summary').textContent.trim(), '高级设置', 'extra writable directories sit in advanced settings');
+  assert.equal(nativeAdvanced.open, false, 'advanced settings start collapsed without saved paths');
+  assert.deepEqual([...nativeFields.querySelectorAll('.sandbox-default-paths li')].map(li => li.firstElementChild.textContent.replace(/\s+/g, ' ')),
+    ['本次运行的工作区', '/tmp', '/private/var/folders'], 'fixed locations are listed as paths');
+  form.querySelector('.field-help[aria-label="额外可写目录说明"]').click();
+  assert.match(app.document.querySelector('#huiTooltip:not([hidden])')?.textContent ?? '', /Agent 写入不受限制/);
   chooseOption(form.elements.driver, 'docker');
   assert.deepEqual([dockerFields.hidden, nativeFields.hidden], [false, true]);
   assert.equal(form.elements.cpuCores.disabled, false);
@@ -171,14 +180,27 @@ test('sandbox form saves Docker limits and privilege and clears them when omitte
   form.elements.privileged.checked = true;
   chooseOption(form.elements.driver, 'native');
   assert.equal(form.querySelector('[data-sandbox-drivers="native"]').hidden, false);
+  assert.equal(form.elements.nativeWritablePaths.disabled, false);
   form.elements.id.value = 'native-new';
   form.elements.name.value = 'Node tools';
   form.elements.environment.value = '{"JAVA_HOME":"/opt/jdk"}';
+  form.elements.nativeWritablePaths.value = '  /opt/build-cache  \n\n/srv/output\n/opt/build-cache\n';
   form.dispatchEvent(new app.window.Event('submit', { bubbles: true, cancelable: true }));
   await settle(2);
   const native = app.router.calls.filter((c) => c.path === '/api/sandboxes' && c.method === 'PUT').at(-1).body;
   assert.equal(native.driver, 'native');
   assert.deepEqual(native.environment, { JAVA_HOME: '/opt/jdk' });
+  assert.deepEqual(native.nativeWritablePaths, ['/opt/build-cache', '/srv/output'], 'paths are trimmed and de-duplicated');
+
+  const writesBeforeRelative = app.router.calls.filter((c) => c.path === '/api/sandboxes' && c.method === 'PUT').length;
+  form.elements.nativeWritablePaths.value = '/opt/build-cache\nbuild-cache';
+  form.dispatchEvent(new app.window.Event('submit', { bubbles: true, cancelable: true }));
+  await settle(2);
+  assert.equal(app.router.calls.filter((c) => c.path === '/api/sandboxes' && c.method === 'PUT').length, writesBeforeRelative, 'a relative path is not saved');
+  form.elements.nativeWritablePaths.value = '';
+  form.dispatchEvent(new app.window.Event('submit', { bubbles: true, cancelable: true }));
+  await settle(2);
+  assert.equal(app.router.calls.filter((c) => c.path === '/api/sandboxes' && c.method === 'PUT').at(-1).body.nativeWritablePaths, undefined, 'an empty list is omitted');
   assert.equal(native.install, undefined);
   assert.equal(native.dockerfile, undefined);
   assert.equal(native.cpuMillicores, undefined);

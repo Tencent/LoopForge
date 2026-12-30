@@ -6214,3 +6214,13 @@ Object.assign(window.LF_I18N_EN,{
   "为本项目启用自动同步":"Enable auto-sync for this project",
   "保存项目同步配置":"Save project sync settings"
 });
+
+Object.assign(window.LF_I18N_EN,{
+  "系统轻量隔离直接使用执行机器上已安装的语言和工具，系统目录只读，默认可写的只有工作区等固定目录。需要的设置（如 JAVA_HOME、代理）写进下面的环境变量。仓库从执行机器的仓库缓存共享克隆，不重复下载。": "Lightweight system isolation uses the languages and tools installed on the execution machine. System directories are read-only, and by default only the workspace and a few fixed directories are writable. Put settings such as JAVA_HOME or a proxy in the environment variables below. Repositories are shared clones of the execution machine's repository cache, so they are not downloaded again.",
+  "额外可写目录": "Extra writable directories",
+  "每行一个执行机器上的绝对路径，追加到下面列出的默认可写目录之后。放开的目录里 Agent 写入不受限制，请只填写确实需要写入的目录。": "One absolute path on the execution machine per line, added to the default writable directories listed below. The Agent can write anywhere inside these directories without restriction, so list only the directories it really needs to write.",
+  "默认可写目录": "Default writable directories",
+  "本次运行的工作区": "The workspace of this run",
+  "仅 macOS": "macOS only",
+  "默认，不可修改": "Default, cannot be changed"
+});

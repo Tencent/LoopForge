@@ -5,6 +5,7 @@ Platform releases use `vX.Y.Z` tags and publish `ghcr.io/tencent/loopforge`. Loo
 ## Unreleased
 
 - Select a base branch for each repository in a requirement. New work branches start there and target the same branch in their PRs. Execution machines need Runner 0.13.10 or later for an explicitly selected base.
+- Native sandboxes can list extra writable directories on the execution machine, such as a shared build cache. Older Runners ignore the setting, so upgrade them if writes to those directories fail.
 
 ## 0.4.7 — Self-hosted scheduling, storage and Runner reliability
 
