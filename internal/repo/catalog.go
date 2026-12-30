@@ -590,7 +590,18 @@ func (r *CatalogRepo) PutSandbox(v domain.SandboxProfile) error {
 	if strings.TrimSpace(v.Driver) == domain.SandboxDriverLocal {
 		return errors.New("local 沙箱已移除，请改用 native 沙箱")
 	}
-	stored := normalizeSandboxProfile(v)
+	// Driver transitions run before validation so a switch keeps compatible
+	// fields, drops inapplicable ones and is re-checked as the new driver
+	// (AC-11). Validation still fails the whole save, and the single upsert
+	// afterwards keeps every failure path atomic.
+	var existing *domain.SandboxProfile
+	if storedProfile, ok := r.Sandbox(v.ID); ok {
+		existing = &storedProfile
+	}
+	stored, err := domain.SwitchSandboxProfile(existing, v)
+	if err != nil {
+		return err
+	}
 	if err := domain.ValidateSandboxAssets(stored); err != nil {
 		return err
 	}
@@ -1242,23 +1253,16 @@ func ProjectIssueWorkflowID(projectID string) string {
 }
 
 // normalizeSandboxProfile keeps only what a driver uses; the removed local
-// driver becomes native.
+// driver becomes native. It is the read-path wrapper around the domain
+// transition rules, which own the actual switch semantics.
 func normalizeSandboxProfile(profile domain.SandboxProfile) domain.SandboxProfile {
-	profile.Driver = strings.TrimSpace(profile.Driver)
-	profile.DockerfileID = ""
-	// Each driver keeps only its own recipe, so switching drivers drops the
-	// other one instead of failing the save.
-	if profile.Driver != domain.SandboxDriverDocker {
-		profile.Dockerfile = nil
-		profile.Privileged = false
-		profile.DependencyCache = false
+	stored, err := domain.SwitchSandboxProfile(nil, profile)
+	if err != nil {
+		// The transition rules never reject a stored row: writers validate
+		// drivers before calling, and the read path maps legacy values.
+		return profile
 	}
-	switch profile.Driver {
-	case domain.SandboxDriverLocal, domain.SandboxDriverNative, domain.SandboxDriverSeatbelt, domain.SandboxDriverBwrap:
-		profile.Driver = domain.SandboxDriverNative
-		profile.ReadOnlyRootFS = false
-	}
-	return profile
+	return stored
 }
 
 func normalizeWorkflowDefinition(workflow domain.WorkflowDefinition) domain.WorkflowDefinition {

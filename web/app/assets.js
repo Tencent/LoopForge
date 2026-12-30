@@ -41,7 +41,7 @@ function assetMetaHTML(a){
   }
   if(state.assetType==='sandboxes'){
     const driver=sandboxDriverOption(a.driver);meta.push(item('server',sandboxDriverLabel(driver)));
-    if(driver==='docker'&&a.dockerfile?.content){const lines=a.dockerfile.content.trimEnd().split('\n').length;meta.push(item('layers',lfT(`Dockerfile ${lines} 行`,`Dockerfile · ${lines} ${lines===1?'line':'lines'}`)))}
+    if((driver==='docker'||driver==='microsandbox')&&a.dockerfile?.content){const lines=a.dockerfile.content.trimEnd().split('\n').length;meta.push(item('layers',lfT(`Dockerfile ${lines} 行`,`Dockerfile · ${lines} ${lines===1?'line':'lines'}`)))}
   }
   const refs=assetReferenceNames(a).length;
   meta.push(item(assetRefIconName(),refs?lfT(`${refs} 个${assetRefKindLabel()}引用`,`Used by ${refs} ${assetRefKindLabelEn(refs)}`):'未被引用'));
@@ -353,8 +353,8 @@ function renderRuleSOPPicker(){
 function bindRuleGlobalPicker(a){const host=$('#ruleSOPPicker');if(!host)return;const known=new Set(ruleSOPChoices().map(w=>w.id));host.dataset.ids=JSON.stringify((Array.isArray(a.workflowIds)?a.workflowIds:[]).filter(id=>known.has(id)));const toggle=document.querySelector('#assetForm [name="global"]');const wrap=$('#ruleSOPPickerWrap');const sync=()=>{if(wrap)wrap.hidden=!(toggle&&toggle.checked)};if(toggle)toggle.onchange=sync;sync();renderRuleSOPPicker()}
 // seatbelt / bwrap are the per-OS forms of native; rows saved before the merge still carry them.
 // Rows saved as local before it was removed read as native.
-function sandboxDriverOption(driver){return ['seatbelt','bwrap','native','local'].includes(driver)?'native':'docker'}
-function sandboxDriverLabel(driver){return sandboxDriverOption(driver)==='native'?'系统轻量隔离':'Docker'}
+function sandboxDriverOption(driver){return ['seatbelt','bwrap','native','local'].includes(driver)?'native':driver==='microsandbox'?'microsandbox':'docker'}
+function sandboxDriverLabel(driver){return ({native:'系统轻量隔离',microsandbox:'Microsandbox'})[sandboxDriverOption(driver)]||'Docker'}
 function syncSandboxDriverFields(select){
   const driver=select?.value||'docker';
   select?.form?.querySelectorAll('[data-sandbox-drivers]').forEach(fields=>{
@@ -397,8 +397,8 @@ function sandboxSetupHTML(a){
     </div>
     <div class="sandbox-env-grid">
       <div class="sandbox-field">
-        ${assetFieldLabel('隔离方式','Docker 在 OCI 容器里执行；系统轻量隔离按执行机器的系统自动选择 seatbelt（macOS）或 bwrap（Linux），可以在用户的执行机器、云端 Runner 或平台本机上运行。')}
-        <select name="driver" class="asset-select" aria-label="隔离方式"><option value="docker" ${driver==='docker'?'selected':''}>${sandboxDriverLabel('docker')}</option><option value="native" ${driver==='native'?'selected':''}>${sandboxDriverLabel('native')}</option></select>
+        ${assetFieldLabel('隔离方式','Docker 在 OCI 容器里执行；Microsandbox 在启用 KVM 的 Linux 执行机器上运行微型虚拟机；系统轻量隔离按执行机器的系统自动选择 seatbelt（macOS）或 bwrap（Linux）。')}
+        <select name="driver" class="asset-select" aria-label="隔离方式"><option value="docker" ${driver==='docker'?'selected':''}>${sandboxDriverLabel('docker')}</option><option value="microsandbox" ${driver==='microsandbox'?'selected':''}>${sandboxDriverLabel('microsandbox')}</option><option value="native" ${driver==='native'?'selected':''}>${sandboxDriverLabel('native')}</option></select>
       </div>
       <div class="sandbox-field">
         ${assetFieldLabel('工具链说明','Agent 自动选择沙箱时参考这些工具和版本。','assetSandboxToolchain')}
@@ -406,29 +406,42 @@ function sandboxSetupHTML(a){
       </div>
     </div>
   </section>
-  <section class="sandbox-card" data-sandbox-drivers="docker">
+  <section class="sandbox-card sandbox-microsandbox-card" data-sandbox-drivers="microsandbox">
+    <div class="sandbox-native-callout">
+      <span class="sandbox-native-icon" aria-hidden="true">${huiIcon('server')}</span>
+      <div>
+        <b>Microsandbox</b>
+        <p>${lfT('Microsandbox 需要开启 KVM 的 Linux 执行机器；显式选择不兼容的隔离方式时不会自动降级。保存不要求机器就绪：不会探测 KVM、拉取镜像或执行构建。','Microsandbox needs a Linux execution machine with KVM enabled; an explicitly chosen incompatible driver is never downgraded. Saving does not require a ready machine: no KVM probes, image pulls or builds are performed.')}</p>
+      </div>
+    </div>
+  </section>
+  <section class="sandbox-card" data-sandbox-drivers="docker microsandbox">
     <div class="sandbox-card-head">
       <div><h3>容器构建与安全限制</h3><p>使用标准 Dockerfile 构建隔离镜像；内容相同的沙箱自动复用镜像缓存。</p></div>
     </div>
     <div class="sandbox-field">
       ${assetFieldLabel('Dockerfile','保存在这个沙箱里。沙箱初始化时用它 docker build 出镜像；内容相同的沙箱共用同一个镜像。不要指向仓库目录或现成镜像名。','assetDockerfile')}
-      <textarea id="assetDockerfile" name="dockerfileContent" class="asset-editor is-dockerfile" rows="9" spellcheck="false" placeholder="FROM node:22-bookworm-slim">${escapeHTML(a.dockerfile?.content||'')}</textarea>
+      <textarea id="assetDockerfile" name="dockerfileContent" class="asset-editor is-dockerfile" rows="9" required spellcheck="false" placeholder="FROM node:22-bookworm-slim">${escapeHTML(a.dockerfile?.content||'')}</textarea>
     </div>
     <div class="sandbox-field">
       ${assetFieldLabel(lfT('构建上下文文件','Build context files'),lfT('使用相对路径。内容随 Dockerfile 保存，可在 Dockerfile 中用 COPY 引用。','Use relative paths. These files are saved with the Dockerfile and can be referenced with COPY.'))}
       <div class="sandbox-context-files" data-context-files>${Object.entries(a.dockerfile?.files||{}).map(([path,content])=>sandboxContextFileHTML(path,content)).join('')}</div>
       <button class="button ghost small" type="button" data-context-add>${huiIcon('plus')}${lfT('添加文件','Add file')}</button>
     </div>
-    <div class="asset-switch-row">
-      <label for="assetReadOnlyRootFS"><b>容器根文件系统只读</b><small>开启后系统目录只读、/tmp 使用内存盘，仅工作区 /workspace 可写；默认建议关闭。</small></label>
-      <span class="asset-switch-controls">
-        <button type="button" class="field-help" aria-label="容器根文件系统只读说明" title="开启后 /usr、/etc 等系统目录只读，/tmp 使用临时内存盘，缺少的 CLI 无法在容器内自动安装；工作区 /workspace 仍可写。默认建议关闭。">?</button>
-        <input id="assetReadOnlyRootFS" name="readOnlyRootFS" type="checkbox" class="asset-switch" role="switch" ${a.readOnlyRootFS?'checked':''}>
-      </span>
+    <div data-sandbox-drivers="docker">
+      <div class="asset-switch-row">
+        <label for="assetReadOnlyRootFS"><b>容器根文件系统只读</b><small>开启后系统目录只读、/tmp 使用内存盘，仅工作区 /workspace 可写；默认建议关闭。</small></label>
+        <span class="asset-switch-controls">
+          <button type="button" class="field-help" aria-label="容器根文件系统只读说明" title="开启后 /usr、/etc 等系统目录只读，/tmp 使用临时内存盘，缺少的 CLI 无法在容器内自动安装；工作区 /workspace 仍可写。默认建议关闭。">?</button>
+          <input id="assetReadOnlyRootFS" name="readOnlyRootFS" type="checkbox" class="asset-switch" role="switch" ${a.readOnlyRootFS?'checked':''}>
+        </span>
+      </div>
     </div>
-    <div class="asset-switch-row">
-      <label for="assetDependencyCache"><b>${lfT('保留依赖下载缓存','Keep dependency download cache')}</b><small>${lfT('同一工作区在平台机器上恢复时可复用下载。需要联网、根文件系统可写，并关闭特权模式。','Reuse downloads when the same workspace is restored on the platform host. Requires network access, a writable root filesystem and unprivileged mode.')}</small></label>
-      <input id="assetDependencyCache" name="dependencyCache" type="checkbox" class="asset-switch" role="switch" ${a.dependencyCache?'checked':''}>
+    <div data-sandbox-drivers="docker microsandbox">
+      <div class="asset-switch-row">
+        <label for="assetDependencyCache"><b>${lfT('保留依赖下载缓存','Keep dependency download cache')}</b><small>${lfT('开启后同一工作区在同一台机器上重建时可复用依赖下载，按工作区隔离。Docker 沙箱需要联网且非特权。','Reuse dependency downloads when the same workspace is rebuilt on the same machine; caches are isolated per workspace. Docker sandboxes need network access and unprivileged mode.')}</small></label>
+        <input id="assetDependencyCache" name="dependencyCache" type="checkbox" class="asset-switch" role="switch" ${a.dependencyCache?'checked':''}>
+      </div>
     </div>
     <details class="sandbox-advanced">
       <summary>${lfT('高级设置','Advanced settings')}</summary>
@@ -440,7 +453,7 @@ function sandboxSetupHTML(a){
           </div>
           <div>
             <label for="assetSandboxMemory" class="asset-field-label">内存上限（MiB）</label>
-            <input id="assetSandboxMemory" name="memoryMiB" class="asset-input" type="number" inputmode="numeric" min="6" max="8796093022207" step="1" aria-describedby="assetSandboxResourceHint" value="${escapeHTML(a.memoryMiB||'')}" placeholder="默认不限">
+            <input id="assetSandboxMemory" name="memoryMiB" class="asset-input" type="number" inputmode="numeric" min="256" max="8796093022207" step="1" aria-describedby="assetSandboxResourceHint" value="${escapeHTML(a.memoryMiB||'')}" placeholder="默认不限">
           </div>
           <div>
             <label for="assetSandboxStorage" class="asset-field-label">${lfT('存储上限（MiB）','Storage limit (MiB)')}</label>
@@ -448,12 +461,14 @@ function sandboxSetupHTML(a){
           </div>
         </div>
         <div id="assetSandboxResourceHint" class="asset-field-hint">${lfT('留空使用执行机器配置。两处都配置上限时，较低值生效。存储上限作用于容器可写层，执行机器不支持时自动跳过。','Leave blank to inherit the execution machine settings. The lower configured limit applies. The storage limit covers the container writable layer and is skipped on unsupported machines.')}</div>
-        <div class="asset-switch-row">
-          <label for="assetPrivileged"><b>${lfT('特权模式','Privileged mode')}</b><small>容器可访问宿主机设备，需执行机器开启特权许可。</small></label>
-          <span class="asset-switch-controls">
-            <button type="button" class="field-help" aria-label="${lfT('特权模式说明','About privileged mode')}" title="${escapeHTML(privilegeHelp)}">?</button>
-            <input id="assetPrivileged" name="privileged" type="checkbox" class="asset-switch" role="switch" ${a.privileged?'checked':''}>
-          </span>
+        <div data-sandbox-drivers="docker">
+          <div class="asset-switch-row">
+            <label for="assetPrivileged"><b>${lfT('特权模式','Privileged mode')}</b><small>容器可访问宿主机设备，需执行机器开启特权许可。</small></label>
+            <span class="asset-switch-controls">
+              <button type="button" class="field-help" aria-label="${lfT('特权模式说明','About privileged mode')}" title="${escapeHTML(privilegeHelp)}">?</button>
+              <input id="assetPrivileged" name="privileged" type="checkbox" class="asset-switch" role="switch" ${a.privileged?'checked':''}>
+            </span>
+          </div>
         </div>
       </div>
     </details>
@@ -532,16 +547,6 @@ function renderAssetForm(a){
     const advanced=f.querySelector('.sandbox-advanced');
     advanced?.addEventListener('invalid',()=>{advanced.open=true},true);
     f.querySelectorAll('.field-help').forEach(button=>button.addEventListener('click',event=>window.HuiTooltip?.show(event.currentTarget)));
-    const cache=f.elements.dependencyCache;
-    if(cache){
-      const security=[f.elements.readOnlyRootFS,f.elements.privileged];
-      const syncCache=()=>{
-        cache.disabled=readonly||security.some(input=>input.checked);
-        if(cache.disabled&&!readonly)cache.checked=false;
-      };
-      security.forEach(input=>input.addEventListener('change',syncCache));
-      syncCache();
-    }
     const files=f.querySelector('[data-context-files]'),add=f.querySelector('[data-context-add]');
     if(add){
       add.disabled=readonly;
@@ -905,24 +910,62 @@ async function openSkillFilePreview(skill, path, opener){
     toast(err.message,'err');
   }
 }
+// Q21：保存被引用的沙箱时先展示影响范围，二次确认后携带 acknowledgeReferences
+// 重发；取消则返回 null，抽屉保持打开、资产保持原值。服务端按当下引用重新计算，
+// 阻塞驱动切换的依赖（409 sandbox-driver-blocked）不能由此绕过。
+async function putSandboxAsset(value){
+  try{
+    return await api('/api/sandboxes',{method:'PUT',body:JSON.stringify(value)});
+  }catch(err){
+    if(err.code!=='sandbox-references-impact')throw err;
+    const refs=await api(`/api/sandboxes/references?id=${encodeURIComponent(value.id)}`).catch(()=>null);
+    const loops=(refs?.loops||[]).length,tasks=(refs?.scheduleJobs||[]).length,repos=(refs?.repositories||[]).length;
+    const total=refs?.total??(loops+tasks+repos);
+    const detail=lfT(`流程 ${loops} · 定时任务 ${tasks} · 仓库首选 ${repos}`,`LOOPs ${loops} · Scheduled tasks ${tasks} · Repository defaults ${repos}`);
+    const ok=await afConfirm({
+      title:lfT('确认修改已引用的沙箱','Confirm editing a referenced sandbox'),
+      message:`${lfT(`该沙箱被 ${total} 个资产引用，修改 Dockerfile、上下文、环境变量、工具链、资源上限或依赖缓存会影响它们。确认保存？`,`This sandbox is referenced by ${total} assets. Editing the Dockerfile, context, environment, toolchain, quotas or cache affects them. Save?`)}\n${detail}`,
+      messageData:true,
+      confirmText:lfT('确认保存','Save anyway'),
+      danger:true
+    });
+    if(!ok)return null;
+    return api('/api/sandboxes',{method:'PUT',body:JSON.stringify({...value,acknowledgeReferences:true})});
+  }
+}
 async function saveAsset(e){e.preventDefault();const f=e.currentTarget,items=state.data[state.assetType]||[],projectScoped=isProjectSharedAsset(state.assetType),identity=resolveAssetSaveIdentity(items,state.selectedAsset,f.elements.id.value.trim());if(identity.error)return toast(identity.error);const existing=identity.existing;if(existing&&projectScoped&&catalogForeign(existing.projectId))return toast('共享资产只读');if(existing&&assetMetaLocked(existing))return toast('来自 SkillHub 的技能只读；如需新版本请点更新');let value={id:identity.id,name:f.elements.name.value.trim(),description:f.elements.description.value,projectId:existing?(existing.projectId||''):(state.projectFilter||''),shared:projectScoped&&!!existing?.shared};if(!value.id||!value.name)return toast('标识和名称不能为空');try{
   if(state.assetType==='rules'){const global=!!f.elements.global?.checked;Object.assign(value,{priority:Number(f.elements.priority.value),content:f.elements.content.value,global,workflowIds:global?selectedRuleWorkflowIds():[]})}
   if(state.assetType==='skills'){/* 文件经独立上传接口承载；此处只提交元数据。服务端会强制保留 Content/Files/FileRefs。 */}
   if(state.assetType==='sandboxes'){
     const driver=f.elements.driver.value;
+    // Q3：Microsandbox → 系统轻量隔离会清理不适用字段，保存前确认丢失风险。
+    if(driver==='native'&&sandboxDriverOption(existing?.driver)==='microsandbox'){
+      const ok=await afConfirm({title:lfT('切换到系统轻量隔离','Switch to the lightweight sandbox'),message:lfT('切换后 Dockerfile、构建上下文、资源上限和依赖下载缓存会被清除且不可恢复。确认保存？','Switching clears the Dockerfile, build context, resource limits and dependency cache. They cannot be recovered. Save anyway?'),confirmText:lfT('确认切换并保存','Switch and save'),danger:true});
+      if(!ok)return;
+    }
     const sandbox={driver,toolchain:f.elements.toolchain.value.trim(),environment:JSON.parse(f.elements.environment.value||'{}')};
-    if(driver==='docker'){
+    if(driver==='docker'||driver==='microsandbox'){
       sandbox.dockerfile={content:f.elements.dockerfileContent.value,files:sandboxContextFiles(f)};
-      sandbox.readOnlyRootFS=f.elements.readOnlyRootFS.checked;
-      if(f.elements.dependencyCache?.checked&&!f.elements.dependencyCache.disabled)sandbox.dependencyCache=true;
-      sandbox.privileged=f.elements.privileged.checked;
+      if(f.elements.dependencyCache?.checked)sandbox.dependencyCache=true;
       if(f.elements.cpuCores.value)sandbox.cpuMillicores=Math.round(Number(f.elements.cpuCores.value)*1000);
       if(f.elements.memoryMiB.value)sandbox.memoryMiB=Number(f.elements.memoryMiB.value);
       if(f.elements.storageMiB.value)sandbox.storageMiB=Number(f.elements.storageMiB.value);
     }
+    // Q2/Q12/Q13：Microsandbox 不提交 privileged/readOnlyRootFS。
+    if(driver==='docker'){
+      sandbox.readOnlyRootFS=f.elements.readOnlyRootFS.checked;
+      sandbox.privileged=f.elements.privileged.checked;
+    }
     Object.assign(value,sandbox);
   }
-  const endpoints={rules:'rules',skills:'skills',sandboxes:'sandboxes'};await api(`/api/${endpoints[state.assetType]}`,{method:'PUT',body:JSON.stringify(value)});const i=items.findIndex(x=>x.id===value.id);if(state.assetType==='skills'&&existing)value={...existing,...value,fileRefs:existing.fileRefs||[],content:existing.content||'',files:existing.files||{}};if(i>=0)items[i]=value;else items.push(value);state.selectedAsset=value.id;state.assetDirty=false;
+  const endpoints={rules:'rules',skills:'skills',sandboxes:'sandboxes'};
+  if(state.assetType==='sandboxes'){
+    const saved=await putSandboxAsset(value);
+    if(saved===null)return; // 用户取消影响确认，保持抽屉打开、内容不变
+  }else{
+    await api(`/api/${endpoints[state.assetType]}`,{method:'PUT',body:JSON.stringify(value)});
+  }
+  const i=items.findIndex(x=>x.id===value.id);if(state.assetType==='skills'&&existing)value={...existing,...value,fileRefs:existing.fileRefs||[],content:existing.content||'',files:existing.files||{}};if(i>=0)items[i]=value;else items.push(value);state.selectedAsset=value.id;state.assetDirty=false;
   if(identity.created){history.replaceState(history.state,'',assetViewHash(state.assetType,value.id));state.assetDetailKey='';renderAssets()}
   else{renderAssetDetailHead(value);refreshAssetAside(value)}
   renderWorkflowMeta();renderProperties();toast(identity.created?'资产已创建':'资产修改已保存');

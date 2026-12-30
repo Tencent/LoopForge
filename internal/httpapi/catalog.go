@@ -4,10 +4,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"slices"
 	"strings"
 	"time"
+
+	"agentflow/internal/apperr"
 
 	"agentflow/internal/domain"
 	"agentflow/internal/engine"
@@ -778,7 +781,7 @@ func (h *catalogHandlers) rules(c *gin.Context) {
 		h.deleteCatalogAsset(c, "规则", "rule not found", func(id string) (bool, bool) {
 			item, ok := h.repo.Rule(id)
 			return item.Shared, ok
-		}, func(id string) []string { return h.agentNamesReferencing("rule", id) }, "角色", h.repo.DeleteRule)
+		}, func(id string) ([]string, error) { return h.agentNamesReferencing("rule", id), nil }, "角色", h.repo.DeleteRule)
 		return
 	}
 	if c.Request.Method == http.MethodPut {
@@ -838,7 +841,7 @@ func (h *catalogHandlers) skills(c *gin.Context) {
 		h.deleteCatalogAsset(c, "技能", "skill not found", func(id string) (bool, bool) {
 			item, ok := h.repo.Skill(id)
 			return item.Shared, ok
-		}, func(id string) []string { return h.agentNamesReferencing("skill", id) }, "角色", h.repo.DeleteSkill)
+		}, func(id string) ([]string, error) { return h.agentNamesReferencing("skill", id), nil }, "角色", h.repo.DeleteSkill)
 		return
 	}
 	if c.Request.Method == http.MethodPut {
@@ -952,7 +955,7 @@ func catalogAssetKindLabel(kind string, lang locale.Language) string {
 	}
 }
 
-func (h *catalogHandlers) deleteCatalogAsset(c *gin.Context, kind, notFound string, lookup func(id string) (shared bool, ok bool), refs func(id string) []string, refKind string, del func(id string) error) {
+func (h *catalogHandlers) deleteCatalogAsset(c *gin.Context, kind, notFound string, lookup func(id string) (shared bool, ok bool), refs func(id string) ([]string, error), refKind string, del func(id string) error) {
 	lang := locale.Request(c.Request)
 	id := strings.TrimSpace(c.Query("id"))
 	if id == "" {
@@ -972,7 +975,12 @@ func (h *catalogHandlers) deleteCatalogAsset(c *gin.Context, kind, notFound stri
 		c.JSON(http.StatusConflict, map[string]string{"error": fmt.Sprintf(lang.Text("共享状态的%s不能删除，请先取消共享", "Shared %s cannot be deleted. Unshare it first."), catalogAssetKindLabel(kind, lang))})
 		return
 	}
-	if names := refs(id); len(names) > 0 {
+	names, err := refs(id)
+	if err != nil {
+		respond(c, err)
+		return
+	}
+	if len(names) > 0 {
 		c.JSON(http.StatusConflict, map[string]string{"error": fmt.Sprintf(lang.Text("%s仍被 %d 个%s引用（%s），请先解除引用", "This %s is still referenced by %d %s (%s). Remove those references first."), catalogAssetKindLabel(kind, lang), len(names), catalogAssetKindLabel(refKind, lang), strings.Join(names, ", "))})
 		return
 	}
@@ -1000,28 +1008,85 @@ func (h *catalogHandlers) agentNamesReferencing(kind, id string) []string {
 	return names
 }
 
-func (h *catalogHandlers) workflowNamesReferencingSandbox(id string) []string {
-	id = strings.TrimSpace(id)
-	canonicalID := id
-	if profile, ok := h.repo.Sandbox(id); ok && strings.TrimSpace(profile.ID) != "" {
-		canonicalID = strings.TrimSpace(profile.ID)
-	}
-	var names []string
-	for _, workflow := range h.repo.Workflows() {
-		if workflow.AutoSelectSandbox {
-			continue
-		}
-		ref := strings.TrimSpace(workflow.SandboxProfileID)
-		if strings.EqualFold(ref, id) || strings.EqualFold(ref, canonicalID) {
-			names = append(names, workflow.Name)
-		}
-	}
-	return names
-}
-
 func (h *catalogHandlers) executors(c *gin.Context) {
 	c.JSON(200, repo.BuiltInExecutors())
 }
+
+// sandboxReferencesPayload is the impact view behind the confirmation dialog
+// (Q21) and the GET /api/sandboxes/references endpoint.
+type sandboxReferencesPayload struct {
+	Loops        []domain.SandboxLoopReference        `json:"loops"`
+	ScheduleJobs []domain.SandboxScheduleJobReference `json:"scheduleJobs"`
+	Repositories []domain.SandboxRepositoryReference  `json:"repositories"`
+	Total        int                                  `json:"total"`
+}
+
+func sandboxReferencesPayloadOf(refs domain.SandboxReferences) sandboxReferencesPayload {
+	return sandboxReferencesPayload{
+		Loops:        refs.Loops,
+		ScheduleJobs: refs.ScheduleJobs,
+		Repositories: refs.Repositories,
+		Total:        refs.Total(),
+	}
+}
+
+// sandboxReferenceItem is one flat blocker entry of the driver-switch 409.
+type sandboxReferenceItem struct {
+	Kind string `json:"kind"` // loop | scheduleJob
+	ID   string `json:"id"`
+	Name string `json:"name"`
+}
+
+// sandboxImpactFieldsChanged reports whether the incoming save touches one of
+// the fields referenced consumers depend on (Q21). Name, description, sharing
+// and the Docker-only switches are catalog copy, not impact fields.
+func sandboxImpactFieldsChanged(existing, incoming domain.SandboxProfile) bool {
+	if domain.SandboxDriverKey(existing.Driver) != domain.SandboxDriverKey(incoming.Driver) {
+		return true
+	}
+	if existing.Toolchain != incoming.Toolchain ||
+		existing.CPUMillicores != incoming.CPUMillicores ||
+		existing.MemoryMiB != incoming.MemoryMiB ||
+		existing.StorageMiB != incoming.StorageMiB ||
+		existing.DependencyCache != incoming.DependencyCache {
+		return true
+	}
+	if !maps.Equal(existing.Environment, incoming.Environment) {
+		return true
+	}
+	existingRecipe, incomingRecipe := existing.Dockerfile, incoming.Dockerfile
+	if (existingRecipe == nil) != (incomingRecipe == nil) {
+		return true
+	}
+	if existingRecipe != nil {
+		return existingRecipe.Content != incomingRecipe.Content || !maps.Equal(existingRecipe.Files, incomingRecipe.Files)
+	}
+	return false
+}
+
+func (h *catalogHandlers) sandboxReferences(c *gin.Context) {
+	id := strings.TrimSpace(c.Query("id"))
+	if id == "" {
+		c.JSON(http.StatusBadRequest, map[string]string{"error": "id is required"})
+		return
+	}
+	profile, ok := h.repo.Sandbox(id)
+	if !ok {
+		c.JSON(http.StatusNotFound, map[string]string{"error": "sandbox not found"})
+		return
+	}
+	// 依赖信息仅向有权用户展示：查询复用项目写权限（D8）。
+	if !h.requireProjectWriter(c, profile.ProjectID) {
+		return
+	}
+	refs, err := h.repo.SandboxReferences(profile.ID)
+	if err != nil {
+		respond(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, sandboxReferencesPayloadOf(refs))
+}
+
 func (h *catalogHandlers) sandboxes(c *gin.Context) {
 	lang := locale.Request(c.Request)
 	if c.Request.Method == http.MethodGet {
@@ -1036,38 +1101,116 @@ func (h *catalogHandlers) sandboxes(c *gin.Context) {
 		h.deleteCatalogAsset(c, "沙箱", "sandbox not found", func(id string) (bool, bool) {
 			item, ok := h.repo.Sandbox(id)
 			return item.Shared, ok
-		}, func(id string) []string { return h.workflowNamesReferencingSandbox(id) }, "流程", h.repo.DeleteSandbox)
+		}, func(id string) ([]string, error) {
+			// Q6/Q19：阻塞删除的是 LOOP 显式绑定与启用定时任务；仓库首选不阻止，
+			// 删除后首选处保留失效标识。
+			refs, err := h.repo.SandboxReferences(id)
+			if err != nil {
+				return nil, err
+			}
+			names := make([]string, 0, len(refs.Loops)+len(refs.ScheduleJobs))
+			for _, loop := range refs.Loops {
+				names = append(names, loop.Name)
+			}
+			for _, job := range refs.ScheduleJobs {
+				names = append(names, job.Name+"（定时任务）")
+			}
+			return names, nil
+		}, "流程", h.repo.DeleteSandbox)
 		return
 	}
 	if c.Request.Method == http.MethodPut {
-		var v domain.SandboxProfile
-		if decode(c, &v) {
-			v.ID, v.ProjectID = strings.TrimSpace(v.ID), strings.TrimSpace(v.ProjectID)
-			reserved, err := h.repo.IsReservedSandboxID(v.ID)
+		var body struct {
+			domain.SandboxProfile
+			// Shadow quota fields capture the raw JSON values so an explicit 0
+			// is distinguishable from an omitted field (Q16: blank means the
+			// runtime default). Fractional numbers fail the int64 decode.
+			CPUMillicores         *int64 `json:"cpuMillicores"`
+			MemoryMiB             *int64 `json:"memoryMiB"`
+			StorageMiB            *int64 `json:"storageMiB"`
+			AcknowledgeReferences bool   `json:"acknowledgeReferences"`
+		}
+		if !decode(c, &body) {
+			return
+		}
+		v := body.SandboxProfile
+		v.ID, v.ProjectID = strings.TrimSpace(v.ID), strings.TrimSpace(v.ProjectID)
+		for _, quota := range []struct {
+			name   string
+			value  *int64
+			target *int64
+		}{{"cpuMillicores", body.CPUMillicores, &v.CPUMillicores}, {"memoryMiB", body.MemoryMiB, &v.MemoryMiB}, {"storageMiB", body.StorageMiB, &v.StorageMiB}} {
+			if quota.value == nil {
+				continue
+			}
+			if *quota.value == 0 {
+				c.JSON(http.StatusBadRequest, map[string]string{"error": fmt.Sprintf("%s 不能为 0：留空表示使用运行时默认，请直接省略该字段", quota.name)})
+				return
+			}
+			*quota.target = *quota.value
+		}
+		reserved, err := h.repo.IsReservedSandboxID(v.ID)
+		if err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+			return
+		}
+		existing, exists := h.repo.Sandbox(v.ID)
+		if reserved {
+			// The built-in profile exposes a synthetic platform owner.
+			if v.ProjectID == "" {
+				v.ProjectID = existing.ProjectID
+			}
+		} else if err := h.validateEnvironmentAsset(v.ID, v.Name, v.ProjectID, "沙箱"); err != nil {
+			respond(c, err)
+			return
+		}
+		if exists && existing.ProjectID != "" && existing.ProjectID != v.ProjectID {
+			c.JSON(http.StatusConflict, map[string]string{"error": lang.Text("沙箱标识已被其他项目使用", "This sandbox ID is already used by another project.")})
+			return
+		}
+		var references domain.SandboxReferences
+		if exists {
+			references, err = h.repo.SandboxReferences(v.ID)
 			if err != nil {
 				c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 				return
 			}
-			existing, exists := h.repo.Sandbox(v.ID)
-			if reserved {
-				// The built-in profile exposes a synthetic platform owner.
-				if v.ProjectID == "" {
-					v.ProjectID = existing.ProjectID
+			// Q15/Q19：切换驱动前须解除全部阻塞依赖，二次确认不能绕过。
+			if domain.SandboxDriverKey(existing.Driver) != domain.SandboxDriverKey(v.Driver) && references.BlockerCount() > 0 {
+				blockers := make([]sandboxReferenceItem, 0, references.BlockerCount())
+				for _, loop := range references.Loops {
+					blockers = append(blockers, sandboxReferenceItem{Kind: "loop", ID: loop.ID, Name: loop.Name})
 				}
-			} else if err := h.validateEnvironmentAsset(v.ID, v.Name, v.ProjectID, "沙箱"); err != nil {
-				respond(c, err)
+				for _, job := range references.ScheduleJobs {
+					blockers = append(blockers, sandboxReferenceItem{Kind: "scheduleJob", ID: job.ID, Name: job.Name})
+				}
+				respond(c, apperr.Newf(apperr.Conflict, "该沙箱仍被 %d 个 LOOP 或定时任务依赖，请先解除绑定后再切换驱动", references.BlockerCount()).
+					With("code", "sandbox-driver-blocked").With("blockers", blockers))
 				return
 			}
-			if exists && existing.ProjectID != "" && existing.ProjectID != v.ProjectID {
-				c.JSON(http.StatusConflict, map[string]string{"error": lang.Text("沙箱标识已被其他项目使用", "This sandbox ID is already used by another project.")})
-				return
-			}
-			if !v.Shared && (reserved || exists && existing.Shared && h.sharedWorkflowUsesSandbox(v.ID)) {
+		}
+		if !v.Shared && (reserved || exists && existing.Shared) {
+			// 内置默认沙箱沿用 dev 的取消共享保护（AC-18）。
+			if reserved || h.sharedWorkflowUsesSandbox(v.ID) {
 				c.JSON(http.StatusConflict, map[string]string{"error": lang.Text("该沙箱仍被共享 LOOP 引用，不能取消共享", "This sandbox is still referenced by a shared LOOP and cannot be unshared.")})
 				return
 			}
-			respond(c, h.repo.PutSandbox(v))
+			// Q6：已发布共享定时任务依赖时阻止取消共享。
+			for _, job := range references.ScheduleJobs {
+				if job.Kind == "shared" {
+					c.JSON(http.StatusConflict, map[string]string{"error": lang.Text("该沙箱仍被共享定时任务依赖，不能取消共享", "This sandbox is still referenced by a shared scheduled task and cannot be unshared.")})
+					return
+				}
+			}
 		}
+		// Q21：已引用资产修改影响字段时须先确认影响范围；确认请求按当下引用
+		// 重新计算，阻塞规则不可绕过。
+		if exists && !body.AcknowledgeReferences && references.Total() > 0 && sandboxImpactFieldsChanged(existing, v) {
+			respond(c, apperr.Newf(apperr.Conflict, "该沙箱被 %d 个资产引用，修改会影响它们；请确认影响范围后再保存", references.Total()).
+				With("code", "sandbox-references-impact").With("impact", sandboxReferencesPayloadOf(references)))
+			return
+		}
+		respond(c, h.repo.PutSandbox(v))
 	}
 }
 

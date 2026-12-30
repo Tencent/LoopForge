@@ -103,7 +103,14 @@ func TestEnglishBootstrapCatalogAndPreflightLocalizeBuiltIns(t *testing.T) {
 		t.Fatalf("expected English GET /api/sandboxes to preserve persisted name %q, got %q", originalSandbox.Name, edited.Name)
 	}
 	edited.MemoryMiB = 4096
-	sbPutBody, _ := json.Marshal(edited)
+	// The default sandbox is referenced by the generic LOOPs: a quota change
+	// is an impact field, so the save carries the impact acknowledgment.
+	sbPutMap := map[string]any{"acknowledgeReferences": true}
+	sbRaw, _ := json.Marshal(edited)
+	if json.Unmarshal(sbRaw, &sbPutMap) != nil {
+		t.Fatal("marshal sandbox for the impact acknowledgment")
+	}
+	sbPutBody, _ := json.Marshal(sbPutMap)
 	sbPutReq := httptest.NewRequest(http.MethodPut, "/api/sandboxes", bytes.NewReader(sbPutBody))
 	sbPutReq.Header.Set("Content-Type", "application/json")
 	sbPutReq.Header.Set("X-LoopForge-Language", "en")

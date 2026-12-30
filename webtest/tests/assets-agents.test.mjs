@@ -49,11 +49,14 @@ test('sandbox form saves Docker limits and privilege and clears them when omitte
   `);
   let form = app.document.querySelector('#assetForm');
   const readOnlyHelp = form.querySelector('.field-help[aria-label="容器根文件系统只读说明"]');
-  const dockerFields = form.elements.readOnlyRootFS.closest('[data-sandbox-drivers="docker"]');
+  const buildFields = form.querySelector('section[data-sandbox-drivers="docker microsandbox"]');
   const nativeFields = form.querySelector('[data-sandbox-drivers="native"]');
-  let advanced = dockerFields.querySelector('details.sandbox-advanced');
-  assert.deepEqual([...form.elements.driver.options].map((o) => [o.value, o.textContent]), [['docker', 'Docker'], ['native', '系统轻量隔离']]);
-  assert.equal(dockerFields.hidden, false, 'a new sandbox starts as docker');
+  let advanced = form.querySelector('details.sandbox-advanced');
+  assert.deepEqual(
+    [...form.elements.driver.options].map((o) => [o.value, o.textContent]),
+    [['docker', 'Docker'], ['microsandbox', 'Microsandbox'], ['native', '系统轻量隔离']],
+  );
+  assert.equal(buildFields.hidden, false, 'a new sandbox starts as docker');
   assert.equal(nativeFields.hidden, true);
   assert.equal(advanced.open, false);
   assert.equal(advanced.querySelector('summary').textContent.trim(), '高级设置');
@@ -64,15 +67,16 @@ test('sandbox form saves Docker limits and privilege and clears them when omitte
   assert.equal(form.elements.memoryMiB.value, '');
   assert.equal(form.elements.storageMiB.value, '');
   chooseOption(form.elements.driver, 'native');
-  assert.deepEqual([dockerFields.hidden, nativeFields.hidden], [true, false]);
+  assert.deepEqual([buildFields.hidden, nativeFields.hidden], [true, false]);
   assert.equal(form.elements.cpuCores.disabled, true);
   assert.equal(form.elements.memoryMiB.disabled, true);
   assert.equal(form.elements.storageMiB.disabled, true);
   assert.equal(form.elements.privileged.disabled, true);
+  assert.equal(form.elements.readOnlyRootFS.disabled, true);
   assert.match(nativeFields.textContent, /系统轻量隔离直接使用执行机器上已安装的语言和工具/);
   assert.equal(form.elements.installScript, undefined);
   chooseOption(form.elements.driver, 'docker');
-  assert.deepEqual([dockerFields.hidden, nativeFields.hidden], [false, true]);
+  assert.deepEqual([buildFields.hidden, nativeFields.hidden], [false, true]);
   assert.equal(form.elements.cpuCores.disabled, false);
   assert.equal(form.elements.memoryMiB.disabled, false);
   assert.equal(form.elements.storageMiB.disabled, false);
@@ -84,7 +88,8 @@ test('sandbox form saves Docker limits and privilege and clears them when omitte
   assert.equal(advanced.open, true);
   assert.equal(form.elements.privileged.checked, false);
   assert.equal(form.elements.privileged.disabled, false);
-  assert.equal(form.elements.privileged.closest('[data-sandbox-drivers]'), dockerFields);
+  assert.equal(form.elements.privileged.closest('[data-sandbox-drivers]').dataset.sandboxDrivers, 'docker');
+  assert.equal(form.elements.readOnlyRootFS.closest('[data-sandbox-drivers]').dataset.sandboxDrivers, 'docker');
   form.querySelector('.field-help[aria-label="特权模式说明"]').click();
   assert.match(app.document.querySelector('#huiTooltip:not([hidden])')?.textContent ?? '', /可能控制执行机器/);
   assert.equal(app.router.calls.some((c) => c.path === '/api/sandboxes' && c.method === 'PUT'), false);
@@ -151,17 +156,16 @@ test('sandbox form saves Docker limits and privilege and clears them when omitte
   assert.equal(cleared.memoryMiB, undefined);
   assert.equal(cleared.storageMiB, undefined);
 
-  assert.equal(form.elements.dependencyCache.disabled, true, 'a read-only root cannot use the cache');
+  // Q5：缓存与只读/特权不再联动，可独立开启。
   form.elements.readOnlyRootFS.click();
+  form.elements.privileged.click();
   assert.equal(form.elements.dependencyCache.disabled, false);
   form.elements.dependencyCache.click();
   form.requestSubmit();
   await settle(2);
   const cached = app.router.calls.filter((c) => c.path === '/api/sandboxes' && c.method === 'PUT').at(-1).body;
   assert.equal(cached.dependencyCache, true);
-  form.elements.privileged.click();
-  assert.equal(form.elements.dependencyCache.checked, false, 'enabling privilege clears the cache');
-  assert.equal(form.elements.dependencyCache.disabled, true);
+  assert.equal(cached.privileged, true);
 
   app.evaluate(`state.selectedAsset='__new__';state.assetDetailKey='';renderAssets()`);
   form = app.document.querySelector('#assetForm');

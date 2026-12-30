@@ -123,6 +123,18 @@ func TestOnlyPlatformAdminsMayWriteDefaultSandbox(t *testing.T) {
 	if rec.Code != http.StatusForbidden {
 		t.Fatalf("project owner could modify the platform default: %d %s", rec.Code, rec.Body.String())
 	}
+	// AC-18：内置默认沙箱不能被取消共享（内置保护沿用 dev 行为）。
+	adminUnshare := map[string]any{
+		"id": "GENERIC-DOCKER", "name": "Project override", "projectId": "platform", "driver": "native", "shared": false,
+	}
+	if _, err := f.s.GrantPlatformAdmin(f.user.LoginName); err != nil {
+		t.Fatal(err)
+	}
+	rec = cvBRequest(t, f, http.MethodPut, "/api/sandboxes", adminUnshare, true)
+	if rec.Code != http.StatusConflict {
+		t.Fatalf("the built-in default sandbox must not be unsharable: %d %s", rec.Code, rec.Body.String())
+	}
+	f.s.DB.Exec("DELETE FROM platform_admins")
 	if err := f.s.DB.Exec("DELETE FROM projects WHERE id = ?", "platform").Error; err != nil {
 		t.Fatal(err)
 	}
