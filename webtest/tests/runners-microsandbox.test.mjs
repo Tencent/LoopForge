@@ -382,10 +382,11 @@ test('R2.2 online runner with stale-epoch report (epochValid=false) does not sho
 test('R3.2 unsupported macOS arch on personal, shared and platform cards shows native arm64 guide and OS/arch info', async () => {
   const personal = baseRunner('mac-intel', { os: 'darwin', arch: 'amd64', microsandbox: msbReport({ support: 'unsupported_platform', countedReady: false }) });
   const shared = baseRunner('mac-x64-shared', { ownerUserId: 2, os: 'darwin', arch: 'x86_64', sharedProjectIds: ['p1'], microsandbox: msbReport({ support: 'unsupported_platform', countedReady: false }) });
+  // Real server PlatformRunnerStatus has no top-level os/arch; BuildPlatformMicrosandboxView exposes selected node's os/arch under microsandbox.
   const platformRunner = {
-    name: '平台执行机器（云端）', status: 'online', os: 'darwin', arch: 'amd64', runLimit: 10, canEditLimit: true,
+    name: '平台执行机器（云端）', status: 'online', runLimit: 10, canEditLimit: true,
     load: { runningRuns: 0, occupiedRuns: 0 },
-    microsandbox: { ...msbReport({ support: 'unsupported_platform' }), readyCount: 0, poolOnline: true, nodePresent: true },
+    microsandbox: { ...msbReport({ support: 'unsupported_platform', os: 'darwin', arch: 'amd64' }), readyCount: 0, poolOnline: true, nodePresent: true },
   };
   const app = await bootRunners({ runners: [personal, shared], def: { platformRunner, microsandboxReady: 0 } });
   try {
@@ -416,6 +417,7 @@ test('R3.2 unsupported macOS arch on personal, shared and platform cards shows n
     const pLine = personalLine(pCard);
     assert.match(pLine.textContent, /Apple Silicon 用户请安装原生 arm64 Runner/);
     assert.doesNotMatch(pLine.dataset.tip, /检查更新|请联系机器所有者/);
+    assert.match(pCard.querySelector('.runner-msb-panel').textContent, /当前系统与架构：darwin \/ amd64/);
   } finally {
     await app.close();
   }
@@ -424,7 +426,12 @@ test('R3.2 unsupported macOS arch on personal, shared and platform cards shows n
 test('R3 non-macOS unsupported platform shows cross-platform matrix and OS/arch without Mac native guide', async () => {
   const win = baseRunner('win-1', { os: 'Windows', arch: 'amd64', microsandbox: msbReport({ support: 'unsupported_platform', countedReady: false }) });
   const linux386 = baseRunner('l386', { os: 'linux', arch: '386', microsandbox: msbReport({ support: 'unsupported_platform', countedReady: false }) });
-  const app = await bootRunners({ runners: [win, linux386] });
+  const platformRunner = {
+    name: '平台执行机器（云端）', status: 'online', runLimit: 10,
+    load: { runningRuns: 0, occupiedRuns: 0 },
+    microsandbox: { ...msbReport({ support: 'unsupported_platform', os: 'windows', arch: 'amd64' }), readyCount: 0, poolOnline: true, nodePresent: true },
+  };
+  const app = await bootRunners({ runners: [win, linux386], def: { platformRunner } });
   try {
     for (const card of app.document.querySelectorAll('#runnersList .runner-card')) {
       const line = personalLine(card);
@@ -434,6 +441,11 @@ test('R3 non-macOS unsupported platform shows cross-platform matrix and OS/arch 
       assert.match(card.querySelector('.runner-msb-panel').textContent, /当前系统与架构：/);
       assert.doesNotMatch(line.textContent + line.dataset.tip, /仅限 Linux|仅支持 Linux/);
     }
+    const pLine = app.document.querySelector('#platformRunnerHost summary.runner-msb-line');
+    assert.ok(pLine, 'platform card must render microsandbox line');
+    assert.match(pLine.textContent, /支持 Linux（amd64 \/ x86_64 \/ arm64 \/ aarch64）与 macOS（arm64 \/ aarch64）/);
+    assert.doesNotMatch(pLine.textContent, /安装原生 arm64 Runner/);
+    assert.match(app.document.querySelector('#platformRunnerHost .runner-msb-panel').textContent, /当前系统与架构：windows \/ amd64/);
   } finally {
     await app.close();
   }

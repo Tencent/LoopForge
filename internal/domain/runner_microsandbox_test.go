@@ -328,3 +328,29 @@ func TestMicrosandboxViewEpochValidFlag(t *testing.T) {
 		t.Fatalf("platform selected stale node must have EpochValid=false: %+v", pv)
 	}
 }
+
+func TestBuildPlatformMicrosandboxViewExposesSelectedOSArch(t *testing.T) {
+	now := time.Now().UTC()
+	mac := Runner{ID: "a-mac", OS: "darwin", Arch: "amd64", RunnerVersion: "0.14.0", Status: RunnerStatusOnline, OnlineSeq: 1}
+	mac.Microsandbox = &MicrosandboxView{MicrosandboxStatus: MicrosandboxStatus{
+		DoctorReady: true, DockerReady: false, CheckedAt: &now, OnlineSeq: 1,
+	}}
+	lin := Runner{ID: "b-lin", OS: "linux", Arch: "amd64", RunnerVersion: "0.14.0", Status: RunnerStatusOnline, OnlineSeq: 1}
+	lin.Microsandbox = &MicrosandboxView{MicrosandboxStatus: MicrosandboxStatus{
+		DoctorReady: true, DockerReady: true, CheckedAt: &now, OnlineSeq: 1,
+	}}
+	pv := BuildPlatformMicrosandboxView([]Runner{mac, lin})
+	if pv.OS != "linux" || pv.Arch != "amd64" {
+		t.Fatalf("selected ready Linux node should supply os/arch, got %q/%q", pv.OS, pv.Arch)
+	}
+	linOffline := lin
+	linOffline.Status = RunnerStatusOffline
+	pv2 := BuildPlatformMicrosandboxView([]Runner{mac, linOffline})
+	if pv2.OS != "darwin" || pv2.Arch != "amd64" {
+		t.Fatalf("when mac node selected its os/arch must be exposed, got %q/%q", pv2.OS, pv2.Arch)
+	}
+	empty := BuildPlatformMicrosandboxView(nil)
+	if empty.OS != "" || empty.Arch != "" {
+		t.Fatalf("empty pool must not invent os/arch: %q/%q", empty.OS, empty.Arch)
+	}
+}

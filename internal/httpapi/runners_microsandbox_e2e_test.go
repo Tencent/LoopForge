@@ -225,7 +225,7 @@ func TestMicrosandboxMacEndToEndFailureUpgradeAndArch(t *testing.T) {
 	}
 
 	now := time.Now().UTC()
-	for _, tc := range []struct {
+	for i, tc := range []struct {
 		name    string
 		dr, dk  bool
 		message string
@@ -234,7 +234,9 @@ func TestMicrosandboxMacEndToEndFailureUpgradeAndArch(t *testing.T) {
 		{"AC-02 docker service stopped or permission denied", true, false, domain.MicrosandboxMsgDocker},
 		{"both failed", false, false, domain.MicrosandboxMsgDoctor + "\n" + domain.MicrosandboxMsgDocker},
 	} {
-		if r := msbReport(t, f.h, tok, msbPassBody(seq, tc.dr, tc.dk, now.Add(-time.Second))); r.Code != http.StatusOK {
+		// Same-epoch satellite merge requires strictly increasing checkedAt.
+		checkedAt := now.Add(time.Duration(i)*time.Second - time.Minute)
+		if r := msbReport(t, f.h, tok, msbPassBody(seq, tc.dr, tc.dk, checkedAt)); r.Code != http.StatusOK {
 			t.Fatalf("%s: report HTTP %d", tc.name, r.Code)
 		}
 		c := card(id)

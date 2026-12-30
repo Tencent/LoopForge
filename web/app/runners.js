@@ -411,12 +411,14 @@ function microsandboxCardLineHTML(r,opts={}){
   }else if(support==='unsupported_platform'){
     tone='is-muted';
     label=lfT('不支持','Not supported');
-    if(String(r?.os||'').trim().toLowerCase()==='darwin'){
+    const rOS=String(msb?.os||r?.os||'').trim();
+    const rArch=String(msb?.arch||r?.arch||'').trim();
+    if(rOS.toLowerCase()==='darwin'){
       sub=lfT('macOS 仅支持 Apple Silicon 原生 arm64 / aarch64 Runner；Apple Silicon 用户请安装原生 arm64 Runner','macOS only supports native Apple Silicon arm64 / aarch64 Runners; Apple Silicon users please install the native arm64 Runner');
     }else{
       sub=lfT('支持 Linux（amd64 / x86_64 / arm64 / aarch64）与 macOS（arm64 / aarch64）','Supports Linux (amd64 / x86_64 / arm64 / aarch64) and macOS (arm64 / aarch64)');
     }
-    panelExtra.push(`<div>${escapeHTML(lfT('当前系统与架构：','Current OS and architecture: ')+(r?.os||'?')+' / '+(r?.arch||'?'))}</div>`);
+    panelExtra.push(`<div>${escapeHTML(lfT('当前系统与架构：','Current OS and architecture: ')+(rOS||'?')+' / '+(rArch||'?'))}</div>`);
   }else if(support==='runner_outdated'){
     tone='is-not-ready';
     label=lfT('未就绪 · 需 Runner ≥ 0.14.0','Not ready · Requires Runner ≥ 0.14.0');

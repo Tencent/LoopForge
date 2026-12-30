@@ -696,3 +696,47 @@ func TestMicrosandboxCrossPlatformMixedCountingAndPoolMac(t *testing.T) {
 }
 
 func msbTimePtrHTTP(t time.Time) *time.Time { return &t }
+
+func TestPlatformMicrosandboxViewCarriesSelectedOSArch(t *testing.T) {
+	f := cvBNewHTTPFixture(t)
+	owner := f.user
+	projID := "p-platform-os-arch"
+	if err := f.s.PutProject(domain.Project{
+		ID: projID, Name: "P", OwnerID: owner.ID,
+		Members: []domain.ProjectMember{{UserID: owner.ID, Role: domain.ProjectRoleMaintainer}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	f.e.ConfigureCloudRunnerPool(engine.CloudRunnerPool{Label: "pool-oa", Projects: []string{projID}})
+	putPool := func(id, osName, arch string) {
+		t.Helper()
+		if err := f.s.PutRunner(domain.Runner{
+			ID: id, Name: id, Labels: []string{"pool-oa"}, OS: osName, Arch: arch,
+			RunnerVersion: "0.14.0", Status: domain.RunnerStatusOnline, MaxConcurrency: 1,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if err := f.s.RunnerHeartbeat(id, domain.RunnerHeartbeat{Version: "0.14.0"}, time.Now().UTC(), time.Now().UTC().Add(time.Hour)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	putPool("pool-oa-intel", "darwin", "amd64")
+	def := msbGetDefault(t, &f, owner, projID)
+	pm := def["platformRunner"].(map[string]any)["microsandbox"].(map[string]any)
+	if pm["os"] != "darwin" || pm["arch"] != "amd64" || pm["support"] != domain.MicrosandboxSupportUnsupportedPlatform {
+		t.Fatalf("platform microsandbox view must expose selected Intel Mac os/arch: %v", pm)
+	}
+	// Ready Linux node in the same pool takes selection priority and exposes its own os/arch.
+	putPool("pool-oa-lin", "linux", "arm64")
+	checked := time.Now().UTC()
+	rLin, _ := f.s.Runner("pool-oa-lin")
+	if err := f.s.ApplyRunnerMicrosandboxReport("pool-oa-lin", domain.MicrosandboxReport{
+		OnlineSeq: rLin.OnlineSeq, DoctorReady: msbBoolPtr(true), DockerReady: msbBoolPtr(true), CheckedAt: &checked,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	pm = msbGetDefault(t, &f, owner, projID)["platformRunner"].(map[string]any)["microsandbox"].(map[string]any)
+	if pm["os"] != "linux" || pm["arch"] != "arm64" || pm["readyCount"].(float64) != 1 {
+		t.Fatalf("after Linux pool node ready, selected os/arch must be linux/arm64: %v", pm)
+	}
+}

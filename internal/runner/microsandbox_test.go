@@ -765,8 +765,12 @@ func TestMicrosandboxDarwinArm64ProbeContract(t *testing.T) {
 
 	t.Run("Intel and Rosetta skip all commands then native arm64 switch probes", func(t *testing.T) {
 		p, rec := safeMicrosandboxTestProber()
-		platOS, platArch := "darwin", "amd64"
-		p.platform = func() (string, string) { return platOS, platArch }
+		var plat atomic.Value
+		plat.Store([2]string{"darwin", "amd64"})
+		p.platform = func() (string, string) {
+			v := plat.Load().([2]string)
+			return v[0], v[1]
+		}
 		p.SetOnlineSeq(2)
 		var reports []domain.MicrosandboxReport
 		var mu sync.Mutex
@@ -786,7 +790,7 @@ func TestMicrosandboxDarwinArm64ProbeContract(t *testing.T) {
 			return "26.1.4", nil
 		}
 		for _, arch := range []string{"amd64", "x86_64"} {
-			platArch = arch
+			plat.Store([2]string{"darwin", arch})
 			if p.platformSupported() {
 				t.Fatalf("darwin/%s must not be supported", arch)
 			}
@@ -813,7 +817,7 @@ func TestMicrosandboxDarwinArm64ProbeContract(t *testing.T) {
 		}
 
 		// Switch to native Apple Silicon Runner: probes again in the current epoch.
-		platOS, platArch = "darwin", "arm64"
+		plat.Store([2]string{"darwin", "arm64"})
 		p.SetOnlineSeq(3)
 		rep, ok := p.runReadyRound(context.Background())
 		if !ok || rep.OnlineSeq != 3 || !*rep.DoctorReady || !*rep.DockerReady {

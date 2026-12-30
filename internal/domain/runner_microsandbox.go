@@ -101,6 +101,10 @@ type PlatformMicrosandboxView struct {
 	PoolOnline  bool   `json:"poolOnline"`
 	NodePresent bool   `json:"nodePresent"`
 	EpochValid  bool   `json:"epochValid"`
+	// OS/Arch come from the single selected display node so platform cards can
+	// render the same macOS-specific unsupported guidance as personal cards.
+	OS   string `json:"os,omitempty"`
+	Arch string `json:"arch,omitempty"`
 }
 
 // NormalizeMicrosandboxVersion extracts a semver-like version token with an
@@ -262,6 +266,8 @@ func BuildPlatformMicrosandboxView(candidates []Runner) PlatformMicrosandboxView
 		return ordered[i].ID < ordered[j].ID
 	})
 	sel := ordered[0]
+	out.OS = sel.OS
+	out.Arch = sel.Arch
 	out.PoolOnline = poolOnline
 	out.NodePresent = true
 	out.MicrosandboxStatus = microsandboxStatusOf(sel)
