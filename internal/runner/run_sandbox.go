@@ -67,6 +67,9 @@ func (d *Daemon) acquireTaskSandbox(ctx context.Context, task domain.RunnerTask)
 	ctx = runtime.WithPrivilegedSandboxSetting(ctx, d.client.privilegedSandboxSetting)
 	requirements, resources := taskSandboxSpec(task)
 	key, id, shared := runSandboxKey(task, requirements, resources)
+	if project := task.Sandbox.CacheProjectID; shared && project != "" && slices.Contains(d.cfg.CacheProjects, project) {
+		requirements = requirements.WithProjectCache(d.cfg.ProjectCacheRoot, d.cfg.ServerURL, d.runnerID(), project)
+	}
 	if !shared || d.cfg.DisableRunSandboxReuse {
 		sandbox, err := runtime.OpenRemoteSandbox(ctx, task.ID, d.taskWorkspace(task), task.Sandbox.Profile, requirements, resources)
 		if err != nil {
@@ -171,10 +174,11 @@ func runSandboxKey(task domain.RunnerTask, requirements runtime.SandboxRequireme
 		return "", "", false
 	}
 	spec, err := json.Marshal(struct {
-		Profile      domain.SandboxProfile
-		Requirements runtime.SandboxRequirements
-		Resources    runtime.SandboxResources
-	}{task.Sandbox.Profile, requirements, resources})
+		Profile        domain.SandboxProfile
+		Requirements   runtime.SandboxRequirements
+		Resources      runtime.SandboxResources
+		CacheProjectID string `json:",omitempty"`
+	}{task.Sandbox.Profile, requirements, resources, task.Sandbox.CacheProjectID})
 	if err != nil {
 		return "", "", false
 	}

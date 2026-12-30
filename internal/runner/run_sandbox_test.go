@@ -3,10 +3,13 @@ package runner
 import (
 	"context"
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
 	"agentflow/internal/domain"
+	"agentflow/internal/runtime"
 )
 
 func TestQueuedTaskWithLegacyRequirementsKeepsCodexLoginRelay(t *testing.T) {
@@ -141,5 +144,45 @@ func TestIdleSharedRunSandboxIsReaped(t *testing.T) {
 	d.closeAllRunSandboxes(context.Background())
 	if len(d.runSandboxes) != 0 {
 		t.Fatalf("shutdown left %d shared sandboxes", len(d.runSandboxes))
+	}
+}
+
+// Exercise real bind creation, including images where Config.User is absent.
+func TestRunnerDockerProjectCacheAcrossRuns(t *testing.T) {
+	if os.Getenv("AGENTFLOW_TEST_DOCKER") != "1" {
+		t.Skip("requires local Docker")
+	}
+	useTempDirOutsideTmp(t, os.Getenv("AGENTFLOW_DOCKER_TEST_ROOT"))
+	t.Setenv("AGENTFLOW_DOCKER_NETWORK", "none")
+	base := t.TempDir()
+	d := &Daemon{cfg: Config{
+		ServerURL:            "https://example.invalid",
+		DefaultWorkspaceRoot: filepath.Join(base, "work"),
+		ProjectCacheRoot:     filepath.Join(base, "cache"),
+		CacheProjects:        []string{"one", "two"},
+	}}
+	d.state.RunnerID = "test-machine"
+	ctx := t.Context()
+	for _, tc := range []struct{ run, project, script string }{
+		{"cold", "one", `test -n "$LOOPFORGE_DEPENDENCY_CACHE" && echo cached > "$LOOPFORGE_DEPENDENCY_CACHE/download"`},
+		{"warm", "one", `test "$(cat "$LOOPFORGE_DEPENDENCY_CACHE/download")" = cached`},
+		{"other", "two", `test -n "$LOOPFORGE_DEPENDENCY_CACHE" && test ! -e "$LOOPFORGE_DEPENDENCY_CACHE/download"`},
+		{"untrusted", "three", `test -z "$LOOPFORGE_DEPENDENCY_CACHE" && test ! -e /loopforge-dependency-cache`},
+	} {
+		id := "cache-test-" + tc.run
+		task := domain.RunnerTask{ID: "rt-" + id, RunID: id, Workspace: "runs/" + id + "/workspace", Sandbox: &domain.RunnerSandboxSpec{
+			CacheProjectID: tc.project, Profile: domain.SandboxProfile{Driver: "docker", DependencyCache: true},
+			Dockerfile: &domain.DockerfileDefinition{Content: "FROM alpine:3.20\n"},
+		}}
+		sb, release, err := d.acquireTaskSandbox(ctx, task)
+		if err != nil {
+			t.Fatal(err)
+		}
+		out, err := sb.Exec(ctx, runtime.CommandSpec{Argv: []string{"sh", "-ec", tc.script}}, nil)
+		release()
+		d.closeRunSandboxes(context.Background(), id)
+		if err != nil {
+			t.Fatalf("%s: %v %s", tc.run, err, out)
+		}
 	}
 }

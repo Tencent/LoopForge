@@ -195,3 +195,45 @@ func TestSandboxDependencyCacheSweepsExpiredInactiveWorkspaces(t *testing.T) {
 		}
 	}
 }
+
+func TestRunnerProjectCacheSurvivesCleanupAndSeparatesScopes(t *testing.T) {
+	base := t.TempDir()
+	cache := filepath.Join(base, "cache")
+	manager := NewManager(filepath.Join(base, "work"))
+	profile := domain.SandboxProfile{Driver: "docker", DependencyCache: true}
+	root := func(server, machine, project string) string {
+		return (SandboxRequirements{}).WithProjectCache(cache, server, machine, project).dependencyCacheRoot
+	}
+	first := root("server", "runner", "../project")
+	if filepath.Dir(first) != cache {
+		t.Fatalf("external project id escaped cache: %s", first)
+	}
+	dir, err := prepareDependencyCache(first, "image", profile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "download"), []byte("data"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := manager.DestroyRun("run-a"); err != nil {
+		t.Fatal(err)
+	}
+	if err := manager.ReclaimDependencyCaches(nil, time.Now().Add(2*dependencyCacheMaxAge)); err != nil {
+		t.Fatal(err)
+	}
+	again, err := prepareDependencyCache(root("server", "runner", "../project"), "image", profile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if data, err := os.ReadFile(filepath.Join(again, "download")); err != nil || string(data) != "data" {
+		t.Fatalf("lost download: %v", err)
+	}
+	for _, other := range []string{root("server", "runner", "project"), root("other", "runner", "../project"), root("server", "other", "../project")} {
+		if other == first || other == "" {
+			t.Fatalf("scope collision: %q", other)
+		}
+	}
+	if root("server", "runner", "") != "" {
+		t.Fatal("enabled cache without a project")
+	}
+}

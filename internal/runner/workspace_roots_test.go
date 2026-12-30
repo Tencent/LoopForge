@@ -176,3 +176,25 @@ func TestOnlineWorkspaceRootPreservesTaskAndCheckpointPaths(t *testing.T) {
 		}
 	}
 }
+
+func TestProjectCacheStaysOutsideWorkspaceRoots(t *testing.T) {
+	base := t.TempDir()
+	cfg := Config{ServerURL: "https://example.invalid", BootstrapToken: "test", StatePath: filepath.Join(base, "state.json"), DefaultWorkspaceRoot: filepath.Join(base, "work"), ProjectCacheRoot: filepath.Join(base, "cache")}
+	if _, err := New(cfg); err == nil {
+		t.Fatal("cache without trusted projects")
+	}
+	cfg.CacheProjects = []string{"demo"}
+	d, err := New(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := d.workspaceRoots.validateRootLocation(filepath.Join(cfg.ProjectCacheRoot, "new")); err == nil {
+		t.Fatal("allowed moving workspace into cache")
+	}
+	for _, root := range []string{"relative", base, filepath.Join(cfg.DefaultWorkspaceRoot, "runs", "cache")} {
+		cfg.ProjectCacheRoot = root
+		if _, err := New(cfg); err == nil {
+			t.Fatalf("accepted unsafe root %q", root)
+		}
+	}
+}

@@ -192,6 +192,10 @@ func (e *Engine) runnerSandboxSpec(run domain.Run) (*domain.RunnerSandboxSpec, e
 		return nil, err
 	}
 	spec := resolvedSandboxSnapshot(profile, resources)
+	// Use the same trusted scope for dispatched nodes and workspace preparation.
+	if profile.DependencyCache && profile.SupportsDependencyCache() && profile.StorageMiB == 0 {
+		spec.CacheProjectID = run.ExecutionContext.ProjectID
+	}
 	var codexLoginRelay bool
 	if profile.Driver == domain.SandboxDriverDocker && runnerID != "" {
 		runner, ok := e.repo.Runner(runnerID)

@@ -23,12 +23,28 @@ const (
 )
 
 var packageCacheEnvironment = map[string]string{
-	"NPM_CONFIG_CACHE":     dependencyCacheMount + "/npm",
-	"npm_config_store_dir": dependencyCacheMount + "/pnpm",
+	"LOOPFORGE_DEPENDENCY_CACHE": dependencyCacheMount,
+	// pnpm 11 also needs registry metadata to check release ages offline.
+	"pnpm_config_cache_dir": dependencyCacheMount + "/pnpm-metadata",
+	"pnpm_config_store_dir": dependencyCacheMount + "/pnpm",
+	"NPM_CONFIG_CACHE":      dependencyCacheMount + "/npm",
+	"npm_config_store_dir":  dependencyCacheMount + "/pnpm",
 	// Preserve the project's cacheFolder and enableGlobalCache settings.
 	"YARN_GLOBAL_FOLDER": dependencyCacheMount + "/yarn",
 	"PIP_CACHE_DIR":      dependencyCacheMount + "/pip",
 	"GOMODCACHE":         dependencyCacheMount + "/go-modules",
+}
+
+// WithProjectCache scopes a Runner-owned bind without accepting path components
+// from the server. prepareDependencyCache additionally isolates image and profile.
+func (r SandboxRequirements) WithProjectCache(root, server, machine, project string) SandboxRequirements {
+	if !filepath.IsAbs(root) || server == "" || machine == "" || project == "" {
+		return r
+	}
+	scope, _ := json.Marshal([3]string{server, machine, project})
+	sum := sha256.Sum256(scope)
+	r.dependencyCacheRoot = filepath.Join(root, fmt.Sprintf("project-%x", sum[:16]))
+	return r
 }
 
 func (s *dockerSandbox) dependencyCacheDirectory(ctx context.Context, image string) string {
@@ -41,7 +57,10 @@ func (s *dockerSandbox) dependencyCacheDirectory(ctx context.Context, image stri
 	}
 	// The cache mount is writable by the existing sandbox user. Never chmod
 	// it to grant an explicitly different image user access.
-	output, err := exec.CommandContext(ctx, "docker", "image", "inspect", "--format", "{{.Id}}|{{.Config.User}}", image).Output()
+	// Docker can omit User on default-user images. A missing field after
+	// a literal separator fails template evaluation on Docker 29.
+	const format = `{{.Id}}|{{with index .Config "User"}}{{.}}{{end}}`
+	output, err := exec.CommandContext(ctx, "docker", "image", "inspect", "--format", format, image).Output()
 	if err != nil {
 		return ""
 	}
@@ -156,8 +175,12 @@ func (s *dockerSandbox) matchesDependencyCacheMount(source, image string) bool {
 func (s *dockerSandbox) probeDependencyCache(ctx context.Context) bool {
 	checkCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
-	return exec.CommandContext(checkCtx, "docker", "exec", s.name, "sh", "-c",
-		"test -d \"$1\" && test -w \"$1\" && test -x \"$1\"", "cache", dependencyCacheMount).Run() == nil
+	// BusyBox on a VM-backed bind can report root ownership even when the
+	// mapped user can write. Verify this with a private, disposable directory.
+	const probe = `test -d "$1" || exit 1
+if test -w "$1" && test -x "$1"; then exit 0; fi
+dir=$(mktemp -d "$1/.probe.XXXXXXXX") && rmdir "$dir"`
+	return exec.CommandContext(checkCtx, "docker", "exec", s.name, "sh", "-c", probe, "cache", dependencyCacheMount).Run() == nil
 }
 
 func (s *dockerSandbox) dependencyCacheEnvironment() map[string]string {

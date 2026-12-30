@@ -678,9 +678,11 @@ type RunnerCLIStateRequirement struct {
 }
 
 type RunnerSandboxSpec struct {
-	Requirements *RunnerSandboxRequirements `json:"requirements,omitempty"`
-	Profile      SandboxProfile             `json:"profile"`
-	Dockerfile   *DockerfileDefinition      `json:"dockerfile,omitempty"`
+	// CacheProjectID comes from the executing run, never the shared asset's owner.
+	CacheProjectID string                     `json:"cacheProjectId,omitempty"`
+	Requirements   *RunnerSandboxRequirements `json:"requirements,omitempty"`
+	Profile        SandboxProfile             `json:"profile"`
+	Dockerfile     *DockerfileDefinition      `json:"dockerfile,omitempty"`
 }
 
 // UnmarshalJSON carries ordinary variables forward from frozen environment

@@ -970,7 +970,8 @@ func (s *dockerSandbox) start(ctx context.Context, mode dockerStartMode) error {
 		mustRecreate = mustRecreate || container.privileged != p.Privileged || p.Privileged && container.cgroupnsMode == "host" || container.legacyMasks || !s.limits.matches(container)
 		recreate = mustRecreate
 		if container.dependencyCache != "" && !s.matchesDependencyCacheMount(container.dependencyCache, container.imageID) {
-			recreate = true
+			// Never fall back to a stale writable bind if the image is missing.
+			mustRecreate, recreate = true, true
 		}
 		hasGitTools = dockerBindMatchesWorkspace(container.gitTools, gitTools)
 		userReady = mappedUser == "" || container.user != mappedUser ||

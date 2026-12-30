@@ -50,6 +50,8 @@ func main() {
 		BootstrapToken:         firstNonEmpty(*token, os.Getenv("AGENTFLOW_RUNNER_BOOTSTRAP_TOKEN")),
 		StatePath:              firstNonEmpty(*statePath, os.Getenv("AGENTFLOW_RUNNER_STATE_PATH")),
 		Name:                   firstNonEmpty(*name, os.Getenv("AGENTFLOW_RUNNER_NAME")),
+		ProjectCacheRoot:       strings.TrimSpace(os.Getenv("AGENTFLOW_RUNNER_PROJECT_CACHE_ROOT")),
+		CacheProjects:          parseLabels(os.Getenv("AGENTFLOW_RUNNER_CACHE_PROJECTS")),
 		DefaultWorkspaceRoot:   workspaceRoot,
 		MaxConcurrency:         *concurrency,
 		HeartbeatInterval:      *heartbeat,
