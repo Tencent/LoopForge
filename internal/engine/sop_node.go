@@ -5,10 +5,13 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"math"
 	"strings"
 	"time"
+	"unicode"
 
 	"agentflow/internal/domain"
+	"agentflow/internal/gitwork"
 	"agentflow/internal/locale"
 )
 
@@ -150,11 +153,14 @@ func (e *Engine) executeSOPNode(ctx context.Context, runID string, wf domain.Wor
 		return
 	}
 	if finished.Status != "succeeded" {
-		if detail := childFailureDetail(finished, lang); detail != "" {
-			fail(fmt.Errorf(lang.Text("子 LOOP %s %s：%s", "Child LOOP %s finished with status %s: %s"), childID, finished.Status, detail))
-		} else {
-			fail(fmt.Errorf(lang.Text("子 LOOP %s %s", "Child LOOP %s finished with status %s."), childID, finished.Status))
+		cause := fmt.Errorf(lang.Text("子 LOOP %s %s", "Child LOOP %s finished with status %s."), childID, finished.Status)
+		// Child diagnostics can contain phrases used by the retry classifier
+		// (e.g. "verification ", "max turns"). Make the retry decision on the
+		// base error first, and only enrich terminal failures.
+		if finished.Status == "failed" && !shouldRetryFailedAttempt(node, attempt, cause) {
+			cause = e.describeSOPFailure(cause, finished, lang)
 		}
+		fail(cause)
 		return
 	}
 	imported, err := importChildArtifacts(parent.ID, node, attempt, finished, lang)
@@ -360,42 +366,111 @@ func importChildArtifacts(parentID string, node domain.WorkflowNode, attempt int
 	return imported, nil
 }
 
-const maxChildFailureErrorRunes = 400
+const (
+	maxChildFailureErrorRunes  = 400
+	maxChildFailureHeadRunes   = 220
+	maxChildFailureTailRunes   = 170
+	maxChildFailureLabelRunes  = 96
+	maxChildFailureNameRunes   = 80
+	maxChildFailureStderrRunes = 240
+)
 
-func childFailureDetail(child domain.Run, lang locale.Language) string {
-	var picked *domain.NodeRun
-	var label string
-	for _, n := range child.WorkflowSnapshot.Nodes {
-		nr := child.Nodes[n.ID]
-		if nr != nil && (nr.Status == "failed" || nr.Status == "timed_out") && strings.TrimSpace(nr.Error) != "" {
-			picked = nr
-			label = strings.TrimSpace(n.Name)
-			if label == "" {
-				label = n.ID
-			}
-			break
+// describeSOPFailure enriches a terminal child LOOP failure with the failing
+// child node's name, attempt, error summary, and current-attempt stderr tail.
+// When the child came from a lightweight status-only poll (#2330) without
+// Nodes, it reloads the child run's nodes on demand.
+func (e *Engine) describeSOPFailure(cause error, child domain.Run, lang locale.Language) error {
+	if len(child.Nodes) == 0 && e != nil && e.repo != nil && child.ID != "" {
+		current, err := e.repo.RunWithNodes(child.ID)
+		if err != nil || current.Status != "failed" {
+			return cause
+		}
+		child = current
+	}
+	id, failed := pickFailedChildNode(child)
+	if failed == nil {
+		return cause
+	}
+	detail := formatChildFailureDetail(child, id, failed, lang)
+	// A nested LOOP already carries the innermost diagnostic in its error.
+	if failed.ChildRunID == "" && failed.Attempt > 0 && e != nil && e.repo != nil {
+		if line := e.lastSOPStderr(child.ID, id, failed.Attempt); line != "" {
+			detail += " · stderr: " + line
 		}
 	}
-	if picked == nil {
-		var bestID string
-		for id, nr := range child.Nodes {
-			if nr == nil || (nr.Status != "failed" && nr.Status != "timed_out") || strings.TrimSpace(nr.Error) == "" {
-				continue
-			}
-			if bestID == "" || id < bestID {
-				bestID = id
-				picked = nr
-				label = id
-			}
+	return fmt.Errorf("%w %s", cause, detail)
+}
+
+func pickFailedChildNode(child domain.Run) (string, *domain.NodeRun) {
+	var id string
+	var failed *domain.NodeRun
+	for key, step := range child.Nodes {
+		if step == nil || (step.Status != "failed" && step.Status != "timed_out") {
+			continue
+		}
+		if failed == nil || step.FinishedAt.After(failed.FinishedAt) || (step.FinishedAt.Equal(failed.FinishedAt) && key < id) {
+			id, failed = key, step
 		}
 	}
-	if picked == nil {
+	return id, failed
+}
+
+func formatChildFailureDetail(child domain.Run, id string, failed *domain.NodeRun, lang locale.Language) string {
+	label := strings.TrimSpace(nodesByID(child.WorkflowSnapshot)[id].Name)
+	if label == "" {
+		label = id
+	}
+	detail := fmt.Sprintf(lang.Text("节点「%s」", "node %q"), clipPrefixRunes(sopDiagnosticLine(label), maxChildFailureLabelRunes))
+	if name := sopDiagnosticLine(child.WorkflowSnapshot.Name); name != "" && name != child.WorkflowID {
+		detail = clipPrefixRunes(name, maxChildFailureNameRunes) + " / " + detail
+	}
+	if failed.Attempt > 0 {
+		detail += fmt.Sprintf(lang.Text("（第 %d 次尝试）", " (attempt %d)"), failed.Attempt)
+	}
+	if reason := sopDiagnosticLine(failed.Error); reason != "" {
+		if len([]rune(reason)) > maxChildFailureErrorRunes {
+			reason = clipPrefixRunes(reason, maxChildFailureHeadRunes) + " … " + clipSuffixRunes(reason, maxChildFailureTailRunes)
+		}
+		detail += ": " + reason
+	}
+	return detail
+}
+
+func (e *Engine) lastSOPStderr(runID, nodeID string, attempt int) string {
+	page, err := e.repo.QueryRunLogs(runID, nodeID, 0, 0, false, false, 16)
+	if err != nil {
 		return ""
 	}
-	msg := strings.Join(strings.Fields(picked.Error), " ")
-	runes := []rune(msg)
-	if len(runes) > maxChildFailureErrorRunes {
-		msg = string(runes[:maxChildFailureErrorRunes]) + "..."
+	for i := len(page.Logs) - 1; i >= 0; i-- {
+		rec := page.Logs[i]
+		if rec.Stream != "stderr" || rec.Context.NodeID != nodeID || rec.Context.Attempt != attempt {
+			continue
+		}
+		if line := sopDiagnosticLine(rec.Body); line != "" {
+			return clipSuffixRunes(line, maxChildFailureStderrRunes)
+		}
 	}
-	return fmt.Sprintf(lang.Text("节点「%s」失败：%s", "node %q failed: %s"), label, msg)
+	return ""
+}
+
+// Mask before taking a suffix so a cut cannot separate a value from its key.
+func sopDiagnosticLine(raw string) string {
+	raw = domain.NotificationText(gitwork.Redact(raw), math.MaxInt)
+	return strings.Join(strings.FieldsFunc(raw, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) }), " ")
+}
+
+func clipPrefixRunes(s string, limit int) string {
+	runes := []rune(s)
+	if len(runes) <= limit {
+		return s
+	}
+	return string(runes[:limit])
+}
+
+func clipSuffixRunes(s string, limit int) string {
+	runes := []rune(s)
+	if len(runes) <= limit {
+		return s
+	}
+	return string(runes[len(runes)-limit:])
 }
