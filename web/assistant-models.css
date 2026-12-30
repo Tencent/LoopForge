@@ -48,4 +48,8 @@
 .ai-model-credits:empty{display:none!important}
 .ai-model-option.is-active{background:var(--blue-soft);color:var(--blue)}
 .ai-model-option:hover{background:var(--hover)}
+/* One header per saved connection; the name is the identity, so the same
+   model id under another account is a different row. */
+.ai-model-group-title{padding:8px 10px 4px;font-size:11px;font-weight:600;color:var(--muted-2);letter-spacing:.02em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ai-model-group-title:not(:first-child){margin-top:4px;border-top:1px solid var(--line,#eef0f3);padding-top:8px}
 .ai-mode-option .ai-model-name{font-weight:640}

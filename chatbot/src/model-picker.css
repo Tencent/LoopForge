@@ -284,6 +284,20 @@
   color: var(--model-menu-ink);
 }
 
+.grasp-model-group + .grasp-model-group {
+  margin-top: 2px;
+  padding-top: 2px;
+  border-top: 1px solid rgb(0 0 0 / .06);
+}
+
+.grasp-model-group-title {
+  margin: 0;
+  padding: 8px 12px 2px;
+  color: var(--model-menu-secondary);
+  font-size: 11px;
+  line-height: 16px;
+}
+
 .model-picker-empty {
   margin: 0;
   padding: 22px 10px;

@@ -90,9 +90,13 @@ type AgentDefinition struct {
 	Hooks         []AgentHook `json:"hooks,omitempty"`
 	// ExecutionRunnerID is the project-shared machine LOOP steps using this
 	// role run on, unless the step or the requirement picks another one.
-	ExecutionRunnerID string                   `json:"executionRunnerId,omitempty"`
-	ExecutorID        string                   `json:"executorId,omitempty"`
-	Model             string                   `json:"model,omitempty"`
+	ExecutionRunnerID string `json:"executionRunnerId,omitempty"`
+	ExecutorID        string `json:"executorId,omitempty"`
+	Model             string `json:"model,omitempty"`
+	// Connection is the saved connection of ExecutorID this role runs on. The
+	// name is the identity, so an empty value keeps the default connection and a
+	// name the user deleted fails the invocation instead of moving the bill.
+	Connection string `json:"connection,omitempty"`
 	Effort            string                   `json:"effort,omitempty"`
 	Loop              AgentLoopPolicy          `json:"loop"`
 	Interventions     []HumanInterventionPoint `json:"interventions,omitempty"`
@@ -149,4 +153,8 @@ type ExecutorDefinition struct {
 	Protocol  string   `json:"protocol"`
 	Model     string   `json:"model,omitempty"`
 	Effort    string   `json:"effort,omitempty"`
+	// Connection carries the role's chosen connection into one invocation. It
+	// travels with the dispatch to an execution machine and with a run snapshot,
+	// and the stored executor row keeps its own empty value.
+	Connection string `json:"connection,omitempty"`
 }

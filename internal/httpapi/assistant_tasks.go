@@ -85,6 +85,18 @@ func (h *assistantHandlers) putTask(c *gin.Context) {
 		c.JSON(403, gin.H{"error": "无权访问项目"})
 		return
 	}
+	// A saved job names its account, so the name must exist when it is saved;
+	// silently falling back later would bill a key nobody chose.
+	if task.Connection != "" {
+		engine, _ := assistantModelEngine(task.Model)
+		owner, ok := h.repo.User(current.ID)
+		if engine == "" {
+			task.Connection = ""
+		} else if _, found := owner.WithConnection(engine, task.Connection); !ok || !found {
+			c.JSON(400, gin.H{"error": fmt.Sprintf("连接「%s」不在你的个人配置里（可能已被删除，也可能属于别人），请重新选择模型或改用你自己的连接", task.Connection)})
+			return
+		}
+	}
 	if len(task.References) > 0 {
 		refs, err := h.normalizeScheduledReferences(task.ProjectID, task.References)
 		if err != nil {
@@ -148,6 +160,14 @@ func (h *assistantHandlers) runTaskNow(c *gin.Context) {
 	task, err := loadAssistantTask(h.repo, current.ID, c.Param("id"))
 	model := scheduledAssistantDefault(h.repo, user, task.ProjectID, task.Model)
 	engine, _ := assistantModelEngine(model)
+	if name := strings.TrimSpace(task.Connection); name != "" && engine != "" {
+		resolved, found := user.WithConnection(engine, name)
+		if !found {
+			c.JSON(400, gin.H{"error": fmt.Sprintf("连接「%s」不在你的个人配置里（可能已被删除，也可能属于别人），请重新选择模型或改用你自己的连接", name)})
+			return
+		}
+		user = resolved
+	}
 	if !ok || !scheduleHasPersonalCredential(h.repo, user, task.ProjectID, engine) {
 		msg := assistantEngineMissingKey(engine)
 		if assistantModelUnspecified(model) {
@@ -271,6 +291,14 @@ func (h *assistantHandlers) executeAssistantTask(ctx context.Context, user domai
 		task.LastStatus, task.LastError = "error", msg
 		return errors.New(msg)
 	}
+	if name := strings.TrimSpace(task.Connection); name != "" && engine != "" {
+		// The job named an account, so it runs on that account or not at all.
+		resolved, ok := user.WithConnection(engine, name)
+		if !ok {
+			return fail(fmt.Sprintf("连接「%s」不在你的个人配置里（可能已被删除，也可能属于别人），请重新选择模型或改用你自己的连接", name))
+		}
+		user = resolved
+	}
 
 	// Select the credential and machine before creating the conversation.
 	var target *domain.AssistantExecutionTarget
@@ -297,7 +325,7 @@ func (h *assistantHandlers) executeAssistantTask(ctx context.Context, user domai
 	now := time.Now().UTC()
 	lang := locale.FromContext(ctx)
 	prompt := assistantMessage{Role: "user", Content: scheduledAssistantPrompt(*task, mode, lang), AuthorID: user.ID, AuthorName: user.LoginName, CreatedAt: now, References: messageReferences}
-	pending := assistantConversation{ID: sessionID, Title: lang.Text("定时 · ", "Scheduled · ") + task.Name, ProjectID: task.ProjectID, Model: model, Executor: cliEngine, ExecutionTarget: target, Source: origin.Source, TaskID: origin.TaskID, Messages: []assistantMessage{prompt}}
+	pending := assistantConversation{ID: sessionID, Title: lang.Text("定时 · ", "Scheduled · ") + task.Name, ProjectID: task.ProjectID, Model: model, Connection: strings.TrimSpace(task.Connection), Executor: cliEngine, ExecutionTarget: target, Source: origin.Source, TaskID: origin.TaskID, Messages: []assistantMessage{prompt}}
 	// A pinned conversation continues while it belongs to this job and its
 	// bound runner remains authorized. A fresh conversation may use the fallback.
 	if id := policy.Continue; id != "" {
@@ -306,6 +334,7 @@ func (h *assistantHandlers) executeAssistantTask(ctx context.Context, user domai
 			h.canUseBoundExecutionTarget(prev.Execution(), task.ProjectID, user.ID, true) {
 			pending = prev
 			pending.Model, pending.Executor, pending.ExecutionTarget = model, cliEngine, target
+			pending.Connection = strings.TrimSpace(task.Connection)
 			pending.Messages = append(append([]assistantMessage{}, prev.Messages...), prompt)
 			sessionID = prev.ID
 		}
@@ -316,6 +345,7 @@ func (h *assistantHandlers) executeAssistantTask(ctx context.Context, user domai
 		ProjectID:       task.ProjectID,
 		SessionID:       sessionID,
 		Model:           model,
+		Connection:      strings.TrimSpace(task.Connection),
 		Executor:        cliEngine,
 		ExecutionTarget: target,
 		Messages:        pending.Messages,
@@ -442,6 +472,7 @@ func normalizeAssistantTask(in assistantTask, existing assistantTask) (assistant
 	in.Name = strings.TrimSpace(in.Name)
 	in.Prompt = strings.TrimSpace(in.Prompt)
 	in.Model = strings.TrimSpace(in.Model)
+	in.Connection = strings.TrimSpace(in.Connection)
 	in.ProjectID = strings.TrimSpace(in.ProjectID)
 	in.Cron = strings.TrimSpace(in.Cron)
 	if in.Name == "" || in.Prompt == "" {

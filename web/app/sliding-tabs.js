@@ -33,6 +33,7 @@
     ['.schedule-tabs', '.is-active'],
     ['.platform-filter-tabs', '.active'],
     ['.credential-filter', '.active'],
+    ['.credential-conn-list', '.is-active'],
     ['.kb-tabs', '.active'],
     ['.kb-seg', '.active'],
     ['.artifact-view-mode', '.active'],

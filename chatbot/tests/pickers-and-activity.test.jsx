@@ -97,8 +97,83 @@ describe("pickers and activity", () => {
     await user.type(screen.getByLabelText("搜索模型"), "模型一");
     await user.click(screen.getByRole("menuitemradio", { name: /模型一/ }));
     await user.click(screen.getByRole("menuitemradio", { name: "完全权限" }));
-    expect(selectModel).toHaveBeenCalledWith("m1");
+    expect(selectModel).toHaveBeenCalledWith("m1", "");
     expect(selectPermission).toHaveBeenCalledWith("auto");
+  });
+
+  // A CLI with several connections shows each connection's models under its
+  // own heading, and the chosen heading travels back with the model.
+  test("groups models by connection and carries the chosen connection", async () => {
+    const user = userEvent.setup();
+    const selectModel = vi.fn();
+    render(
+      <ModelPicker
+        models={[{ id: "m1", name: "模型一" }, { id: "m2", name: "模型二" }]}
+        connections={[
+          { id: "官方", name: "官方", default: true, models: [{ id: "m1", name: "模型一" }] },
+          { id: "备份 Key", name: "备份 Key", models: [{ id: "m2", name: "模型二" }] },
+        ]}
+        value="m1"
+        open
+        onOpenChange={vi.fn()}
+        onSelect={selectModel}
+      />,
+    );
+    expect(screen.getByText("官方")).toBeInTheDocument();
+    expect(screen.getByText("备份 Key")).toBeInTheDocument();
+    expect(screen.getByRole("menuitemradio", { name: /模型一/ })).toHaveAttribute("aria-checked", "true");
+    await user.click(screen.getByRole("menuitemradio", { name: /模型二/ }));
+    expect(selectModel).toHaveBeenCalledWith("m2", "备份 Key");
+  });
+
+  // A CLI without a catalog still lets the user type an id, and the id runs on
+  // the connection the menu is showing rather than on whichever is default.
+  test("puts a hand-typed model on the connection the menu shows", async () => {
+    const user = userEvent.setup();
+    const selectCustom = vi.fn(() => true);
+    render(
+      <ModelPicker
+        models={[]}
+        connections={[
+          { id: "官方", name: "官方", default: true, models: [] },
+          { id: "备份 Key", name: "备份 Key", models: [] },
+        ]}
+        value=""
+        connection="备份 Key"
+        open
+        onOpenChange={vi.fn()}
+        onSelect={vi.fn()}
+        onCustomModel={selectCustom}
+      />,
+    );
+    expect(screen.getByText("在「备份 Key」上运行")).toBeInTheDocument();
+    await user.type(screen.getByLabelText("模型 ID"), "glm-5.3-flash");
+    await user.click(screen.getByRole("menuitem", { name: /使用此模型 ID/ }));
+    expect(selectCustom).toHaveBeenCalledWith("glm-5.3-flash", "备份 Key");
+  });
+
+  // The family line only earns its space when the list mixes vendors.
+  test("shows the model family only when the list mixes vendors", () => {
+    const { unmount } = render(
+      <ModelPicker
+        models={[{ id: "m1", name: "GPT-6.1 Sol", family: "gpt" }, { id: "m2", name: "GPT-5.5", family: "gpt" }]}
+        open
+        onOpenChange={vi.fn()}
+        onSelect={vi.fn()}
+      />,
+    );
+    expect(screen.queryByText("gpt")).not.toBeInTheDocument();
+    unmount();
+    render(
+      <ModelPicker
+        models={[{ id: "m1", name: "GPT-6.1 Sol", family: "gpt" }, { id: "m3", name: "Qwen3 Coder", family: "qwen" }]}
+        open
+        onOpenChange={vi.fn()}
+        onSelect={vi.fn()}
+      />,
+    );
+    expect(screen.getByText("gpt")).toBeInTheDocument();
+    expect(screen.getByText("qwen")).toBeInTheDocument();
   });
 
   test("uses request approval for an unknown mode", () => {
