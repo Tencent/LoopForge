@@ -253,17 +253,18 @@ html[data-theme="dark"] #flowView{
 #flowView .fd-edges .fd-arrow{fill:none;stroke:var(--fd-ink-4);stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
 #flowView .fd-edges .fd-arrow.hover{stroke:rgb(var(--fd-accent))}
 #flowView .fd-edges .fd-arrow.rj{stroke:rgb(var(--fd-rj))}
-#flowView .fd-edges .fd-e:hover .fd-e-path{stroke:rgb(var(--fd-accent));stroke-width:2.2px;marker-end:url(#fdArrowHover)}
-#flowView .fd-edges .fd-e.rj:hover .fd-e-path{stroke:rgb(var(--fd-rj));marker-end:url(#fdArrowReject)}
+#flowView .fd-edges .fd-e:hover .fd-e-path,#flowView .fd-edges .fd-e.sel .fd-e-path{stroke:rgb(var(--fd-accent));stroke-width:2.2px;marker-end:url(#fdArrowHover)}
+#flowView .fd-edges .fd-e.rj:hover .fd-e-path,#flowView .fd-edges .fd-e.rj.sel .fd-e-path{stroke:rgb(var(--fd-rj));marker-end:url(#fdArrowReject)}
+#flowView .fd-edges .fd-e-label{pointer-events:all;cursor:pointer}
 #flowView .fd-edges .fd-e-label rect{fill:var(--fd-surface);stroke:rgb(var(--fd-rj) / .4)}
 #flowView .fd-edges .fd-e-label text{fill:rgb(var(--fd-rj));font:600 10.5px/1 system-ui,sans-serif}
 #flowView .fd-edges .fd-e-del{opacity:0;pointer-events:none;transition:opacity .12s;cursor:pointer}
-#flowView .fd-edges .fd-e:hover .fd-e-del{opacity:1;pointer-events:all}
+#flowView .fd-edges .fd-e:hover .fd-e-del,#flowView .fd-edges .fd-e.sel .fd-e-del{opacity:1;pointer-events:all}
 #flowView .fd-edges .fd-e-del circle{fill:var(--fd-surface);stroke:rgb(var(--fd-rj) / .6)}
 #flowView .fd-edges .fd-e-del path{stroke:rgb(var(--fd-rj));stroke-width:1.6;stroke-linecap:round}
 #flowView .fd-edges .fd-e-temp{fill:none;stroke:rgb(var(--fd-accent));stroke-width:2px;stroke-dasharray:5 5}
 #flowView .fd-edges .fd-e-temp.rj{stroke:rgb(var(--fd-rj))}
-#flowView.fd-readonly .fd-edges .fd-e-hit{cursor:default}
+#flowView.fd-readonly .fd-edges .fd-e-hit,#flowView.fd-readonly .fd-edges .fd-e-label{cursor:default}
 #flowView.fd-readonly .fd-edges .fd-e-del{display:none}
 /* AI build animations previously targeted .edges */
 #flowView .fd-edges path.edge.ai-just-wired{stroke:#7c5cfc;stroke-dasharray:7 5;animation:aiWire .7s linear}

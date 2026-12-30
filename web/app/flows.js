@@ -318,7 +318,7 @@ async function switchFlowWorkflow(id){
   const next=(state.data?.workflows||[]).find(w=>w.id===id);
   if(!next){toast('LOOP 不存在或已删除');return false}
   if(state.workflowDirty&&!(await afConfirm({title:'放弃修改并切换流程？',message:'当前流程有未保存修改。切换后将丢弃这些修改。',danger:true,confirmText:'放弃修改并切换',cancelText:'继续编辑'}))){renderWorkflowMeta();return false}
-  state.workflow=clone(next);state.selectedNode=null;state.connectFrom=null;state.connectCursor=null;state.renamingNode=null;
+  state.workflow=clone(next);state.selectedNode=null;state.selectedEdge=null;state.connectFrom=null;state.connectCursor=null;state.renamingNode=null;
   markWorkflowClean();flowHistory.clear();rememberOpenWorkflow();renderAll();refreshGenericWorkflowRoles();reloadMissingWorkflowRoles();
   void syncWorkflowFromServer(id);
   return true;
@@ -382,6 +382,7 @@ function removeNode(id){
   clearInvalidDefaultTargets(wf);
   if(isPreviewBuildNode(id)&&wf.preview)delete wf.preview;
   if(state.selectedNode===id)state.selectedNode=null;
+  if(state.selectedEdge&&(state.selectedEdge.source===id||state.selectedEdge.target===id))state.selectedEdge=null;
   if(state.renamingNode===id)state.renamingNode=null;
   dirty();renderCanvas();renderProperties();
   flowToast(`已删除「${n.name}」`,{undo:true});
@@ -822,13 +823,66 @@ function scheduleFlowEdges(){
   if(scheduleFlowEdges.raf)return;
   scheduleFlowEdges.raf=requestAnimationFrame(()=>{scheduleFlowEdges.raf=0;renderEdges()});
 }
-function flowCurve(a,b){const dx=Math.max(50,Math.abs(b.x-a.x)*.45);return `M ${a.x} ${a.y} C ${a.x+dx} ${a.y}, ${b.x-dx} ${b.y}, ${b.x} ${b.y}`}
+function flowCurvePoints(a,b){
+  const dx=Math.max(50,Math.abs(b.x-a.x)*.45);
+  return [a,{x:a.x+dx,y:a.y},{x:b.x-dx,y:b.y},b];
+}
+function flowCubicPoint([p0,p1,p2,p3],t){
+  const u=1-t,uu=u*u,tt=t*t;
+  return {
+    x:uu*u*p0.x+3*uu*t*p1.x+3*u*tt*p2.x+tt*t*p3.x,
+    y:uu*u*p0.y+3*uu*t*p1.y+3*u*tt*p2.y+tt*t*p3.y
+  };
+}
+function flowCurveFromPoints([p0,p1,p2,p3]){
+  return `M ${p0.x} ${p0.y} C ${p1.x} ${p1.y}, ${p2.x} ${p2.y}, ${p3.x} ${p3.y}`;
+}
+function flowCurve(a,b){return flowCurveFromPoints(flowCurvePoints(a,b))}
+// Place the delete button on the curve itself; when a label sits at t=0.5,
+// walk forward along the curve until the r=9 button clears the pill, falling
+// back to touching the pill's right edge only when the stub fits inside it.
+function flowEdgeDeletePoint(pts,mid,labelHalfW=0,labelHalfH=0){
+  if(!labelHalfW&&!labelHalfH)return mid;
+  const padX=labelHalfW+11,padY=labelHalfH+11,end=pts[3];
+  for(let i=1;i<=38;i++){
+    const pt=flowCubicPoint(pts,0.5+i*0.01);
+    if(Math.hypot(pt.x-end.x,pt.y-end.y)<18)break;
+    if(Math.abs(pt.x-mid.x)>=padX||Math.abs(pt.y-mid.y)>=padY)return pt;
+  }
+  return {x:mid.x+labelHalfW+8,y:mid.y};
+}
 // Reject routes usually point back upstream; loop them under both nodes.
 function flowRejectPath(src,tgt){
   const a=flowPortPoint(src,'reject'),b=flowPortPoint(tgt,'in');
-  if(b.x>a.x+60)return {d:flowCurve(a,b),mx:(a.x+b.x)/2,my:(a.y+b.y)/2};
+  if(b.x>a.x+60){
+    const pts=flowCurvePoints(a,b),mid=flowCubicPoint(pts,0.5),del=flowEdgeDeletePoint(pts,mid,30,10);
+    return {d:flowCurveFromPoints(pts),mx:mid.x,my:mid.y,dx:del.x,dy:del.y};
+  }
   const y=Math.max(nodeBox(src).bottom,nodeBox(tgt).bottom)+46;
-  return {d:`M ${a.x} ${a.y} C ${a.x+44} ${a.y}, ${a.x+44} ${y}, ${a.x} ${y} L ${b.x} ${y} C ${b.x-44} ${y}, ${b.x-44} ${b.y}, ${b.x} ${b.y}`,mx:(a.x+b.x)/2,my:y};
+  const d=`M ${a.x} ${a.y} C ${a.x+44} ${a.y}, ${a.x+44} ${y}, ${a.x} ${y} L ${b.x} ${y} C ${b.x-44} ${y}, ${b.x-44} ${b.y}, ${b.x} ${b.y}`;
+  const mx=(a.x+b.x)/2,my=y;
+  let dx=mx+42,dy=y;
+  if(Math.abs(a.x-b.x)<102){
+    const leg=[a,{x:a.x+44,y:a.y},{x:a.x+44,y},{x:a.x,y}];
+    let found=null;
+    for(let i=1;i<=85;i++){
+      const pt=flowCubicPoint(leg,1-i*0.01);
+      if(Math.hypot(pt.x-a.x,pt.y-a.y)<18)break;
+      if(Math.abs(pt.x-mx)>=41||Math.abs(pt.y-my)>=21){found=pt;break}
+    }
+    if(found){dx=found.x;dy=found.y}else{dx=mx+38}
+  }
+  return {d,mx,my,dx,dy};
+}
+function flowEdgeSelected(e){
+  const sel=state.selectedEdge;
+  return !!sel&&!flowReadOnly()&&sel.source===e.source&&sel.id===e.id&&sel.target===e.target;
+}
+function selectFlowEdge(id,source,index){
+  const outgoing=state.workflow?.edges.filter(x=>x.source===source)||[];
+  const edge=outgoing[Number(index)]||outgoing.find(x=>x.id===id);
+  if(!edge)return;
+  openNodeDrawer(edge.source,{selectedEdge:{id:edge.id,source:edge.source,target:edge.target}});
 }
 async function deleteEdgeById(id,source,index){
   const outgoing=state.workflow?.edges.filter(x=>x.source===source)||[];
@@ -837,6 +891,7 @@ async function deleteEdgeById(id,source,index){
   if(flowReadOnly())return toast(flowReadOnlyReason());
   flowHistory.record();
   state.workflow.edges=state.workflow.edges.filter(x=>x!==edge);
+  if(state.selectedEdge&&state.selectedEdge.source===edge.source&&state.selectedEdge.id===edge.id&&state.selectedEdge.target===edge.target)state.selectedEdge=null;
   clearInvalidDefaultTargets(state.workflow);
   dirty();renderCanvas();renderProperties();flowToast('已删除连线',{undo:true});
 }
@@ -854,15 +909,17 @@ function renderEdges(){
     const byId=new Map(wf.nodes.map(n=>[n.id,n]));
     wf.edges.forEach((e,edgeIndex)=>{
       const a=byId.get(e.source),b=byId.get(e.target);if(!a||!b)return;
-      const p=flowPortPoint(a,'success'),q=flowPortPoint(b,'in'),d=flowCurve(p,q);
+      const p=flowPortPoint(a,'success'),q=flowPortPoint(b,'in'),pts=flowCurvePoints(p,q),d=flowCurveFromPoints(pts);
       const label=a.defaultTarget===e.target?'默认':e.condition?.type==='route'?`route: ${(e.condition.values||[]).join(', ')}`:e.condition?.type==='artifact'?`${e.condition.artifact}${e.condition.pointer||''} = ${JSON.stringify(e.condition.equals)}`:'';
-      const mx=(p.x+q.x)/2,my=(p.y+q.y)/2;
-      html+=`<g class="fd-e" data-edge="${escapeHTML(e.id)}" data-edge-index="${wf.edges.slice(0,edgeIndex).filter(x=>x.source===e.source).length}" data-edge-source="${escapeHTML(e.source)}"><path class="fd-e-hit" d="${d}"/><path class="edge fd-e-path" d="${d}"/>${label?`<g class="fd-e-label" transform="translate(${mx} ${my})"><rect x="-65" y="-10" width="130" height="20" rx="10"/><text text-anchor="middle" y="3.5">${escapeHTML(label.length>24?label.slice(0,24)+'…':label)}</text></g>`:''}${del(mx+75,my)}<title>${escapeHTML(a.name)} → ${escapeHTML(b.name)} · 点击配置条件</title></g>`;
+      const mid=flowCubicPoint(pts,0.5),mx=mid.x,my=mid.y;
+      const delPt=flowEdgeDeletePoint(pts,mid,label?65:0,label?10:0);
+      const cls=`fd-e${flowEdgeSelected(e)?' sel':''}`;
+      html+=`<g class="${cls}" data-edge="${escapeHTML(e.id)}" data-edge-index="${wf.edges.slice(0,edgeIndex).filter(x=>x.source===e.source).length}" data-edge-source="${escapeHTML(e.source)}"><path class="fd-e-hit" d="${d}"/><path class="edge fd-e-path" d="${d}"/>${label?`<g class="fd-e-label" transform="translate(${mx} ${my})"><rect x="-65" y="-10" width="130" height="20" rx="10"/><text text-anchor="middle" y="3.5">${escapeHTML(label.length>24?label.slice(0,24)+'…':label)}</text></g>`:''}${del(delPt.x,delPt.y)}<title>${escapeHTML(a.name)} → ${escapeHTML(b.name)} · 点击配置条件</title></g>`;
     });
     wf.nodes.forEach(n=>{
       const t=n.rejectTo&&byId.get(n.rejectTo);if(!t)return;
-      const {d,mx,my}=flowRejectPath(n,t);
-      html+=`<g class="fd-e rj" data-reject-from="${escapeHTML(n.id)}"><path class="fd-e-hit" d="${d}"/><path class="edge fd-e-path reject-edge" d="${d}"/><g class="fd-e-label" transform="translate(${mx} ${my})"><rect x="-30" y="-10" width="60" height="20" rx="10"/><text text-anchor="middle" y="3.5">失败打回</text></g>${del(mx+42,my)}<title>${escapeHTML(n.name)} 失败打回到 ${escapeHTML(t.name)} · 点击取消</title></g>`;
+      const {d,mx,my,dx,dy}=flowRejectPath(n,t);
+      html+=`<g class="fd-e rj" data-reject-from="${escapeHTML(n.id)}"><path class="fd-e-hit" d="${d}"/><path class="edge fd-e-path reject-edge" d="${d}"/><g class="fd-e-label" transform="translate(${mx} ${my})"><rect x="-30" y="-10" width="60" height="20" rx="10"/><text text-anchor="middle" y="3.5">失败打回</text></g>${del(dx,dy)}<title>${escapeHTML(n.name)} 失败打回到 ${escapeHTML(t.name)} · 点击取消</title></g>`;
     });
     const src=state.connectFrom&&byId.get(state.connectFrom);
     if(src&&state.connectCursor){
@@ -879,7 +936,7 @@ function renderEdges(){
     const g=edgeAt(e);if(!g)return;
     e.stopPropagation();
     if(state.connectFrom)return;
-    if(g.dataset.edgeSource){if(e.target.closest('.fd-e-del'))deleteEdgeById(g.dataset.edge,g.dataset.edgeSource,g.dataset.edgeIndex);else openNodeDrawer(g.dataset.edgeSource)}else deleteRejectEdgeByNodeId(g.dataset.rejectFrom);
+    if(g.dataset.edgeSource){if(e.target.closest('.fd-e-del'))deleteEdgeById(g.dataset.edge,g.dataset.edgeSource,g.dataset.edgeIndex);else selectFlowEdge(g.dataset.edge,g.dataset.edgeSource,g.dataset.edgeIndex)}else deleteRejectEdgeByNodeId(g.dataset.rejectFrom);
   });
 }
 
@@ -910,15 +967,15 @@ function flowToast(message,opts={}){
   box.classList.add('on');
   clearTimeout(flowToast.timer);flowToast.timer=setTimeout(()=>box.classList.remove('on'),withUndo?4200:2400);
 }
-function openNodeDrawer(id){
+function openNodeDrawer(id,opts={}){
   if(!state.workflow?.nodes.some(n=>n.id===id))return;
   if($('#aiOrchestrator')?.hidden===false)setAIOrchestratorOpen(false);
   if(state.selectedNode!==id)state.flowWantReject=null;
-  state.selectedNode=id;renderCanvas();renderProperties();
+  state.selectedNode=id;state.selectedEdge=opts.selectedEdge||null;renderCanvas();renderProperties();
 }
 function closeNodeDrawer(){
-  if(!state.selectedNode)return false;
-  state.selectedNode=null;state.flowWantReject=null;renderCanvas();renderProperties();
+  if(!state.selectedNode&&!state.selectedEdge)return false;
+  state.selectedNode=null;state.selectedEdge=null;state.flowWantReject=null;renderCanvas();renderProperties();
   return true;
 }
 // Keeps the stage wrapper's drawer flag in sync with the inspector and the AI panel.
@@ -1669,7 +1726,7 @@ function markWorkflowClean(){state.workflowDirty=false;state.workflowSaved=clone
 async function discardWorkflow(){
   if(!state.workflowDirty||!state.workflowSaved)return;
   if(!(await afConfirm({title:'放弃修改',message:'放弃未保存的修改，恢复到上次保存？',danger:true,confirmText:'放弃修改'})))return;
-  state.workflow=clone(state.workflowSaved);state.selectedNode=null;state.connectFrom=null;state.connectCursor=null;state.renamingNode=null;markWorkflowClean();flowHistory.clear();renderAll();toast('已取消修改');
+  state.workflow=clone(state.workflowSaved);state.selectedNode=null;state.selectedEdge=null;state.connectFrom=null;state.connectCursor=null;state.renamingNode=null;markWorkflowClean();flowHistory.clear();renderAll();toast('已取消修改');
 }
 async function saveWorkflow(){
   if(catalogGeneric(state.workflow)&&!isPlatformAdmin()){toast(flowReadOnlyReason());throw new Error('generic LOOP is read-only')}
@@ -1743,7 +1800,7 @@ async function refreshSOPSandboxes(){
 function newWorkflow(){
   const sandbox=defaultSOPSandbox();
   if(!sandbox)return openSOPWizard();
-  state.workflow={id:uid('sop'),name:'未命名 LOOP',version:1,revision:0,status:'draft',projectId:state.projectFilter||'',shared:false,owner:'',tags:[],description:'',sandboxProfileId:sandbox.id,nodes:[],edges:[]};state.selectedNode=null;rememberOpenWorkflow();renderAll();dirty();
+  state.workflow={id:uid('sop'),name:'未命名 LOOP',version:1,revision:0,status:'draft',projectId:state.projectFilter||'',shared:false,owner:'',tags:[],description:'',sandboxProfileId:sandbox.id,nodes:[],edges:[]};state.selectedNode=null;state.selectedEdge=null;rememberOpenWorkflow();renderAll();dirty();
 }
 function openSOPWizard(){
   if(!issueProjectWritable(state.projectFilter))return toast(lfT('此项目仅可查看','Read-only access to this project'));
@@ -1837,7 +1894,7 @@ async function createSOPFromWizard(e){
     const generic=catalogGeneric(template);
     if(generic)prepareWorkflowCopy(saved,true);
     else state.data.workflows.unshift(saved);
-    state.workflow=clone(saved);state.selectedNode=null;markWorkflowClean();
+    state.workflow=clone(saved);state.selectedNode=null;state.selectedEdge=null;markWorkflowClean();
     $('#sopCreateModal').classList.remove('open');renderAll();switchView('flow');
     if(generic)notifyWorkflowCopy(await reloadCopiedWorkflowRoles(saved),saved);
     else toast('LOOP 草稿已创建，请继续设计节点','ok');
@@ -1866,7 +1923,7 @@ async function cloneWorkflow(id){
   try{
     const copied=await api(`/api/workflows/${encodeURIComponent(src.id)}/clone`,{method:'POST',body:JSON.stringify({id:uid('sop'),name,owner:owner||'',projectId})});
     prepareWorkflowCopy(copied,catalogGeneric(src));
-    state.workflow=clone(copied);state.selectedNode=null;state.sopScope='project';markWorkflowClean();renderAll();
+    state.workflow=clone(copied);state.selectedNode=null;state.selectedEdge=null;state.sopScope='project';markWorkflowClean();renderAll();
     switchView('flow');
     notifyWorkflowCopy(await reloadCopiedWorkflowRoles(copied),copied);
   }catch(e){toast(e.message)}
@@ -1879,7 +1936,7 @@ async function deleteWorkflow(id){
   try{
     await api(`/api/workflows/${encodeURIComponent(id)}`,{method:'DELETE'});
     state.data.workflows=state.data.workflows.filter(x=>x.id!==id);
-    if(state.workflow?.id===id){state.workflow=null;state.selectedNode=null;markWorkflowClean()}
+    if(state.workflow?.id===id){state.workflow=null;state.selectedNode=null;state.selectedEdge=null;markWorkflowClean()}
     renderSOPCatalog();renderWorkflowMeta();
     toast('LOOP 已删除')
   }catch(e){toast(e.message||'删除失败')}}

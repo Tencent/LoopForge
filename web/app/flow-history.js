@@ -14,6 +14,7 @@ const flowHistory=(()=>{
     wf.nodes=s.nodes;wf.edges=s.edges;
     if(s.preview==null)delete wf.preview;else wf.preview=s.preview;
     if(state.selectedNode&&!wf.nodes.some(n=>n.id===state.selectedNode))state.selectedNode=null;
+    if(state.selectedEdge&&!wf.edges.some(e=>e.source===state.selectedEdge.source&&e.id===state.selectedEdge.id&&e.target===state.selectedEdge.target))state.selectedEdge=null;
     state.connectFrom=null;state.connectCursor=null;
     renderCanvas();renderProperties();dirty();sync();
   }
