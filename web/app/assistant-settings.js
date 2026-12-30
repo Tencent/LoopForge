@@ -2,7 +2,7 @@
 const ASSISTANT_RULES_MAX=4000;
 const ASSISTANT_MEMORY_MAX=4000;
 const ASSISTANT_SKILLS_MAX=20;
-const ASSISTANT_WORKSPACE_DRIVERS=[['','由 Agent 选择'],['docker','Docker'],['native','系统轻量隔离']];
+const ASSISTANT_WORKSPACE_DRIVERS=[['','由 Agent 选择'],['microsandbox','Microsandbox'],['docker','Docker'],['native','系统轻量隔离']];
 const ASSISTANT_REVIEW_MODEL_MAX=160;
 const ASSISTANT_REVIEW_CUSTOM='__custom__';
 const ASSISTANT_REVIEW_MODES=[

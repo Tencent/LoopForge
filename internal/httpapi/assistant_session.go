@@ -496,6 +496,10 @@ func (h *assistantHandlers) session(c *gin.Context) {
 			conv.SandboxProfileID = existing.SandboxProfileID
 		}
 		if existing.ID == "" && conv.SandboxProfileID != "" {
+			if conv.ProjectID == "" {
+				c.JSON(403, gin.H{"error": "个人对话不支持手动指定沙箱，请使用 AI 助手中的沙箱偏好设置。"})
+				return
+			}
 			profile, err := h.repo.ConversationSandbox(conv.ProjectID, conv.SandboxProfileID)
 			if err != nil {
 				c.JSON(400, gin.H{"error": err.Error()})

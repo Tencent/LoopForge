@@ -152,7 +152,7 @@ func (h *assistantHandlers) conversationExecutor(s *AgentToolSession, root strin
 				return "", err
 			}
 			if request.Sandbox == nil || !domain.ConversationSandboxDriver(request.Sandbox.Profile.Driver) {
-				return "", fmt.Errorf("对话工作区只支持 Docker 或 native 沙箱")
+				return "", fmt.Errorf("对话工作区只支持 Microsandbox、Docker 或系统轻量隔离沙箱")
 			}
 			if len(s.projectCredentialIDs) > 0 {
 				project, ok := h.repo.Project(s.ProjectID)

@@ -110,19 +110,34 @@ func (r *runEnvironment) Detach() error {
 	return nil
 }
 
-// resolveSandbox is the runner spec a stored profile runs as. A docker
-// sandbox cannot run without its Dockerfile.
+// resolveSandbox is the runner spec a stored profile runs as. A docker or
+// microsandbox sandbox cannot run without its Dockerfile.
 func resolveSandbox(profile domain.SandboxProfile) (*domain.RunnerSandboxSpec, error) {
-	if strings.TrimSpace(profile.Driver) == domain.SandboxDriverDocker && (profile.Dockerfile == nil || strings.TrimSpace(profile.Dockerfile.Content) == "") {
-		return nil, fmt.Errorf("docker sandbox %q has no Dockerfile", profile.ID)
+	switch strings.TrimSpace(profile.Driver) {
+	case domain.SandboxDriverDocker, domain.SandboxDriverMicrosandbox:
+		if profile.Dockerfile == nil || strings.TrimSpace(profile.Dockerfile.Content) == "" {
+			return nil, fmt.Errorf("%s sandbox %q has no Dockerfile", strings.TrimSpace(profile.Driver), profile.ID)
+		}
 	}
 	return domain.RunnerSandbox(profile), nil
 }
 
+func copyStringMap(values map[string]string) map[string]string {
+	if values == nil {
+		return nil
+	}
+	out := make(map[string]string, len(values))
+	for k, v := range values {
+		out[k] = v
+	}
+	return out
+}
+
 func resolvedSandboxSnapshot(profile domain.SandboxProfile, resources runtime.SandboxResources) *domain.RunnerSandboxSpec {
-	snapshot := &domain.RunnerSandboxSpec{Profile: profile}
+	snapshot := &domain.RunnerSandboxSpec{Profile: domain.CloneSandboxProfile(profile)}
 	if strings.TrimSpace(resources.Dockerfile.ID) != "" {
 		dockerfile := resources.Dockerfile
+		dockerfile.Files = copyStringMap(resources.Dockerfile.Files)
 		snapshot.Dockerfile = &dockerfile
 	}
 	return snapshot
@@ -134,7 +149,9 @@ func sandboxResourcesFromSnapshot(snapshot *domain.RunnerSandboxSpec) runtime.Sa
 		return resources
 	}
 	if snapshot.Dockerfile != nil {
-		resources.Dockerfile = *snapshot.Dockerfile
+		dockerfile := *snapshot.Dockerfile
+		dockerfile.Files = copyStringMap(snapshot.Dockerfile.Files)
+		resources.Dockerfile = dockerfile
 	}
 	return resources
 }

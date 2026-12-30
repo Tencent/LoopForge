@@ -83,3 +83,13 @@ func TestOpenRemoteSandboxRejectsUnknownDriver(t *testing.T) {
 		t.Fatalf("unknown driver should fail closed, got %v", err)
 	}
 }
+
+// FR-003-04 / D10: Microsandbox is never silently mapped to native or local execution.
+func TestCreateDriverSandboxMicrosandboxNotImplemented(t *testing.T) {
+	for _, driver := range []string{"microsandbox"} {
+		sb, err := createDriverSandbox(context.Background(), "sandbox", "id", t.TempDir(), domain.SandboxProfile{Driver: driver}, SandboxRequirements{}, domain.DockerfileDefinition{Content: "FROM alpine:3.20\n"})
+		if sb != nil || err == nil || !strings.Contains(err.Error(), `unsupported sandbox driver "microsandbox"`) {
+			t.Fatalf("microsandbox runtime factory got (%v, %v), want explicit unsupported driver error", sb, err)
+		}
+	}
+}

@@ -9,6 +9,7 @@ import (
 	"agentflow/internal/apperr"
 	"agentflow/internal/domain"
 	"agentflow/internal/locale"
+	"agentflow/internal/runtime"
 )
 
 // assignWorkBranches gives every repository without a branch the first
@@ -222,7 +223,7 @@ func (e *Engine) startWorkflowDefinitionSeeded(ctx context.Context, wf domain.Wo
 	if err != nil {
 		return domain.Run{}, err
 	}
-	if executionContext.WorkflowRunnerPinned && profile.Driver != domain.SandboxDriverDocker {
+	if executionContext.WorkflowRunnerPinned && runtime.NativeSandboxDriver(profile.Driver) {
 		runner, _ := e.repo.Runner(executionContext.ExecutionRunnerID)
 		if !runner.SupportsNativeSandbox(profile.Driver) {
 			return domain.Run{}, apperr.Newf(apperr.Conflict, "绑定的执行机器不支持沙箱「%s」", profile.ID)

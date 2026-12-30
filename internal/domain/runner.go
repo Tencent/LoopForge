@@ -716,7 +716,8 @@ func (s *RunnerSandboxSpec) UnmarshalJSON(raw []byte) error {
 	}
 	*s = RunnerSandboxSpec(payload.frozenSpec)
 	driver := strings.TrimSpace(s.Profile.Driver)
-	if !ConversationSandboxDriver(driver) || driver == SandboxDriverDocker || strings.TrimSpace(payload.Environment.ID) == "" {
+	nativeFamily := driver == SandboxDriverNative || driver == SandboxDriverSeatbelt || driver == SandboxDriverBwrap
+	if !nativeFamily || strings.TrimSpace(payload.Environment.ID) == "" {
 		return nil
 	}
 	for key, value := range payload.Environment.Variables {

@@ -104,7 +104,7 @@ func TestSupportsDependencyCacheIndependentOfReadOnlyRootFS(t *testing.T) {
 	}
 }
 
-// AC-18：历史冻结快照沿用旧下限（ValidateResourceLimits 不变）。
+// AC-18：历史冻结快照沿用旧下限（ValidateResourceLimits 保留历史数值下限，仅放行 Microsandbox 配额驱动）。
 func TestValidateFrozenSandboxKeepsHistoricalLimits(t *testing.T) {
 	frozen := SandboxProfile{ID: "old", Driver: SandboxDriverDocker, MemoryMiB: 128, StorageMiB: 0, DockerfileID: "old"}
 	if err := ValidateFrozenSandbox(frozen); err != nil {

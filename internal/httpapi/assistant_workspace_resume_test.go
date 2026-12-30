@@ -369,7 +369,7 @@ func TestWorkspaceOpenBorrowedSOPMachineMismatchAndFailureRollback(t *testing.T)
 
 	// Local driver refused cleanly.
 	_, err = gateway.openConversationWorkspace(context.Background(), sCloud, map[string]any{"workspaceRunId": sopLocal.ID})
-	if err == nil || !strings.Contains(err.Error(), "Docker 或 native") {
+	if err == nil || !strings.Contains(err.Error(), "Microsandbox、Docker 或系统轻量隔离") {
 		t.Fatalf("expected sandbox driver refusal, got: %v", err)
 	}
 

@@ -9,8 +9,8 @@ import (
 
 // ConversationSandbox validates an explicit choice without silently substituting
 // a different toolchain or exposing another project's environment. A
-// conversation workspace runs in a Docker sandbox with a Dockerfile, or in the
-// execution machine's native lightweight sandbox.
+// conversation workspace runs in a Microsandbox or Docker sandbox with a
+// Dockerfile, or in the execution machine's native lightweight sandbox.
 func (r *CatalogRepo) ConversationSandbox(projectID, id string) (domain.SandboxProfile, error) {
 	id = strings.TrimSpace(id)
 	profile, _ := r.Sandbox(id)
@@ -32,9 +32,16 @@ func validateConversationSandbox(projectID string, profile domain.SandboxProfile
 		if profile.Dockerfile == nil || strings.TrimSpace(profile.Dockerfile.Content) == "" {
 			return fmt.Errorf("Docker 沙箱 %s 没有 Dockerfile，请联系项目 Owner 更新沙箱配置", profile.ID)
 		}
+	case domain.SandboxDriverMicrosandbox:
+		if profile.Dockerfile == nil || strings.TrimSpace(profile.Dockerfile.Content) == "" {
+			return fmt.Errorf("Microsandbox 沙箱 %s 没有 Dockerfile，请联系项目 Owner 更新沙箱配置", profile.ID)
+		}
+		if err := domain.ValidateSandboxAssets(profile); err != nil {
+			return fmt.Errorf("Microsandbox 沙箱 %s 配置无效：%w", profile.ID, err)
+		}
 	case domain.SandboxDriverNative, domain.SandboxDriverSeatbelt, domain.SandboxDriverBwrap:
 	default:
-		return fmt.Errorf("对话工作区只支持 Docker 或 native 沙箱")
+		return fmt.Errorf("对话工作区只支持 Microsandbox、Docker 或系统轻量隔离沙箱")
 	}
 	return nil
 }
