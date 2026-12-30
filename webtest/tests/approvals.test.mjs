@@ -115,6 +115,108 @@ test('technical waits are not approvable and show diagnostics with the correct r
   assert.match(output.querySelector('details pre').textContent,/origin differs from the frozen clone URL/);
 });
 
+function questionFixture(attempt, artifactCount = 0) {
+  const node = { status: 'waiting_approval', attempt, reworkCount: 0, error: 'short' };
+  const summary = {
+    id: 'question', status: 'waiting', revision: 10, updatedAt: '2026-10-20T10:00:00Z',
+    executionContext: { projectId: 'project-1' },
+    workflowId: 'flow', workflowSnapshot: { id: 'flow', nodes: null }, artifactCount,
+    nodes: { check: node },
+  };
+  const full = {
+    ...summary,
+    workflowSnapshot: { id: 'flow', nodes: [{ id: 'check', type: 'agent', name: 'Check' }] },
+    artifacts: artifactCount ? [{ id: 'report', name: 'report', path: 'report.md', nodeId: 'check', attempt }] : [],
+    nodes: { check: { ...node, error: 'full message', gateResult: {
+      decision: 'human', actionRequired: 'Question ' + attempt,
+      reason: 'Complete assessment', findings: [{ title: 'Result', evidence: 'Full evidence' }],
+    } } },
+  };
+  return { summary, full };
+}
+
+test('approval refresh preserves cached question and evidence alongside current controls', async t => {
+  const app = await loadApp();
+  t.after(app.close);
+  const { summary, full } = questionFixture(1, 1);
+  summary.nodes.check.approvers = { userIds: [7] };
+  app.evaluate(`state.currentUser={id:7}; state.activeRun=${JSON.stringify(full)}; state.data.runs=[${JSON.stringify(summary)}]`);
+  app.router.get('/api/runs/question', full);
+  await app.evaluate('renderApprovals(true)');
+  const card = app.document.querySelector('#approvalList .ap-card');
+  assert.match(card.querySelector('.approval-question').textContent, /Question 1/);
+  assert.match(card.querySelector('.approval-evidence').textContent, /Complete assessment/);
+  assert.match(card.textContent, /Full evidence/);
+  assert.equal(app.evaluate('state.approvalItems[0].nodes.check.approvers.userIds[0]'), 7);
+  assert.equal(app.router.calls.filter(c => c.path === '/api/runs/question').length, 0);
+});
+
+test('consecutive list reloads reuse the same question until the run revision changes', async t => {
+  const app = await loadApp();
+  t.after(app.close);
+  const { summary, full } = questionFixture(1);
+  const detailCalls = () => app.router.calls.filter(c => c.path === '/api/runs/question').length;
+  app.router.get('/api/runs', [summary]).get('/api/runs/question', full);
+  await app.evaluate('renderApprovals()');
+  await app.evaluate('renderApprovals()');
+  assert.equal(detailCalls(), 1);
+  assert.match(app.document.querySelector('#approvalList').textContent, /Question 1/);
+
+  summary.revision = full.revision = 11;
+  full.nodes.check.gateResult.actionRequired = 'Revised question';
+  await app.evaluate('renderApprovals()');
+  assert.equal(detailCalls(), 2);
+  assert.match(app.document.querySelector('#approvalList').textContent, /Revised question/);
+});
+
+test('a waiting summary without artifacts loads details and never inherits a previous question', async t => {
+  const app = await loadApp();
+  t.after(app.close);
+  for (const attempt of [1, 2]) {
+    const { summary, full } = questionFixture(attempt);
+    app.router.get('/api/runs/question', full);
+    app.evaluate(`state.data.runs=[${JSON.stringify(summary)}]`);
+    await app.evaluate('renderApprovals(true)');
+    const card = app.document.querySelector('#approvalList .ap-card');
+    assert.match(card.textContent, new RegExp('Question ' + attempt));
+    if (attempt === 2) assert.doesNotMatch(card.textContent, /Question 1/);
+    app.evaluate('state.issueDetailData={run:state.data.runs[0]}');
+  }
+  assert.equal(app.router.calls.filter(c => c.path === '/api/runs/question').length, 2);
+});
+
+test('approval detail load failure cannot offer an uninformed decision and refresh recovers', async t => {
+  const app = await loadApp();
+  t.after(app.close);
+  const { summary, full } = questionFixture(1);
+  app.evaluate(`state.data.runs=[${JSON.stringify(summary)}]`);
+  app.router.get('/api/runs/question', { error: 'offline' }, 503);
+  await app.evaluate('renderApprovals(true)');
+  const card = app.document.querySelector('#approvalList .ap-card');
+  assert.match(card.textContent, /未能加载完整确认信息/);
+  assert.equal(card.querySelector('[data-approve]'), null);
+  assert.equal(app.evaluate('approvalSelectable(state.approvalItems[0])'), false);
+  app.router.get('/api/runs/question', full);
+  await app.evaluate('renderApprovals(true)');
+  assert.match(app.document.querySelector('#approvalList').textContent, /Question 1/);
+});
+
+test('waiting question refresh ignores a late response from a previous attempt', async t => {
+  const app = await loadApp();
+  t.after(app.close);
+  const first = questionFixture(1), next = questionFixture(2);
+  let finish;
+  app.router.get('/api/runs/question', () => new Promise(resolve => { finish = resolve; }));
+  app.evaluate(`state.data.runs=[${JSON.stringify(first.summary)}]; window.oldRender=renderApprovals(true);`);
+  await settle(2);
+  app.router.get('/api/runs/question', next.full);
+  await app.evaluate(`state.data.runs=[${JSON.stringify(next.summary)}]; renderApprovals(true)`);
+  finish(first.full);
+  await app.evaluate('window.oldRender');
+  assert.match(app.document.querySelector('#approvalList').textContent, /Question 2/);
+  assert.equal(app.evaluate('state.data.runs[0].nodes.check.attempt'), 2);
+});
+
 test('approval list sends context and removes the approved run after refreshing', async (t) => {
   const app = await loadApp();
   t.after(app.close);
