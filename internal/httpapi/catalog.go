@@ -427,6 +427,14 @@ func (h *catalogHandlers) agents(c *gin.Context) {
 				return
 			}
 			existing, hadExisting := h.repo.Agent(v.ID)
+			if hadExisting && len(existing.MCPRequirements) > 0 {
+				if err := h.updateImportedMCPBindings(&v, existing); err != nil {
+					c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+					return
+				}
+			} else {
+				v.MCPRequirements = nil
+			}
 			if hadExisting && existing.Shared && !v.Shared {
 				if h.sharedWorkflowUsesAgent(existing) {
 					c.JSON(http.StatusConflict, map[string]string{"error": lang.Text("该角色仍被共享 LOOP 引用，不能取消共享", "This role is still referenced by a shared LOOP and cannot be unshared.")})

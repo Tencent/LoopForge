@@ -177,6 +177,13 @@ func hasFailed(wf domain.WorkflowDefinition, r domain.Run) bool {
 	return ok
 }
 
+// ValidateWorkflowDraft checks a self-contained workflow before its new
+// project resources have IDs in the catalog. Automatic sandbox selection
+// uses the same default as preflight without changing the stored draft.
+func ValidateWorkflowDraft(wf domain.WorkflowDefinition) error {
+	return validate(defaultWorkflowSandboxProfile(wf))
+}
+
 func validate(wf domain.WorkflowDefinition) error {
 	return validateWithStore(nil, wf)
 }

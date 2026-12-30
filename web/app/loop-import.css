@@ -1,0 +1,337 @@
+/* Import wizard. Progress bar and independent scroll area follow Grasp onboarding.
+   Colours and control states come from the shared Harness UI tokens. */
+#sopsView #importSOP[hidden], #loopImport [hidden] { display:none !important }
+#loopImport {
+  position:fixed; inset:0; z-index:5000; display:grid; place-items:center; padding:20px;
+  background:var(--hui-scrim); backdrop-filter:blur(4px);
+  color:var(--hui-text); font:400 13px/1.6 var(--hui-sans); letter-spacing:0;
+}
+#loopImport .li-dialog {
+  display:flex; flex-direction:column; width:min(952px,100%);
+  height:min(736px,calc(100dvh - 40px)); min-width:0; overflow:hidden;
+  border:1px solid var(--hui-border); border-radius:20px; background:var(--hui-surface);
+  box-shadow:0 24px 88px #0a0a172e,0 4px 18px #0a0a1714;
+  animation:li-show .28s var(--hui-ease-flow); overflow-wrap:anywhere;
+}
+@keyframes li-show { from { opacity:0; transform:translateY(10px) } }
+#loopImport :is(h2,h3,h4,p,ol,dl,dd,pre) { margin:0; color:inherit; letter-spacing:normal }
+#loopImport :is(button,input,textarea,select) { font:inherit; color:inherit; box-sizing:border-box }
+#loopImport :is(button,a,input,textarea,select,summary):focus-visible { outline:2px solid var(--hui-focus-ring); outline-offset:2px }
+#loopImport svg { flex:none; width:16px; height:16px; color:inherit }
+#loopImport button, #loopImport .li-link {
+  display:inline-flex; align-items:center; justify-content:center; gap:7px; min-height:36px;
+  padding:0 15px; border:1px solid transparent; border-radius:9px; font-size:13px; font-weight:500;
+  cursor:pointer; box-shadow:none; background:transparent; transition:color .16s, background .16s, border-color .16s;
+}
+#loopImport button:hover { background:var(--hui-soft) }
+#loopImport button:disabled { opacity:.46; cursor:default }
+/* The progress bar stays in place when paste turns into the package reader. */
+#loopImport .li-top {
+  display:grid; grid-template-columns:1fr auto 1fr; align-items:center; gap:12px; padding:17px 26px;
+  border-bottom:1px solid var(--hui-border);
+}
+#loopImport .li-top h2 { display:flex; align-items:center; gap:10px; font-size:16px; font-weight:620; line-height:1.4 }
+#loopImport .li-brand, #loopImport .li-success {
+  flex:none; display:grid; place-items:center; width:32px; height:32px; border-radius:10px;
+  color:var(--hui-accent); background:var(--hui-accent-soft);
+}
+#loopImport .li-success { width:44px; height:44px; border-radius:50%; background:color-mix(in srgb,var(--hui-success) 12%,transparent); color:var(--hui-success); margin-bottom:14px }
+#loopImport :is(.li-brand,.li-success) svg { width:20px; height:20px }
+#loopImport p, #loopImport small { color:var(--hui-muted); line-height:1.65; font-size:12px; font-weight:400 }
+#loopImport .li-top ol { display:flex; list-style:none; padding:0 }
+#loopImport .li-top li { display:flex; gap:8px; align-items:center; color:var(--hui-muted); font-weight:500; line-height:1.45 }
+#loopImport .li-top li+li::before { content:""; width:clamp(16px,3vw,40px); margin:0 9px 0 17px; height:1px; background:var(--hui-border-strong) }
+#loopImport .li-top li>span { display:grid; flex:none; place-items:center; width:22px; height:22px; background:var(--hui-soft); border-radius:50%; font:550 12px var(--hui-sans) }
+#loopImport .li-top li[aria-current] { color:var(--hui-text); font-weight:600 }
+#loopImport .li-top li[aria-current]>span { background:var(--hui-accent); color:var(--hui-on-accent); box-shadow:0 0 0 3px var(--hui-accent-soft) }
+#loopImport .li-top li.done>span { color:var(--hui-accent); background:var(--hui-accent-soft) }
+#loopImport .li-close { justify-self:end; width:32px; min-height:32px; color:var(--hui-secondary); padding:0 }
+#loopImport .li-close svg { width:19px; height:19px }
+#loopImport .li-main { min-width:0; min-height:0; flex:1; display:flex; flex-direction:column; position:relative }
+#loopImport .li-scroll { min-height:0; overflow:auto; flex:1; overscroll-behavior:contain }
+#loopImport .li-page { margin-inline:auto; max-width:700px; padding:36px 40px 28px }
+#loopImport .li-browsing { max-width:none; height:100%; display:flex; flex-direction:column; padding:26px 32px 24px; box-sizing:border-box }
+#loopImport .li-heading, #loopImport .li-origin, #loopImport .li-reading-head, #loopImport .li-caption {
+  display:flex; align-items:center; justify-content:space-between; gap:12px;
+}
+#loopImport .li-heading { flex:none; align-items:flex-start; margin-bottom:16px }
+#loopImport .li-heading p { margin-top:4px; font-size:13px }
+#loopImport .li-origin { min-height:34px; font-size:12px; color:var(--hui-muted); flex:none; max-width:45% }
+#loopImport .li-origin span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
+#loopImport .li-origin button {
+  padding:0 11px; min-height:30px; border:1px solid var(--hui-border-strong); font-size:12px;
+  border-radius:8px; color:var(--hui-text); box-shadow:var(--hui-ind-shadow); flex:none;
+}
+#loopImport .li-preview { min-height:325px; flex:1; display:flex; flex-direction:column }
+#loopImport .li-nav { display:flex; flex:none; gap:26px; border-bottom:1px solid var(--hui-border); overflow-x:auto; scrollbar-width:none }
+#loopImport .li-nav button {
+  position:relative; min-height:42px; padding:0 1px 5px; border:0; border-radius:0; flex:none;
+  background:transparent; color:var(--hui-muted); outline-offset:-2px;
+}
+#loopImport .li-nav button:hover { color:var(--hui-text) }
+#loopImport .li-nav span {
+  padding:1px 6px; border-radius:6px; background:var(--hui-soft);
+  color:var(--hui-secondary); font:550 11px/1.45 var(--hui-sans); font-variant-numeric:tabular-nums;
+}
+#loopImport .li-nav button[aria-selected=true] { color:var(--hui-accent-hover); font-weight:600 }
+#loopImport .li-nav button[aria-selected=true] span { color:inherit; background:var(--hui-accent-soft) }
+#loopImport .li-nav button[aria-selected=true]::after {
+  content:""; position:absolute; inset:auto 0 0; height:2px; border-radius:2px; background:var(--hui-accent);
+}
+#loopImport #li-pane {
+  display:grid; grid-template-columns:minmax(180px,26%) minmax(0,1fr); grid-template-rows:minmax(0,1fr);
+  flex:1; min-height:0; margin-top:18px; overflow:hidden;
+  border:1px solid var(--hui-border); border-radius:14px; box-shadow:var(--hui-panel-shadow);
+}
+#loopImport .li-index, #loopImport #li-reader { overflow:auto; min-width:0; overscroll-behavior:contain; scrollbar-width:thin }
+#loopImport .li-index { display:flex; flex-direction:column; gap:4px; padding:10px; background:var(--hui-canvas); border-right:1px solid var(--hui-border) }
+#loopImport .li-index button {
+  min-height:44px; padding:7px 10px; gap:11px; font-size:13.5px; color:var(--hui-secondary); flex:none; text-align:left;
+  justify-content:flex-start; border:0; border-radius:9px; line-height:1.5;
+}
+#loopImport .li-entry, #loopImport .li-entry small { min-width:0; text-overflow:ellipsis; overflow:hidden; white-space:nowrap }
+#loopImport .li-entry small { display:block; margin-top:1px; font-size:11.5px; line-height:1.4; color:var(--hui-muted) }
+#loopImport [aria-pressed=true] .li-entry small { color:color-mix(in srgb,var(--hui-accent-hover) 62%,var(--hui-secondary)) }
+#loopImport .li-index button>svg { opacity:0; margin-left:auto; width:14px; height:14px }
+#loopImport .li-index button[aria-pressed=true] {
+  color:var(--hui-accent-hover); background:var(--hui-accent-soft); font-weight:600;
+}
+#loopImport .li-index button[aria-pressed=true]>svg { opacity:1 }
+#loopImport .li-glyph {
+  display:grid; place-items:center; flex:none; width:28px; height:28px; border-radius:8px;
+  color:var(--hui-muted); background:var(--hui-surface); border:1px solid var(--hui-border);
+}
+#loopImport [data-section=roles] .li-glyph {
+  width:32px; height:32px; border:0; border-radius:10px;
+  color:var(--hui-accent); background:color-mix(in srgb,currentColor 10%,var(--hui-surface));
+}
+@media(min-width:641px) {
+  #loopImport [data-section=roles] .li-index { padding:9px; gap:3px }
+  #loopImport [data-section=roles] .li-index button { min-height:52px; padding:6px 10px; line-height:1.45; color:var(--hui-text) }
+  #loopImport [data-section=roles] .li-index button[aria-pressed=true] { color:var(--hui-accent-hover) }
+  #loopImport [data-section=roles] .li-glyph svg { width:18px; height:18px }
+}
+@media(min-width:641px) and (max-height:760px) {
+  #loopImport [data-section=roles] .li-index button { min-height:44px; padding-block:3px }
+}
+@media(min-width:641px) and (max-width:930px) {
+  #loopImport #li-pane[data-section=roles] { grid-template-columns:202px minmax(0,1fr) }
+  #loopImport [data-section=roles] .li-index button>svg { display:none }
+}
+#loopImport .li-index button[aria-pressed=true] .li-glyph { color:var(--hui-on-accent); background:var(--hui-accent); border-color:transparent }
+#loopImport .li-folder { display:flex; gap:7px; align-items:center; font-weight:550; padding:9px 9px 4px }
+#loopImport .li-folder svg { color:var(--hui-accent) }
+#loopImport [data-section=skills] .li-index button { font:12px/1.6 var(--hui-mono); min-height:36px; gap:7px }
+#loopImport [data-section=skills] .li-index button .li-glyph { width:18px; height:20px; background:none; border:none; color:inherit }
+#loopImport :is([data-section=skills],[data-section=checks]) .li-entry { white-space:normal }
+#loopImport #li-reader { padding:20px 26px }
+#loopImport #li-reader:focus-visible { outline:2px solid var(--hui-focus-ring); outline-offset:-2px; border-radius:10px }
+#loopImport #li-doc-name { margin:0; font-size:18px; line-height:1.55; font-weight:600 }
+#loopImport .li-runtime, #loopImport .li-external { display:inline-flex; align-items:center; gap:6px; font-size:12px; color:var(--hui-secondary) }
+#loopImport .li-runtime img { width:16px; height:16px; object-fit:contain }
+html[data-theme=dark] #loopImport .li-runtime img[src$="/codex.svg"] { filter:invert(1) }
+#loopImport .li-fields { display:grid; gap:6px; margin-top:14px }
+#loopImport .li-fields>div { display:grid; grid-template-columns:68px minmax(0,1fr); align-items:baseline; gap:10px }
+#loopImport .li-fields dt { max-width:none; font-size:12px; font-weight:400 }
+#loopImport .li-fields dd { display:flex; align-items:center; flex-wrap:wrap; text-align:left; gap:5px; font-size:12.5px; font-weight:450 }
+#loopImport [data-section=roles] .li-fields { display:flex; flex-wrap:wrap; gap:8px 18px }
+#loopImport [data-section=roles] .li-fields>div { display:flex; align-items:center; gap:7px; max-width:100% }
+#loopImport .li-ref, #loopImport .li-raw {
+  min-height:26px; padding:1px 7px; gap:5px; font-size:12px; font-weight:450; line-height:1.55;
+  text-align:left; border-radius:7px; color:var(--hui-text); background:var(--hui-soft);
+}
+#loopImport .li-ref svg, #loopImport .li-raw svg { width:14px; height:14px; color:var(--hui-secondary) }
+#loopImport .li-ref svg:last-child { width:12px; height:12px; color:var(--hui-tertiary) }
+#loopImport .li-raw { color:var(--hui-secondary); background:transparent; flex:none }
+#loopImport :is(.li-raw,.li-ref):hover { color:var(--hui-accent-hover); background:var(--hui-accent-soft) }
+#loopImport :is(.li-raw,.li-ref):hover svg { color:inherit }
+#loopImport .li-copy { border-top:1px solid var(--hui-border); margin-top:16px; padding-top:13px; animation:li-read .16s var(--hui-ease-flow) }
+@keyframes li-read { from { opacity:.45; transform:translateY(3px) } }
+#loopImport .li-caption { font-size:13px; font-weight:600; margin-bottom:8px }
+#loopImport .li-prose { font-size:13.5px; line-height:1.85; color:color-mix(in srgb,var(--hui-text) 86%,var(--hui-surface)) }
+#loopImport .li-prose :is(p,li) { margin:0 0 8px; color:inherit; font:inherit }
+#loopImport .li-prose :is(ol,ul) { list-style:revert; padding-left:1.55em; margin:6px 0 10px }
+#loopImport .li-prose li { display:list-item; margin-bottom:4px }
+#loopImport .li-prose li::marker { color:var(--hui-muted) }
+#loopImport .li-prose :is(h1,h2,h3,h4,h5,h6) { display:block; margin:12px 0 6px; font:600 13.5px/1.55 var(--hui-sans); color:var(--hui-text) }
+#loopImport .li-prose :is(h1,h2) { font-size:16px }
+#loopImport .li-prose>:first-child { margin-top:0 }
+#loopImport .li-prose>:last-child { margin-bottom:0 }
+#loopImport .li-prose table { border-collapse:collapse; font-size:12px; line-height:1.65; margin-bottom:12px }
+#loopImport .li-prose :is(td,th) { padding:7px 9px; text-align:left; border:1px solid var(--hui-border) }
+#loopImport .li-prose th { background:var(--hui-canvas) }
+#loopImport #li-reader code { font:12px/1.65 var(--hui-mono); padding:2px 5px; border-radius:5px; background:var(--hui-soft) }
+#loopImport .li-details { margin:10px 0 6px; border:1px solid var(--hui-border); border-radius:12px }
+#loopImport details+details { border-top:1px solid var(--hui-border) }
+#loopImport summary {
+  display:flex; align-items:center; cursor:pointer; list-style:none; gap:10px;
+  padding:12px 14px; font-size:13px; font-weight:500; border-radius:10px;
+}
+#loopImport summary::-webkit-details-marker { display:none }
+#loopImport summary:hover { background:var(--hui-canvas) }
+#loopImport summary svg { color:var(--hui-secondary) }
+#loopImport summary svg:last-child { margin-left:auto; transition:transform .18s var(--hui-ease-flow) }
+#loopImport details[open] summary svg:last-child { transform:rotate(180deg) }
+#loopImport pre { white-space:pre-wrap; overflow-wrap:anywhere; font:12px/1.75 var(--hui-mono); padding:12px 14px; background:var(--hui-canvas); border-radius:8px }
+#loopImport details pre { max-height:220px; overflow:auto; margin:0 12px 12px }
+
+#loopImport h3 { font-size:23px; font-weight:620; line-height:1.45; outline:none }
+#loopImport h4 { display:flex; align-items:center; gap:8px; font-size:14px; font-weight:600 }
+#loopImport .li-intro { color:var(--hui-secondary); margin:6px 0 24px; font-size:13px }
+#loopImport .li-jump { padding:0 6px; min-height:26px; font-size:12px; color:var(--hui-accent); vertical-align:middle; gap:2px }
+#loopImport .li-section { scroll-margin-top:16px; outline:none }
+#loopImport [data-model-box] { min-width:0 }
+#loopImport .li-tabs { display:inline-flex; gap:3px; padding:3px; border-radius:10px; background:var(--hui-soft); margin-bottom:16px }
+#loopImport .li-tabs button { min-height:32px; border-radius:7px; padding:0 16px; font-size:12.5px; color:var(--hui-secondary) }
+#loopImport .li-tabs button[aria-pressed=true] { color:var(--hui-text); background:var(--hui-surface); box-shadow:var(--hui-ind-shadow) }
+#loopImport .li-drop, #loopImport textarea {
+  width:100%; min-height:210px; height:clamp(210px,32vh,244px); border-radius:14px;
+  background:var(--hui-canvas); border:1px dashed var(--hui-border-strong);
+}
+#loopImport .li-drop {
+  flex-direction:column; gap:5px;
+  background:radial-gradient(circle at 50% 45%, var(--hui-accent-soft), transparent 58%),var(--hui-canvas);
+}
+#loopImport .li-drop:is(:hover,.over) { border-color:var(--hui-accent); background-color:var(--hui-accent-soft) }
+#loopImport .li-drop strong { font-weight:500; font-size:14px }
+#loopImport em { color:var(--hui-accent); font-style:normal; font-weight:600 }
+#loopImport .li-paper { position:relative; width:50px; height:61px; isolation:isolate; margin:0 0 19px }
+#loopImport .li-paper::before,#loopImport .li-paper::after,#loopImport .li-paper span {
+  content:""; position:absolute; inset:0; display:grid; place-items:center;
+  border-radius:10px; border:1px solid color-mix(in srgb,var(--hui-accent) 22%,var(--hui-surface));
+  background:color-mix(in srgb,var(--hui-accent) 26%,var(--hui-surface)); transform:rotate(-16deg) translate(-11px,1px);
+}
+#loopImport .li-paper::after { transform:rotate(15deg) translate(10px,2px); background:color-mix(in srgb,var(--hui-accent) 12%,var(--hui-surface)) }
+#loopImport .li-paper span { z-index:1; transform:translateY(-2px); font:600 17px var(--hui-mono); color:var(--hui-accent); background:var(--hui-surface); box-shadow:0 5px 12px #35247617 }
+#loopImport textarea { resize:vertical; border-style:solid; padding:15px; font:12px/1.7 var(--hui-mono) }
+#loopImport .li-note, #loopImport .li-error {
+  display:flex; align-items:flex-start; gap:8px; margin-top:15px; color:var(--hui-muted); font-size:12px; line-height:1.7;
+}
+#loopImport .li-note svg { margin-top:2px }
+#loopImport .li-note.warn { color:var(--hui-warn); background:color-mix(in srgb,currentColor 7%,transparent); border-radius:10px; padding:11px 13px }
+#loopImport .li-note b { display:block; font-weight:500 }
+#loopImport .li-error { margin:0; padding:12px 40px; max-height:100px; overflow:auto; color:var(--hui-error); background:color-mix(in srgb,currentColor 7%,transparent) }
+#loopImport .li-card,#loopImport .li-summary { border:1px solid var(--hui-border); border-radius:13px; box-shadow:var(--hui-panel-shadow); padding:17px 19px; margin-top:13px }
+#loopImport h4+p { margin-top:5px }
+#loopImport h4 small { margin-left:auto; flex:none }
+#loopImport .li-input { display:flex; flex-direction:column; align-items:stretch; gap:7px; margin:19px 0 0; font-size:13px; min-width:0; font-weight:500; color:var(--hui-text) }
+#loopImport .li-input :is(input,select) { margin:0; width:100%; padding:0 12px; min-height:39px; height:39px; border-radius:9px; border:1px solid var(--hui-border-strong); color:var(--hui-text); background-color:var(--hui-surface); font-weight:400; box-shadow:var(--hui-ind-shadow) }
+#loopImport .li-input select { padding-right:32px; cursor:pointer }
+#loopImport .li-input :is(input,select):hover { border-color:var(--hui-tertiary) }
+#loopImport .li-pair { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px }
+#loopImport .li-pair .li-input { margin-top:13px }
+#loopImport .li-section { margin-top:22px }
+#loopImport .li-link { padding:0; margin-top:16px; color:var(--hui-accent); text-decoration:none }
+#loopImport .li-link:hover { text-decoration:underline }
+#loopImport .li-summary { padding-block:6px }
+#loopImport .li-summary div { display:flex; align-items:baseline; gap:18px; justify-content:space-between; padding:11px 0 }
+#loopImport .li-summary div+div { border-top:1px solid var(--hui-border-soft) }
+#loopImport dt { color:var(--hui-muted); max-width:45%; flex-shrink:0 }
+#loopImport dd { text-align:right; font-weight:500 }
+#loopImport .li-review { display:flex; align-items:center; gap:8px; cursor:pointer; margin:17px 0 0 }
+#loopImport footer { display:flex; align-items:center; justify-content:flex-end; padding:16px 32px; border-top:1px solid var(--hui-border); gap:10px }
+#loopImport .li-footnote { display:flex; align-items:center; gap:7px; margin-right:auto; font-size:12px }
+#loopImport .li-footnote svg { width:14px; height:14px }
+#loopImport footer .primary { background:var(--hui-accent); color:var(--hui-on-accent); box-shadow:var(--hui-ind-shadow); min-width:106px }
+#loopImport footer .primary:hover:not(:disabled) { background:var(--hui-accent-hover) }
+@media(max-width:900px){
+  #sopsView .page-heading { flex-wrap:wrap !important; gap:12px !important }
+  #loopImport .li-page { padding:26px 24px 22px }
+  #loopImport .li-nav { gap:20px }
+  #loopImport .li-top { padding:16px 20px }
+  #loopImport .li-top li+li::before { margin:0 4px 0 12px; width:22px }
+  #loopImport #li-reader { padding:20px }
+}
+@media(max-width:760px){
+  #loopImport { padding:10px }
+  #loopImport .li-dialog { height:min(720px,calc(100dvh - 20px)); border-radius:16px }
+  #loopImport .li-top { grid-template-columns:auto 1fr auto; padding:13px 18px }
+  #loopImport .li-top ol { justify-content:center }
+  #loopImport .li-top li { font-size:12px; gap:6px }
+  #loopImport .li-top li+li::before { width:15px; margin:0 3px 0 9px }
+  #loopImport .li-nav { gap:18px }
+  #loopImport .li-nav button { gap:5px }
+  #loopImport .li-nav button svg { display:none }
+  #loopImport .li-page { padding:22px 18px }
+  #loopImport .li-tabs { width:100% }
+  #loopImport .li-tabs button { flex:1; padding:0 5px }
+  #loopImport .li-drop { padding:0 8px }
+  #loopImport footer, #loopImport .li-error { padding:14px 16px }
+  #loopImport h3 { font-size:21px }
+  #loopImport .li-card { padding:14px }
+  #sopsView .page-heading>.heading-actions { flex-wrap:wrap !important }
+}
+@media(max-width:640px){
+  #loopImport { padding:0 }
+  #loopImport .li-dialog { height:100dvh; border:none; border-radius:0 }
+  #loopImport .li-top { grid-template-columns:1fr auto; gap:11px; padding:12px 18px 14px }
+  #loopImport .li-top ol { grid-area:2 / 1 / 3 / -1; justify-content:space-between }
+  #loopImport .li-top li+li { flex:1 }
+  #loopImport .li-top li+li::before { flex:1; width:auto }
+  #loopImport .li-top li>span { width:20px; height:20px; font-size:11px }
+  #loopImport .li-heading { margin-bottom:10px }
+  #loopImport .li-origin span, #loopImport .li-footnote { display:none }
+  #loopImport .li-origin button { padding:0 8px; border-color:transparent; box-shadow:none; color:var(--hui-muted); gap:4px }
+  #loopImport .li-browsing { padding:20px 0 0 }
+  #loopImport .li-heading, #loopImport .li-nav { padding:0 18px }
+  #loopImport .li-heading { display:grid; grid-template-columns:minmax(0,1fr) auto; gap:4px 8px }
+  #loopImport .li-heading>div:first-child { display:contents }
+  #loopImport .li-heading p { grid-area:2 / 1 / 3 / -1; margin:0 }
+  #loopImport .li-origin { grid-area:1 / 2; max-width:none }
+  #loopImport .li-nav button { min-height:40px; font-size:12.5px; gap:4px }
+  #loopImport .li-nav { gap:16px }
+  #loopImport #li-pane { grid-template-columns:minmax(0,1fr); grid-template-rows:auto minmax(0,1fr); margin:0; border:0; border-radius:0; box-shadow:none }
+  #loopImport .li-index { flex-direction:row; padding:10px 16px; gap:6px; border:0; border-bottom:1px solid var(--hui-border); scrollbar-width:none }
+  #loopImport .li-index button { min-height:36px; padding:5px 10px; gap:6px; font-size:13px; max-width:78vw }
+  #loopImport .li-index button>svg { display:none }
+  #loopImport .li-index button .li-glyph { width:20px; height:20px; border-radius:6px }
+  #loopImport .li-index .li-glyph svg { width:14px; height:14px }
+  #loopImport .li-folder { flex:none; max-width:65vw; padding:0 2px; font-size:12px; overflow:hidden; white-space:nowrap }
+  #loopImport [data-section] .li-index .li-entry { white-space:nowrap }
+  #loopImport [data-section=roles] .li-index {
+    flex-wrap:wrap; align-content:flex-start; padding:9px 12px; max-height:132px; gap:3px; scrollbar-width:thin;
+  }
+  #loopImport [data-section=roles] .li-index button {
+    flex:1 0 auto; max-width:100%; justify-content:center; padding:5px 3px; gap:4px; font-size:12.5px;
+  }
+  #loopImport [data-section=roles] .li-entry small { display:none }
+  #loopImport [data-section=roles] .li-index button:focus-visible { outline-offset:-1px }
+  #loopImport #li-reader { padding:18px }
+  #loopImport .li-fields>div { grid-template-columns:56px minmax(0,1fr) }
+  #loopImport footer { padding:12px 18px max(12px,env(safe-area-inset-bottom)); justify-content:space-between }
+}
+@media(max-width:450px){ #loopImport .li-pair { grid-template-columns:1fr; gap:0 } }
+@media(max-width:380px){
+  #loopImport .li-heading h3 { font-size:19px }
+  #loopImport [data-section=roles] .li-index button { gap:2px; font-size:12px; padding-inline:1px }
+  #loopImport [data-section=roles] .li-index .li-glyph { width:17px; height:17px; border-radius:5px }
+  #loopImport .li-nav { gap:10px; padding-inline:14px }
+  #loopImport .li-nav button { gap:2px; font-size:12px }
+  #loopImport .li-nav span { padding-inline:4px }
+}
+@media(prefers-reduced-motion:reduce){
+  #loopImport .li-dialog, #loopImport * { animation:none !important; transition:none !important }
+}
+
+#loopImport .li-paste { position:relative; display:block; cursor:text }
+#loopImport .li-paste textarea { display:block; font:12px/1.7 var(--hui-mono); padding:16px 18px; resize:none }
+#loopImport .li-paste textarea:placeholder-shown {
+  background:radial-gradient(ellipse at 50% 34%,var(--hui-accent-soft),transparent 63%),var(--hui-canvas);
+}
+#loopImport .li-paste textarea:is(:hover,:focus) { border-color:var(--hui-accent) }
+#loopImport .li-paste textarea:focus-visible { outline:none; box-shadow:0 0 0 3px var(--hui-accent-soft) }
+#loopImport .li-paste>span {
+  position:absolute; inset:0; display:flex; align-items:center; justify-content:center;
+  flex-direction:column; gap:8px; pointer-events:none;
+}
+#loopImport .li-paste textarea:not(:placeholder-shown)+span { display:none }
+#loopImport .li-paste strong { font-weight:560; font-size:15px }
+#loopImport .li-paste kbd {
+  padding:2px 6px; border-radius:5px; font:12px var(--hui-mono); color:var(--hui-secondary);
+  background:var(--hui-surface); border:1px solid var(--hui-border-strong); box-shadow:var(--hui-ind-shadow);
+}
+#loopImport .li-paper svg { width:24px; height:24px }
+#loopImport .li-tool { display:inline-block; margin:7px 6px 0 0; padding:5px 8px; font:12px var(--hui-mono); color:var(--hui-accent); border-radius:6px; background:var(--hui-accent-soft) }
+#agentAssetsPanel .li-binding { display:grid; gap:5px; padding:10px 14px; overflow-wrap:anywhere; font-size:12px }
+#agentAssetsPanel .li-binding select { width:100%; min-width:0 }
+#agentAssetsPanel .li-binding small { color:var(--hui-muted) }

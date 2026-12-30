@@ -1,0 +1,205 @@
+/* Import workspace. Keep the canvas and its inspector in one continuous
+   surface. The shared dialog owns focus, navigation and the primary action. */
+#loopImport.li-workspace .li-dialog { width:min(1216px,100%); height:min(838px,calc(100dvh - 40px)) }
+#loopImport.li-workspace .li-top { padding:14px 26px }
+#loopImport.li-workspace .li-browsing { padding:0 }
+#loopImport .li-browsing .li-heading { margin:0; padding:20px 28px 10px; align-items:flex-start }
+#loopImport .li-browsing .li-heading h3 { font-size:21px; font-weight:630 }
+#loopImport .li-browsing .li-heading p { max-width:80em; font-size:12.5px; margin-top:5px }
+#loopImport .li-browsing .li-nav { padding:0 28px; gap:30px }
+#loopImport .li-browsing .li-nav button { min-height:43px; padding-bottom:3px }
+#loopImport .li-browsing #li-pane { margin:0; border-radius:0; border:0; box-shadow:none }
+#loopImport .li-browsing .li-index { padding:15px 16px 20px }
+#loopImport .li-browsing [data-section=roles] .li-index button { min-height:55px }
+#loopImport #li-pane[data-section=nodes] { grid-template-columns:minmax(0,1fr) clamp(310px,29vw,360px) }
+#loopImport .li-graph {
+  --graph-ink:color-mix(in srgb,var(--hui-tertiary) 76%,var(--hui-border-strong));
+  --graph-dot:color-mix(in srgb,var(--hui-border-strong) 80%,transparent);
+  --graph-turn:color-mix(in srgb,var(--hui-warn) 72%,#ed9a43);
+  min-width:0; min-height:0; position:relative; overflow:hidden; isolation:isolate;
+  background-color:var(--hui-canvas);
+  background-image:radial-gradient(circle at 1px 1px,var(--graph-dot) .85px,transparent 1px);
+  background-position:center; background-size:18px 18px;
+}
+#loopImport .li-viewport { position:absolute; inset:32px 0 36px; overflow:clip; cursor:grab; touch-action:none; user-select:none }
+#loopImport .li-viewport.dragging { cursor:grabbing }
+#loopImport .li-stage { position:absolute; transform-origin:0 0; pointer-events:none }
+#loopImport .li-lines { position:absolute; inset:0; width:100%; height:100%; overflow:visible }
+#loopImport .li-lines .li-normal { stroke:var(--graph-ink) }
+#loopImport .li-lines .li-active { stroke:var(--hui-accent) }
+#loopImport .li-lines .li-reject { stroke:var(--graph-turn) }
+#loopImport .li-lines .li-edge { stroke-width:1.85; transition:stroke .18s; stroke-linecap:round }
+#loopImport .li-lines .li-edge.li-reject { stroke-dasharray:5 5 }
+#loopImport .li-legend, #loopImport .li-zoom, #loopImport button[data-graph=expand] {
+  position:absolute; display:flex; align-items:center; gap:2px; background:var(--hui-surface);
+  border:1px solid var(--hui-border-strong); border-radius:11px; box-shadow:var(--hui-ind-shadow);
+}
+#loopImport .li-legend { top:20px; left:21px; gap:17px; font-size:12px; pointer-events:none; color:var(--hui-secondary); background:none; box-shadow:none; border:0 }
+#loopImport .li-legend span { display:flex; align-items:center; gap:7px }
+#loopImport .li-legend span::before { content:""; width:21px; border-top:2px solid var(--graph-ink) }
+#loopImport .li-legend span+span::before { border-top:2px dashed var(--graph-turn) }
+#loopImport .li-zoom { padding:3px; left:18px; bottom:16px }
+#loopImport .li-graph button[data-graph] { width:30px; min-height:29px; padding:0; color:var(--hui-secondary); border-radius:7px }
+#loopImport .li-graph button[data-graph=reset] { width:48px; font:500 12px var(--hui-sans); font-variant-numeric:tabular-nums }
+#loopImport .li-graph button[data-graph=fit] { margin-left:7px; position:relative }
+#loopImport .li-graph button[data-graph=fit]::before { content:""; width:1px; height:16px; background:var(--hui-border-strong); position:absolute; left:-5px }
+#loopImport .li-graph button[data-graph=expand] { right:18px; top:14px; width:34px; min-height:34px; border-radius:10px }
+#loopImport .li-graph button[data-graph]:hover { color:var(--hui-accent-hover); background:var(--hui-accent-soft) }
+#loopImport #li-pane.li-expanded[data-section=nodes] { grid-template-columns:minmax(0,1fr); grid-template-rows:minmax(0,1fr) }
+#loopImport .li-expanded #li-reader { display:none }
+#loopImport .li-expanded .li-graph button[data-graph=expand] { color:var(--hui-accent); background:var(--hui-accent-soft) }
+#loopImport .li-node {
+  pointer-events:auto; position:absolute; flex-direction:column; align-items:stretch; justify-content:center;
+  padding:14px 15px; gap:10px; text-align:left; line-height:1.4;
+  border:1px solid var(--hui-border-strong); border-radius:14px; background:var(--hui-surface);
+  box-shadow:0 1px 2px #1614360a,0 4px 9px -4px #16143612;
+  transition:box-shadow .18s,border-color .18s;
+}
+#loopImport .li-node:hover { background:var(--hui-surface); border-color:var(--hui-focus-ring); box-shadow:var(--hui-card-shadow) }
+#loopImport .li-node[aria-pressed=true] {
+  border-color:var(--hui-accent); box-shadow:0 0 0 1px var(--hui-accent),0 0 0 5px color-mix(in srgb,var(--hui-accent) 13%,transparent),0 6px 18px -9px var(--hui-focus-ring);
+}
+#loopImport .li-node:focus-visible { outline-offset:5px }
+#loopImport .li-node-top, #loopImport .li-kind { display:flex; align-items:center; gap:9px; color:var(--hui-secondary); font-size:12.5px; font-weight:500; min-width:0 }
+#loopImport .li-number { font:500 11px var(--hui-mono); color:var(--hui-tertiary); margin-left:auto }
+#loopImport .li-node[aria-pressed=true] .li-number { color:var(--hui-accent) }
+#loopImport .li-node-name, #loopImport .li-node-agent { overflow:hidden; white-space:nowrap; text-overflow:ellipsis }
+#loopImport .li-node-name { font:610 14.5px/1.5 var(--hui-sans); letter-spacing:0 }
+#loopImport .li-symbol, #loopImport .li-order {
+  display:inline-grid; place-items:center; width:30px; height:30px; flex:none; color:var(--hui-accent-hover);
+  border-radius:9px; background:var(--hui-accent-soft);
+}
+#loopImport .li-symbol:has(img) { background:var(--hui-soft) }
+#loopImport .li-symbol:has(img[src$="codebuddy.svg"]) { background:color-mix(in srgb,var(--hui-info) 10%,var(--hui-surface)) }
+#loopImport .li-symbol:has(img[src$="claude.svg"]) { background:color-mix(in srgb,#e0794b 12%,var(--hui-surface)) }
+#loopImport [data-kind=script] .li-symbol { color:var(--hui-success); background:color-mix(in srgb,currentColor 11%,var(--hui-surface)) }
+#loopImport [data-kind=approval] .li-symbol { color:var(--hui-warn); background:color-mix(in srgb,currentColor 12%,var(--hui-surface)) }
+#loopImport .li-symbol :is(img,svg) { width:20px; height:20px }
+#loopImport .li-node-warn { display:none; color:var(--hui-warn) }
+#loopImport .li-incomplete .li-node-warn { display:flex }
+#loopImport .li-logo { width:19px; height:19px; object-fit:contain; flex:none }
+#loopImport .li-logo[src$="claude.svg"], body:has(#loopImport) .hui-select-option-brand[src$="claude.svg"]:not(.is-monochrome) { filter:brightness(0) saturate(100%) invert(54%) sepia(54%) saturate(564%) hue-rotate(328deg) brightness(98%) contrast(91%) }
+html[data-theme=dark] #loopImport .li-logo:is([src$="codex.svg"],[src$="cursor.svg"],[src$="opencode.svg"],[src$="glm.svg"]) { filter:invert(1) }
+#loopImport [data-section=roles] .li-index button .li-glyph:has(.li-logo) { background:var(--hui-surface); border:1px solid var(--hui-border) }
+#loopImport .li-compact .li-node { border-radius:11px; padding:10px 11px; gap:6px }
+#loopImport .li-compact .li-symbol { width:25px; height:25px; border-radius:7px }
+#loopImport .li-compact .li-symbol :is(img,svg) { width:18px; height:18px }
+#loopImport .li-compact .li-node-name { font-size:14px }
+#loopImport .li-dense .li-node { gap:3px; padding-block:5px }
+#loopImport .li-dense .li-symbol { width:22px; height:22px }
+#loopImport .li-dense .li-symbol :is(img,svg) { width:16px; height:16px }
+#loopImport .li-compact .li-node-top { gap:6px; font-size:12px }
+
+/* Node inspector */
+#loopImport [data-section=nodes] #li-reader { padding:21px 22px 26px; border-left:1px solid var(--hui-border); scrollbar-gutter:stable }
+#loopImport .li-node-heading { display:flex; gap:10px; align-items:center; margin-bottom:17px }
+#loopImport .li-node-heading #li-doc-name { font-size:16px; line-height:1.5 }
+#loopImport .li-order { height:27px; width:27px; border-radius:8px; font:600 12px var(--hui-mono) }
+#loopImport .li-node-heading>div { display:flex; gap:2px; margin-left:auto }
+#loopImport .li-node-heading button { color:var(--hui-secondary); padding:0; min-height:26px; width:24px; border-radius:6px }
+#loopImport .li-role-control, #loopImport .li-brand-field { position:relative }
+#loopImport .li-role-control button { position:absolute; top:-4px; right:0; padding-inline:4px 0; gap:2px; color:var(--hui-accent-hover) }
+#loopImport .li-role-control button svg { color:inherit; width:13px }
+#loopImport .li-settings .li-input, #loopImport .li-runtime-fields .li-input { margin-top:13px; gap:6px; font-size:12.5px; font-weight:500 }
+#loopImport .li-settings .li-input :is(select,input), #loopImport .li-runtime-fields .li-input :is(select,input) { font-size:13px; font-weight:450; min-height:37px; height:37px }
+#loopImport .li-brand-field { display:block }
+#loopImport .li-brand-field :is(img,svg) { position:absolute; top:50%; transform:translateY(-50%); left:12px; pointer-events:none }
+#loopImport .li-brand-field select { padding-left:41px }
+#loopImport .li-restore { padding:0; min-height:24px; margin-top:10px; color:var(--hui-accent-hover); font-weight:450; font-size:12px }
+#loopImport .li-restore svg { width:14px; height:14px }
+#loopImport [data-section=nodes] .li-fields { display:grid; padding-top:16px; margin-top:19px; border-top:1px solid var(--hui-border); gap:11px }
+#loopImport [data-section=nodes] .li-fields:empty { display:none }
+#loopImport [data-section=nodes] .li-fields>div { display:grid; grid-template-columns:48px minmax(0,1fr); align-items:baseline }
+#loopImport [data-section=nodes] .li-fields dd { min-width:0; gap:6px }
+#loopImport [data-section=nodes] .li-fields dt { font-size:12px; white-space:nowrap }
+#loopImport [data-section=nodes] .li-ref { min-width:0; font-size:12px }
+#loopImport #li-reader .li-fields code { background:var(--hui-soft); padding:3px 7px; font-size:11.5px; text-align:left }
+#loopImport [data-section=nodes] .li-prose { font-size:13px; line-height:1.8 }
+#loopImport [data-section=nodes] .li-copy pre { font-size:11.5px }
+#loopImport .li-agents { margin-top:12px; border:1px solid var(--hui-border); border-radius:13px; overflow:hidden }
+#loopImport .li-agents>:is(button,div) { display:grid; align-items:center; grid-template-columns:minmax(0,1.2fr) minmax(0,1fr) auto; gap:14px; text-align:left; padding:12px 16px; width:100%; border:0; border-radius:0; font-size:13px }
+#loopImport .li-agents>:is(button,div)+* { border-top:1px solid var(--hui-border) }
+#loopImport .li-agents .li-runtime { gap:10px; color:var(--hui-text); font-weight:500; font-size:13px }
+#loopImport .li-agents .li-logo { width:22px; height:22px }
+#loopImport .li-agents small { display:block; margin-top:2px; font-size:11.5px }
+#loopImport .li-agents button>svg { color:var(--hui-muted) }
+@media(max-height:790px) {
+  #loopImport.li-workspace .li-top, #loopImport.li-workspace footer { padding-block:11px }
+  #loopImport .li-browsing .li-heading { padding-block:13px 5px }
+  #loopImport .li-browsing .li-nav button { min-height:40px }
+}
+@media(max-width:940px) {
+  #loopImport .li-browsing .li-nav { gap:20px; padding:0 22px }
+  #loopImport .li-browsing .li-heading { padding-inline:22px }
+  #loopImport [data-section=nodes] #li-reader { padding:16px }
+}
+@media(max-width:760px) {
+  #loopImport.li-workspace .li-dialog { height:calc(100dvh - 20px) }
+  #loopImport .li-browsing .li-heading { padding:12px 17px 6px }
+  #loopImport .li-browsing .li-heading h3 { font-size:18px }
+  #loopImport .li-browsing .li-nav { gap:18px; padding:0 16px }
+  #loopImport .li-browsing .li-nav button { min-height:39px }
+  #loopImport.li-workspace .li-top { padding:10px 16px }
+  #loopImport #li-pane[data-section=nodes] { grid-template-columns:minmax(0,1fr); grid-template-rows:56% minmax(0,1fr) }
+  #loopImport [data-section=nodes] #li-reader { border-left:none; border-top:1px solid var(--hui-border) }
+  #loopImport .li-legend { display:none }
+  #loopImport .li-zoom { left:8px; bottom:5px; padding:1px; border-radius:9px }
+  #loopImport .li-graph button[data-graph] { min-height:25px; width:25px }
+  #loopImport .li-graph button[data-graph=reset] { width:39px; font-size:11px }
+  #loopImport .li-graph button[data-graph=expand] { width:28px; min-height:28px; right:9px; top:auto; bottom:5px; border-radius:8px }
+  #loopImport .li-viewport { inset:0 0 37px }
+  #loopImport .li-node-heading { margin:0 0 8px }
+  #loopImport .li-node-heading #li-doc-name { font-size:15px }
+  #loopImport .li-settings .li-input { margin-top:8px }
+  #loopImport .li-runtime-fields { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr); gap:9px }
+  #loopImport .li-runtime-fields .li-input select { padding-right:22px }
+  #loopImport .li-browsing .li-heading p { display:none }
+  #loopImport .li-browsing .li-preview { min-height:420px }
+}
+@media(max-width:640px) {
+  #loopImport.li-workspace .li-dialog { height:100dvh }
+  #loopImport .li-browsing .li-nav { gap:14px }
+  #loopImport .li-browsing .li-index { padding:9px 12px }
+  #loopImport .li-browsing [data-section=roles] .li-index button { min-height:36px }
+  #loopImport [data-section=roles] .li-glyph .li-logo { width:16px; height:16px }
+  #loopImport .li-agents>:is(button,div) { gap:8px; padding:10px }
+  #loopImport .li-agents .li-runtime { gap:6px; font-size:12px }
+  #loopImport .li-agents .li-logo { width:18px; height:18px }
+}
+@media(max-width:379px){
+  #loopImport .li-browsing .li-nav { gap:9px; padding-inline:13px }
+  #loopImport .li-runtime-fields { grid-template-columns:minmax(0,1fr) }
+}
+
+#loopImport .li-tile { position:absolute; pointer-events:auto }
+#loopImport .li-node { width:100%; height:100%; inset:0 }
+#loopImport .li-node-top>svg { width:13px; height:13px; margin-left:-5px; color:var(--hui-tertiary) }
+#loopImport .li-quick {
+  position:absolute; top:11%; left:6%; width:72%; height:37%;
+  margin:0; padding:0; min-height:0; cursor:pointer; opacity:0;
+}
+#loopImport .li-tile:has(.li-quick:is(:hover,:focus-visible,[aria-expanded=true])) .li-node-top { color:var(--hui-accent-hover) }
+#loopImport .li-tile:has(.li-quick:is(:hover,:focus-visible,[aria-expanded=true])) .li-node-top>svg { color:inherit }
+#loopImport .li-turn-label {
+  fill:var(--hui-warn); font:500 12px var(--hui-sans); paint-order:stroke;
+  stroke:var(--hui-canvas); stroke-width:10; stroke-linejoin:round;
+}
+#loopImport .li-page:has(.li-columns) { max-width:1140px; padding:28px 45px }
+#loopImport .li-columns { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:6%; margin-top:25px }
+#loopImport .li-columns .li-section:first-child { margin-top:0 }
+#loopImport .li-columns .li-section>svg { color:var(--hui-accent) }
+#loopImport .li-columns .li-section { font-size:15px }
+#loopImport .li-columns .li-agents, #loopImport .li-columns .li-summary { margin-top:14px }
+#loopImport .li-columns .li-card h4 svg { color:var(--hui-secondary) }
+#loopImport .li-columns .li-credentials a { color:inherit; font-weight:550; text-underline-offset:3px }
+#loopImport .li-columns :is(.li-agents,.li-summary,.li-card) { box-shadow:var(--hui-panel-shadow) }
+#loopImport .li-columns .li-card .li-input { margin-top:14px }
+#loopImport .li-columns .li-card .li-tool { color:var(--hui-secondary); background:var(--hui-soft) }
+@media(max-width:940px) {
+  #loopImport .li-page:has(.li-columns) { padding:24px; max-width:700px }
+  #loopImport .li-columns { grid-template-columns:minmax(0,1fr); gap:24px }
+}
+@media(max-width:640px) {
+  #loopImport .li-page:has(.li-columns) { padding:18px }
+  #loopImport .li-columns { margin-top:17px }
+}

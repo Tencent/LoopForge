@@ -80,6 +80,7 @@ func TestProjectContentWritesRequireMembership(t *testing.T) {
 			path, body string
 			platform   bool
 		}{
+			{path: "/api/workflows/import", body: `{"projectId":"p1"}`},
 			{path: "/api/issues/import-tapd", body: `{"projectId":"p1","url":"https://www.tapd.cn/10000000/prong/stories/view/1010000000100000001"}`},
 			{path: "/api/skillhub/install", body: `{"projectId":"p1","slug":"sample","id":"invalid id"}`},
 			{path: "/api/skillhub/update", body: `{"skillId":"project-skill"}`},
