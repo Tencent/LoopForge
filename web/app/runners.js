@@ -411,7 +411,11 @@ function microsandboxCardLineHTML(r,opts={}){
   }else if(support==='unsupported_platform'){
     tone='is-muted';
     label=lfT('不支持','Not supported');
-    sub=lfT('仅支持 Linux x86_64 / arm64','Only Linux x86_64 / arm64 supported');
+    if(String(r?.os||'').trim().toLowerCase()==='darwin'){
+      sub=lfT('macOS 仅支持 Apple Silicon 原生 arm64 / aarch64 Runner；Apple Silicon 用户请安装原生 arm64 Runner','macOS only supports native Apple Silicon arm64 / aarch64 Runners; Apple Silicon users please install the native arm64 Runner');
+    }else{
+      sub=lfT('支持 Linux（amd64 / x86_64 / arm64 / aarch64）与 macOS（arm64 / aarch64）','Supports Linux (amd64 / x86_64 / arm64 / aarch64) and macOS (arm64 / aarch64)');
+    }
     panelExtra.push(`<div>${escapeHTML(lfT('当前系统与架构：','Current OS and architecture: ')+(r?.os||'?')+' / '+(r?.arch||'?'))}</div>`);
   }else if(support==='runner_outdated'){
     tone='is-not-ready';
@@ -463,6 +467,7 @@ function microsandboxCardLineHTML(r,opts={}){
     tipLines.push(checkedLabel+checkedAtText);
     tipLines.push('msb: '+passText(msb.doctorReady));
     tipLines.push('Docker: '+passText(msb.dockerReady));
+    if(tone==='is-ready')tipLines.push(lfT('仅表示环境自检通过，不代表当前已支持任务调度或虚拟机运行','Only indicates environment self-check passed; does not mean task scheduling or VM execution is currently supported'));
   }else if(isOffline){
     tipLines.push(checkedLabel+checkedAtText);
   }

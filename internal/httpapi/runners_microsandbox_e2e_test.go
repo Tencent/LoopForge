@@ -185,3 +185,142 @@ func jsonInt(v int64) string {
 	b, _ := json.Marshal(v)
 	return string(b)
 }
+
+func TestMicrosandboxMacEndToEndFailureUpgradeAndArch(t *testing.T) {
+	f := cvBNewHTTPFixture(t)
+	owner := f.user
+	projID := "msb-mac-e2e-p"
+	if err := f.s.PutProject(domain.Project{
+		ID: projID, Name: "Mac E2E", OwnerID: owner.ID,
+		Members: []domain.ProjectMember{{UserID: owner.ID, Role: domain.ProjectRoleMaintainer}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if r := requestWithHeaders(t, f.h, http.MethodPut, "/api/runners/default?projectId="+projID, map[string]any{"mode": "auto"}, msbUserHeaders(t, owner)); r.Code != http.StatusOK {
+		t.Fatalf("enable auto mode failed: %d %s", r.Code, r.Body.String())
+	}
+
+	count := func() int {
+		t.Helper()
+		return int(msbGetDefault(t, &f, owner, projID)["microsandboxReady"].(float64))
+	}
+	card := func(id string) map[string]any {
+		t.Helper()
+		for _, item := range msbGetRunners(t, &f, owner, "?projectId="+projID) {
+			if item["id"] == id {
+				return item["microsandbox"].(map[string]any)
+			}
+		}
+		t.Fatalf("runner %s card missing", id)
+		return nil
+	}
+
+	// AC-01/AC-02: native Apple Silicon 0.14.0, initial no-report state then failure modes and recovery.
+	id, tok, seq := msbRegisterRunner(t, f, &owner, map[string]any{"name": "mac-arm", "os": "darwin", "arch": "arm64", "version": "0.14.0"})
+	if c := card(id); c["support"] != domain.MicrosandboxSupportSupported || c["epochValid"] != false || c["countedReady"] != false {
+		t.Fatalf("fresh Mac card should be supported without valid epoch report: %v", c)
+	}
+	if count() != 0 {
+		t.Fatalf("fresh Mac must not count before valid report: %d", count())
+	}
+
+	now := time.Now().UTC()
+	for _, tc := range []struct {
+		name    string
+		dr, dk  bool
+		message string
+	}{
+		{"AC-02 msb doctor failed", false, true, domain.MicrosandboxMsgDoctor},
+		{"AC-02 docker service stopped or permission denied", true, false, domain.MicrosandboxMsgDocker},
+		{"both failed", false, false, domain.MicrosandboxMsgDoctor + "\n" + domain.MicrosandboxMsgDocker},
+	} {
+		if r := msbReport(t, f.h, tok, msbPassBody(seq, tc.dr, tc.dk, now.Add(-time.Second))); r.Code != http.StatusOK {
+			t.Fatalf("%s: report HTTP %d", tc.name, r.Code)
+		}
+		c := card(id)
+		if c["ready"] != false || c["doctorReady"] != tc.dr || c["dockerReady"] != tc.dk ||
+			c["message"] != tc.message || c["countedReady"] != false || count() != 0 {
+			t.Fatalf("%s: unexpected card/count: card=%v count=%d", tc.name, c, count())
+		}
+	}
+	if r := msbReport(t, f.h, tok, msbPassBody(seq, true, true, now)); r.Code != http.StatusOK {
+		t.Fatalf("repair report failed: %d", r.Code)
+	}
+	if c := card(id); c["ready"] != true || c["countedReady"] != true || count() != 1 {
+		t.Fatalf("repaired Mac must show ready and count 1: card=%v", c)
+	}
+
+	// AC-03: 0.13.9 on supported Mac arch reports runner_outdated and never counts even with passing triplet.
+	outID, outTok, outSeq := msbRegisterRunner(t, f, &owner, map[string]any{"name": "mac-old", "os": "darwin", "arch": "arm64", "version": "0.13.9"})
+	if r := msbReport(t, f.h, outTok, msbPassBody(outSeq, true, true, time.Now().UTC())); r.Code != http.StatusOK {
+		t.Fatalf("outdated Mac report failed: %d", r.Code)
+	}
+	if c := card(outID); c["support"] != domain.MicrosandboxSupportRunnerOutdated || c["countedReady"] != false || count() != 1 {
+		t.Fatalf("0.13.9 Mac must be runner_outdated and uncounted: card=%v", c)
+	}
+	// Upgrade via heartbeat version change -> new epoch, support=supported but epochValid=false until new pass.
+	hb := requestWithHeaders(t, f.h, http.MethodPost, "/runners/heartbeat", map[string]any{"version": "0.14.0"}, map[string]string{"Authorization": "Bearer " + outTok})
+	if hb.Code != http.StatusOK {
+		t.Fatalf("upgrade heartbeat failed: %d %s", hb.Code, hb.Body.String())
+	}
+	var hbOut map[string]any
+	json.Unmarshal(hb.Body.Bytes(), &hbOut)
+	upSeq := int64(hbOut["onlineSeq"].(float64))
+	if upSeq <= outSeq {
+		t.Fatalf("version change heartbeat must advance onlineSeq: %d -> %d", outSeq, upSeq)
+	}
+	if c := card(outID); c["support"] != domain.MicrosandboxSupportSupported || c["epochValid"] != false || c["countedReady"] != false || count() != 1 {
+		t.Fatalf("upgraded 0.14.0 Mac before new report must show no valid result: card=%v", c)
+	}
+	if r := msbReport(t, f.h, outTok, msbPassBody(upSeq, true, true, time.Now().UTC())); r.Code != http.StatusOK {
+		t.Fatalf("upgraded Mac pass report failed: %d", r.Code)
+	}
+	if c := card(outID); c["epochValid"] != true || c["countedReady"] != true || count() != 2 {
+		t.Fatalf("upgraded Mac after current epoch pass must count: card=%v", c)
+	}
+
+	// AC-06: Intel and Rosetta (darwin/amd64 and darwin/x86_64) unsupported_platform and never counted.
+	for _, arch := range []string{"amd64", "x86_64"} {
+		rid, rtok, rseq := msbRegisterRunner(t, f, &owner, map[string]any{"name": "mac-" + arch, "os": "darwin", "arch": arch, "version": "0.14.0"})
+		_ = msbReport(t, f.h, rtok, msbPassBody(rseq, true, true, time.Now().UTC()))
+		if c := card(rid); c["support"] != domain.MicrosandboxSupportUnsupportedPlatform || c["countedReady"] != false {
+			t.Fatalf("darwin/%s must be unsupported_platform and uncounted: %v", arch, c)
+		}
+		// Version 0.13.9 on unsupported arch still prioritizes unsupported_platform.
+		_ = requestWithHeaders(t, f.h, http.MethodPost, "/runners/heartbeat", map[string]any{"version": "0.13.9"}, map[string]string{"Authorization": "Bearer " + rtok})
+		if c := card(rid); c["support"] != domain.MicrosandboxSupportUnsupportedPlatform || c["countedReady"] != false {
+			t.Fatalf("darwin/%s 0.13.9 must prioritize unsupported_platform: %v", arch, c)
+		}
+	}
+	if count() != 2 {
+		t.Fatalf("Intel/Rosetta Macs must not increase count: got %d want 2", count())
+	}
+
+	// Switch Intel machine to native arm64 via renew register: new epoch requires fresh pass before counting.
+	intelCardID := ""
+	for _, item := range msbGetRunners(t, &f, owner, "?projectId="+projID) {
+		if item["arch"] == "amd64" && item["os"] == "darwin" {
+			intelCardID = item["id"].(string)
+		}
+	}
+	rec := requestWithHeaders(t, f.h, http.MethodPost, "/api/runners/register", map[string]any{
+		"runnerId": intelCardID, "name": "mac-switch", "os": "darwin", "arch": "arm64", "version": "0.14.0", "maxConcurrency": 1,
+	}, map[string]string{"X-Bootstrap-Token": msbBindCode(t, f, owner)})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("switch to native arm64 register failed: %d %s", rec.Code, rec.Body.String())
+	}
+	var sw struct {
+		SessionToken string `json:"sessionToken"`
+		OnlineSeq    int64  `json:"onlineSeq"`
+	}
+	json.Unmarshal(rec.Body.Bytes(), &sw)
+	if c := card(intelCardID); c["support"] != domain.MicrosandboxSupportSupported || c["epochValid"] != false || c["countedReady"] != false || count() != 2 {
+		t.Fatalf("switched native arm64 before new report must not count: %v", c)
+	}
+	if r := msbReport(t, f.h, sw.SessionToken, msbPassBody(sw.OnlineSeq, true, true, time.Now().UTC())); r.Code != http.StatusOK {
+		t.Fatalf("switched arm64 pass report failed: %d", r.Code)
+	}
+	if c := card(intelCardID); c["countedReady"] != true || count() != 3 {
+		t.Fatalf("switched native arm64 after pass must count: card=%v count=%d", c, count())
+	}
+}

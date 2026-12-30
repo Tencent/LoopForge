@@ -19,9 +19,15 @@ func TestMicrosandboxPlatformSupported(t *testing.T) {
 		{"linux", "aarch64", true},
 		{"Linux", "AMD64", true},
 		{" linux ", " x86_64 ", true},
-		{"darwin", "arm64", false},
+		{"darwin", "arm64", true},
+		{"darwin", "aarch64", true},
+		{"Darwin", "ARM64", true},
+		{" darwin ", " aarch64 ", true},
 		{"darwin", "amd64", false},
+		{"darwin", "x86_64", false},
+		{"darwin", "386", false},
 		{"windows", "amd64", false},
+		{"windows", "arm64", false},
 		{"linux", "386", false},
 		{"linux", "arm", false},
 		{"", "amd64", false},
@@ -33,6 +39,9 @@ func TestMicrosandboxPlatformSupported(t *testing.T) {
 }
 
 func TestRunnerSupportMicrosandboxAndClassification(t *testing.T) {
+	if RunnerVersionMicrosandbox != "0.14.0" {
+		t.Fatalf("RunnerVersionMicrosandbox=%q want unchanged 0.14.0", RunnerVersionMicrosandbox)
+	}
 	for _, tc := range []struct {
 		name, os, arch, version string
 		support                 bool
@@ -45,7 +54,14 @@ func TestRunnerSupportMicrosandboxAndClassification(t *testing.T) {
 		{"missing version", "linux", "amd64", "", false, MicrosandboxSupportRunnerUnknown},
 		{"garbage version", "linux", "amd64", "abc", false, MicrosandboxSupportRunnerUnknown},
 		{"prerelease unparsable", "linux", "amd64", "0.14.0-rc1", false, MicrosandboxSupportRunnerUnknown},
-		{"platform priority over outdated", "darwin", "arm64", "0.13.0", false, MicrosandboxSupportUnsupportedPlatform},
+		{"mac arm64 0.14.0 supported", "darwin", "arm64", "0.14.0", true, MicrosandboxSupportSupported},
+		{"mac aarch64 0.14.1 supported", "darwin", "aarch64", "0.14.1", true, MicrosandboxSupportSupported},
+		{"mac arm64 0.13.9 outdated", "darwin", "arm64", "0.13.9", false, MicrosandboxSupportRunnerOutdated},
+		{"mac arm64 missing version unknown", "darwin", "arm64", "", false, MicrosandboxSupportRunnerUnknown},
+		{"mac arm64 garbage version unknown", "darwin", "arm64", "abc", false, MicrosandboxSupportRunnerUnknown},
+		{"intel mac priority over outdated", "darwin", "amd64", "0.13.9", false, MicrosandboxSupportUnsupportedPlatform},
+		{"x86_64 mac unsupported", "darwin", "x86_64", "0.14.0", false, MicrosandboxSupportUnsupportedPlatform},
+		{"platform priority over outdated", "darwin", "amd64", "0.13.0", false, MicrosandboxSupportUnsupportedPlatform},
 		{"platform priority over unknown", "windows", "amd64", "abc", false, MicrosandboxSupportUnsupportedPlatform},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
