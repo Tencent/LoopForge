@@ -158,7 +158,7 @@ func TestMicrosandboxProbeR1Scenarios(t *testing.T) {
 	})
 
 	t.Run("R1.5 unsupported platform skips all 4 commands", func(t *testing.T) {
-		for _, plat := range [][2]string{{"darwin", "arm64"}, {"windows", "amd64"}} {
+		for _, plat := range [][2]string{{"darwin", "amd64"}, {"darwin", "x86_64"}, {"windows", "amd64"}, {"linux", "386"}} {
 			p, rec := safeMicrosandboxTestProber()
 			p.platform = func() (string, string) { return plat[0], plat[1] }
 			if _, ok := p.runReadyRound(context.Background()); ok {
@@ -671,4 +671,254 @@ func TestDaemonRegisterSendsKnownMicrosandboxVersions(t *testing.T) {
 	if !ok || msb["msbVersion"] != "0.9.7" {
 		t.Fatalf("register request must carry known microsandbox snapshot: %+v (ok=%v)", gotBody["microsandbox"], ok)
 	}
+}
+
+func TestMicrosandboxDarwinArm64ProbeContract(t *testing.T) {
+	t.Run("darwin arm64 runs four exact commands without kvm or Docker Desktop checks", func(t *testing.T) {
+		p, rec := safeMicrosandboxTestProber()
+		p.platform = func() (string, string) { return "darwin", "arm64" }
+		if !p.platformSupported() {
+			t.Fatal("darwin/arm64 must be platformSupported")
+		}
+		var deadlines []time.Time
+		var dlMu sync.Mutex
+		p.runCmd = func(ctx context.Context, name string, args ...string) (string, error) {
+			rec.record(name, args...)
+			if dl, ok := ctx.Deadline(); ok {
+				dlMu.Lock()
+				deadlines = append(deadlines, dl)
+				dlMu.Unlock()
+			}
+			switch {
+			case name == "msb" && len(args) == 1 && args[0] == "doctor":
+				return "Microsandbox 0.9\nHost setup is ready\n", nil
+			case name == "docker" && len(args) == 1 && args[0] == "info":
+				return "", nil
+			case name == "msb" && len(args) == 1 && args[0] == "--version":
+				return "msb 0.9.3\n", nil
+			case name == "docker" && len(args) == 3 && args[0] == "version" && args[1] == "--format" && args[2] == "{{.Server.Version}}":
+				return "27.3.1\n", nil
+			default:
+				return "", errors.New("unexpected command")
+			}
+		}
+		p.SetOnlineSeq(4)
+		start := time.Now()
+		rep, ok := p.runReadyRound(context.Background())
+		if !ok || !*rep.DoctorReady || !*rep.DockerReady {
+			t.Fatalf("darwin/arm64 round should pass: %+v ok=%v", rep, ok)
+		}
+		if rep.OnlineSeq != 4 || microsandboxReadyTimeout != 10*time.Second {
+			t.Fatalf("onlineSeq=%d readyTimeout=%v", rep.OnlineSeq, microsandboxReadyTimeout)
+		}
+		if !p.runVersionQuery(context.Background(), "msb") || !p.runVersionQuery(context.Background(), "docker") {
+			t.Fatal("both version queries should succeed on darwin/arm64")
+		}
+		dlMu.Lock()
+		var readyMaxDelta time.Duration
+		if len(deadlines) >= 2 {
+			d := deadlines[0].Sub(deadlines[1])
+			if d < 0 {
+				d = -d
+			}
+			if d > readyMaxDelta {
+				readyMaxDelta = d
+			}
+		}
+		span := time.Since(start)
+		dlMu.Unlock()
+		if readyMaxDelta > time.Second || span > 3*time.Second {
+			t.Fatalf("doctor and docker info must share one ~10s budget: delta=%v span=%v", readyMaxDelta, span)
+		}
+		snap := p.snapshotForHeartbeat(4)
+		if snap == nil || snap.MSBVersion == nil || *snap.MSBVersion != "0.9.3" ||
+			snap.DockerVersion == nil || *snap.DockerVersion != "27.3.1" {
+			t.Fatalf("snapshot versions incorrect: %+v", snap)
+		}
+		rec.mu.Lock()
+		got := map[string]int{}
+		for _, c := range rec.calls {
+			got[c.name+" "+strings.Join(c.args, " ")]++
+		}
+		rec.mu.Unlock()
+		want := map[string]int{
+			"msb doctor": 1, "docker info": 1,
+			"msb --version": 1, "docker version --format {{.Server.Version}}": 1,
+		}
+		for k, v := range want {
+			if got[k] != v {
+				t.Fatalf("command %q count=%d want %d (all=%v)", k, got[k], v, got)
+			}
+		}
+		if len(got) != 4 {
+			t.Fatalf("unexpected extra commands (kvm/Docker Desktop?): %v", got)
+		}
+	})
+
+	t.Run("darwin aarch64 also supported", func(t *testing.T) {
+		p, _ := safeMicrosandboxTestProber()
+		p.platform = func() (string, string) { return "darwin", "aarch64" }
+		if !p.platformSupported() {
+			t.Fatal("darwin/aarch64 must be platformSupported")
+		}
+	})
+
+	t.Run("Intel and Rosetta skip all commands then native arm64 switch probes", func(t *testing.T) {
+		p, rec := safeMicrosandboxTestProber()
+		var plat atomic.Value
+		plat.Store([2]string{"darwin", "amd64"})
+		p.platform = func() (string, string) {
+			v := plat.Load().([2]string)
+			return v[0], v[1]
+		}
+		p.SetOnlineSeq(2)
+		var reports []domain.MicrosandboxReport
+		var mu sync.Mutex
+		p.report = func(r domain.MicrosandboxReport) {
+			mu.Lock()
+			reports = append(reports, r)
+			mu.Unlock()
+		}
+		p.runCmd = func(ctx context.Context, name string, args ...string) (string, error) {
+			rec.record(name, args...)
+			if args[0] == "doctor" {
+				return "Host setup is ready", nil
+			}
+			if args[0] == "--version" {
+				return "0.9.0", nil
+			}
+			return "26.1.4", nil
+		}
+		for _, arch := range []string{"amd64", "x86_64"} {
+			plat.Store([2]string{"darwin", arch})
+			if p.platformSupported() {
+				t.Fatalf("darwin/%s must not be supported", arch)
+			}
+			if _, ok := p.runReadyRound(context.Background()); ok {
+				t.Fatalf("darwin/%s must skip runReadyRound", arch)
+			}
+			if p.runVersionQuery(context.Background(), "msb") || p.runVersionQuery(context.Background(), "docker") {
+				t.Fatalf("darwin/%s must skip version queries", arch)
+			}
+			p.triggerVersions(context.Background())
+			p.trigger()
+		}
+		time.Sleep(50 * time.Millisecond)
+		if rec.count() != 0 {
+			t.Fatalf("Intel/Rosetta darwin must run 0 commands, got %d", rec.count())
+		}
+		mu.Lock()
+		if len(reports) != 0 {
+			t.Fatalf("Intel/Rosetta must emit 0 reports: %+v", reports)
+		}
+		mu.Unlock()
+		if snap := p.snapshotForHeartbeat(2); snap != nil {
+			t.Fatalf("Intel/Rosetta must have nil heartbeat snapshot, got %+v", snap)
+		}
+
+		// Switch to native Apple Silicon Runner: probes again in the current epoch.
+		plat.Store([2]string{"darwin", "arm64"})
+		p.SetOnlineSeq(3)
+		rep, ok := p.runReadyRound(context.Background())
+		if !ok || rep.OnlineSeq != 3 || !*rep.DoctorReady || !*rep.DockerReady {
+			t.Fatalf("after switching to native arm64 expected pass report: %+v ok=%v", rep, ok)
+		}
+		if rec.count() != 2 {
+			t.Fatalf("native arm64 switch should run exactly doctor+info here, got %d", rec.count())
+		}
+	})
+
+	t.Run("darwin arm64 timeout singleflight version independence and stale epoch discard", func(t *testing.T) {
+		p, _ := safeMicrosandboxTestProber()
+		p.platform = func() (string, string) { return "darwin", "arm64" }
+		p.readyTimeout = 40 * time.Millisecond
+		p.versionTimeout = 150 * time.Millisecond
+		var active atomic.Int32
+		var maxActive atomic.Int32
+		releaseVer := make(chan struct{})
+		t.Cleanup(func() { close(releaseVer) })
+		p.runCmd = func(ctx context.Context, name string, args ...string) (string, error) {
+			switch {
+			case args[0] == "doctor":
+				n := active.Add(1)
+				for {
+					prev := maxActive.Load()
+					if n <= prev || maxActive.CompareAndSwap(prev, n) {
+						break
+					}
+				}
+				defer active.Add(-1)
+				<-ctx.Done() // msb doctor hangs until shared timeout
+				return "", ctx.Err()
+			case args[0] == "info":
+				return "", nil
+			case args[0] == "--version":
+				<-releaseVer
+				return "0.9.9", nil
+			default:
+				return "27.0.1", nil
+			}
+		}
+		p.SetOnlineSeq(10)
+		start := time.Now()
+		var wg sync.WaitGroup
+		results := make(chan bool, 8)
+		for i := 0; i < 8; i++ {
+			wg.Add(1)
+			go func() { defer wg.Done(); _, ok := p.runReadyRound(context.Background()); results <- ok }()
+		}
+		wg.Wait()
+		close(results)
+		if time.Since(start) > time.Second {
+			t.Fatal("darwin doctor timeout budget not respected")
+		}
+		ranCount := 0
+		for ok := range results {
+			if ok {
+				ranCount++
+			}
+		}
+		if ranCount != 1 || maxActive.Load() != 1 {
+			t.Fatalf("single-flight violated on darwin: ran=%d maxActive=%d", ranCount, maxActive.Load())
+		}
+
+		// Slow msb version query must not block docker version or heartbeat snapshot.
+		slowCtx, slowCancel := context.WithCancel(context.Background())
+		defer slowCancel()
+		go p.runVersionQuery(slowCtx, "msb")
+		if !p.runVersionQuery(context.Background(), "docker") {
+			t.Fatal("docker version should succeed while msb version is slow")
+		}
+		t0 := time.Now()
+		if snap := p.snapshotForHeartbeat(10); snap == nil || snap.DockerVersion == nil || *snap.DockerVersion != "27.0.1" {
+			t.Fatalf("expected docker version in heartbeat snapshot, got %+v", snap)
+		}
+		if time.Since(t0) > 50*time.Millisecond {
+			t.Fatal("snapshotForHeartbeat blocked on slow msb version")
+		}
+		slowCancel()
+
+		// Stale epoch result mid-round must be dropped on darwin/arm64 as well.
+		p2, _ := safeMicrosandboxTestProber()
+		p2.platform = func() (string, string) { return "darwin", "arm64" }
+		p2.SetOnlineSeq(1)
+		started := make(chan struct{}, 1)
+		release := make(chan struct{})
+		p2.runCmd = func(ctx context.Context, name string, args ...string) (string, error) {
+			if args[0] == "doctor" {
+				started <- struct{}{}
+				<-release
+				return "Host setup is ready", nil
+			}
+			return "", nil
+		}
+		doneCh := make(chan bool, 1)
+		go func() { _, ok := p2.runReadyRound(context.Background()); doneCh <- ok }()
+		<-started
+		p2.SetOnlineSeq(2)
+		close(release)
+		if <-doneCh {
+			t.Fatal("darwin round crossing onlineSeq change must be discarded")
+		}
+	})
 }

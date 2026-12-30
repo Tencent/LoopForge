@@ -94,7 +94,8 @@ test('personal/shared line sits after OS small and before load; platform line be
 test('R4.4 online priority matches strictly from top to bottom', async () => {
   const runners = [
     // Overlapping unsupported + low version + valid ready report -> still 不支持.
-    baseRunner('u', { runnerVersion: '0.13.0', microsandbox: msbReport({ support: 'unsupported_platform', countedReady: false }) }),
+    baseRunner('u', { os: 'windows', arch: 'amd64', runnerVersion: '0.13.0', microsandbox: msbReport({ support: 'unsupported_platform', countedReady: false }) }),
+    baseRunner('mu', { os: 'darwin', arch: 'amd64', runnerVersion: '0.13.0', microsandbox: msbReport({ support: 'unsupported_platform', countedReady: false }) }),
     // Overlapping outdated + passing report -> 需 Runner ≥ 0.14.0.
     baseRunner('out', { runnerVersion: '0.13.9', microsandbox: msbReport({ support: 'runner_outdated', countedReady: false }) }),
     // runner_unknown + no report.
@@ -117,7 +118,11 @@ test('R4.4 online priority matches strictly from top to bottom', async () => {
     }));
     assert.match(personalLine(byId.u).textContent, /不支持/);
     assert.ok(personalLine(byId.u).classList.contains('is-muted'));
-    assert.match(personalLine(byId.u).dataset.tip, /Linux x86_64/);
+    assert.match(personalLine(byId.u).dataset.tip, /支持 Linux（amd64 \/ x86_64 \/ arm64 \/ aarch64）与 macOS（arm64 \/ aarch64）/);
+    assert.match(personalLine(byId.mu).textContent, /不支持/);
+    assert.ok(personalLine(byId.mu).classList.contains('is-muted'));
+    assert.match(personalLine(byId.mu).textContent, /Apple Silicon 原生 arm64 \/ aarch64 Runner/);
+    assert.match(personalLine(byId.mu).textContent, /安装原生 arm64 Runner/);
     assert.match(personalLine(byId.out).textContent, /未就绪 · 需 Runner ≥ 0\.14\.0/);
     assert.doesNotMatch(personalLine(byId.out).textContent, /已就绪/);
     assert.match(personalLine(byId.unk).textContent, /未就绪/);
@@ -128,6 +133,10 @@ test('R4.4 online priority matches strictly from top to bottom', async () => {
     assert.ok(personalLine(byId.onefail).classList.contains('is-warn'));
     assert.match(personalLine(byId.ok).textContent, /已就绪/);
     assert.ok(personalLine(byId.ok).classList.contains('is-ready'));
+    assert.match(personalLine(byId.ok).dataset.tip, /仅表示环境自检通过，不代表当前已支持任务调度或虚拟机运行/);
+    for (const line of Object.values(byId).map((c) => personalLine(c))) {
+      assert.doesNotMatch(line.textContent + line.dataset.tip, /仅限 Linux|仅支持 Linux/);
+    }
   } finally {
     await app.close();
   }
@@ -365,6 +374,207 @@ test('R2.2 online runner with stale-epoch report (epochValid=false) does not sho
 
     const pLine = app.document.querySelector('#platformRunnerHost summary.runner-msb-line');
     assert.ok(!pLine.classList.contains('is-ready'), 'platform stale selected node must not render is-ready when readyCount=0');
+  } finally {
+    await app.close();
+  }
+});
+
+test('R3.2 unsupported macOS arch on personal, shared and platform cards shows native arm64 guide and OS/arch info', async () => {
+  const personal = baseRunner('mac-intel', { os: 'darwin', arch: 'amd64', microsandbox: msbReport({ support: 'unsupported_platform', countedReady: false }) });
+  const shared = baseRunner('mac-x64-shared', { ownerUserId: 2, os: 'darwin', arch: 'x86_64', sharedProjectIds: ['p1'], microsandbox: msbReport({ support: 'unsupported_platform', countedReady: false }) });
+  // Real server PlatformRunnerStatus has no top-level os/arch; BuildPlatformMicrosandboxView exposes selected node's os/arch under microsandbox.
+  const platformRunner = {
+    name: '平台执行机器（云端）', status: 'online', runLimit: 10, canEditLimit: true,
+    load: { runningRuns: 0, occupiedRuns: 0 },
+    microsandbox: { ...msbReport({ support: 'unsupported_platform', os: 'darwin', arch: 'amd64' }), readyCount: 0, poolOnline: true, nodePresent: true },
+  };
+  const app = await bootRunners({ runners: [personal, shared], def: { platformRunner, microsandboxReady: 0 } });
+  try {
+    const cards = [...app.document.querySelectorAll('#runnersList .runner-card')];
+    for (const card of cards) {
+      const details = card.querySelector(msbDetailsSelector);
+      const titleChildren = [...card.querySelector('.runner-card-title').children];
+      const idx = titleChildren.indexOf(details);
+      const smallIdx = titleChildren.findIndex((el) => el.tagName === 'SMALL' && !el.classList.contains('runner-load'));
+      const loadIdx = titleChildren.findIndex((el) => el.classList.contains('runner-load'));
+      assert.ok(smallIdx >= 0 && idx === smallIdx + 1 && loadIdx === idx + 1, `line position ${smallIdx}/${idx}/${loadIdx}`);
+      const line = personalLine(card);
+      assert.ok(line.classList.contains('is-muted'));
+      assert.match(line.textContent, /不支持/);
+      assert.doesNotMatch(line.textContent, /未就绪|已就绪/);
+      assert.match(line.textContent, /macOS 仅支持 Apple Silicon 原生 arm64 \/ aarch64 Runner；Apple Silicon 用户请安装原生 arm64 Runner/);
+      assert.match(line.dataset.tip, /Apple Silicon 用户请安装原生 arm64 Runner/);
+      assert.match(card.querySelector('.runner-msb-panel').textContent, /当前系统与架构：darwin \/ (amd64|x86_64)/);
+      assert.doesNotMatch(line.dataset.tip + card.querySelector('.runner-msb-panel').textContent, /msb doctor|访问权限|检查更新/);
+      assert.equal(card.querySelectorAll('.runner-msb-guides li').length, 0);
+      assert.doesNotMatch(line.textContent + line.dataset.tip, /仅限 Linux|仅支持 Linux/);
+    }
+    const pCard = app.document.querySelector('#platformRunnerHost .runner-platform-card');
+    const pChildren = [...pCard.querySelector('.runner-card-title').children];
+    const nameIdx = pChildren.findIndex((el) => el.classList.contains('runner-card-name'));
+    const detIdx = pChildren.indexOf(pCard.querySelector(msbDetailsSelector));
+    assert.ok(nameIdx >= 0 && detIdx === nameIdx + 1);
+    const pLine = personalLine(pCard);
+    assert.match(pLine.textContent, /Apple Silicon 用户请安装原生 arm64 Runner/);
+    assert.doesNotMatch(pLine.dataset.tip, /检查更新|请联系机器所有者/);
+    assert.match(pCard.querySelector('.runner-msb-panel').textContent, /当前系统与架构：darwin \/ amd64/);
+  } finally {
+    await app.close();
+  }
+});
+
+test('R3 non-macOS unsupported platform shows cross-platform matrix and OS/arch without Mac native guide', async () => {
+  const win = baseRunner('win-1', { os: 'Windows', arch: 'amd64', microsandbox: msbReport({ support: 'unsupported_platform', countedReady: false }) });
+  const linux386 = baseRunner('l386', { os: 'linux', arch: '386', microsandbox: msbReport({ support: 'unsupported_platform', countedReady: false }) });
+  const platformRunner = {
+    name: '平台执行机器（云端）', status: 'online', runLimit: 10,
+    load: { runningRuns: 0, occupiedRuns: 0 },
+    microsandbox: { ...msbReport({ support: 'unsupported_platform', os: 'windows', arch: 'amd64' }), readyCount: 0, poolOnline: true, nodePresent: true },
+  };
+  const app = await bootRunners({ runners: [win, linux386], def: { platformRunner } });
+  try {
+    for (const card of app.document.querySelectorAll('#runnersList .runner-card')) {
+      const line = personalLine(card);
+      assert.ok(line.classList.contains('is-muted'));
+      assert.match(line.textContent, /支持 Linux（amd64 \/ x86_64 \/ arm64 \/ aarch64）与 macOS（arm64 \/ aarch64）/);
+      assert.doesNotMatch(line.textContent, /安装原生 arm64 Runner/);
+      assert.match(card.querySelector('.runner-msb-panel').textContent, /当前系统与架构：/);
+      assert.doesNotMatch(line.textContent + line.dataset.tip, /仅限 Linux|仅支持 Linux/);
+    }
+    const pLine = app.document.querySelector('#platformRunnerHost summary.runner-msb-line');
+    assert.ok(pLine, 'platform card must render microsandbox line');
+    assert.match(pLine.textContent, /支持 Linux（amd64 \/ x86_64 \/ arm64 \/ aarch64）与 macOS（arm64 \/ aarch64）/);
+    assert.doesNotMatch(pLine.textContent, /安装原生 arm64 Runner/);
+    assert.match(app.document.querySelector('#platformRunnerHost .runner-msb-panel').textContent, /当前系统与架构：windows \/ amd64/);
+  } finally {
+    await app.close();
+  }
+});
+
+test('R3.6 ready green tip scope note and independent version unknown display', async () => {
+  const scopeZh = '仅表示环境自检通过，不代表当前已支持任务调度或虚拟机运行';
+  const macOk = baseRunner('mac-ready', {
+    os: 'darwin', arch: 'arm64',
+    microsandbox: msbReport({ msbVersion: null, dockerVersion: '27.2.0', epochValid: true, message: 'SECRET raw 10.0.0.1' }),
+  });
+  const linuxOk = baseRunner('lin-ready', {
+    microsandbox: msbReport({ msbVersion: '0.9.0', dockerVersion: null, epochValid: true }),
+  });
+  const platformRunner = {
+    name: '平台执行机器（云端）', status: 'online', os: 'darwin', arch: 'arm64', runLimit: 10,
+    load: { runningRuns: 0, occupiedRuns: 0 },
+    microsandbox: { ...msbReport({ epochValid: true }), readyCount: 1, poolOnline: true, nodePresent: true },
+  };
+  const app = await bootRunners({ runners: [macOk, linuxOk], def: { microsandboxReady: 2, platformRunner } });
+  try {
+    const cards = [...app.document.querySelectorAll('#runnersList .runner-card')];
+    const [c0, c1] = cards;
+    const l0 = personalLine(c0);
+    assert.ok(l0.classList.contains('is-ready'));
+    assert.equal(l0.querySelector('.runner-msb-status').textContent, '已就绪');
+    assert.ok(l0.dataset.tip.includes(scopeZh));
+    assert.equal(l0.querySelectorAll('.runner-msb-unknown').length, 1);
+    assert.match(l0.textContent, /Docker 27\.2\.0/);
+    assert.doesNotMatch(l0.textContent, /msb 0\.9/);
+    assert.doesNotMatch(c0.outerHTML, /SECRET|10\.0\.0\.1/);
+
+    const l1 = personalLine(c1);
+    assert.ok(l1.classList.contains('is-ready'));
+    assert.equal(l1.querySelectorAll('.runner-msb-unknown').length, 1);
+    assert.match(l1.textContent, /msb 0\.9\.0/);
+    assert.match(l1.dataset.tip, /Docker: 版本未知/);
+    assert.match(app.document.querySelector('#runnerPoolStatus').textContent, /Microsandbox 已就绪 2 台/);
+    const pl = app.document.querySelector('#platformRunnerHost summary.runner-msb-line');
+    assert.ok(pl.classList.contains('is-ready'));
+    assert.match(pl.dataset.tip, /仅表示环境自检通过，不代表当前已支持任务调度或虚拟机运行/);
+  } finally {
+    await app.close();
+  }
+});
+
+test('R3.7 failure guides per component, compact failure marks and AC-02 three failure modes', async () => {
+  const msbFail = baseRunner('msb-fail', { os: 'darwin', arch: 'arm64', microsandbox: msbReport({ ready: false, doctorReady: false, dockerReady: true, countedReady: false }) });
+  const dockerDown = baseRunner('docker-down', { os: 'darwin', arch: 'arm64', microsandbox: msbReport({ ready: false, doctorReady: true, dockerReady: false, countedReady: false }) });
+  const bothFail = baseRunner('both-down', { os: 'darwin', arch: 'arm64', microsandbox: msbReport({ ready: false, doctorReady: false, dockerReady: false, countedReady: false }) });
+  const app = await bootRunners({ runners: [msbFail, dockerDown, bothFail] });
+  try {
+    const cards = [...app.document.querySelectorAll('#runnersList .runner-card')];
+    const [l0, l1, l2] = cards.map(personalLine);
+    for (const l of [l0, l1, l2]) assert.ok(l.classList.contains('is-warn'));
+    assert.match(l0.dataset.tip, /请在执行机器上运行 msb doctor 检查环境/);
+    assert.doesNotMatch(l0.dataset.tip, /请检查执行机器上的 Docker/);
+    assert.match(l1.dataset.tip, /请检查执行机器上的 Docker 服务和当前用户访问权限/);
+    assert.doesNotMatch(l1.dataset.tip, /请在执行机器上运行 msb doctor/);
+    assert.match(l2.dataset.tip, /请在执行机器上运行 msb doctor 检查环境/);
+    assert.match(l2.dataset.tip, /请检查执行机器上的 Docker 服务和当前用户访问权限/);
+
+    const compact = (l) => [...l.querySelectorAll('summary .runner-msb-part, summary span')].filter((s) => s.classList.contains('runner-msb-part'));
+    assert.deepEqual(compact(l0).map((s) => s.classList.contains('runner-msb-fail')), [true, false]);
+    assert.deepEqual(compact(l1).map((s) => s.classList.contains('runner-msb-fail')), [false, true]);
+    assert.deepEqual(compact(l2).map((s) => s.classList.contains('runner-msb-fail')), [true, true]);
+  } finally {
+    await app.close();
+  }
+});
+
+test('R3.8 seven-level priority with overlapping conditions and stale epoch suppression', async () => {
+  const runners = [
+    // 1. offline beats unsupported + outdated + failure report
+    baseRunner('p1', { status: 'offline', os: 'darwin', arch: 'amd64', runnerVersion: '0.13.9', microsandbox: msbReport({ support: 'unsupported_platform', ready: false, doctorReady: false, dockerReady: false, countedReady: false }) }),
+    // 2. unsupported beats outdated + pass report (even on darwin/arm64 synthetic overlap)
+    baseRunner('p2', { os: 'darwin', arch: 'amd64', runnerVersion: '0.13.9', microsandbox: msbReport({ support: 'unsupported_platform', countedReady: false }) }),
+    // 3. outdated beats passing report and checkedAt present
+    baseRunner('p3', { os: 'darwin', arch: 'arm64', runnerVersion: '0.13.9', microsandbox: msbReport({ support: 'runner_outdated', countedReady: false }) }),
+    // 4. runner_unknown beats no-report and pass report
+    baseRunner('p4', { os: 'darwin', arch: 'arm64', runnerVersion: 'abc', microsandbox: msbReport({ support: 'runner_unknown', countedReady: false }) }),
+    // 5. no valid epoch report beats failure components: no failure guides, no red partsCompact
+    baseRunner('p5', { os: 'darwin', arch: 'arm64', microsandbox: msbReport({ support: 'supported', epochValid: false, ready: false, doctorReady: false, dockerReady: false, countedReady: false }) }),
+    baseRunner('p5b', { os: 'darwin', arch: 'arm64', microsandbox: msbReport({ support: 'supported', epochValid: false, checkedAt: null, countedReady: false }) }),
+    // 6. failure with valid epoch -> is-warn
+    baseRunner('p6', { os: 'darwin', arch: 'arm64', microsandbox: msbReport({ support: 'supported', epochValid: true, ready: false, doctorReady: false, dockerReady: true, countedReady: false }) }),
+    // 7. both pass with valid epoch -> is-ready + scope note
+    baseRunner('p7', { os: 'darwin', arch: 'arm64', microsandbox: msbReport({ support: 'supported', epochValid: true }) }),
+  ];
+  const app = await bootRunners({ runners });
+  try {
+    const byId = {};
+    for (const c of app.document.querySelectorAll('#runnersList .runner-card')) {
+      byId[c.querySelector('[data-runner-check-update]').dataset.runnerCheckUpdate] = personalLine(c);
+    }
+    assert.match(byId.p1.textContent, /离线/);
+    assert.doesNotMatch(byId.p1.textContent, /不支持|未就绪/);
+    assert.match(byId.p2.textContent, /不支持/);
+    assert.doesNotMatch(byId.p2.textContent, /需 Runner/);
+    assert.match(byId.p3.textContent, /未就绪 · 需 Runner ≥ 0\.14\.0/);
+    assert.match(byId.p3.dataset.tip, /检查更新/);
+    assert.match(byId.p4.textContent, /无法确认 Runner 支持能力/);
+    assert.doesNotMatch(byId.p4.textContent, /需 Runner|尚未获得有效检测结果/);
+    for (const l of [byId.p5, byId.p5b]) {
+      assert.match(l.textContent, /未就绪 · 尚未获得有效检测结果/);
+      assert.doesNotMatch(l.dataset.tip + l.closest('.runner-card').querySelector('.runner-msb-panel').textContent, /msb doctor 检查环境|访问权限/);
+      assert.equal(l.querySelectorAll('.runner-msb-fail').length, 0);
+      assert.doesNotMatch(l.textContent, /msb 失败/);
+    }
+    assert.ok(byId.p6.classList.contains('is-warn'));
+    assert.ok(byId.p7.classList.contains('is-ready'));
+    assert.match(byId.p7.dataset.tip, /仅表示环境自检通过，不代表当前已支持任务调度或虚拟机运行/);
+  } finally {
+    await app.close();
+  }
+});
+
+test('R3 English mode renders scope note and macOS support copy without Chinese leftovers', async () => {
+  const macBad = baseRunner('en-mac-bad', { os: 'darwin', arch: 'x86_64', microsandbox: msbReport({ support: 'unsupported_platform', countedReady: false }) });
+  const macOk = baseRunner('en-mac-ok', { os: 'darwin', arch: 'arm64', microsandbox: msbReport({ epochValid: true }) });
+  const winBad = baseRunner('en-win', { os: 'windows', arch: 'amd64', microsandbox: msbReport({ support: 'unsupported_platform', countedReady: false }) });
+  const app = await bootRunners({ lang: 'en', runners: [macBad, macOk, winBad], def: { microsandboxReady: 1 } });
+  try {
+    const cards = [...app.document.querySelectorAll('#runnersList .runner-card')];
+    const texts = cards.map((c) => c.querySelector(msbDetailsSelector).outerHTML);
+    for (const t of texts) assert.doesNotMatch(t, /[㐀-鿿]/);
+    assert.match(cards[0].querySelector('summary').dataset.tip, /macOS only supports native Apple Silicon arm64 \/ aarch64 Runners/);
+    assert.match(cards[1].querySelector('summary').dataset.tip, /Only indicates environment self-check passed; does not mean task scheduling or VM execution is currently supported/);
+    assert.match(cards[2].querySelector('summary').dataset.tip, /Supports Linux \(amd64 \/ x86_64 \/ arm64 \/ aarch64\) and macOS \(arm64 \/ aarch64\)/);
   } finally {
     await app.close();
   }

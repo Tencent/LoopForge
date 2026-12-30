@@ -407,3 +407,102 @@ func TestRunnerMicrosandboxFutureCheckedAtRejectedAndCrossEpochAccepted(t *testi
 		t.Fatalf("new epoch passing report failed to restore effective ready: %+v", r.Microsandbox)
 	}
 }
+
+func TestRunnerMicrosandboxDarwinEpochAndOfflineHistory(t *testing.T) {
+	s, err := OpenTest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	r := seedMSBRunner(t, s, "mac-1", domain.RunnerStatusOnline, "0.14.0")
+	r.OS, r.Arch = "darwin", "arm64"
+	if err := s.PutRunner(r); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.RunnerHeartbeat("mac-1", domain.RunnerHeartbeat{Version: "0.14.0"}, time.Now().UTC(), time.Now().UTC().Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	r, _ = s.Runner("mac-1")
+	seq := r.OnlineSeq
+	if seq <= 0 {
+		t.Fatalf("expected positive online_seq after heartbeat, got %d", seq)
+	}
+
+	// Forged Ready=true on a docker-failing report is recomputed by server rules.
+	t0 := time.Now().UTC().Add(-20 * time.Second)
+	forged := true
+	if err := s.ApplyRunnerMicrosandboxReport("mac-1", domain.MicrosandboxReport{
+		OnlineSeq: seq, Ready: &forged, DoctorReady: msbRepoBool(true), DockerReady: msbRepoBool(false), CheckedAt: msbRepoTime(t0),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	r, _ = s.Runner("mac-1")
+	if r.Microsandbox.Ready || r.Microsandbox.Message != domain.MicrosandboxMsgDocker || r.Microsandbox.OnlineSeq != seq {
+		t.Fatalf("server must recompute Ready and fixed message: %+v", r.Microsandbox)
+	}
+
+	// Passing round establishes current-epoch readiness.
+	t1 := t0.Add(10 * time.Second)
+	if err := s.ApplyRunnerMicrosandboxReport("mac-1", msbReadyReport(seq, true, true, t1)); err != nil {
+		t.Fatal(err)
+	}
+	r, _ = s.Runner("mac-1")
+	if v := domain.BuildMicrosandboxView(r, true); !v.EpochValid || !v.CountedReady {
+		t.Fatalf("passing current epoch should be epochValid and countedReady: %+v", v)
+	}
+	satCheckedAt := r.Microsandbox.CheckedAt.UTC()
+
+	// Offline (sweeper): history retained, online_seq bumped, effective ready false.
+	s.MarkOfflineRunners(-time.Hour, time.Now().UTC())
+	r, _ = s.Runner("mac-1")
+	offlineSeq := r.OnlineSeq
+	if r.Status != domain.RunnerStatusOffline || offlineSeq <= seq || r.Microsandbox.OnlineSeq != seq ||
+		!r.Microsandbox.CheckedAt.UTC().Equal(satCheckedAt) || domain.MicrosandboxEffectiveReady(r, &r.Microsandbox.MicrosandboxStatus) {
+		t.Fatalf("offline state incorrect: %+v sat=%+v", r, r.Microsandbox)
+	}
+
+	// Wake / reconnect heartbeat advances epoch again; old report and version-only update must not restore ready.
+	if err := s.RunnerHeartbeat("mac-1", domain.RunnerHeartbeat{Version: "0.14.0"}, time.Now().UTC(), time.Now().UTC().Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	r, _ = s.Runner("mac-1")
+	wakeSeq := r.OnlineSeq
+	if r.Status != domain.RunnerStatusOnline || wakeSeq <= offlineSeq {
+		t.Fatalf("wake heartbeat must advance online_seq: %+v", r)
+	}
+	// Old epoch readiness report (mismatched onlineSeq) ignored.
+	if err := s.ApplyRunnerMicrosandboxReport("mac-1", msbReadyReport(seq, true, true, time.Now().UTC().Add(time.Minute))); err != nil {
+		t.Fatal(err)
+	}
+	// Heartbeat carrying mismatched (old) microsandbox epoch also must not merge readiness.
+	if err := s.RunnerHeartbeat("mac-1", domain.RunnerHeartbeat{
+		Version: "0.14.0",
+		Microsandbox: &domain.MicrosandboxReport{
+			OnlineSeq: seq, DoctorReady: msbRepoBool(true), DockerReady: msbRepoBool(true), CheckedAt: msbRepoTime(time.Now().UTC()),
+		},
+	}, time.Now().UTC(), time.Now().UTC().Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	// Pure version update on current epoch updates version only.
+	if err := s.ApplyRunnerMicrosandboxReport("mac-1", domain.MicrosandboxReport{OnlineSeq: wakeSeq, MSBVersion: msbRepoStr("0.9.7")}); err != nil {
+		t.Fatal(err)
+	}
+	r, _ = s.Runner("mac-1")
+	v := domain.BuildMicrosandboxView(r, true)
+	if r.Microsandbox.OnlineSeq != seq || !r.Microsandbox.CheckedAt.UTC().Equal(satCheckedAt) || v.EpochValid || v.CountedReady || domain.MicrosandboxEffectiveReady(r, &r.Microsandbox.MicrosandboxStatus) {
+		t.Fatalf("old report / version-only update advanced satellite epoch: view=%+v sat=%+v", v, r.Microsandbox)
+	}
+	if r.Microsandbox.MSBVersion == nil || *r.Microsandbox.MSBVersion != "0.9.7" {
+		t.Fatalf("current epoch version update should still record msb version: %+v", r.Microsandbox.MSBVersion)
+	}
+
+	// New current-epoch passing report advances satellite epoch and restores effective readiness.
+	if err := s.ApplyRunnerMicrosandboxReport("mac-1", msbReadyReport(wakeSeq, true, true, time.Now().UTC())); err != nil {
+		t.Fatal(err)
+	}
+	r, _ = s.Runner("mac-1")
+	v = domain.BuildMicrosandboxView(r, true)
+	if r.Microsandbox.OnlineSeq != wakeSeq || !v.EpochValid || !v.CountedReady {
+		t.Fatalf("current epoch pass must restore readiness: view=%+v sat=%+v", v, r.Microsandbox)
+	}
+}

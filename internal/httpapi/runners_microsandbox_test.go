@@ -521,3 +521,222 @@ func TestMicrosandboxReconnectViewEpochValidAndRegisterVersionMerge(t *testing.T
 		t.Fatalf("online runner with stale-epoch stored report must have epochValid=false in view: %v", msb)
 	}
 }
+
+func TestMicrosandboxCrossPlatformMixedCountingAndPoolMac(t *testing.T) {
+	f := cvBNewHTTPFixture(t)
+	owner := f.user
+	u2 := domain.User{ID: 212, LoginName: "mac-share-owner"}
+	viewer := domain.User{ID: 213, LoginName: "mac-share-viewer"}
+	for _, u := range []domain.User{u2, viewer} {
+		if err := f.s.PutUser(u); err != nil {
+			t.Fatal(err)
+		}
+	}
+	projID := "p-mac-mix"
+	if err := f.s.PutProject(domain.Project{
+		ID: projID, Name: "Mix", OwnerID: owner.ID,
+		Members: []domain.ProjectMember{
+			{UserID: owner.ID, Role: domain.ProjectRoleMaintainer},
+			{UserID: u2.ID, Role: domain.ProjectRoleMaintainer},
+			{UserID: viewer.ID, Role: domain.ProjectRoleViewer},
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if r := requestWithHeaders(t, f.h, http.MethodPut, "/api/runners/default?projectId="+projID, map[string]any{"mode": "auto"}, msbUserHeaders(t, owner)); r.Code != http.StatusOK {
+		t.Fatalf("enable auto mode failed: %d %s", r.Code, r.Body.String())
+	}
+	checked := time.Now().UTC().Add(-5 * time.Second)
+	putReadyRepo := func(id, osName, arch, version string, ownerID int64, labels []string) {
+		t.Helper()
+		if err := f.s.PutRunner(domain.Runner{
+			ID: id, Name: "dup-name", OwnerUserID: ownerID, Labels: labels,
+			OS: osName, Arch: arch, RunnerVersion: version,
+			Status: domain.RunnerStatusOnline, MaxConcurrency: 1,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if err := f.s.RunnerHeartbeat(id, domain.RunnerHeartbeat{Version: version}, time.Now().UTC(), time.Now().UTC().Add(time.Hour)); err != nil {
+			t.Fatal(err)
+		}
+		r, _ := f.s.Runner(id)
+		if err := f.s.ApplyRunnerMicrosandboxReport(id, domain.MicrosandboxReport{
+			OnlineSeq: r.OnlineSeq, DoctorReady: msbBoolPtr(true), DockerReady: msbBoolPtr(true), CheckedAt: &checked,
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// 1 personal ready Mac (registered via HTTP as owner) + 1 shared ready Linux + pool of 2 qualified nodes.
+	macID, macTok, macSeq := msbRegisterRunner(t, f, &owner, map[string]any{"name": "personal-mac", "os": "darwin", "arch": "arm64", "version": "0.14.0"})
+	if r := msbReport(t, f.h, macTok, msbPassBody(macSeq, true, true, time.Now().UTC())); r.Code != http.StatusOK {
+		t.Fatalf("personal Mac pass report failed: %d", r.Code)
+	}
+	putReadyRepo("shared-linux", "linux", "amd64", "0.14.0", u2.ID, nil)
+	// Full-load ready machine (occupied slot == MaxConcurrency) must still be counted.
+	if err := f.s.PutRunnerTask(domain.RunnerTask{ID: "full-load-task", RunnerID: "shared-linux", Provider: "mock", Status: domain.RunnerTaskRunning}); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.s.SetRunnerSharedProjects("shared-linux", u2.ID, []string{projID}); err != nil {
+		t.Fatal(err)
+	}
+	// Repeat sharing to the same project (duplicate authorization) must not duplicate the count.
+	if err := f.s.SetRunnerSharedProjects("shared-linux", u2.ID, []string{projID}); err != nil {
+		t.Fatal(err)
+	}
+	// Windows personal machine and unsupported Mac variants with passing reports: all excluded.
+	putReadyRepo("win-box", "windows", "amd64", "0.14.0", owner.ID, nil)
+	putReadyRepo("intel-mac", "darwin", "amd64", "0.14.0", owner.ID, nil)
+	putReadyRepo("rosetta-mac", "darwin", "x86_64", "0.14.0", owner.ID, nil)
+	putReadyRepo("outdated-mac", "darwin", "arm64", "0.13.9", owner.ID, nil)
+	putReadyRepo("unknown-ver-mac", "darwin", "arm64", "abc", owner.ID, nil)
+	if err := f.s.PutRunner(domain.Runner{
+		ID: "no-report-mac", Name: "no-report", OwnerUserID: owner.ID, OS: "darwin", Arch: "arm64",
+		RunnerVersion: "0.14.0", Status: domain.RunnerStatusOnline, MaxConcurrency: 1,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.s.RunnerHeartbeat("no-report-mac", domain.RunnerHeartbeat{Version: "0.14.0"}, time.Now().UTC(), time.Now().UTC().Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+
+	f.e.ConfigureCloudRunnerPool(engine.CloudRunnerPool{Label: "pool", Projects: []string{projID}})
+	putReadyRepo("pool-mac", "darwin", "arm64", "0.14.0", 0, []string{"pool"})
+	putReadyRepo("pool-linux", "linux", "arm64", "0.14.0", 0, []string{"pool"})
+
+	def := msbGetDefault(t, &f, owner, projID)
+	if got := def["microsandboxReady"].(float64); got != 3 {
+		t.Fatalf("AC-05 microsandboxReady=%v want 3", got)
+	}
+	pm := def["platformRunner"].(map[string]any)["microsandbox"].(map[string]any)
+	if pm["readyCount"].(float64) != 1 {
+		t.Fatalf("platform readyCount=%v want 1 (two pool nodes must count at most 1)", pm["readyCount"])
+	}
+
+	list := msbGetRunners(t, &f, owner, "?projectId="+projID)
+	seen := map[string]map[string]any{}
+	for _, item := range list {
+		seen[item["id"].(string)] = item["microsandbox"].(map[string]any)
+	}
+	for id, want := range map[string]bool{
+		macID: true, "shared-linux": true,
+		"win-box": false, "intel-mac": false, "rosetta-mac": false,
+		"outdated-mac": false, "unknown-ver-mac": false, "no-report-mac": false,
+	} {
+		if seen[id] == nil || seen[id]["countedReady"] != want {
+			t.Errorf("card %s countedReady=%v want %v (%v)", id, seen[id]["countedReady"], want, seen[id])
+		}
+	}
+	if seen["win-box"]["support"] != domain.MicrosandboxSupportUnsupportedPlatform {
+		t.Errorf("Windows support=%v want unsupported_platform", seen["win-box"]["support"])
+	}
+	// Viewer without project write permission must get microsandboxReady=0.
+	if got := msbGetDefault(t, &f, viewer, projID)["microsandboxReady"].(float64); got != 0 {
+		t.Fatalf("viewer-only microsandboxReady=%v want 0", got)
+	}
+
+	// Platform pool with a single Mac node: offline -> 0 contribution with history; wake + old/version reports stay 0; fresh pass restores 1.
+	f.e.ConfigureCloudRunnerPool(engine.CloudRunnerPool{Label: "pool-mac-solo", Projects: []string{projID}})
+	putReadyRepo("pool-mac-solo-node", "darwin", "arm64", "0.14.0", 0, []string{"pool-mac-solo"})
+	if r := msbReport(t, f.h, "bad-token", msbPassBody(1, true, true, time.Now().UTC())); r.Code != http.StatusUnauthorized {
+		t.Fatalf("bad token report must 401, got %d", r.Code)
+	}
+	poolCount := func() (int, map[string]any) {
+		d := msbGetDefault(t, &f, owner, projID)
+		return int(d["microsandboxReady"].(float64)), d["platformRunner"].(map[string]any)["microsandbox"].(map[string]any)
+	}
+	if total, p := poolCount(); total != 3 || p["readyCount"].(float64) != 1 {
+		t.Fatalf("solo Mac pool ready expected total=3 readyCount=1, got total=%d pm=%v", total, p)
+	}
+	rMac, _ := f.s.Runner("pool-mac-solo-node")
+	soloSeq := rMac.OnlineSeq
+	if err := f.s.MarkRunnerOffline("pool-mac-solo-node", time.Now().UTC()); err != nil {
+		t.Fatal(err)
+	}
+	if total, p := poolCount(); total != 2 || p["readyCount"].(float64) != 0 || p["poolOnline"] != false || p["checkedAt"] == nil {
+		t.Fatalf("offline solo Mac pool must drop contribution but keep history: total=%d pm=%v", total, p)
+	}
+	if err := f.s.RunnerHeartbeat("pool-mac-solo-node", domain.RunnerHeartbeat{Version: "0.14.0"}, time.Now().UTC(), time.Now().UTC().Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	rMac, _ = f.s.Runner("pool-mac-solo-node")
+	wakeSeq := rMac.OnlineSeq
+	_ = f.s.ApplyRunnerMicrosandboxReport("pool-mac-solo-node", domain.MicrosandboxReport{OnlineSeq: wakeSeq, MSBVersion: msbStrPtrHTTP("0.9.9")})
+	_ = f.s.ApplyRunnerMicrosandboxReport("pool-mac-solo-node", domain.MicrosandboxReport{
+		OnlineSeq: soloSeq, DoctorReady: msbBoolPtr(true), DockerReady: msbBoolPtr(true), CheckedAt: msbTimePtrHTTP(time.Now().UTC()),
+	})
+	if total, p := poolCount(); total != 2 || p["readyCount"].(float64) != 0 || p["epochValid"] != false {
+		t.Fatalf("after wake, version-only/old-epoch reports must not restore pool ready: total=%d pm=%v", total, p)
+	}
+	if err := f.s.ApplyRunnerMicrosandboxReport("pool-mac-solo-node", domain.MicrosandboxReport{
+		OnlineSeq: wakeSeq, DoctorReady: msbBoolPtr(true), DockerReady: msbBoolPtr(true), CheckedAt: msbTimePtrHTTP(time.Now().UTC()),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if total, p := poolCount(); total != 3 || p["readyCount"].(float64) != 1 {
+		t.Fatalf("new epoch pass must restore pool Mac contribution: total=%d pm=%v", total, p)
+	}
+
+	// Honeypot strings injected in client message / version on Mac never leak into API JSON.
+	req := httptest.NewRequest(http.MethodPost, "/runners/microsandbox/report", strings.NewReader(
+		`{"onlineSeq":`+fmt.Sprint(macSeq)+`,"doctorReady":true,"dockerReady":false,"checkedAt":"`+time.Now().UTC().Format(time.RFC3339Nano)+`","message":"token=SECRET 10.99.99.99","msbVersion":"10.99.99.99"}`))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Authorization", "Bearer "+macTok)
+	rec := httptest.NewRecorder()
+	f.h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("honeypot report HTTP %d: %s", rec.Code, rec.Body.String())
+	}
+	for _, item := range msbGetRunners(t, &f, owner, "?projectId="+projID) {
+		raw, _ := json.Marshal(item)
+		if strings.Contains(string(raw), "SECRET") || strings.Contains(string(raw), "10.99.99.99") {
+			t.Fatalf("honeypot leaked into API response: %s", raw)
+		}
+	}
+}
+
+func msbTimePtrHTTP(t time.Time) *time.Time { return &t }
+
+func TestPlatformMicrosandboxViewCarriesSelectedOSArch(t *testing.T) {
+	f := cvBNewHTTPFixture(t)
+	owner := f.user
+	projID := "p-platform-os-arch"
+	if err := f.s.PutProject(domain.Project{
+		ID: projID, Name: "P", OwnerID: owner.ID,
+		Members: []domain.ProjectMember{{UserID: owner.ID, Role: domain.ProjectRoleMaintainer}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	f.e.ConfigureCloudRunnerPool(engine.CloudRunnerPool{Label: "pool-oa", Projects: []string{projID}})
+	putPool := func(id, osName, arch string) {
+		t.Helper()
+		if err := f.s.PutRunner(domain.Runner{
+			ID: id, Name: id, Labels: []string{"pool-oa"}, OS: osName, Arch: arch,
+			RunnerVersion: "0.14.0", Status: domain.RunnerStatusOnline, MaxConcurrency: 1,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if err := f.s.RunnerHeartbeat(id, domain.RunnerHeartbeat{Version: "0.14.0"}, time.Now().UTC(), time.Now().UTC().Add(time.Hour)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	putPool("pool-oa-intel", "darwin", "amd64")
+	def := msbGetDefault(t, &f, owner, projID)
+	pm := def["platformRunner"].(map[string]any)["microsandbox"].(map[string]any)
+	if pm["os"] != "darwin" || pm["arch"] != "amd64" || pm["support"] != domain.MicrosandboxSupportUnsupportedPlatform {
+		t.Fatalf("platform microsandbox view must expose selected Intel Mac os/arch: %v", pm)
+	}
+	// Ready Linux node in the same pool takes selection priority and exposes its own os/arch.
+	putPool("pool-oa-lin", "linux", "arm64")
+	checked := time.Now().UTC()
+	rLin, _ := f.s.Runner("pool-oa-lin")
+	if err := f.s.ApplyRunnerMicrosandboxReport("pool-oa-lin", domain.MicrosandboxReport{
+		OnlineSeq: rLin.OnlineSeq, DoctorReady: msbBoolPtr(true), DockerReady: msbBoolPtr(true), CheckedAt: &checked,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	pm = msbGetDefault(t, &f, owner, projID)["platformRunner"].(map[string]any)["microsandbox"].(map[string]any)
+	if pm["os"] != "linux" || pm["arch"] != "arm64" || pm["readyCount"].(float64) != 1 {
+		t.Fatalf("after Linux pool node ready, selected os/arch must be linux/arm64: %v", pm)
+	}
+}

@@ -25,13 +25,23 @@ const (
 
 var microsandboxVersionRe = regexp.MustCompile(`^v?\d+(?:\.\d+){1,3}(?:[-+][0-9A-Za-z.-]+)?$`)
 
+// MicrosandboxPlatformSupported reports whether the OS/arch pair belongs to the
+// Microsandbox environment self-check matrix (not task-scheduling admission).
+// Linux supports amd64/x86_64/arm64/aarch64; macOS only native Apple Silicon arm64/aarch64.
 func MicrosandboxPlatformSupported(osName, arch string) bool {
-	if strings.ToLower(strings.TrimSpace(osName)) != "linux" {
-		return false
-	}
-	switch strings.ToLower(strings.TrimSpace(arch)) {
-	case "amd64", "x86_64", "arm64", "aarch64":
-		return true
+	osName = strings.ToLower(strings.TrimSpace(osName))
+	arch = strings.ToLower(strings.TrimSpace(arch))
+	switch osName {
+	case "linux":
+		switch arch {
+		case "amd64", "x86_64", "arm64", "aarch64":
+			return true
+		}
+	case "darwin":
+		switch arch {
+		case "arm64", "aarch64":
+			return true
+		}
 	}
 	return false
 }
@@ -91,6 +101,10 @@ type PlatformMicrosandboxView struct {
 	PoolOnline  bool   `json:"poolOnline"`
 	NodePresent bool   `json:"nodePresent"`
 	EpochValid  bool   `json:"epochValid"`
+	// OS/Arch come from the single selected display node so platform cards can
+	// render the same macOS-specific unsupported guidance as personal cards.
+	OS   string `json:"os,omitempty"`
+	Arch string `json:"arch,omitempty"`
 }
 
 // NormalizeMicrosandboxVersion extracts a semver-like version token with an
@@ -252,6 +266,8 @@ func BuildPlatformMicrosandboxView(candidates []Runner) PlatformMicrosandboxView
 		return ordered[i].ID < ordered[j].ID
 	})
 	sel := ordered[0]
+	out.OS = sel.OS
+	out.Arch = sel.Arch
 	out.PoolOnline = poolOnline
 	out.NodePresent = true
 	out.MicrosandboxStatus = microsandboxStatusOf(sel)
