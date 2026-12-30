@@ -579,6 +579,8 @@ function renderCanvas(){
   const wf=state.workflow,empty=$('#canvasEmpty');
   flowNodeMetrics.cache?.clear();
   if(!wf){nodes.innerHTML='';if(empty)empty.hidden=false;renderEdges();flowViewport.afterRender();return}
+  // Older single-step template copies can have null edges.
+  wf.edges??=[];
   const steps=wf.nodes||[];
   if(empty)empty.hidden=steps.length>0;
   steps.forEach((node,index)=>{node.position??={x:80+index*320,y:80}});
