@@ -1257,6 +1257,10 @@ func normalizeSandboxProfile(profile domain.SandboxProfile) domain.SandboxProfil
 	case domain.SandboxDriverLocal, domain.SandboxDriverNative, domain.SandboxDriverSeatbelt, domain.SandboxDriverBwrap:
 		profile.Driver = domain.SandboxDriverNative
 		profile.ReadOnlyRootFS = false
+		profile.NativeWritablePaths = domain.NormalizeNativeWritablePaths(profile.NativeWritablePaths)
+	default:
+		// Only native sandboxes write to host directories.
+		profile.NativeWritablePaths = nil
 	}
 	return profile
 }

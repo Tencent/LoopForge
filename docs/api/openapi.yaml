@@ -5670,6 +5670,10 @@ components:
         memoryMiB: {type: integer, format: int64, minimum: 0, maximum: 8796093022207, description: "Docker memory limit in MiB. 0 or omitted inherits machine settings, and the minimum configured limit is 6."}
         storageMiB: {type: integer, format: int64, minimum: 0, maximum: 8796093022207, description: "Docker writable layer limit in MiB. 0 or omitted inherits machine settings. Skipped if the Docker storage backend lacks quota support."}
         environment: {type: object, additionalProperties: {type: string}, description: Variables added to every command; a native sandbox keeps the execution machine's PATH unless this sets one}
+        nativeWritablePaths:
+          type: array
+          items: {type: string}
+          description: "driver=native only. Extra absolute directories on the execution machine the sandbox may write, besides the run workspace, temporary directories and the conversation HOME. Blank and duplicate entries are dropped; other drivers discard the field. A Linux directory must exist or the sandbox fails to start. Older Runners ignore the field."
     APIToken:
       type: object
       required: [id, userId, name, prefix, createdAt]
