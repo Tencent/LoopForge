@@ -25,7 +25,13 @@ type sopArtifactError struct {
 	cause error
 }
 
-func (e sopArtifactError) Error() string        { return e.msg }
+func (e sopArtifactError) Error() string {
+	if e.cause == nil {
+		return e.msg
+	}
+	return e.msg + ": " + e.cause.Error()
+}
+
 func (e sopArtifactError) Unwrap() error        { return e.cause }
 func (e sopArtifactError) Is(target error) bool { return target == e.kind }
 
@@ -233,7 +239,7 @@ func (e *Engine) executeSOPNode(ctx context.Context, runID string, wf domain.Wor
 	if err != nil {
 		if ctx.Err() == nil {
 			prefix := lang.Text(errSOPArtifactWrite.Error(), "Could not save child LOOP artifacts")
-			e.nodeFailedAt(runID, node, attempt, generation, sopArtifactError{kind: errSOPArtifactWrite, msg: prefix + ": " + err.Error(), cause: err}, false)
+			e.nodeFailedAt(runID, node, attempt, generation, sopArtifactError{kind: errSOPArtifactWrite, msg: prefix, cause: err}, false)
 		}
 		return
 	}

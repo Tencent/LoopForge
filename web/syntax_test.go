@@ -2834,21 +2834,12 @@ func TestApprovalBadgeRefreshesOutsideApprovals(t *testing.T) {
 	if !strings.Contains(read("app.js"), "switchView(view);\n  settleBootLoader();\n  if(!['approvals','issues','runs','sops'].includes(state.currentView))preloadApprovalBadge();") {
 		t.Fatal("boot must preload the approval badge when the first view does not fetch runs")
 	}
-	if !strings.Contains(read("app/approvals.js"), "async function preloadApprovalBadge(){try{const runs=await api('/api/runs',{silent:true});") {
-		t.Fatal("preloadApprovalBadge must fetch /api/runs silently")
-	}
+	// approval_badge_test.js checks the silent requests and failure handling.
+	// webtest/tests/approval-issue.test.mjs exercises the badge on boot and both list views.
 	issues := strings.Join(strings.Fields(read("app/issues.js")), "")
 	for _, want := range []string{"if(!applyIssueSnapshot(ticket,{issues,tasks,runs}))return;updateApprovalBadge();", "refreshIssuesPending=null;renderIssues()"} {
 		if !strings.Contains(issues, want) {
 			t.Fatalf("app/issues.js must refresh the approval badge and requirements after loading runs: missing %q", want)
-		}
-	}
-	for file, want := range map[string]string{
-		"app/runs.js": "state.data.runs=list;updateApprovalBadge();renderRuns();",
-		"app/sops.js": "state.data.runs=runs;updateApprovalBadge();renderSOPCatalog()",
-	} {
-		if !strings.Contains(strings.Join(strings.Fields(read(file)), ""), want) {
-			t.Fatalf("%s must refresh the approval badge after loading runs: missing %q", file, want)
 		}
 	}
 }

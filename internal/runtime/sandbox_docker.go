@@ -509,8 +509,8 @@ var errOpenCodeHostTools = errors.New("宿主机安装 OpenCode 需要 npm 和�
 
 // OpenCode's npm postinstall is an ES module. An old Node can run npm but
 // cannot load that script. Check syntax without installing or running any
-// package. Only absent tools or an unsupported option select the image's
-// installer. An npm failure must not trigger a second download.
+// package. A missing, incompatible or unresponsive host tool can use
+// the image's installer. An npm failure must not trigger a second download.
 func checkOpenCodeHostTools(ctx context.Context) error {
 	if _, err := exec.LookPath("npm"); errors.Is(err, exec.ErrNotFound) {
 		return errOpenCodeHostTools
@@ -523,8 +523,11 @@ func checkOpenCodeHostTools(ctx context.Context) error {
 	cmd.Stdin = strings.NewReader("export {};\n")
 	cmd.WaitDelay = 500 * time.Millisecond
 	err := cmd.Run()
-	if probe.Err() != nil {
-		return probe.Err()
+	if probeErr := probe.Err(); probeErr != nil {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		return fmt.Errorf("%w: node --check: %v", errOpenCodeHostTools, probeErr)
 	}
 	var exit *exec.ExitError
 	// Node exits with 9 for an unrecognized command-line option.

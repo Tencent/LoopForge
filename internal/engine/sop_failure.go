@@ -27,11 +27,7 @@ func (e *Engine) sopFailure(ctx context.Context, cause error, id string, node do
 		if step == nil || step.Status != "failed" || step.ChildRunID == "" {
 			continue
 		}
-		// Before the marker existed, the two exact handoff diagnostics were
-		// the only durable indication. Do not classify arbitrary child logs.
-		if step.SOPBindingFailed ||
-			step.Error == fmt.Sprintf("读取子 LOOP %s 的产物失败", step.ChildRunID) ||
-			step.Error == fmt.Sprintf("Could not read artifacts from child LOOP %s.", step.ChildRunID) {
+		if step.SOPBindingFailed || legacyHandoffFailure(step) {
 			return sopBindingError{e.describeSOPFailure(cause, child, lang)}
 		}
 	}
@@ -41,6 +37,20 @@ func (e *Engine) sopFailure(ctx context.Context, cause error, id string, node do
 		return cause
 	}
 	return e.describeSOPFailure(cause, child, lang)
+}
+
+// Before SOPBindingFailed, the persisted handoff diagnostic could include
+// a storage error. Match only the bound child and the original separator.
+func legacyHandoffFailure(step *domain.NodeRun) bool {
+	for _, msg := range []string{
+		fmt.Sprintf("读取子 LOOP %s 的产物失败", step.ChildRunID),
+		fmt.Sprintf("Could not read artifacts from child LOOP %s.", step.ChildRunID),
+	} {
+		if step.Error == msg || strings.HasPrefix(step.Error, msg+": ") {
+			return true
+		}
+	}
+	return false
 }
 
 func (e *Engine) describeSOPFailure(cause error, child domain.Run, lang locale.Language) error {

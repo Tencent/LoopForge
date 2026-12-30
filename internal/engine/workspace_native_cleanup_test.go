@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"agentflow/internal/domain"
+	"agentflow/internal/repo"
 	"agentflow/internal/runtime"
 )
 
@@ -37,6 +38,24 @@ func TestNativeWorkspaceCleanupPreservesLegacyDockerTeardown(t *testing.T) {
 	t.Setenv("PATH", bin)
 	t.Setenv("CLEANUP_LOG", log)
 	e, s := newRecoveryEngine(t)
+	t.Run("native conversation", func(t *testing.T) {
+		r, err := e.StartConversationWorkspace("test", domain.TelemetryContext{ResponsibleUserID: 1, ExecutionPinned: true}, repo.TestNativeSandboxID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := e.acquireConversationEnvironment(t.Context(), r); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(log, nil, 0600); err != nil {
+			t.Fatal(err)
+		}
+		if err := e.reclaimLocalRunWorkspace(r.ID, true); err != nil {
+			t.Fatal(err)
+		}
+		if got, err := os.ReadFile(log); err != nil || len(got) != 0 {
+			t.Fatalf("native conversation invoked Docker: %q, %v", got, err)
+		}
+	})
 	for _, tc := range []struct {
 		name, frozen, actual                              string
 		generation                                        int

@@ -96,6 +96,26 @@ func TestCacheRefreshStopsOnRemoteFailure(t *testing.T) {
 	}
 }
 
+func TestSSHTransportFailures(t *testing.T) {
+	for _, tc := range []struct{ msg, want string }{
+		{"Connection closed by 192.0.2.1 port 22", "network"},
+		{"Connection closed by 2001:db8::1 port 2222", "network"},
+		{"kex_exchange_identification: Connection closed by remote host", "network"},
+		{"ssh_dispatch_run_fatal: Connection to git.example port 22: Broken pipe", "network"},
+		{"git@example: Permission denied (keyboard-interactive).", "auth"},
+		{"Permission denied (password).", "auth"},
+		{"Permission denied (gssapi-with-mic,password).\nConnection closed by remote host", "auth"},
+		{"Permission denied (os error 13)", "other"},
+		{"fatal: Could not read from remote repository.", "other"},
+		{"kex_exchange_identification: no matching host key type found", "other"},
+	} {
+		err := errors.New(tc.msg)
+		if got := transportFailure(err); got != tc.want || CanFallbackCheckout(t.Context(), err) != (tc.want == "other") {
+			t.Errorf("%q classified as %q, want %q", tc.msg, got, tc.want)
+		}
+	}
+}
+
 func TestCheckoutFallbackDistinguishesRemoteAndLocalFailures(t *testing.T) {
 	for _, err := range []error{
 		errors.New("git clone: HTTP/2 401"), errors.New("git ls-remote: could not read Password"),

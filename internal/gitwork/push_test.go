@@ -83,13 +83,22 @@ func TestPushReportRetainsOnlyRedactedAttempts(t *testing.T) {
 const sshDisconnect = "client_loop: send disconnect: Broken pipe\nfatal: the remote end hung up unexpectedly"
 
 func TestPushRetriesSSHDisconnect(t *testing.T) {
+	for _, message := range []string{sshDisconnect, "Connection closed by remote host\nfatal: Could not read from remote repository."} {
+		t.Run(strings.SplitN(message, "\n", 2)[0], func(t *testing.T) {
+			t.Parallel()
+			testPushRetriesDisconnect(t, message)
+		})
+	}
+}
+
+func testPushRetriesDisconnect(t *testing.T, message string) {
 	dir := t.TempDir()
 	cacheTestGit(t, dir, "init", "-q", "-b", "main")
 	calls := 0
 	ctx := WithWorkspaceExecutor(t.Context(), func(context.Context, string, WorkspaceCommand) (string, error) {
 		calls++
 		if calls == 1 {
-			return sshDisconnect, errors.New("exit status 128")
+			return message, errors.New("exit status 128")
 		}
 		return "", nil
 	})
@@ -115,6 +124,9 @@ func TestPushHonorsCallerAndStopsOnRejection(t *testing.T) {
 		"Authentication failed: connection reset", "remote rejected: connection reset", "non-fast-forward", "unknown failure",
 		"Permission denied (publickey).\n" + sshDisconnect, "[remote rejected] (pre-receive hook declined)\n" + sshDisconnect,
 		"non-fast-forward\n" + sshDisconnect, "write |1: broken pipe",
+		"Permission denied (keyboard-interactive).\nConnection closed by remote host",
+		"Host key verification failed.\nConnection closed by 192.0.2.1 port 22",
+		"fatal: Could not read from remote repository.",
 	} {
 		calls := 0
 		execCtx := WithWorkspaceExecutor(ctx, func(call context.Context, _ string, _ WorkspaceCommand) (string, error) {

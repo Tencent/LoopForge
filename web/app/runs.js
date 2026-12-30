@@ -187,16 +187,22 @@ async function refreshRuns(background=false,runsView=false){
   if(refreshRunsPending)return refreshRunsPending;
   refreshRunsPending=(async()=>{
     try{
-      const opt=background?{silent:true}:{};
-      const list=sortRunsDescending(await api('/api/runs',opt));
-      state.data.runs=list;
-      updateApprovalBadge();
-      renderRuns();
-      if(runsView||!background){
+      if(background&&!runsView){
+        // Most background callers already requested both runs and tasks via refreshIssues.
+        await (refreshIssuesPending||preloadApprovalBadge());
+        renderRuns();
+      }else{
+        const opt=background?{silent:true}:{},ticket=issueSnapshotTicket();
+        const list=sortRunsDescending(await api('/api/runs',opt));
+        if(ticket<issueSnapshotApplied)return;
+        if(ticket>=approvalSnapshotApplied){
+          state.data.runs=list;
+          renderRuns();
+        }
         const contextOpt=runsView?{silent:true}:opt;
         const [tasks,issues]=await Promise.all([api('/api/tasks',contextOpt),api('/api/issues',contextOpt)]);
-        state.data.tasks=tasks;
-        state.data.issues=issues;
+        if(!applyIssueSnapshot(ticket,{runs:list,tasks,issues}))return;
+        updateApprovalBadge();
         const showingRuns=activeViewName()==='runs';
         if(!runsView||showingRuns)renderRuns();
         // A direct run link can finish loading before its requirement metadata.
@@ -207,7 +213,7 @@ async function refreshRuns(background=false,runsView=false){
         }
       }
       if(!state.selectedRun)return;
-      const summary=list.find(x=>x.id===state.selectedRun);
+      const summary=(state.data.runs||[]).find(x=>x.id===state.selectedRun);
       if(!summary){
         if($('#runsDetailSection')?.hidden===false)return;
         state.selectedRun=null;state.activeRun=null;renderRunDetail(null);

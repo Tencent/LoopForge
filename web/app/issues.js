@@ -595,12 +595,22 @@ function issueRow(i){
 // The list, runs, approvals and dashboard each reload requirements. Responses
 // can finish out of order, so a snapshot requested earlier than the one already
 // shown is dropped instead of bringing back an older (often empty) list.
-let issueSnapshotIssued=0,issueSnapshotApplied=0;
+let issueSnapshotIssued=0,issueSnapshotApplied=0,approvalSnapshotApplied=0;
 function issueSnapshotTicket(){return ++issueSnapshotIssued}
-function applyIssueSnapshot(ticket,data){
+// Badge-only reads have no issues. Let an older in-flight issue list finish
+// without rolling the paired runs and dispatch records back with it.
+function applyApprovalSnapshot(ticket,runs,tasks){
+  if(ticket<issueSnapshotApplied||ticket<approvalSnapshotApplied)return false;
+  approvalSnapshotApplied=ticket;
+  state.data.runs=runs??[];
+  state.data.tasks=tasks??[];
+  return true;
+}
+function applyIssueSnapshot(ticket,{issues,runs,tasks}){
   if(ticket<issueSnapshotApplied)return false;
+  if(runs!==undefined&&tasks!==undefined)applyApprovalSnapshot(ticket,runs,tasks);
   issueSnapshotApplied=ticket;
-  for(const [key,value] of Object.entries(data))state.data[key]=value??[];
+  state.data.issues=issues??[];
   state.issueSnapshotReady=true;
   state.issueSnapshotError='';
   state.issueSnapshotAt=Date.now();
@@ -627,7 +637,7 @@ function refreshIssues(){
       if(![issues,tasks,runs].every(Array.isArray))throw new Error(lfT('需求数据格式无效','Invalid requirement data'));
       if(!applyIssueSnapshot(ticket,{issues,tasks,runs}))return;
       updateApprovalBadge();
-      refreshOpenIssue(issues,runs,opt);
+      refreshOpenIssue(issues,state.data.runs,opt);
     })
     .catch(error=>{
       if(ticket<issueSnapshotApplied)return;

@@ -14,10 +14,14 @@ import (
 var (
 	httpAuthFailure = regexp.MustCompile(`(?i)could not read (username|password)|authentication failed|HTTP Basic: access denied|` +
 		`invalid username or (password|token)|(returned error:|HTTP(/[0-9.]+)?) 40[13]\b`)
-	sshAuthFailure   = regexp.MustCompile(`(?i)permission denied( \([^)]*publickey|, please try again)|host key verification failed`)
+	sshAuthFailure = regexp.MustCompile(`(?i)permission denied( \([a-z0-9@._-]+(, *[a-z0-9@._-]+)*\)|, please try again)|host key verification failed`)
+	// "Could not read from remote repository" also follows authentication and
+	// repository errors. Retry only when SSH reports a dropped connection.
 	transientFailure = regexp.MustCompile(`(?i)could not resolve (host|proxy)|temporary failure in name resolution|name or service not known|` +
 		`failed to connect|connection (reset|refused|timed out)|network is unreachable|operation (timed out|too slow)|` +
 		`TLS handshake timeout|SSL_ERROR_SYSCALL|empty reply from server|(recv|send) failure|unexpected (disconnect|EOF)|` +
+		`\bconnection (?:to \S+(?: port \d+)? )?closed by (?:remote host|\S+ port \d+)\b|` +
+		`\b(?:kex_exchange_identification|ssh_dispatch_run_fatal):[^\r\n]*(?:broken pipe|connection closed|connection timed out)\b|` +
 		`\bclient_loop: send disconnect: broken pipe\b|\bfatal: the remote end hung up unexpectedly\b|` +
 		`(returned error:|HTTP(/[0-9.]+)?) 50[234]\b`)
 )

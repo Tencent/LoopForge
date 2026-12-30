@@ -782,8 +782,15 @@ function approvalWaitingRuns(){
     const rid=Number(r.executionContext?.responsibleUserId||0);return rid===0||rid===uid;
   });
 }
-// /api/bootstrap 不带 runs，首屏单独拉一次，否则徽标要等进了「待我确认」才出现。
-async function preloadApprovalBadge(){try{const runs=await api('/api/runs',{silent:true});if(Array.isArray(runs)){state.data.runs=runs;updateApprovalBadge()}}catch{}}
+// 只有派发记录能区分当前门禁和被重跑取代的门禁。两份数据齐备后再更新徽标。
+async function preloadApprovalBadge(){
+  const opt={silent:true},ticket=issueSnapshotTicket(),data=state.data;
+  try{
+    const [runs,tasks]=await Promise.all([api('/api/runs',opt),api('/api/tasks',opt)]);
+    if(data!==state.data||!Array.isArray(runs??[])||!Array.isArray(tasks??[]))return;
+    if(applyApprovalSnapshot(ticket,runs,tasks))updateApprovalBadge();
+  }catch{}
+}
 async function cancelRunFlow(runId){
   if(!await afConfirm({title:'取消流程确认',message:'确定取消该流程？取消后将不再出现在待我确认列表，对应需求可重新派发。',confirmText:'确认取消',isDanger:true}))return;
   try{await api(`/api/runs/${encodeURIComponent(runId)}/cancel`,{method:'POST'});toast('流程已取消','ok');await renderApprovals()}catch(e){toast(e.message,'err')}

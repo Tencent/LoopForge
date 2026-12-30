@@ -86,12 +86,24 @@ func TestNestedSOPHandoffReadKeepsEveryBinding(t *testing.T) {
 	if mid.Status != "failed" || mid.ChildRunID != "leaf" || !strings.Contains(mid.Error, "leaf") {
 		t.Fatalf("middle status=%q child=%q error=%q", mid.Status, mid.ChildRunID, mid.Error)
 	}
+	if !strings.Contains(mid.Error, "temporary artifact read error") {
+		t.Errorf("handoff lost the storage error: %q", mid.Error)
+	}
 	e.finishAt("middle", 0, "failed", "failed step")
 	// The data store recovers before the outer worker sees the failure.
 	fail.Store(false)
+	stored, ok := s.Run("middle")
+	if !ok || !slices.ContainsFunc(stored.Events, func(ev domain.RunEvent) bool {
+		return ev.Type == "node.failed" && ev.NodeID == "step" && ev.Message == mid.Error
+	}) {
+		t.Errorf("missing failure event with the handoff diagnostic %q", mid.Error)
+	}
 	root := runNestedSOPStep(t, e, s, "root")
 	if root.Status != "failed" || root.ChildRunID != "middle" || !strings.Contains(root.Error, "leaf") || !strings.Contains(root.Error, "middle step") {
 		t.Fatalf("root status=%q child=%q error=%q", root.Status, root.ChildRunID, root.Error)
+	}
+	if !strings.Contains(root.Error, "temporary artifact read error") {
+		t.Errorf("parent lost the storage error: %q", root.Error)
 	}
 	// The operator can still request a fresh execution explicitly.
 	e.finishAt("root", 0, "failed", "failed step")
@@ -111,6 +123,11 @@ func TestNestedSOPLegacyChildFailure(t *testing.T) {
 	}{
 		{"读取子 LOOP leaf 的产物失败", true},
 		{"Could not read artifacts from child LOOP leaf.", true},
+		{"读取子 LOOP leaf 的产物失败: database unavailable", true},
+		{"Could not read artifacts from child LOOP leaf.: database unavailable", true},
+		{"读取子 LOOP leaf 的产物失败后已恢复", false},
+		{"Could not read artifacts from child LOOP other.: storage failure", false},
+		{"log: Could not read artifacts from child LOOP leaf.: storage failure", false},
 		{"Child LOOP wf-leaf finished with status failed.", false},
 	} {
 		t.Run(tc.reason, func(t *testing.T) {

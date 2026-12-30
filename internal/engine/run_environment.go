@@ -225,11 +225,15 @@ func (e *Engine) acquireRunEnvironment(ctx context.Context, run domain.Run, prof
 	// Only the original handle has held the sandbox lock from the first
 	// binding. Legacy profiles and reconstructed environments may have had
 	// a Docker owner, even if the current driver is native.
-	frozen := current.WorkflowSnapshot.SandboxSnapshot
-	env.nativeOnly = first && current.Generation == 1 && frozen != nil &&
-		frozen.Profile.Driver == domain.SandboxDriverNative && frozen.Dockerfile == nil &&
-		frozen.Profile.DockerfileID == "" && runtime.NativeSandboxDriver(env.Driver())
+	env.nativeOnly = first && current.Generation == 1 && env.matchesFrozenNativeSandbox(current)
 	return env, first, nil
+}
+
+func (env *runEnvironment) matchesFrozenNativeSandbox(run domain.Run) bool {
+	frozen := run.WorkflowSnapshot.SandboxSnapshot
+	return frozen != nil && frozen.Profile.Driver == domain.SandboxDriverNative &&
+		frozen.Dockerfile == nil && frozen.Profile.Dockerfile == nil &&
+		frozen.Profile.DockerfileID == "" && runtime.NativeSandboxDriver(env.Driver())
 }
 
 // reclaimOrphanedWorkload makes sure no agent of an earlier owner of this

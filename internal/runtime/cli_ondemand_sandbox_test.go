@@ -395,6 +395,7 @@ func TestDockerSOPOpenCodeHostTools(t *testing.T) {
 		name, want, failure string
 	}{
 		{"old-node", "probe node setup verify ", ""},
+		{"slow-node", "probe node setup verify ", ""},
 		{"no-npm", "probe setup verify ", ""},
 		{"no-node", "probe setup verify ", ""},
 		{"cached", "probe ", ""},
@@ -404,6 +405,7 @@ func TestDockerSOPOpenCodeHostTools(t *testing.T) {
 		{"unknown", "probe node ", "exit status 42"},
 		{"both", "probe node setup ", "container install failed"},
 		{"cancel-probe", "probe ", ""},
+		{"cancel-node", "probe node ", ""},
 		{"cancel-setup", "probe node setup ", ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -438,7 +440,7 @@ esac
 printf 'node ' >> "$STEP_LOG"
 [ "$*" = "--input-type=module --check" ] || exit 42
 IFS= read -r source && [ "$source" = "export {};" ] || exit 43
-case "$TEST_CASE" in old-node|both|cancel-setup) exit 9 ;; unknown) exit 42 ;; esac
+case "$TEST_CASE" in old-node|both|cancel-setup) exit 9 ;; slow-node|cancel-node) exec sleep 20 ;; unknown) exit 42 ;; esac
 `,
 				"npm": `#!/bin/sh
 set -eu
@@ -501,7 +503,7 @@ chmod 755 node_modules/.bin/opencode
 			}
 			wantBinary, wantPath := "opencode", ""
 			switch tc.name {
-			case "old-node", "no-npm", "no-node":
+			case "old-node", "slow-node", "no-npm", "no-node":
 				wantBinary = binary
 			case "cached", "supported":
 				wantPath = dir

@@ -77,6 +77,10 @@ func (e *Engine) acquireConversationEnvironment(ctx context.Context, run domain.
 		return nil, err
 	}
 	env := &runEnvironment{sandbox: sb, credentials: credentials}
+	// A standalone conversation has a frozen sandbox but never acquires a
+	// scheduler generation. An existing LOOP opened from chat may have used
+	// Docker under an earlier owner and still needs normal teardown.
+	env.nativeOnly = run.IsWorkspace() && run.Generation == 0 && !sharesWorkspace(run) && env.matchesFrozenNativeSandbox(run)
 	e.runEnvs[run.ID] = env
 	return env, nil
 }

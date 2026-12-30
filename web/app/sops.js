@@ -797,5 +797,21 @@ function renderSOPCatalog(){
   restoreSOPCatalogFocus(sopCatalog,focus);
   syncSOPCardMenu(sopCatalog);
 }
-async function refreshWorkflowMetrics(){try{const opt={silent:true};const [metrics,runs,workflows]=await Promise.all([api('/api/workflow-metrics'+projectQuery(),opt),api('/api/runs',opt),api('/api/workflows',opt).catch(()=>null)]);state.data.workflowMetrics=metrics;if(Array.isArray(workflows)){state.data.workflows=workflows;if(state.workflow?.id&&!state.workflowDirty){const fresh=workflows.find(w=>w.id===state.workflow.id);if(fresh&&(fresh.revision||0)>(state.workflow.revision||0)){state.workflow=clone(fresh);state.workflowSaved=clone(fresh)}}}state.data.runs=runs;updateApprovalBadge();renderSOPCatalog()}catch(e){toast(e.message)}}
+async function refreshWorkflowMetrics(){
+  try{
+    const opt={silent:true};
+    const [metrics,workflows]=await Promise.all([
+      api('/api/workflow-metrics'+projectQuery(),opt),api('/api/workflows',opt).catch(()=>null),preloadApprovalBadge()
+    ]);
+    state.data.workflowMetrics=metrics;
+    if(Array.isArray(workflows)){
+      state.data.workflows=workflows;
+      if(state.workflow?.id&&!state.workflowDirty){
+        const fresh=workflows.find(w=>w.id===state.workflow.id);
+        if(fresh&&(fresh.revision||0)>(state.workflow.revision||0)){state.workflow=clone(fresh);state.workflowSaved=clone(fresh)}
+      }
+    }
+    renderSOPCatalog();
+  }catch(e){toast(e.message)}
+}
 

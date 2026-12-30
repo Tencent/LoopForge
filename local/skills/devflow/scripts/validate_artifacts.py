@@ -94,7 +94,7 @@ def review_passed(verdict: str) -> bool:
         return False
     # Remove only negated findings. A separate failed check or rejection still wins.
     remaining = re.sub(
-        r"没有阻断|不存在阻断|\b(?:no|zero|without) "
+        r"没有阻断|不存在阻断|\b(?:no|zero|without|(?<![.,])0) "
         r"(?:failed tests?|tests? failed|(?:test )?failures?|blockers?|blocking findings?)\b",
         " ",
         body,

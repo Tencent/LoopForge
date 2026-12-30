@@ -121,6 +121,9 @@ python3 -m unittest
             "Review approved. No blockers remain.",
             "Review approved. No tests failed.",
             "Review passed. Zero test failures.",
+            "Approved. Tests: 0 failures.",
+            "Review passed. 0 failures, 0 blockers.",
+            "Review passed, 0 blockers remain.",
             "Review approved. No failed tests and no blocking findings.",
             "Review passed. No\nfailed tests.",
         )
@@ -150,6 +153,12 @@ python3 -m unittest
             "Review approved. No failed tests. Changes requested.",
             "Review approved. No failed tests. Blocking findings remain.",
             "Review approved. No failed tests. Deployment failed.",
+            "Review approved. 10 failures.",
+            "Review approved. 1.0 failures.",
+            "Review approved. 0 failures. Changes requested.",
+            "Review passed. 0 failures, 1 blocker remains.",
+            "Review did not pass. 0 failed tests.",
+            "0 failures, 0 blockers.",
             "No failed tests.",
         )
         with tempfile.TemporaryDirectory() as directory:
