@@ -14,6 +14,7 @@ import (
 	"agentflow/internal/repo"
 
 	"github.com/gin-gonic/gin"
+	"gorm.io/gorm"
 )
 
 // 平台管理 → 成员账号 and 平台共享 CodeBuddy Key. Only platform
@@ -50,7 +51,18 @@ func (h *usersHandlers) platformAccounts(c *gin.Context) {
 		c.JSON(http.StatusForbidden, gin.H{"error": locale.Request(c.Request).Text("只有平台管理员可以查看成员账号", "Only platform administrators can view member accounts.")})
 		return
 	}
-	accounts, err := h.repo.ListPlatformAccounts()
+	var accounts []repo.PlatformAccount
+	var err error
+	if login, filtered := c.GetQuery("loginName"); filtered {
+		login = strings.TrimSpace(login)
+		if login == "" || len(c.QueryArray("loginName")) != 1 {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "provide one non-empty loginName"})
+			return
+		}
+		accounts, err = h.repo.PlatformAccountsByLogin(login)
+	} else {
+		accounts, err = h.repo.ListPlatformAccounts()
+	}
 	if err != nil {
 		respond(c, err)
 		return
@@ -103,17 +115,16 @@ func (h *usersHandlers) createPlatformAccount(c *gin.Context) {
 		respond(c, err)
 		return
 	}
-	c.JSON(http.StatusCreated, h.platformAccount(u.ID))
+	h.writePlatformAccount(c, u.ID, http.StatusCreated)
 }
 
-func (h *usersHandlers) platformAccount(userID int64) repo.PlatformAccount {
-	accounts, _ := h.repo.ListPlatformAccounts()
-	for _, account := range accounts {
-		if account.UserID == userID {
-			return account
-		}
+func (h *usersHandlers) writePlatformAccount(c *gin.Context, userID int64, status int) {
+	account, err := h.repo.PlatformAccountByID(userID)
+	if err != nil {
+		respond(c, err)
+		return
 	}
-	return repo.PlatformAccount{UserID: userID}
+	c.JSON(status, account)
 }
 
 // resetPlatformAccountPassword sets a new password for a password account.
@@ -140,9 +151,13 @@ func (h *usersHandlers) resetPlatformAccountPassword(c *gin.Context) {
 		return
 	}
 	lang := locale.Request(c.Request)
-	account := h.platformAccount(id)
-	if account.LoginName == "" {
+	account, err := h.repo.PlatformAccountByID(id)
+	if errors.Is(err, gorm.ErrRecordNotFound) {
 		c.JSON(http.StatusNotFound, gin.H{"error": lang.Text("账号不存在", "Account not found.")})
+		return
+	}
+	if err != nil {
+		respond(c, err)
 		return
 	}
 	if !account.Password {
@@ -177,46 +192,25 @@ func (h *usersHandlers) setPlatformAccountDisabled(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "disabled is required"})
 		return
 	}
-	accounts, err := h.repo.ListPlatformAccounts()
-	if err != nil {
-		respond(c, err)
+	actor, ok := h.requestUser(c.Request, true)
+	if !ok {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "authentication required"})
 		return
-	}
-	var target *repo.PlatformAccount
-	activeAdmins := 0
-	for i := range accounts {
-		if accounts[i].UserID == id {
-			target = &accounts[i]
-		}
-		if accounts[i].Admin && !accounts[i].Disabled {
-			activeAdmins++
-		}
 	}
 	lang := locale.Request(c.Request)
-	if target == nil {
+	err = h.repo.SetPlatformAccountDisabled(id, *input.Disabled, actor.ID, actor.LoginName)
+	switch {
+	case errors.Is(err, gorm.ErrRecordNotFound):
 		c.JSON(http.StatusNotFound, gin.H{"error": lang.Text("账号不存在", "Account not found.")})
-		return
-	}
-	actor, _ := h.requestUser(c.Request, true)
-	if *input.Disabled {
-		if actor != nil && (actor.ID == id || actor.LoginName == target.LoginName) {
-			c.JSON(http.StatusBadRequest, gin.H{"error": lang.Text("不能停用自己的账号", "You cannot disable your own account.")})
-			return
-		}
-		if target.Admin && !target.Disabled && activeAdmins <= 1 {
-			c.JSON(http.StatusBadRequest, gin.H{"error": lang.Text("这是最后一个可用的平台管理员，不能停用", "Cannot disable the last active platform administrator.")})
-			return
-		}
-	}
-	by := ""
-	if actor != nil {
-		by = actor.LoginName
-	}
-	if _, err := h.repo.SetUserDisabled(id, *input.Disabled, by); err != nil {
+	case errors.Is(err, repo.ErrDisableSelf):
+		c.JSON(http.StatusBadRequest, gin.H{"error": lang.Text("不能停用自己的账号", "You cannot disable your own account.")})
+	case errors.Is(err, repo.ErrLastActiveAdmin):
+		c.JSON(http.StatusBadRequest, gin.H{"error": lang.Text("这是最后一个可用的平台管理员，不能停用", "Cannot disable the last active platform administrator.")})
+	case err != nil:
 		respond(c, err)
-		return
+	default:
+		h.writePlatformAccount(c, id, http.StatusOK)
 	}
-	c.JSON(http.StatusOK, h.platformAccount(id))
 }
 
 var sharedModelPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$`)
