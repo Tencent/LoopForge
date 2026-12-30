@@ -480,7 +480,7 @@ func (h *runsHandlers) runEvalJob(ctx context.Context, job *runEvalJob, rec doma
 			log.Printf("run eval persist failure %s: %v", rec.ID, err)
 			message += lang.Text("（未能保存评测状态）", " (Could not save evaluation status.)")
 		}
-		job.publish("error", map[string]string{"error": message})
+		job.publish("error", map[string]string{"evalId": rec.ID, "error": message})
 	}
 	emitRunEvalStage(emit, "queued", lang.Text("评测已提交，正在等待执行", "Evaluation submitted and waiting to run"))
 	select {
@@ -496,7 +496,7 @@ func (h *runsHandlers) runEvalJob(ctx context.Context, job *runEvalJob, rec doma
 	// Keep the trace on the job's own record so both terminal writes retain it,
 	// including when the evaluator fails before returning a valid report.
 	rec.Facts = runeval.BuildFacts(run, runeval.BuildCatalog(run, h.repo.Agent))
-	if err := h.repo.PutRunEval(rec); err != nil {
+	if err := h.repo.UpdateRunningEval(rec); err != nil {
 		log.Printf("persist run evaluation facts %s: %v", rec.ID, err)
 		fail(lang.Text("未能保存评测所需的运行轨迹", "Could not save the run trace for evaluation."))
 		return
@@ -516,7 +516,7 @@ func (h *runsHandlers) runEvalJob(ctx context.Context, job *runEvalJob, rec doma
 	completed.Passed = result.Passed
 	completed.Result = result
 	completed.FinishedAt = time.Now().UTC()
-	if err := h.repo.PutRunEval(completed); err != nil {
+	if err := h.repo.UpdateRunningEval(completed); err != nil {
 		log.Printf("persist run evaluation result %s: %v", rec.ID, err)
 		fail(lang.Text("未能保存评测报告", "Could not save the evaluation report."))
 		return
@@ -548,7 +548,7 @@ func (h *runsHandlers) failRunEval(rec domain.RunEvalRecord, message string) err
 	rec.Status = domain.RunEvalFailed
 	rec.Error = message
 	rec.FinishedAt = time.Now().UTC()
-	return h.repo.PutRunEval(rec)
+	return h.repo.UpdateRunningEval(rec)
 }
 
 func (j *runEvalJob) publish(event string, payload any) {

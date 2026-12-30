@@ -3924,9 +3924,14 @@ function attachRunEvalStream(runId,evalId){
   source.addEventListener('error',event=>{
     if(!current())return;
     if(event.data){
-      let error;
-      try{error=JSON.parse(event.data)?.error}catch{}
-      finish({...state.runEval,status:'failed',error});
+      let payload;
+      try{payload=JSON.parse(event.data)}catch{}
+      if(payload?.evalId!=null&&payload.evalId!==evalId){
+        stopRunEvalStream();
+        loadRunEval(runId);
+        return;
+      }
+      finish({...state.runEval,status:'failed',error:payload?.error});
       return;
     }
     stream.reconnecting=true;
