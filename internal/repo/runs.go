@@ -542,6 +542,17 @@ func (r *RunsRepo) RunWorkflowProjectID(id string) (string, error) {
 
 // RunWithNodes reads only the run header and node state for workspace checks.
 func (r *RunsRepo) RunWithNodes(id string) (domain.Run, error) {
+	return r.runWithNodes(id, r.DB)
+}
+
+// RunObservationState loads only the nodes addressed by a frozen batch.
+// Progress writes upsert those nodes and never delete absent ones. No event
+// history or artifact payload is needed to append logs or update usage.
+func (r *RunsRepo) RunObservationState(id string, nodes []string) (domain.Run, error) {
+	return r.runWithNodes(id, r.DB.Where("node_id IN ?", nodes))
+}
+
+func (r *RunsRepo) runWithNodes(id string, nodes *gorm.DB) (domain.Run, error) {
 	var row runRow
 	err := r.DB.Where("id = ?", id).Take(&row).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
@@ -551,7 +562,7 @@ func (r *RunsRepo) RunWithNodes(id string) (domain.Run, error) {
 		return domain.Run{}, err
 	}
 	run := runFromRow(row)
-	err = r.loadRunNodes(&run)
+	err = r.loadRunNodesFrom(nodes, &run)
 	return run, err
 }
 
@@ -1728,16 +1739,35 @@ func (r *RunsRepo) TryAcquireRunLease(runID, instanceID string, generation int, 
 }
 
 func (r *RunsRepo) RenewRunLease(runID, instanceID string, generation int, ttl time.Duration) error {
-	res := r.DB.Model(&runRow{}).
-		Where("id = ? AND owner_instance_id = ? AND execution_generation = ?", runID, instanceID, generation).
-		Update("lease_until", time.Now().UTC().Add(ttl))
-	if res.Error != nil {
-		return res.Error
-	}
-	if res.RowsAffected != 1 {
+	if instanceID == "" || ttl <= 0 {
 		return ErrRunLeaseLost
 	}
-	return nil
+	return r.DB.Transaction(func(tx *gorm.DB) error {
+		// Start the TTL after acquiring the row. A busy writer can otherwise
+		// spend the renewal interval before the UPDATE even takes effect.
+		current, err := r.takeRunForUpdate(tx.Select("owner_instance_id", "execution_generation", "lease_until"), runID)
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return ErrRunLeaseLost
+		}
+		if err != nil {
+			return err
+		}
+		now := time.Now().UTC()
+		if current.OwnerInstanceID != instanceID || current.Generation != generation ||
+			current.LeaseUntil == nil || !current.LeaseUntil.After(now) {
+			return ErrRunLeaseLost
+		}
+		res := tx.Model(&runRow{}).
+			Where("id = ? AND owner_instance_id = ? AND execution_generation = ?", runID, instanceID, generation).
+			Update("lease_until", now.Add(ttl))
+		if res.Error != nil {
+			return res.Error
+		}
+		if res.RowsAffected != 1 {
+			return ErrRunLeaseLost
+		}
+		return nil
+	})
 }
 
 // QueueRunnerTaskAtLease serializes a node dispatch with lease takeover. An

@@ -952,7 +952,7 @@ func (e *Engine) awaitDispatchedRunnerTask(ctx context.Context, task domain.Runn
 			if final.Status != current.Status {
 				continue
 			}
-			e.flushAllObservations()
+			e.flushRunObservations(final.RunID)
 			return final, runnerExitError(final)
 		}
 		// Runner events and completion are written through the API process in

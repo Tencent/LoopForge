@@ -38,6 +38,9 @@ func TestRunLeaseMutualExclusionAndExpiryTakeover(t *testing.T) {
 	if err := s.DB.Model(&runRow{}).Where("id = ?", r.ID).Update("lease_until", time.Now().UTC().Add(-time.Minute)).Error; err != nil {
 		t.Fatal(err)
 	}
+	if err := s.RenewRunLease(r.ID, "instance-a", owned.Generation, time.Second); !errors.Is(err, ErrRunLeaseLost) {
+		t.Fatalf("renewed an expired lease: %v", err)
+	}
 	if err := s.TryAcquireRunLease(r.ID, "instance-b", owned.Generation, time.Second); err != nil {
 		t.Fatal(err)
 	}
