@@ -153,3 +153,16 @@ func TestRunnerSandboxUnmarshalMicrosandboxSkipsLegacyEnvironment(t *testing.T) 
 		t.Fatalf("microsandbox environment = %v, want %v", spec.Profile.Environment, want)
 	}
 }
+
+func TestDomainNativeSandboxDriver(t *testing.T) {
+	for _, d := range []string{"native", "seatbelt", "bwrap", " native "} {
+		if !NativeSandboxDriver(d) {
+			t.Errorf("NativeSandboxDriver(%q) = false, want true", d)
+		}
+	}
+	for _, d := range []string{"microsandbox", "docker", "local", ""} {
+		if NativeSandboxDriver(d) {
+			t.Errorf("NativeSandboxDriver(%q) = true, want false", d)
+		}
+	}
+}

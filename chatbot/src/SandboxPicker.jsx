@@ -116,6 +116,7 @@ export default function SandboxPicker({ chat, onCreate }) {
       icon: o.value ? sandboxDriverPresentation(o.driver).icon : "folder",
     }));
   return (
+    <span className="sandbox-picker-wrap">
     <span className="menu-anchor sandbox-context" title={label} data-i18n-skip-attrs={named ? "title" : undefined}>
       <button
         ref={trigger}
@@ -131,15 +132,6 @@ export default function SandboxPicker({ chat, onCreate }) {
         <span data-i18n-skip={named ? "" : undefined}>{label}</span>
         <HarnessIcon name="chevron-down" size={12} interactive={false} />
       </button>
-      {selected?.kind === "microsandbox" ? (
-        <span
-          className="sandbox-static-hint"
-          role="note"
-          data-i18n-skip=""
-        >
-          {uiText("仅支持已就绪的 Microsandbox 执行机器。", "Only ready Microsandbox execution machines are supported.")}
-        </span>
-      ) : null}
       <SelectMenu
         open={open}
         label="沙箱"
@@ -162,6 +154,16 @@ export default function SandboxPicker({ chat, onCreate }) {
             : []
         }
       />
+    </span>
+    {selected?.kind === "microsandbox" ? (
+      <span
+        className="sandbox-static-hint"
+        role="note"
+        data-i18n-skip=""
+      >
+        {uiText("仅支持已就绪的 Microsandbox 执行机器。", "Only ready Microsandbox execution machines are supported.")}
+      </span>
+    ) : null}
     </span>
   );
 }

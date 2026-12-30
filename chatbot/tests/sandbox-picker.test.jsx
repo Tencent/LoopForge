@@ -133,7 +133,10 @@ describe("microsandbox environment picker FR-003", () => {
       const select = vi.fn().mockResolvedValue(undefined);
       const { rerender } = render(<SandboxPicker chat={{ projectId: "p", projects: [project],
         sandboxes: richSandboxes, sandboxProfileId: "msb-1", selectSandbox: select }} />);
-      expect(screen.getByText("仅支持已就绪的 Microsandbox 执行机器。")).toBeInTheDocument();
+      const hint = screen.getByText("仅支持已就绪的 Microsandbox 执行机器。");
+      expect(hint).toBeInTheDocument();
+      expect(hint.closest(".sandbox-context")).toBeNull();
+      expect(hint.closest(".sandbox-picker-wrap")).not.toBeNull();
       vi.advanceTimersByTime(60000);
       expect(fetchSpy).not.toHaveBeenCalled();
       expect(vi.getTimerCount()).toBe(0);

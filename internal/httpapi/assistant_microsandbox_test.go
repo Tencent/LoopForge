@@ -1,7 +1,9 @@
 package httpapi
 
 import (
+	"bytes"
 	"context"
+	"log"
 	"encoding/json"
 	"net/http"
 	"strings"
@@ -85,6 +87,10 @@ func TestConversationMicrosandboxSelectionAndLockHTTP(t *testing.T) {
 	}
 
 	// AC-05: private foreign, nonexistent and invalid microsandbox rejected, original binding kept, no detail leak.
+	var serverLogs bytes.Buffer
+	prevLogWriter := log.Writer()
+	log.SetOutput(&serverLogs)
+	defer log.SetOutput(prevLogWriter)
 	for _, target := range []string{fx.foreignPriv.ID, "nonexistent-msb-id", bad.ID} {
 		rec = selReq(t, f, fx.owner, http.MethodPut, "/api/assistant/sessions/"+newID+"/sandbox", map[string]any{"sandboxProfileId": target})
 		if rec.Code >= 200 && rec.Code < 300 {
@@ -98,6 +104,9 @@ func TestConversationMicrosandboxSelectionAndLockHTTP(t *testing.T) {
 		}
 	}
 
+	if strings.Contains(serverLogs.String(), "SECRET_TOKEN_VALUE_999") || strings.Contains(serverLogs.String(), foreignPrivSBName) {
+		t.Fatal("server logs leaked secret env value or private asset name")
+	}
 	// R6.4: workbench workspace open / gateway bind rejects invalid IDs without creating runs or changing binding.
 	h, u, _ := chatSandboxFixture(t)
 	for _, p := range []domain.SandboxProfile{
@@ -115,8 +124,13 @@ func TestConversationMicrosandboxSelectionAndLockHTTP(t *testing.T) {
 	}
 	sess := &AgentToolSession{Mode: AgentToolAssistant, ProjectID: "workbench", UserID: u.ID, User: u, ChatSessionID: "wb-msb-chat", ChatOwnerID: u.ID}
 	gw := agentToolGateway{deps: h.deps}
-	if _, err := gw.bindConversationWorkspace(context.Background(), sess, workspaceOpenChoice{SandboxID: "wb-msb"}); err != nil {
+	firstBound, err := gw.bindConversationWorkspace(context.Background(), sess, workspaceOpenChoice{SandboxID: "wb-msb"})
+	if err != nil {
 		t.Fatalf("valid microsandbox workspace open failed: %v", err)
+	}
+	againBound, err := gw.bindConversationWorkspace(context.Background(), sess, workspaceOpenChoice{SandboxID: "wb-msb"})
+	if err != nil || !againBound.Reused || againBound.Run.ID != firstBound.Run.ID {
+		t.Fatalf("microsandbox workspace not reused on repeat open: %+v %v", againBound, err)
 	}
 	runsBefore := len(h.repo.Runs())
 	for _, target := range []string{"wb-msb-other-priv", "wb-msb-missing", "wb-msb-bad"} {
@@ -126,6 +140,14 @@ func TestConversationMicrosandboxSelectionAndLockHTTP(t *testing.T) {
 		}
 		if strings.Contains(err.Error(), "Other Secret MSB") {
 			t.Fatal("private name leaked")
+		}
+		// End-to-end workbench_workspace_open tool argument entry point (R6.4).
+		if _, toolErr := gw.openConversationWorkspace(context.Background(), sess, map[string]any{"sandboxProfileId": target}); toolErr == nil {
+			t.Fatalf("workbench_workspace_open accepted invalid %s", target)
+		}
+		after, _ := h.repo.AssistantSession(u.ID, "wb-msb-chat")
+		if after.WorkspaceRunID != firstBound.Run.ID {
+			t.Fatalf("failed workspace open changed session workspace binding: got %q want %q", after.WorkspaceRunID, firstBound.Run.ID)
 		}
 	}
 	if len(h.repo.Runs()) != runsBefore {

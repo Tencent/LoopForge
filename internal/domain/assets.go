@@ -313,7 +313,8 @@ func recipeDriverLabel(driver string) string {
 // RunnerSandbox is the runner spec of a stored profile: its Dockerfile
 // becomes the recipe a runner builds, named after the sandbox. The spec's
 // profile drops the embedded copy.
-func cloneStringMap(m map[string]string) map[string]string {
+// CloneStringMap copies a string map into a fresh map (nil stays nil).
+func CloneStringMap(m map[string]string) map[string]string {
 	if m == nil {
 		return nil
 	}
@@ -328,10 +329,10 @@ func cloneStringMap(m map[string]string) map[string]string {
 // mutable collections (environment and embedded Dockerfile build context).
 func CloneSandboxProfile(p SandboxProfile) SandboxProfile {
 	out := p
-	out.Environment = cloneStringMap(p.Environment)
+	out.Environment = CloneStringMap(p.Environment)
 	if p.Dockerfile != nil {
 		d := *p.Dockerfile
-		d.Files = cloneStringMap(p.Dockerfile.Files)
+		d.Files = CloneStringMap(p.Dockerfile.Files)
 		out.Dockerfile = &d
 	}
 	return out
@@ -345,7 +346,7 @@ func RunnerSandbox(profile SandboxProfile) *RunnerSandboxSpec {
 	spec.Profile.Dockerfile = nil
 	if d := profile.Dockerfile; d != nil && strings.TrimSpace(d.Content) != "" {
 		spec.Profile.DockerfileID = profile.ID
-		spec.Dockerfile = &DockerfileDefinition{ID: profile.ID, Name: profile.Name, ProjectID: profile.ProjectID, Shared: profile.Shared, Content: d.Content, Files: cloneStringMap(d.Files)}
+		spec.Dockerfile = &DockerfileDefinition{ID: profile.ID, Name: profile.Name, ProjectID: profile.ProjectID, Shared: profile.Shared, Content: d.Content, Files: CloneStringMap(d.Files)}
 	}
 	return spec
 }
@@ -364,6 +365,16 @@ const (
 	SandboxDriverSeatbelt     = "seatbelt"
 	SandboxDriverBwrap        = "bwrap"
 )
+
+// NativeSandboxDriver reports whether driver is in the OS lightweight native
+// family (stored as native, or already resolved to seatbelt / bwrap).
+func NativeSandboxDriver(driver string) bool {
+	switch strings.TrimSpace(driver) {
+	case SandboxDriverNative, SandboxDriverSeatbelt, SandboxDriverBwrap:
+		return true
+	}
+	return false
+}
 
 // ConversationSandboxDriver reports whether a conversation workspace can use
 // a sandbox of driver: Microsandbox, Docker, or the native lightweight sandbox

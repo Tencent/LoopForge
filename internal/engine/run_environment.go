@@ -122,22 +122,11 @@ func resolveSandbox(profile domain.SandboxProfile) (*domain.RunnerSandboxSpec, e
 	return domain.RunnerSandbox(profile), nil
 }
 
-func copyStringMap(values map[string]string) map[string]string {
-	if values == nil {
-		return nil
-	}
-	out := make(map[string]string, len(values))
-	for k, v := range values {
-		out[k] = v
-	}
-	return out
-}
-
 func resolvedSandboxSnapshot(profile domain.SandboxProfile, resources runtime.SandboxResources) *domain.RunnerSandboxSpec {
 	snapshot := &domain.RunnerSandboxSpec{Profile: domain.CloneSandboxProfile(profile)}
 	if strings.TrimSpace(resources.Dockerfile.ID) != "" {
 		dockerfile := resources.Dockerfile
-		dockerfile.Files = copyStringMap(resources.Dockerfile.Files)
+		dockerfile.Files = domain.CloneStringMap(resources.Dockerfile.Files)
 		snapshot.Dockerfile = &dockerfile
 	}
 	return snapshot
@@ -150,7 +139,7 @@ func sandboxResourcesFromSnapshot(snapshot *domain.RunnerSandboxSpec) runtime.Sa
 	}
 	if snapshot.Dockerfile != nil {
 		dockerfile := *snapshot.Dockerfile
-		dockerfile.Files = copyStringMap(snapshot.Dockerfile.Files)
+		dockerfile.Files = domain.CloneStringMap(snapshot.Dockerfile.Files)
 		resources.Dockerfile = dockerfile
 	}
 	return resources
