@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -164,4 +165,94 @@ func TestAssistantRunListKeepsFilteredPageAndPagingHint(t *testing.T) {
 	if !strings.Contains(list.Note, "offset") {
 		t.Fatalf("paging hint missing: %q", list.Note)
 	}
+}
+
+func TestAssistantRunListAcceptsLegacyNull(t *testing.T) {
+	for _, op := range []string{"runs_list", "issues_runs_list"} {
+		out := (&assistantHandlers{}).assistantRunResult(op, []byte(" null "))
+		var list struct {
+			Total *int
+			Shown *int
+			Runs  []assistantRunBrief
+		}
+		if err := json.Unmarshal(out, &list); err != nil || list.Total == nil || *list.Total != 0 ||
+			list.Shown == nil || *list.Shown != 0 || list.Runs == nil || len(list.Runs) != 0 {
+			t.Fatalf("%s legacy null result: %s (%v)", op, out, err)
+		}
+	}
+}
+
+func TestAssistantRunListGatewayContinuesAfterOutputCropping(t *testing.T) {
+	f := cvBNewHTTPFixture(t)
+	const count = 150
+	base := time.Date(2026, 12, 20, 0, 0, 0, 0, time.UTC)
+	for i := range count {
+		ts := base.Add(time.Duration(i) * time.Minute)
+		run := domain.Run{
+			ID: fmt.Sprintf("run-%03d", i), WorkflowID: "large-page", Status: "failed",
+			WorkflowSnapshot: domain.WorkflowDefinition{ID: "large-page", Name: "Regression coverage for failed runs"},
+			CreatedAt:        ts, UpdatedAt: ts,
+			ExecutionContext: domain.TelemetryContext{ProjectID: "platform", ResponsibleUserID: f.user.ID},
+			Nodes:            map[string]*domain.NodeRun{"check": {NodeID: "check", Status: "failed", Error: strings.Repeat("业务错误", 45)}},
+		}
+		if err := f.s.PutRun(run); err != nil {
+			t.Fatal(err)
+		}
+	}
+	gw := &agentToolGateway{deps: &deps{repo: f.s, engine: f.e, api: f.h}}
+	session := &AgentToolSession{Mode: AgentToolAssistant, ProjectID: "platform", User: f.user, UserID: f.user.ID}
+	tool := agentToolDescriptor{Kind: "agentflow", UpstreamName: "runs_list"}
+	offset := 0
+	for pageIndex := 0; pageIndex < count; pageIndex++ {
+		text, err := gw.dispatch(t.Context(), session, tool, map[string]any{"query": map[string]any{
+			"workflowId": "large-page", "status": "failed", "limit": count, "offset": offset,
+		}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		type result struct {
+			Total, Shown, Offset, NextOffset int
+			HasMore                          bool
+			Runs                             []assistantRunBrief
+		}
+		var page result
+		if len(text) > assistantToolResultBudget {
+			t.Fatalf("oversized page: %d bytes", len(text))
+		}
+		if pageIndex == 0 {
+			var cropped struct {
+				Notice string
+				Result result
+			}
+			if err := json.Unmarshal([]byte(text), &cropped); err != nil {
+				t.Fatal(err)
+			}
+			page = cropped.Result
+			if !strings.Contains(cropped.Notice, fmt.Sprintf("offset=%d", page.NextOffset)) || page.Shown >= count {
+				t.Fatalf("first page should be cropped with a continuation hint: %q, shown=%d", cropped.Notice, page.Shown)
+			}
+		} else if err := json.Unmarshal([]byte(text), &page); err != nil {
+			t.Fatal(err)
+		}
+		if page.Total != count || page.Offset != offset || page.Shown <= 0 || page.Shown != len(page.Runs) ||
+			page.HasMore != (offset+page.Shown < count) {
+			t.Fatalf("inconsistent pagination: total=%d offset=%d shown=%d actual=%d more=%v", page.Total, page.Offset, page.Shown, len(page.Runs), page.HasMore)
+		}
+		for i, run := range page.Runs {
+			if want := fmt.Sprintf("run-%03d", count-offset-i-1); run.ID != want {
+				t.Fatalf("run at %d = %q, want %q", offset+i, run.ID, want)
+			}
+		}
+		offset += page.Shown
+		if !page.HasMore {
+			if offset != count {
+				t.Fatalf("only recovered %d of %d runs", offset, count)
+			}
+			return
+		}
+		if page.NextOffset != offset {
+			t.Fatalf("next offset = %d, want %d", page.NextOffset, offset)
+		}
+	}
+	t.Fatal("pagination did not complete")
 }

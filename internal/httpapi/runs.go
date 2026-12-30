@@ -169,7 +169,30 @@ func (h *runsHandlers) runs(c *gin.Context) {
 				statuses[status] = true
 			}
 		}
-		runs, err := h.repo.RunSummariesFor(filter, "")
+		_, paged := c.GetQuery("limit")
+		limit, offset := 0, 0
+		if paged {
+			var err error
+			limit, err = parseIssueListInt(c.Query("limit"), runListDefaultLimit)
+			if err != nil {
+				c.JSON(400, gin.H{"error": "limit 必须是整数"})
+				return
+			}
+			if limit < 1 {
+				limit = runListDefaultLimit
+			}
+			if limit > runListMaxLimit {
+				limit = runListMaxLimit
+			}
+			if raw, exists := c.GetQuery("offset"); exists && strings.TrimSpace(raw) != "" {
+				offset, err = parseIssueListInt(raw, 0)
+				if err != nil || offset < 0 {
+					c.JSON(400, gin.H{"error": "offset 必须是非负整数"})
+					return
+				}
+			}
+		}
+		runs, err := h.repo.RunSummaryHeadersFor(filter, "")
 		if err != nil {
 			respond(c, err)
 			return
@@ -204,43 +227,27 @@ func (h *runsHandlers) runs(c *gin.Context) {
 			}
 			visible = append(visible, run)
 		}
-		summaries := runSummaries(visible, locale.Request(c.Request))
-		if _, ok := c.GetQuery("limit"); !ok {
-			c.JSON(200, summaries)
-			return
+		total := len(visible)
+		end := total
+		if paged {
+			offset = min(offset, total)
+			end = min(offset+limit, total)
+			visible = visible[offset:end]
 		}
-		limit, err := parseIssueListInt(c.Query("limit"), runListDefaultLimit)
+		visible, _, err = h.repo.HydrateRunSummaries(visible)
 		if err != nil {
-			c.JSON(400, gin.H{"error": "limit 必须是整数"})
+			respond(c, err)
 			return
 		}
-		if limit < 1 {
-			limit = runListDefaultLimit
+		summaries := runSummaries(visible, locale.Request(c.Request))
+		if summaries == nil {
+			summaries = []domain.Run{}
 		}
-		if limit > runListMaxLimit {
-			limit = runListMaxLimit
+		if !paged {
+			c.JSON(http.StatusOK, summaries)
+			return
 		}
-		offset := 0
-		if raw, exists := c.GetQuery("offset"); exists && strings.TrimSpace(raw) != "" {
-			offset, err = parseIssueListInt(raw, 0)
-			if err != nil || offset < 0 {
-				c.JSON(400, gin.H{"error": "offset 必须是非负整数"})
-				return
-			}
-		}
-		total := len(summaries)
-		if offset > total {
-			offset = total
-		}
-		end := offset + limit
-		if end > total {
-			end = total
-		}
-		page := summaries[offset:end]
-		if page == nil {
-			page = []domain.Run{}
-		}
-		c.JSON(200, runListPage{Items: page, Total: total, Offset: offset, Limit: limit, HasMore: end < total})
+		c.JSON(http.StatusOK, runListPage{Items: summaries, Total: total, Offset: offset, Limit: limit, HasMore: end < total})
 		return
 	}
 	if r.Method == http.MethodPost {

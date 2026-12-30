@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"encoding/json"
+	"fmt"
 	"regexp"
 	"sort"
 	"strconv"
@@ -184,7 +185,7 @@ func (h *assistantHandlers) assistantRunResult(op string, body []byte) []byte {
 		}
 	case "runs_list", "issues_runs_list":
 		trimmed := strings.TrimSpace(string(body))
-		if strings.HasPrefix(trimmed, "[") {
+		if trimmed == "null" || strings.HasPrefix(trimmed, "[") {
 			var runs []domain.Run
 			if json.Unmarshal(body, &runs) != nil {
 				return body
@@ -224,25 +225,33 @@ func (h *assistantHandlers) assistantRunResult(op string, body []byte) []byte {
 			for _, run := range *page.Items {
 				items = append(items, h.assistantRunBrief(run))
 			}
-			note := "已按查询条件过滤并分页；problems 是失败或等待确认的节点及原因。要看某条运行的完整诊断请调用 runs_get。"
-			if page.HasMore {
-				note += "还有更多结果，请用 offset 继续翻页。"
-			}
-			out, err := json.Marshal(map[string]any{
+			result := map[string]any{
 				"total":   page.Total,
 				"shown":   len(items),
 				"offset":  page.Offset,
 				"limit":   page.Limit,
 				"hasMore": page.HasMore,
 				"runs":    items,
-				"note":    note,
-			})
+			}
+			setAssistantRunPageHint(result, page.HasMore, int64(page.Offset+len(items)))
+			out, err := json.Marshal(result)
 			if err == nil {
 				return out
 			}
 		}
 	}
 	return body
+}
+
+func setAssistantRunPageHint(result map[string]any, hasMore bool, nextOffset int64) {
+	note := "已按查询条件过滤并分页；problems 是失败或等待确认的节点及原因。要看某条运行的完整诊断请调用 runs_get。"
+	if hasMore {
+		result["nextOffset"] = nextOffset
+		note += fmt.Sprintf("下一页请传 offset=%d（本页 offset + shown）。", nextOffset)
+	} else {
+		delete(result, "nextOffset")
+	}
+	result["note"] = note
 }
 
 func (h *assistantHandlers) assistantRunDetail(run domain.Run) assistantRunView {

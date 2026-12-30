@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"agentflow/internal/domain"
+	"gorm.io/gorm"
 )
 
 func runsListFixture(t *testing.T) cvBHTTPFixture {
@@ -23,6 +24,7 @@ func runsListFixture(t *testing.T) cvBHTTPFixture {
 			ExecutionContext: domain.TelemetryContext{ProjectID: "platform", ResponsibleUserID: f.user.ID}},
 	}
 	for _, run := range runs {
+		run.Nodes = map[string]*domain.NodeRun{"work": {NodeID: "work", Status: run.Status}}
 		if err := f.s.PutRun(run); err != nil {
 			t.Fatal(err)
 		}
@@ -117,5 +119,52 @@ func TestRunsListRejectsInvalidQuery(t *testing.T) {
 		if rec.Code != http.StatusBadRequest {
 			t.Fatalf("GET %s = %d: %s", path, rec.Code, rec.Body.String())
 		}
+	}
+}
+
+func TestRunsListEmptyArrayWithoutLimit(t *testing.T) {
+	f := runsListFixture(t)
+	for _, query := range []string{"workflowId=missing", "from=2099-01-01T00:00:00Z", "status=missing"} {
+		rec := cvBRequest(t, f, http.MethodGet, "/api/runs?"+query, nil, true)
+		if rec.Code != http.StatusOK || strings.TrimSpace(rec.Body.String()) != "[]" {
+			t.Fatalf("GET %s = %d %s", query, rec.Code, rec.Body.String())
+		}
+	}
+}
+
+func TestRunsListLoadsNodesOnlyForVisiblePage(t *testing.T) {
+	f := runsListFixture(t)
+	var runQueries, nodeQueries, nodeRows int64
+	callback := f.s.DB.Callback().Query()
+	const id = "test:count_run_list_page_queries"
+	if err := callback.After("gorm:query").Register(id, func(tx *gorm.DB) {
+		switch tx.Statement.Table {
+		case "runs":
+			runQueries++
+		case "run_nodes":
+			nodeQueries++
+			nodeRows += tx.RowsAffected
+		}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = callback.Remove(id) })
+
+	for _, tc := range []struct {
+		query       string
+		status      int
+		runs, nodes int64
+	}{
+		{"limit=invalid", http.StatusBadRequest, 0, 0},
+		{"status=missing&limit=1", http.StatusOK, 1, 0},
+		{"workflowId=wf-a&limit=1&offset=1", http.StatusOK, 1, 1},
+	} {
+		t.Run(tc.query, func(t *testing.T) {
+			runQueries, nodeQueries, nodeRows = 0, 0, 0
+			rec := cvBRequest(t, f, http.MethodGet, "/api/runs?"+tc.query, nil, true)
+			if rec.Code != tc.status || runQueries != tc.runs || nodeQueries != tc.nodes || nodeRows != tc.nodes {
+				t.Fatalf("HTTP %d, run queries %d, node queries %d, node rows %d: %s", rec.Code, runQueries, nodeQueries, nodeRows, rec.Body)
+			}
+		})
 	}
 }
