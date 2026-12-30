@@ -81,6 +81,16 @@ test("confirmation applies only the reviewed repository change, leaving the orig
     /已更新/,
   );
 });
+test("dispatch review changes only the explicit rerun option on an unchanged draft", () => {
+  const pending = { tool: "issues_dispatch", path: { id: "req-1" }, body: { workflowId: "flow", clarification: "保留" } };
+  const review = { expected: pending, bodyPatch: { rerun: true, workflowId: "other" } };
+  assert.deepEqual(reviewedOperation(pending, review).body, { ...pending.body, rerun: true });
+  assert.equal(reviewedOperation(pending).body.rerun, undefined);
+  assert.equal(reviewedOperation(pending, { bodyPatch: { rerun: true } }).body.rerun, undefined);
+  assert.equal(reviewedOperation(pending, { expected: pending, bodyPatch: { rerun: "true" } }).body.rerun, undefined);
+  assert.throws(() => reviewedOperation({ ...pending, path: { id: "changed" } }, review), /已更新/);
+});
+
 test("operation summaries identify the action, real project and target instead of a generic platform operation", () => {
   const summary = operationSummary(
     { ...draft, body: { ...draft.body, repositoryIds: ["r"] } },

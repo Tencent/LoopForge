@@ -41,7 +41,8 @@ func (h *catalogHandlers) adoptGenericWorkflow(template domain.WorkflowDefinitio
 	// Copy the slices so remapping node bindings can never leak back into the
 	// shared built-in catalog.
 	adopted.Nodes = append([]domain.WorkflowNode(nil), adopted.Nodes...)
-	adopted.Edges = append([]domain.WorkflowEdge(nil), template.Edges...)
+	// Keep single-step copies consistent with the editor's empty edge list.
+	adopted.Edges = append([]domain.WorkflowEdge{}, template.Edges...)
 	adopted.Tags = append(append([]string(nil), template.Tags...), "generic-source:"+template.ID)
 	adopted.Requirements = append([]domain.WorkflowRequirement(nil), template.Requirements...)
 	adopted.ID, adopted.Name, adopted.Owner = id, name, owner

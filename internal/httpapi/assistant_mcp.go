@@ -174,12 +174,12 @@ func (h *assistantHandlers) callAssistantPlatform(ctx context.Context, user doma
 		input.Body = h.injectAssistantWriteProjectID(op.Name, input, projectID)
 	}
 	// fields=a,b selects result fields for read tools, and ids=a,b keeps only
-	// those items of a list; handlers never see either.
+	// those items of a list. runs_list filters IDs before paginating.
 	var fields, ids []string
 	if op.ReadOnly {
 		fields = assistantResultFields(input.Query[assistantResultFieldsParam])
 		delete(input.Query, assistantResultFieldsParam)
-		if strings.HasSuffix(op.Name, "_list") {
+		if strings.HasSuffix(op.Name, "_list") && op.Name != "runs_list" {
 			ids = assistantResultFields(input.Query[assistantResultIDsParam])
 			delete(input.Query, assistantResultIDsParam)
 		}

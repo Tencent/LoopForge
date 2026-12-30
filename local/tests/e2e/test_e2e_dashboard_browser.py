@@ -80,6 +80,9 @@ class DashboardBrowserE2E(unittest.TestCase):
         self.assertIn("条事件", badge.inner_text())
         self.assertTrue(page.locator("#kpiStrip").inner_text().strip())
         self.assertEqual(1, page.locator("#dailyTable tbody tr").count())
+        # The transcript has 45,900 cache reads and 6,160 uncached input tokens.
+        cache = page.locator("#reminders .reminder").filter(has_text="Prompt Cache")
+        self.assertEqual("88%", cache.locator(".reminder-text b").inner_text())
         page.screenshot(path=str(self.shots / "dashboard-overview.png"), full_page=False)
 
         page.click('button[data-tab="sessions"]')

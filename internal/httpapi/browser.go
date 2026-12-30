@@ -62,15 +62,11 @@ func (h *browserHandlers) browser(c *gin.Context) {
 }
 
 func browserRequestTimeout(req domain.BrowserRequest) time.Duration {
-	if req.Ensure {
-		// The first browser of a host may still need its sidecar image built.
-		return 4 * time.Minute
-	}
-	if req.Operation == "http" || req.Operation == "file" {
+	if !req.Ensure && (req.Operation == "http" || req.Operation == "file") {
 		// A dev server compiles a route on its first request.
 		return devServerTimeout
 	}
-	return 15 * time.Second
+	return req.ControlTimeout()
 }
 
 // dispatch reaches the browser wherever the run's workspace lives and returns

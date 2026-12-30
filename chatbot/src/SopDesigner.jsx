@@ -17,6 +17,18 @@ import {
 import "./sop-designer.css";
 
 const empty = { answer: "", thinking: "", tools: [], activity: [] };
+
+// Never substitute a transcript from another session for the requested one.
+async function readSession(id) {
+  try {
+    const stored = await api(sessionPath(id));
+    return stored?.id === id ? stored : null;
+  } catch (e) {
+    if (e.status !== 404) throw e;
+    return null;
+  }
+}
+
 const sopText = (zh, en) =>
   globalThis.document?.documentElement?.dataset?.lang === "en" ? en : zh;
 
@@ -89,6 +101,7 @@ export default function SopDesigner({ search = location.search, canvas = window.
   const [model, setModel] = useState(readModel);
   const [menu, setMenu] = useState(null);
   const [sessionId, setSessionId] = useState("");
+  const sessionChoice = useRef(0);
   const [session, setSession] = useState(null);
   const [generation, setGeneration] = useState(null);
   const [live, setLive] = useState(empty);
@@ -125,7 +138,11 @@ export default function SopDesigner({ search = location.search, canvas = window.
           setContext(next);
         }
       }
-      if (event.data?.type === NEW_CONVERSATION) startOver();
+      if (event.data?.type === NEW_CONVERSATION) {
+        sessionChoice.current++;
+        setStarting(false);
+        startOver();
+      }
     };
     window.addEventListener("message", onMessage);
     postToCanvas(READY, {}, canvas);
@@ -189,6 +206,7 @@ export default function SopDesigner({ search = location.search, canvas = window.
 
   useEffect(() => {
     let current = true;
+    const choice = sessionChoice.current;
     setSession(null);
     setSessionId("");
     setGeneration(null);
@@ -201,10 +219,11 @@ export default function SopDesigner({ search = location.search, canvas = window.
     const query = `?surface=${SURFACE}&workflowId=${encodeURIComponent(context.workflowId)}&projectId=${encodeURIComponent(context.projectId)}`;
     api(`/api/assistant/sessions${query}`)
       .then((rows) => {
-        const latest = current && latestSession(rows, context.projectId, context.workflowId);
+        if (!current || choice !== sessionChoice.current) return;
+        const latest = latestSession(rows, context.projectId, context.workflowId);
         if (latest) setSessionId(latest.id);
       })
-      .catch((e) => current && setError(e.message));
+      .catch((e) => current && choice === sessionChoice.current && setError(e.message));
     return () => {
       current = false;
     };
@@ -213,9 +232,12 @@ export default function SopDesigner({ search = location.search, canvas = window.
   useEffect(() => {
     if (!sessionId) return;
     let current = true;
-    api(sessionPath(sessionId))
-      .then((stored) => current && setSession((old) => old?.id === stored.id && (old.messages?.length || 0) > (stored.messages?.length || 0) ? old : stored))
-      .catch((e) => current && e.status !== 404 && setError(e.message));
+    readSession(sessionId)
+      .then((stored) => {
+        if (!current || !stored) return;
+        setSession((old) => old?.id === stored.id && (old.messages?.length || 0) > (stored.messages?.length || 0) ? old : stored);
+      })
+      .catch((e) => current && setError(e.message));
     return () => {
       current = false;
     };
@@ -253,10 +275,7 @@ export default function SopDesigner({ search = location.search, canvas = window.
       settled = g.id;
       source?.close();
       source = null;
-      const stored = await api(sessionPath(sessionId)).catch((e) => {
-        if (e.status !== 404) throw e;
-        return null;
-      });
+      const stored = await readSession(sessionId);
       if (cancelled) return;
       if (!stored) {
         startOver();
@@ -296,7 +315,7 @@ export default function SopDesigner({ search = location.search, canvas = window.
         const g = await api(`${sessionPath(sessionId)}/generation?after=${cursor}`);
         if (cancelled) return;
         await consume(g);
-        if (g.status === "running" && !connect()) timer = setTimeout(poll, 300);
+        if (!cancelled && g?.status === "running" && !connect()) timer = setTimeout(poll, 300);
       } catch (e) {
         if (cancelled || e.status === 404) return;
         setError(e.message);
@@ -346,20 +365,21 @@ export default function SopDesigner({ search = location.search, canvas = window.
     }
     setError("");
     setStarting(true);
+    // An explicit send supersedes the initial history lookup. A later reset
+    // must also supersede this send, even when the project stays the same.
+    const choice = ++sessionChoice.current;
+    const current = () => currentContext.current === context && choice === sessionChoice.current;
     let canvasRequested = false;
     try {
       let stored = null;
       if (sessionId) {
-        stored = await api(sessionPath(sessionId)).catch((e) => {
-          if (e.status !== 404) throw e;
-          return null;
-        });
-        if (currentContext.current !== context) return;
+        stored = await readSession(sessionId);
+        if (!current()) return;
         if (!stored) startOver();
       }
       canvasRequested = true;
       const begun = await beginOnCanvas(canvas);
-      if (currentContext.current !== context) return;
+      if (!current()) return;
       if (!begun.ok) throw new Error(begun.error || sopText("画布暂时不能编排", "Canvas is not ready for editing"));
       // A conversation stays on one CLI; another CLI starts a new one and
       // keeps the canvas.
@@ -380,7 +400,7 @@ export default function SopDesigner({ search = location.search, canvas = window.
         canvas: begun.canvas ?? null,
         messages: [message],
       });
-      if (currentContext.current !== context) return;
+      if (!current()) return;
       owned.current.add(g.id);
       pendingText.current = content;
       setText("");
@@ -389,11 +409,11 @@ export default function SopDesigner({ search = location.search, canvas = window.
       setGeneration(g);
       if (id !== sessionId) setSessionId(id);
     } catch (e) {
-      if (currentContext.current !== context) return;
+      if (!current()) return;
       setError(e.message);
       if (canvasRequested) postToCanvas(END, { error: e.message }, canvas);
     } finally {
-      if (currentContext.current === context) setStarting(false);
+      if (current()) setStarting(false);
     }
   }
 

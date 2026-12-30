@@ -661,6 +661,27 @@ function registerWorkspaceTerminal(context,runId){
   }));
 }
 
+// The bundled media editors use a CDN webview. Report the active media tab
+// to the IDE host so offline deployments can render it without that webview.
+function watchMediaTabs(context, folder) {
+  const groups = vscode.window.tabGroups;
+  if (!groups) return;
+  let previous = '';
+  const sync = () => {
+    const group = groups.activeTabGroup;
+    const input = group?.activeTab?.input;
+    const uri = input?.uri;
+    const media = input?.viewType === 'imagePreview.previewEditor' || input?.viewType === 'vscode.videoPreview';
+    const path = media && uri?.scheme === 'agentflow' && uri.authority === folder.uri.authority && !uriQuery(uri).get('ref') ? uriPath(uri) : '';
+    const key = path ? group.viewColumn + ':' + path : '';
+    if (previous === key) return;
+    previous = key;
+    vscode.commands.executeCommand('agentflow.showWorkspaceMedia', path).then(undefined, () => { previous = ''; });
+  };
+  context.subscriptions.push(groups.onDidChangeTabs(sync), groups.onDidChangeTabGroups(sync));
+  sync();
+}
+
 function activate(context) {
   const folder = vscode.workspace.workspaceFolders && vscode.workspace.workspaceFolders[0];
   const runId = folder && folder.uri.authority ? decodeURIComponent(folder.uri.authority) : '';
@@ -669,6 +690,7 @@ function activate(context) {
     return;
   }
   registerWorkspaceTerminal(context,runId);
+  watchMediaTabs(context, folder);
   const names = repositoryNames(context);
   const initialChanges = configuredChanges();
   const controls = [];

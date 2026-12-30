@@ -119,10 +119,26 @@ func (h *runsHandlers) workflowMetrics(c *gin.Context) {
 	c.JSON(200, metrics)
 }
 
+const (
+	runListMaxLimit     = 200
+	runListDefaultLimit = 50
+)
+
+type runListPage struct {
+	Items   []domain.Run `json:"items"`
+	Total   int          `json:"total"`
+	Offset  int          `json:"offset"`
+	Limit   int          `json:"limit"`
+	HasMore bool         `json:"hasMore"`
+}
+
 func (h *runsHandlers) runs(c *gin.Context) {
 	r := c.Request
 	if r.Method == http.MethodGet {
-		filter := domain.AnalyticsFilter{ProjectID: c.Query("projectId")}
+		filter := domain.AnalyticsFilter{
+			ProjectID:  strings.TrimSpace(c.Query("projectId")),
+			WorkflowID: strings.TrimSpace(c.Query("workflowId")),
+		}
 		if c.Query("responsible") == "me" {
 			user, ok := h.requestUser(r, true)
 			if !ok {
@@ -131,7 +147,56 @@ func (h *runsHandlers) runs(c *gin.Context) {
 			}
 			filter.UserID = fmt.Sprint(user.ID)
 		}
-		runs, err := h.repo.RunSummariesFor(filter, "")
+		if raw := strings.TrimSpace(c.Query("from")); raw != "" {
+			value, err := time.Parse(time.RFC3339, raw)
+			if err != nil {
+				c.JSON(400, gin.H{"error": "from 必须是 RFC3339 时间"})
+				return
+			}
+			filter.From = value
+		}
+		if raw := strings.TrimSpace(c.Query("to")); raw != "" {
+			value, err := time.Parse(time.RFC3339, raw)
+			if err != nil {
+				c.JSON(400, gin.H{"error": "to 必须是 RFC3339 时间"})
+				return
+			}
+			filter.To = value
+		}
+		statuses := map[string]bool{}
+		for _, part := range strings.Split(c.Query("status"), ",") {
+			if status := strings.ToLower(strings.TrimSpace(part)); status != "" {
+				statuses[status] = true
+			}
+		}
+		ids := map[string]bool{}
+		for _, id := range assistantResultFields(c.Query("ids")) {
+			ids[id] = true
+		}
+		_, paged := c.GetQuery("limit")
+		limit, offset := 0, 0
+		if paged {
+			var err error
+			limit, err = parseIssueListInt(c.Query("limit"), runListDefaultLimit)
+			if err != nil {
+				c.JSON(400, gin.H{"error": "limit 必须是整数"})
+				return
+			}
+			if limit < 1 {
+				limit = runListDefaultLimit
+			}
+			if limit > runListMaxLimit {
+				limit = runListMaxLimit
+			}
+			if raw, exists := c.GetQuery("offset"); exists && strings.TrimSpace(raw) != "" {
+				offset, err = parseIssueListInt(raw, 0)
+				if err != nil || offset < 0 {
+					c.JSON(400, gin.H{"error": "offset 必须是非负整数"})
+					return
+				}
+			}
+		}
+		runs, err := h.repo.RunSummaryHeadersFor(filter, "")
 		if err != nil {
 			respond(c, err)
 			return
@@ -147,6 +212,9 @@ func (h *runsHandlers) runs(c *gin.Context) {
 		}
 		visible := runs[:0]
 		for _, run := range runs {
+			if len(ids) > 0 && !ids[run.ID] {
+				continue
+			}
 			if run.IsPersonalWorkspace() {
 				if !authenticated || user.ID <= 0 || user.ID != run.ExecutionContext.ResponsibleUserID {
 					continue
@@ -161,9 +229,32 @@ func (h *runsHandlers) runs(c *gin.Context) {
 					continue
 				}
 			}
+			if len(statuses) > 0 && !statuses[strings.ToLower(strings.TrimSpace(run.Status))] {
+				continue
+			}
 			visible = append(visible, run)
 		}
-		c.JSON(200, runSummaries(visible, locale.Request(c.Request)))
+		total := len(visible)
+		end := total
+		if paged {
+			offset = min(offset, total)
+			end = min(offset+limit, total)
+			visible = visible[offset:end]
+		}
+		visible, _, err = h.repo.HydrateRunSummaries(visible)
+		if err != nil {
+			respond(c, err)
+			return
+		}
+		summaries := runSummaries(visible, locale.Request(c.Request))
+		if summaries == nil {
+			summaries = []domain.Run{}
+		}
+		if !paged {
+			c.JSON(http.StatusOK, summaries)
+			return
+		}
+		c.JSON(http.StatusOK, runListPage{Items: summaries, Total: total, Offset: offset, Limit: limit, HasMore: end < total})
 		return
 	}
 	if r.Method == http.MethodPost {
@@ -456,7 +547,7 @@ func (h *runsHandlers) run(c *gin.Context) {
 			if rejectBlockedIssueRun(h.deps, c, id) || !h.requireRunNodeApprover(c, id, req.NodeID) {
 				return
 			}
-			respond(c, h.engine.Approve(id, req.NodeID, req.Context, decisionExpectation(req.NodeID, req.Expected)...))
+			respond(c, h.engine.ApproveBy(h.gateActorID(c), id, req.NodeID, req.Context, decisionExpectation(req.NodeID, req.Expected)...))
 		}
 	case "/api/runs/:id/reject":
 		var req domain.RejectRequest
@@ -464,7 +555,7 @@ func (h *runsHandlers) run(c *gin.Context) {
 			if rejectBlockedIssueRun(h.deps, c, id) || !h.requireRunNodeApprover(c, id, req.NodeID) {
 				return
 			}
-			respond(c, h.engine.Reject(id, req, decisionExpectation(req.NodeID, req.Expected)...))
+			respond(c, h.engine.RejectBy(h.gateActorID(c), id, req, decisionExpectation(req.NodeID, req.Expected)...))
 		}
 	case "/api/runs/:id/retry":
 		var req domain.HumanDecision
@@ -786,6 +877,13 @@ func clipRunText(value string, n int) string {
 		}
 	}
 	return clipped + "…"
+}
+
+func (h *runsHandlers) gateActorID(c *gin.Context) int64 {
+	if user, ok := h.requestUser(c.Request, true); ok && user != nil {
+		return user.ID
+	}
+	return 0
 }
 
 func decisionExpectation(nodeID string, expected *domain.NodeDecisionExpectation) []engine.NodeExpectation {

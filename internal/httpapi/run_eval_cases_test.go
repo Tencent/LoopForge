@@ -625,4 +625,18 @@ func TestRunEvalConcurrentStartsRunOnce(t *testing.T) {
 		}
 	}
 	close(release)
+	// Let queued jobs finish before closing the store or releasing the test
+	// executor. Each job must retain the trace of its own run.
+	deadline := time.Now().Add(5 * time.Second)
+	for round := 0; round < 10; round++ {
+		id := fmt.Sprintf("run-race-%d", round)
+		rec, ok := store.LatestRunEval(id)
+		for ok && rec.Status == domain.RunEvalRunning && time.Now().Before(deadline) {
+			time.Sleep(time.Millisecond)
+			rec, ok = store.LatestRunEval(id)
+		}
+		if !ok || rec.Status != domain.RunEvalFailed || rec.Error != "released" || rec.Facts.RunID != id {
+			t.Fatalf("%s status=%q error=%q facts.runId=%q", id, rec.Status, rec.Error, rec.Facts.RunID)
+		}
+	}
 }

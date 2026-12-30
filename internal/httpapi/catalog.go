@@ -712,15 +712,20 @@ func (h *catalogHandlers) cloneAgentMCPServers(ids []string, projectID string, u
 			}
 			continue
 		}
-		source.ID = destinationMCPInstallID(h.repo, h.mcpInstallIDKey(), "clone-"+source.ID, "project", projectID)
-		if slices.Contains(out, source.ID) {
+		targetID := destinationMCPInstallID(h.repo, h.mcpInstallIDKey(), "clone-"+source.ID, "project", projectID)
+		if slices.Contains(out, targetID) {
 			continue
 		}
-		if _, exists := h.repo.MCPServer(source.ID); !exists {
-			source.ProjectID, source.OwnerUserID = projectID, 0
-			changes = append(changes, repo.MCPServerChange{Definition: source})
+		if _, exists := h.repo.MCPServer(targetID); !exists {
+			clone := source
+			clone.ID, clone.ProjectID, clone.OwnerUserID = targetID, projectID, 0
+			change := repo.MCPServerChange{Definition: clone}
+			if len(source.FileRefs) > 0 {
+				change.CopyFilesFrom = &source
+			}
+			changes = append(changes, change)
 		}
-		out = append(out, source.ID)
+		out = append(out, targetID)
 	}
 	if len(changes) > 0 {
 		if _, err := h.repo.SaveMCPServers(changes...); err != nil {

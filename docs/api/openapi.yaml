@@ -3546,9 +3546,64 @@ paths:
     get:
       tags: [Runs]
       operationId: listRuns
+      parameters:
+        - name: projectId
+          in: query
+          required: false
+          schema: {type: string}
+          description: Only runs attributed to this project are returned.
+        - name: workflowId
+          in: query
+          required: false
+          schema: {type: string}
+          description: Filter by LOOP workflow ID.
+        - name: ids
+          in: query
+          required: false
+          schema: {type: string}
+          description: Filter by comma-separated run IDs before pagination.
+        - name: status
+          in: query
+          required: false
+          schema: {type: string}
+          description: Filter by run status. Comma-separated values are OR-matched.
+        - name: from
+          in: query
+          required: false
+          schema: {type: string, format: date-time}
+          description: Include runs created at or after this RFC3339 timestamp.
+        - name: to
+          in: query
+          required: false
+          schema: {type: string, format: date-time}
+          description: Include runs created at or before this RFC3339 timestamp.
+        - name: responsible
+          in: query
+          required: false
+          schema: {type: string, enum: [me]}
+          description: When set to me, only runs the current user is responsible for are returned.
+        - name: limit
+          in: query
+          required: false
+          schema: {type: integer, minimum: 1, maximum: 200}
+          description: When omitted, the response is Run[]. When set, the response is a page object and limit is capped at 200.
+        - name: offset
+          in: query
+          required: false
+          schema: {type: integer, minimum: 0}
       responses:
         "200":
-          $ref: "#/components/responses/RunList"
+          description: Run list, or a page when limit is set
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - type: array
+                    items:
+                      $ref: "#/components/schemas/Run"
+                  - $ref: "#/components/schemas/RunListPage"
+        "400":
+          $ref: "#/components/responses/BadRequest"
         "401":
           $ref: "#/components/responses/Unauthorized"
     post:
@@ -5670,6 +5725,10 @@ components:
         memoryMiB: {type: integer, format: int64, minimum: 0, maximum: 8796093022207, description: "Docker memory limit in MiB. 0 or omitted inherits machine settings, and the minimum configured limit is 6."}
         storageMiB: {type: integer, format: int64, minimum: 0, maximum: 8796093022207, description: "Docker writable layer limit in MiB. 0 or omitted inherits machine settings. Skipped if the Docker storage backend lacks quota support."}
         environment: {type: object, additionalProperties: {type: string}, description: Variables added to every command; a native sandbox keeps the execution machine's PATH unless this sets one}
+        nativeWritablePaths:
+          type: array
+          items: {type: string}
+          description: "driver=native only. Extra absolute directories on the execution machine the sandbox may write, besides the run workspace, temporary directories and the conversation HOME. Blank and duplicate entries are dropped; other drivers discard the field. A Linux directory must exist or the sandbox fails to start. Older Runners ignore the field."
     APIToken:
       type: object
       required: [id, userId, name, prefix, createdAt]
@@ -6045,6 +6104,22 @@ components:
           type: string
           maxLength: 2000
           description: Optional repository naming instructions for AI mode.
+    RunListPage:
+      type: object
+      required: [items, total, offset, limit, hasMore]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/Run"
+        total:
+          type: integer
+        offset:
+          type: integer
+        limit:
+          type: integer
+        hasMore:
+          type: boolean
     IssueListPage:
       type: object
       required: [items, total, offset, limit, hasMore]
@@ -6420,6 +6495,9 @@ components:
           enum: [draft, published, archived]
         owner:
           type: string
+        projectId:
+          type: string
+          description: Set the owning project when creating a project LOOP. Updates that omit this field keep the saved project. Generic templates are independent of projects.
         sourceProjectName:
           type: string
           readOnly: true

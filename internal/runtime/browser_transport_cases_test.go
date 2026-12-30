@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"testing"
@@ -72,12 +73,15 @@ func TestWebSocketCDPTransportAndHostEndpoint(t *testing.T) {
 	if !hostDevToolsAlive(context.Background(), port) || hostDevToolsAlive(context.Background(), 0) {
 		t.Fatal("devtools health")
 	}
-	view, err := openBrowserView(context.Background(), runID)
+	view, err := acquireBrowserView(context.Background(), runID)
 	if err != nil || view == nil {
 		t.Fatalf("open view=%v err=%v", view, err)
 	}
-	if again, err := openBrowserView(context.Background(), runID); err != nil || again != view {
+	defer view.release()
+	if again, err := acquireBrowserView(context.Background(), runID); err != nil || again != view {
 		t.Fatalf("reopen=%v err=%v", again, err)
+	} else {
+		again.release()
 	}
 	view.client.close()
 	if _, err := browserImageName(); err != nil {
@@ -116,6 +120,7 @@ func TestEnsureHostBrowserWithFakeChromium(t *testing.T) {
 	chromium := filepath.Join(bin, "chromium")
 	script := `#!/bin/sh
 profile=
+printf '%s\n' "$@" > "$0.args"
 for arg in "$@"; do
   case "$arg" in --user-data-dir=*) profile="${arg#*=}";; esac
 done
@@ -134,8 +139,16 @@ exec sleep 30
 	workspace := t.TempDir()
 	runID := "cvR-host-browser"
 	server, err := ensureHostBrowser(context.Background(), workspace, runID)
+	defer stopHostBrowsers(workspace)
 	if err != nil || server.Transport != "stdio" || server.Command == "" {
 		t.Fatalf("server=%+v err=%v", server, err)
+	}
+	args, err := os.ReadFile(chromium + ".args")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if isolated := strings.Contains(string(args), "--use-mock-keychain\n"); isolated != (runtime.GOOS == "darwin") {
+		t.Fatalf("unexpected host keychain setting on %s: %s", runtime.GOOS, args)
 	}
 	again, err := ensureHostBrowser(context.Background(), workspace, runID)
 	if err != nil || again.Command != server.Command {
@@ -145,7 +158,6 @@ exec sleep 30
 	if got := EnsureSandboxBrowser(context.Background(), local, workspace, runID, nil); got == nil {
 		t.Fatal("local sandbox browser unavailable")
 	}
-	stopHostBrowsers(workspace)
 }
 
 func TestDockerBrowserImageAndSidecarWithFakeCLI(t *testing.T) {

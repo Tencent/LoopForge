@@ -9,6 +9,7 @@ import (
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 	"log"
+	"sort"
 	"strings"
 	"time"
 )
@@ -39,9 +40,18 @@ func (r *AssistantRepo) EnsureRunAssistantSession(runID, projectID, title string
 	item := domain.AssistantSession{ID: id, RunID: runID, ProjectID: projectID, Title: title, UserID: userID, Shared: true, Source: domain.AssistantSourceSOP, CreatedAt: now, UpdatedAt: now}
 	// Existing task discussions become the initial shared transcript, preserving authors.
 	var rows []assistantSessionRow
-	if err := r.DB.Where("project_id = ?", projectID).Where(r.sqlJSONText("$.runId")+" = ?", "$.runId", runID).Order("created_at ASC").Find(&rows).Error; err != nil {
+	if err := r.DB.Where("project_id = ?", projectID).Where(r.sqlJSONText("$.runId")+" = ?", "$.runId", runID).Find(&rows).Error; err != nil {
 		return item, err
 	}
+	// MySQL filesort can exhaust its sort buffer on a single large JSON
+	// transcript. Keep the original ascending, NULL-first creation order.
+	sort.SliceStable(rows, func(i, j int) bool {
+		a, b := rows[i].Created, rows[j].Created
+		if a == nil || b == nil {
+			return a == nil && b != nil
+		}
+		return a.Before(*b)
+	})
 	for _, row := range rows {
 		old := decodeAssistantSession(row)
 		if old.RunID != runID || old.Shared {

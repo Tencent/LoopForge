@@ -377,11 +377,11 @@ func TestProcessSandboxPathsProfilesAndCommands(t *testing.T) {
 	if first, err := agentStateDirectoryRequirements(req); err != nil || first == "" {
 		t.Fatalf("first=%q err=%v", first, err)
 	}
-	profile, err := seatbeltProfileCommand(workspace, req)
+	profile, err := seatbeltProfileCommand(workspace, req, nil)
 	if err != nil || !strings.Contains(profile, "(deny file-write*)") {
 		t.Fatalf("profile=%q err=%v", profile, err)
 	}
-	args, err := bwrapArgsCommand(workspace, req)
+	args, err := bwrapArgsCommand(workspace, req, nil)
 	if err != nil || !cvRContains(args, "--tmpfs") || !cvRContains(args, "--ro-bind") {
 		t.Fatalf("args=%v err=%v", args, err)
 	}

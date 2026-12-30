@@ -8,8 +8,43 @@ import (
 	"strings"
 )
 
-func bindVerificationCommand(cmd string, artifacts []domain.ArtifactContract) string {
-	return bindGitDiffQuietExcludes(bindGrepToArtifacts(anchorVerdictGrep(cmd), artifacts), artifacts)
+func isGateGrep(name string) bool {
+	switch name {
+	case "grep", "egrep", "fgrep", "rg":
+		return true
+	}
+	return false
+}
+
+// An explicit input may have any extension or be a quoted shell word. Count
+// operands before falling back to the legacy filename heuristic. Common
+// options that take a separate value do not make that value an input file.
+func gateGrepHasFile(args []string) bool {
+	pattern := false
+	for i := 1; i < len(args); i++ {
+		arg := args[i]
+		switch arg {
+		case "--":
+			return len(args[i+1:]) > 1 || (pattern && i+1 < len(args))
+		case "-A", "-B", "-C", "-m", "--after-context", "--before-context", "--context", "--max-count":
+			i++
+		case "-e", "-f", "--regexp", "--file":
+			pattern = true
+			i++
+		default:
+			if arg != "-" && strings.HasPrefix(arg, "-") {
+				if strings.HasPrefix(arg, "-e") || strings.HasPrefix(arg, "-f") || strings.HasPrefix(arg, "--regexp=") || strings.HasPrefix(arg, "--file=") {
+					pattern = true
+				}
+				continue
+			}
+			if pattern {
+				return true
+			}
+			pattern = true
+		}
+	}
+	return false
 }
 
 // anchorVerdictGrep makes ALL_GREEN / NEED_HUMAN checks match a conclusion
@@ -81,12 +116,7 @@ func bindGitDiffQuietExcludes(cmd string, artifacts []domain.ArtifactContract) s
 // command forgot its filename. grep with no file reads empty stdin and always fails.
 func bindGrepToArtifacts(cmd string, artifacts []domain.ArtifactContract) string {
 	fields := strings.Fields(strings.TrimSpace(cmd))
-	if len(fields) == 0 {
-		return cmd
-	}
-	switch fields[0] {
-	case "grep", "egrep", "fgrep", "rg":
-	default:
+	if len(fields) == 0 || !isGateGrep(fields[0]) {
 		return cmd
 	}
 	for _, a := range artifacts {

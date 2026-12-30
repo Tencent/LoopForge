@@ -47,6 +47,38 @@ func (r *CatalogRepo) MCPFileContents(mcpID string) map[string][]byte {
 	return out
 }
 
+// Copy only the files advertised by the authorized snapshot. A missing or
+// changed source must roll back the definition and the rest of the batch.
+func (r *CatalogRepo) copyMCPFiles(tx *gorm.DB, source, target domain.MCPServerDefinition) error {
+	current, ok := payloadOne[domain.MCPServerDefinition](r.locking(tx), "mcp_servers", source.ID)
+	if !ok || current.ProjectID != source.ProjectID || current.Scope != source.Scope || !current.UpdatedAt.Equal(source.UpdatedAt) {
+		return ErrMCPServerChanged
+	}
+	var rows []mcpFileRow
+	if err := tx.Where("mcp_id = ?", source.ID).Find(&rows).Error; err != nil {
+		return err
+	}
+	byPath := make(map[string]mcpFileRow, len(rows))
+	for _, row := range rows {
+		byPath[row.Path] = row
+	}
+	for _, ref := range target.FileRefs {
+		row, ok := byPath[ref.Path]
+		if !ok {
+			return fmt.Errorf("MCP %s 缺少上传文件 %s", source.ID, ref.Path)
+		}
+		sum := sha256.Sum256(row.Content)
+		if int64(len(row.Content)) != ref.Size || ref.SHA256 != "" && ref.SHA256 != hex.EncodeToString(sum[:]) {
+			return fmt.Errorf("MCP %s 上传文件 %s 与清单不一致", source.ID, ref.Path)
+		}
+		row.MCPID = target.ID
+		if err := tx.Create(&row).Error; err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // PutMCPFiles stores one complete uploaded stdio MCP source tree.
 func (r *CatalogRepo) PutMCPFiles(mcpID string, files []SkillFileInput) error {
 	if mcpID == "" {

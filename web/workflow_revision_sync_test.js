@@ -93,7 +93,7 @@ async function testRefreshWorkflowMetricsSyncsWorkflows() {
     },
     clone: (v) => JSON.parse(JSON.stringify(v)),
     projectQuery: () => '?projectId=p1',
-    updateApprovalBadge: () => {},
+    preloadApprovalBadge: async () => {},
     renderSOPCatalog: () => {},
     toast: (m) => { throw new Error(m); },
     api: async (path) => {
