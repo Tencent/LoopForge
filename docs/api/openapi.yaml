@@ -3557,6 +3557,11 @@ paths:
           required: false
           schema: {type: string}
           description: Filter by LOOP workflow ID.
+        - name: ids
+          in: query
+          required: false
+          schema: {type: string}
+          description: Filter by comma-separated run IDs before pagination.
         - name: status
           in: query
           required: false

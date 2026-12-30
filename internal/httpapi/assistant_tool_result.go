@@ -271,7 +271,9 @@ func keepLeadingAssistantItems(tool string, original int, v any) (string, bool) 
 	}
 	lo, hi, best := 0, len(list), ""
 	// A paged run result must deliver at least one item to advance its offset.
-	if page, ok := v.(map[string]any); ok && tool == "runs_list" && isAssistantRunPage(page) && hi > 0 {
+	page, isObject := v.(map[string]any)
+	pagedRuns := tool == "runs_list" && isObject && isAssistantRunPage(page) && hi > 0
+	if pagedRuns {
 		lo = 1
 	}
 	for lo <= hi {
@@ -281,6 +283,13 @@ func keepLeadingAssistantItems(tool string, original int, v any) (string, bool) 
 		} else {
 			hi = mid - 1
 		}
+	}
+	if best == "" && pagedRuns {
+		offset := page["offset"]
+		return wrapFittedAssistantResult(original, map[string]any{
+			"total": page["total"], "shown": 0, "offset": offset, "limit": page["limit"],
+			"hasMore": true, "runs": []any{}, "retryOffset": offset,
+		}, 0, len(list))
 	}
 	return best, best != ""
 }
@@ -294,7 +303,9 @@ func isAssistantRunPage(result map[string]any) bool {
 func wrapFittedAssistantResult(original int, v any, kept, total int) (string, bool) {
 	notice := fmt.Sprintf("结果原长 %d 字节，超过单次返回上限 %d 字节，平台只返回了前 %d 条（共 %d 条），每条内容完整。未列出的条目不代表不存在：判断是否存在、检查引用或需要全部条目时，在 query 里传 fields（逗号分隔，如 fields=id,name,model）只取需要的字段后重新查询；需要某几条的完整定义时，在 query 里传 ids（逗号分隔的 id）只取这几条，有 *_get 工具的也可以按 id 读取。", original, assistantToolResultBudget, kept, total)
 	if result, ok := v.(map[string]any); ok {
-		if next, ok := result["nextOffset"].(int64); ok && isAssistantRunPage(result) {
+		if retry, ok := result["retryOffset"].(json.Number); ok && isAssistantRunPage(result) {
+			notice = fmt.Sprintf("本页第一条运行记录超过 %d 字节。请保留原筛选条件，传 fields=id,status 并用相同的 offset=%s 重试。", assistantToolResultBudget, retry)
+		} else if next, ok := result["nextOffset"].(int64); ok && isAssistantRunPage(result) {
 			notice = fmt.Sprintf("结果超过 %d 字节，本页保留前 %d 条。下一页请传 offset=%d。", assistantToolResultBudget, kept, next)
 		}
 	}

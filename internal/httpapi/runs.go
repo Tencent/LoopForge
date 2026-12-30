@@ -169,6 +169,10 @@ func (h *runsHandlers) runs(c *gin.Context) {
 				statuses[status] = true
 			}
 		}
+		ids := map[string]bool{}
+		for _, id := range assistantResultFields(c.Query("ids")) {
+			ids[id] = true
+		}
 		_, paged := c.GetQuery("limit")
 		limit, offset := 0, 0
 		if paged {
@@ -208,6 +212,9 @@ func (h *runsHandlers) runs(c *gin.Context) {
 		}
 		visible := runs[:0]
 		for _, run := range runs {
+			if len(ids) > 0 && !ids[run.ID] {
+				continue
+			}
 			if run.IsPersonalWorkspace() {
 				if !authenticated || user.ID <= 0 || user.ID != run.ExecutionContext.ResponsibleUserID {
 					continue
