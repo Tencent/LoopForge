@@ -3379,3 +3379,26 @@ html[data-theme="dark"] #runnersView .runner-runtime-icon:is(.codex,.claude-code
 @media(prefers-reduced-motion:reduce){
   .run-kb-item,.run-kb-cite{transition:none}
 }
+
+/* Microsandbox readiness compact line, tooltip and expandable diagnostics (FR-004). */
+#runnersView .runner-msb-details{margin-top:6px;font-size:12px;line-height:1.45}
+#runnersView .runner-msb-details>summary.runner-msb-line{position:relative;list-style:none;cursor:help;display:flex;flex-wrap:wrap;align-items:center;gap:4px 8px;padding:3px 0;color:var(--rv-text);font-size:12px;outline:none}
+#runnersView .runner-msb-details>summary.runner-msb-line::-webkit-details-marker{display:none}
+#runnersView .runner-msb-details>summary.runner-msb-line:focus-visible{border-radius:6px;box-shadow:0 0 0 3px var(--rv-hover)}
+#runnersView .runner-card:has(.runner-msb-line:hover,.runner-msb-line:focus-visible){position:relative;z-index:6}
+#runnersView .runner-msb-status{font-weight:500}
+#runnersView .runner-msb-line.is-ready .runner-msb-status{color:var(--rv-ok)}
+#runnersView .runner-msb-line.is-warn .runner-msb-status{color:var(--rv-warn)}
+#runnersView .runner-msb-line.is-muted .runner-msb-status,#runnersView .runner-msb-line.is-not-ready .runner-msb-status{color:var(--rv-muted)}
+#runnersView .runner-msb-line.is-muted .runner-msb-note{color:var(--rv-muted-2)}
+#runnersView .runner-msb-note{color:var(--rv-muted);font-size:11.5px}
+#runnersView .runner-msb-part{color:var(--rv-muted);font-size:11.5px}
+#runnersView .runner-msb-fail{color:var(--hui-error);font-weight:600}
+#runnersView .runner-msb-ver{color:var(--rv-muted);font-size:11.5px;font-variant-numeric:tabular-nums}
+#runnersView .runner-msb-unknown{color:var(--rv-muted-2)}
+#runnersView .runner-msb-line[data-tip]::after{content:attr(data-tip);position:absolute;left:-4px;bottom:calc(100% + 8px);z-index:7;display:none;width:min(280px,calc(100vw - 96px));padding:8px 10px;border-radius:8px;background:var(--rv-tip-bg);color:var(--rv-tip-text);font-size:12px;font-weight:400;line-height:1.5;text-align:left;white-space:pre-line;pointer-events:none;box-shadow:0 8px 24px rgba(0,0,0,.16)}
+#runnersView .runner-msb-line:hover::after,#runnersView .runner-msb-line:focus-visible::after{display:block}
+#runnersView .runner-msb-details[open] .runner-msb-line::after{display:none}
+#runnersView .runner-platform-card .runner-msb-line[data-tip]::after{left:auto;right:-8px}
+#runnersView .runner-msb-panel{margin:4px 0 8px;padding:8px 10px;border:1px solid var(--rv-line-soft);border-radius:8px;background:var(--rv-fill);color:var(--rv-muted);font-size:11.5px;display:grid;gap:3px}
+#runnersView .runner-msb-guides{margin:2px 0 0;padding-left:16px;color:var(--rv-text);display:grid;gap:3px}

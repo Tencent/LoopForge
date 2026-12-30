@@ -71,6 +71,11 @@ type Daemon struct {
 	workspaceGates       sync.Map // run ID -> *sync.RWMutex; fences manual writes locally
 	workspaceRequests    runtime.WorkspaceRequestSlots
 	workspaceRoots       *workspaceRoots
+
+	msbInitMu       sync.Mutex
+	msbProber       *microsandboxProber
+	msbOnlineSeq    atomic.Int64
+	heartbeatFailed atomic.Bool
 }
 
 type Config struct {
@@ -194,6 +199,9 @@ func (d *Daemon) Run(ctx context.Context) error {
 		d.dockerHelperSyncDone = make(chan struct{})
 	}
 	go d.rescanLoop(ctx, 5*time.Minute)
+	// Always run the periodic loop so a daemon that resumed a saved session still
+	// gets 60s ticks after its first heartbeat response delivers onlineSeq.
+	proberDone := d.microsandbox().start(ctx)
 	heartbeatDone := d.startHeartbeats(ctx)
 	controlDone := make(chan struct{})
 	go func() { defer close(controlDone); d.controlLoop(ctx) }()
@@ -207,6 +215,9 @@ func (d *Daemon) Run(ctx context.Context) error {
 	<-controlDone
 	d.maintenance.jobs.Wait()
 	<-heartbeatDone
+	if proberDone != nil {
+		<-proberDone
+	}
 	if d.dockerHelperSyncDone != nil {
 		<-d.dockerHelperSyncDone
 	}
@@ -411,7 +422,7 @@ func (d *Daemon) registerLocked(ctx context.Context, runnerID string) error {
 	if name == "" {
 		name = "runner"
 	}
-	resp, err := d.client.Register(ctx, d.cfg.BootstrapToken, RegisterRequest{
+	regReq := RegisterRequest{
 		RunnerID:               runnerID,
 		Name:                   name,
 		OS:                     goruntime.GOOS,
@@ -421,12 +432,22 @@ func (d *Daemon) registerLocked(ctx context.Context, runnerID string) error {
 		MaxConcurrency:         d.cfg.MaxConcurrency,
 		Runtimes:               d.currentRuntimes(),
 		NativeSandboxAvailable: runtime.NativeSandboxAvailable(domain.SandboxDriverNative),
-	})
+	}
+	if p := d.existingMicrosandbox(); p != nil {
+		regReq.Microsandbox = p.snapshotForHeartbeat(d.msbOnlineSeq.Load())
+	}
+	resp, err := d.client.Register(ctx, d.cfg.BootstrapToken, regReq)
 	if err != nil {
 		return fmt.Errorf("register: %w", err)
 	}
 	d.client.SetSession(resp.SessionToken)
 	d.applyRunLimit(resp.RunLimit)
+	if resp.OnlineSeq > 0 {
+		d.msbOnlineSeq.Store(resp.OnlineSeq)
+		p := d.microsandbox()
+		p.SetOnlineSeq(resp.OnlineSeq)
+		p.trigger()
+	}
 	if err := d.saveState(daemonState{RunnerID: resp.RunnerID, ServerURL: d.cfg.ServerURL, SessionToken: resp.SessionToken, ExpiresAt: resp.ExpiresAt}); err != nil {
 		log.Printf("warning: persist runner state: %v", err)
 	}
@@ -569,6 +590,9 @@ func (d *Daemon) heartbeat(ctx context.Context) {
 	if req.RunningTasks > 0 {
 		req.Status = "busy"
 	}
+	if p := d.existingMicrosandbox(); p != nil {
+		req.Microsandbox = p.snapshotForHeartbeat(d.msbOnlineSeq.Load())
+	}
 	req.CheckpointCandidates = d.checkpointGC.Candidates(d.cfg.DefaultWorkspaceRoot, d.runnerID(), time.Now())
 	hbCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
@@ -579,16 +603,27 @@ func (d *Daemon) heartbeat(ctx context.Context) {
 		response, err = d.client.Heartbeat(hbCtx, req)
 	}
 	if err == ErrUnauthorized {
+		d.heartbeatFailed.Store(true)
 		if regErr := d.reregister(ctx); regErr != nil {
 			log.Printf("re-register failed: %v", regErr)
 		}
 	} else if err != nil {
+		d.heartbeatFailed.Store(true)
 		log.Printf("heartbeat: %v", err)
 	} else {
+		recovered := d.heartbeatFailed.Swap(false)
 		d.refreshSessionExpiry(response.ExpiresAt)
 		d.checkpointGC.Discard(d.cfg.DefaultWorkspaceRoot, d.runnerID(), req.CheckpointCandidates, response.DiscardCheckpoints)
 		if d.applyRunLimit(response.RunLimit) {
 			d.wakeHeartbeat() // report the applied limit without waiting a full interval
+		}
+		if response.OnlineSeq > 0 {
+			prevSeq := d.msbOnlineSeq.Swap(response.OnlineSeq)
+			p := d.microsandbox()
+			p.SetOnlineSeq(response.OnlineSeq)
+			if prevSeq != response.OnlineSeq || recovered {
+				p.trigger()
+			}
 		}
 	}
 }
@@ -1808,7 +1843,37 @@ func (d *Daemon) defaultWorkspace(taskID string) string {
 }
 
 // runnerVersion is reported at registration; it matches the module build.
-var runnerVersion = domain.RunnerVersionExplicitBaseBranch
+var runnerVersion = domain.RunnerVersionMicrosandbox
 
 // Version returns the runner build version reported at registration.
 func Version() string { return runnerVersion }
+
+// microsandbox lazily constructs and wires the prober so literal Daemon{}
+// instances in tests remain safe. It never runs commands on construction.
+func (d *Daemon) microsandbox() *microsandboxProber {
+	d.msbInitMu.Lock()
+	defer d.msbInitMu.Unlock()
+	if d.msbProber == nil {
+		p := newMicrosandboxProber()
+		p.report = func(rep domain.MicrosandboxReport) {
+			ctx, cancel := context.WithTimeout(context.Background(), microsandboxReportTimeout)
+			defer cancel()
+			if err := d.client.ReportMicrosandbox(ctx, d.client.sessionToken(), rep); err != nil {
+				if errors.Is(err, ErrUnauthorized) {
+					d.wakeHeartbeat() // existing heartbeat 401 path re-registers
+				} else {
+					log.Printf("microsandbox: report delivery failed; will retry via heartbeat/cycle")
+				}
+			}
+		}
+		p.SetOnlineSeq(d.msbOnlineSeq.Load())
+		d.msbProber = p
+	}
+	return d.msbProber
+}
+
+func (d *Daemon) existingMicrosandbox() *microsandboxProber {
+	d.msbInitMu.Lock()
+	defer d.msbInitMu.Unlock()
+	return d.msbProber
+}

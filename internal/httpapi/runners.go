@@ -230,6 +230,11 @@ func (h *runnersHandlers) runners(c *gin.Context) {
 	user, signedIn := h.requestUser(c.Request, true)
 	if !mine && projectID == "" && (!signedIn || h.isPlatformAdmin(c.Request)) {
 		list := domain.PublicRunners(h.repo.Runners())
+		for i := range list {
+			canUse := signedIn && list[i].OwnerUserID > 0 && list[i].OwnerUserID == user.ID
+			view := domain.BuildMicrosandboxView(list[i], canUse)
+			list[i].Microsandbox = &view
+		}
 		if !signedIn {
 			for i := range list {
 				list[i].SharedProjectIDs = nil
@@ -262,6 +267,8 @@ func (h *runnersHandlers) runners(c *gin.Context) {
 	}
 	for i := range list {
 		list[i].Runner = runnerViewForUser(list[i].Runner, user.ID)
+		msb := domain.BuildMicrosandboxView(list[i].Runner, list[i].CanUseInConversation)
+		list[i].Runner.Microsandbox = &msb
 		if load, ok := loads[list[i].ID]; ok {
 			list[i].Load = &load
 		}
@@ -308,12 +315,22 @@ func (h *runnersHandlers) runnerDefault(c *gin.Context) {
 		respond(c, err)
 		return
 	}
+	microsandboxReady := 0
+	if projectID != "" {
+		if proj, ok := h.repo.Project(projectID); ok && proj.ArchivedAt == nil && proj.HasWritableMember(user.ID) {
+			microsandboxReady += microsandboxPersonalSharedReadyCount(h.repo.RunnersForUser(user.ID, projectID))
+			if platform.Microsandbox != nil {
+				microsandboxReady += platform.Microsandbox.ReadyCount
+			}
+		}
+	}
 	result := map[string]any{
-		"runnerId":       runner.ID,
-		"runner":         runnerViewForUser(runner, user.ID),
-		"online":         runner.Status == domain.RunnerStatusOnline,
-		"cloudPool":      gin.H{"configured": platform.CloudPool, "online": platform.CloudPoolOnline},
-		"platformRunner": platform,
+		"runnerId":          runner.ID,
+		"runner":            runnerViewForUser(runner, user.ID),
+		"online":            runner.Status == domain.RunnerStatusOnline,
+		"cloudPool":         gin.H{"configured": platform.CloudPool, "online": platform.CloudPoolOnline},
+		"platformRunner":    platform,
+		"microsandboxReady": microsandboxReady,
 		// minRunnerVersion lets the runners page disable「设为默认」with the
 		// same rule PUT /api/runners/default enforces.
 		"minRunnerVersion":                  domain.RunnerVersionDefaultSelection,
@@ -347,6 +364,12 @@ func (h *runnersHandlers) platformRunnerStatus(ctx context.Context, projectID st
 		if h.engine.PlatformRunnerOnline(projectID) {
 			status.Status = domain.RunnerStatusOnline
 		}
+		candidates, served := h.engine.MicrosandboxPoolCandidates(projectID)
+		if !served {
+			candidates = nil
+		}
+		msb := domain.BuildPlatformMicrosandboxView(candidates)
+		status.Microsandbox = &msb
 	}
 	return status, nil
 }
@@ -854,15 +877,16 @@ func (h *runnersHandlers) runnerRegister(c *gin.Context) {
 		return
 	}
 	var input struct {
-		RunnerID               string                 `json:"runnerId"`
-		Name                   string                 `json:"name"`
-		OS                     string                 `json:"os"`
-		Arch                   string                 `json:"arch"`
-		Version                string                 `json:"version"`
-		Labels                 []string               `json:"labels"`
-		MaxConcurrency         int                    `json:"maxConcurrency"`
-		Runtimes               []domain.RunnerRuntime `json:"runtimes"`
-		NativeSandboxAvailable bool                   `json:"nativeSandboxAvailable"`
+		RunnerID               string                     `json:"runnerId"`
+		Name                   string                     `json:"name"`
+		OS                     string                     `json:"os"`
+		Arch                   string                     `json:"arch"`
+		Version                string                     `json:"version"`
+		Labels                 []string                   `json:"labels"`
+		MaxConcurrency         int                        `json:"maxConcurrency"`
+		Runtimes               []domain.RunnerRuntime     `json:"runtimes"`
+		NativeSandboxAvailable bool                       `json:"nativeSandboxAvailable"`
+		Microsandbox           *domain.MicrosandboxReport `json:"microsandbox"`
 	}
 	if !decode(c, &input) {
 		return
@@ -914,12 +938,27 @@ func (h *runnersHandlers) runnerRegister(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, map[string]string{"error": err.Error()})
 		return
 	}
+	onlineSeq := runner.OnlineSeq
+	if fresh, ok := h.repo.Runner(runner.ID); ok {
+		onlineSeq = fresh.OnlineSeq
+	}
+	// Registration never applies readiness from a prior epoch; merge only valid component versions.
+	if input.Microsandbox != nil && (input.Microsandbox.MSBVersion != nil || input.Microsandbox.DockerVersion != nil) {
+		verRep := domain.MicrosandboxReport{
+			OnlineSeq: onlineSeq, MSBVersion: input.Microsandbox.MSBVersion, DockerVersion: input.Microsandbox.DockerVersion,
+		}
+		if err := h.repo.ApplyRunnerMicrosandboxReport(runner.ID, verRep); err != nil {
+			c.JSON(http.StatusInternalServerError, map[string]string{"error": "failed to store microsandbox versions"})
+			return
+		}
+	}
 	response := map[string]any{
 		"runnerId":          runner.ID,
 		"sessionToken":      plain,
 		"expiresAt":         expires,
 		"heartbeatInterval": 30 * time.Second,
 		"leaseTTL":          runnerTaskLeaseTTL,
+		"onlineSeq":         onlineSeq,
 	}
 	// The platform quota is shared across machines. Only personal runners
 	// receive a per-machine task limit, including an explicit zero.
@@ -977,6 +1016,9 @@ func (h *runnersHandlers) runnerHeartbeat(c *gin.Context) {
 		return
 	}
 	response := map[string]any{"ok": true, "serverTime": now, "expiresAt": expires}
+	if updated, ok := h.repo.Runner(runner.ID); ok {
+		response["onlineSeq"] = updated.OnlineSeq
+	}
 	if len(input.CheckpointCandidates) > 0 {
 		var retention time.Duration
 		if days, err := strconv.Atoi(os.Getenv("AGENTFLOW_RUNNER_CHECKPOINT_RETENTION_DAYS")); err == nil && days > 0 && days <= 36500 {

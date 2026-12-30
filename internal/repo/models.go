@@ -560,11 +560,31 @@ type runnerRow struct {
 	LastSeenAt             *time.Time `gorm:"column:last_seen_at"`
 	Created                *time.Time `gorm:"column:created_at"`
 	Updated                *time.Time `gorm:"column:updated_at"`
+	OnlineSeq              int64      `gorm:"column:online_seq;not null;default:0"`
 
 	AllowPrivilegedSandbox bool `gorm:"column:allow_privileged_sandbox;default:false"`
 }
 
 func (runnerRow) TableName() string { return "runners" }
+
+// runnerMicrosandboxRow stores the latest Microsandbox readiness & component
+// versions per runner identity. It intentionally has no runner_version column
+// (Runner version lives only on runners). online_seq is the epoch of the last
+// accepted readiness check, never bumped by version-only updates.
+type runnerMicrosandboxRow struct {
+	RunnerID      string     `gorm:"column:runner_id;primaryKey;size:64"`
+	Ready         bool       `gorm:"column:ready;not null;default:false"`
+	DoctorReady   bool       `gorm:"column:doctor_ready;not null;default:false"`
+	DockerReady   bool       `gorm:"column:docker_ready;not null;default:false"`
+	MSBVersion    *string    `gorm:"column:msb_version;size:64"`
+	DockerVersion *string    `gorm:"column:docker_version;size:64"`
+	CheckedAt     *time.Time `gorm:"column:checked_at"`
+	Message       string     `gorm:"column:message;size:512;not null;default:''"`
+	OnlineSeq     int64      `gorm:"column:online_seq;not null;default:0"`
+	UpdatedAt     *time.Time `gorm:"column:updated_at"`
+}
+
+func (runnerMicrosandboxRow) TableName() string { return "runner_microsandbox" }
 
 type runnerTaskRow struct {
 	ID           string     `gorm:"column:id;primaryKey;size:64"`
@@ -904,7 +924,7 @@ func allModels() []any {
 		runAdmissionLockRow{}, runRow{}, runNodeRow{}, runEventRow{}, runTelemetryRow{}, runLogRow{}, runArtifactRow{}, runArtifactBlobRow{}, runArtifactBlobChunk{}, runEvalRow{}, runIssueAssetRow{},
 		runPreviewRow{}, previewSessionRow{}, previewBlobRow{}, WorkspaceCheckpoint{}, workspaceCheckpointChunk{},
 		mrDeliveryStateRow{}, definitionRevisionRow{},
-		runnerRow{}, runnerTaskRow{}, runnerTaskEventRow{}, userRunnerPrefRow{}, userProjectRunnerPrefRow{}, platformRunnerSettingsRow{},
+		runnerRow{}, runnerMicrosandboxRow{}, runnerTaskRow{}, runnerTaskEventRow{}, userRunnerPrefRow{}, userProjectRunnerPrefRow{}, platformRunnerSettingsRow{},
 		assistantSessionRow{}, assistantActivityChunkRow{}, assistantTaskRow{}, assistantGenerationRow{}, assistantSessionReadRow{}, assistantPreferenceRow{}, assistantDiagnosticsRow{},
 		chatRoomRow{}, chatMessageRow{},
 		requirementSpaceRow{}, spaceMemberRow{}, spaceArtifactRow{}, spaceArtifactRevisionRow{}, spaceThreadRow{},

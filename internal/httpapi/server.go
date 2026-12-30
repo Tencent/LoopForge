@@ -748,6 +748,7 @@ func newWithNotifications(s *repo.Store, e *engine.Engine, syncSvc *tracker.Serv
 	g.POST("/runners/deregister", api.runners.runnerDeregister)
 	g.POST("/runners/disconnect", api.runners.runnerDisconnect)
 	g.POST("/runners/heartbeat", api.runners.runnerHeartbeat)
+	g.POST("/runners/microsandbox/report", api.runners.runnerMicrosandboxReport)
 	g.GET("/runners/privileged-sandbox", api.runners.runnerPrivilegedSandboxSetting)
 	g.POST("/runners/tasks/claim", api.runners.runnerTaskClaim)
 	g.POST("/runners/tasks/:id/start", api.runners.runnerTaskStart)
@@ -946,7 +947,7 @@ func (s *Server) bootstrap(c *gin.Context) {
 		"workflows": workflowCatalogEntries(workflows, catalogProjects, lang), "syncConfig": syncConfig, "scheduleJobs": scheduleJobs, "schedulerEnabled": schedulerEnabled(),
 		"users":        domain.PublicUsers(users),
 		"storage":      s.repo.StorageInfo(),
-		"capabilities": map[string]bool{"docker": runtime.DockerReady()},
+		"capabilities": map[string]bool{"docker": runtime.DockerReady(), "microsandbox-readiness": true},
 		// Set when users without their own CodeBuddy API Key can still chat
 		// and run LOOPs on the platform's shared key, limited to these models
 		// (sponsoredModel is the default).
