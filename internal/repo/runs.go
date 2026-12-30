@@ -380,6 +380,52 @@ func (r *RunsRepo) ReadRunStatus(ctx context.Context, id string) (status string,
 	return row.Status, err == nil, err
 }
 
+// ReadChildRunWait checks both runs in one snapshot without loading their graphs,
+// events or artifacts. A missing parent does not imply explicit cancellation.
+func (r *RunsRepo) ReadChildRunWait(ctx context.Context, parentID, childID string) (parentCancelled bool, childStatus string, childFound bool, err error) {
+	var rows []struct {
+		ID              string
+		Status          string
+		CancelRequested bool
+	}
+	err = r.DB.WithContext(ctx).Model(&runRow{}).
+		Select("id", "status", "cancel_requested").
+		Where("id IN ?", []string{parentID, childID}).Find(&rows).Error
+	if err != nil {
+		return false, "", false, err
+	}
+	for _, row := range rows {
+		if row.ID == parentID {
+			parentCancelled = row.CancelRequested || row.Status == "cancelled"
+		}
+		if row.ID == childID {
+			childStatus, childFound = row.Status, true
+		}
+	}
+	return parentCancelled, childStatus, childFound, nil
+}
+
+// ReadChildRunHandoff rechecks the child after polling. Only successful runs
+// need their workflow snapshot and artifact bodies for the SOP handoff.
+func (r *RunsRepo) ReadChildRunHandoff(ctx context.Context, id string) (domain.Run, error) {
+	var row runRow
+	db := r.DB.WithContext(ctx)
+	err := db.Select("id", "status", "snapshot").Where("id = ?", id).Take(&row).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return domain.Run{}, nil
+	}
+	if err != nil {
+		return domain.Run{}, err
+	}
+	child := runFromRow(row)
+	if child.Status == "succeeded" {
+		if err := r.loadArtifactContentsFrom(db, &child); err != nil {
+			return domain.Run{}, err
+		}
+	}
+	return child, nil
+}
+
 // RunsWithActiveNodes reports runs that still have running or pending_input nodes.
 // Used by task reconciliation without hydrating full run views.
 func (r *RunsRepo) RunsWithActiveNodes() map[string]bool {
@@ -1014,8 +1060,12 @@ func (r *RunsRepo) loadArtifactMeta(run *domain.Run) error {
 }
 
 func (r *RunsRepo) loadArtifactContents(run *domain.Run) error {
+	return r.loadArtifactContentsFrom(r.DB, run)
+}
+
+func (r *RunsRepo) loadArtifactContentsFrom(db *gorm.DB, run *domain.Run) error {
 	var rows []runArtifactRow
-	if err := r.DB.Where("run_id = ?", run.ID).Find(&rows).Error; err != nil {
+	if err := db.Where("run_id = ?", run.ID).Find(&rows).Error; err != nil {
 		return err
 	}
 	for _, row := range rows {

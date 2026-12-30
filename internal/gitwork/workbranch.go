@@ -13,7 +13,43 @@ import (
 	"agentflow/internal/procwatch"
 )
 
+var ErrBaseBranchMissing = errors.New("remote base branch does not exist")
+
+// CheckRemoteBaseBranch distinguishes an absent head from an inaccessible remote.
+func CheckRemoteBaseBranch(ctx context.Context, remote, branch string) error {
+	if err := ValidateRemoteURL(remote, true); err != nil {
+		return err
+	}
+	workspace, err := os.MkdirTemp("", "loopforge-base-branch-")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(workspace)
+	ref := "refs/heads/" + branch
+	out, err := C(ctx, workspace, "ls-remote", "--heads", "--", remote, ref)
+	if err != nil {
+		return err
+	}
+	for _, line := range strings.Split(out, "\n") {
+		if _, name, ok := strings.Cut(line, "\t"); ok && strings.TrimSpace(name) == ref {
+			return nil
+		}
+	}
+	return ErrBaseBranchMissing
+}
+
 var ErrWorkBranchExists = errors.New("远端已存在分支")
+
+// CheckoutRemoteBase resumes an interrupted checkout from the exact remote head.
+func CheckoutRemoteBase(ctx context.Context, workspace, branch string) error {
+	if err := FetchBranch(ctx, workspace, branch, "--no-tags"); err != nil {
+		return fmt.Errorf("无法获取基线分支 %q: %w", branch, err)
+	}
+	if _, err := C(ctx, workspace, "checkout", "--quiet", "--detach", "refs/remotes/origin/"+branch); err != nil {
+		return fmt.Errorf("无法检出基线分支 %q: %w", branch, err)
+	}
+	return nil
+}
 
 // RequireNewRemoteWorkBranch prevents checkout from attaching a new run to
 // work already published under the requested name.

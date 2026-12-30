@@ -188,6 +188,9 @@ func prepareRepository(ctx context.Context, workspace string, repository domain.
 		}
 	}
 	if localIsDir && !localIsGit && cloneURL == "" {
+		if repository.ExplicitBaseBranch {
+			return fmt.Errorf("基线分支 %q 需要 Git 仓库", repository.BaseBranch)
+		}
 		return prepareLocalSnapshotRepository(ctx, workspace, localPath, repository)
 	}
 	remote := cloneURL
@@ -250,6 +253,9 @@ func prepareRepository(ctx context.Context, workspace string, repository domain.
 			return clearErr
 		}
 		if retryErr := clone(baseBranch, false); retryErr != nil {
+			if repository.ExplicitBaseBranch {
+				return fmt.Errorf("无法检出基线分支 %q: %w", baseBranch, retryErr)
+			}
 			if gitwork.UsesSSH(ctx) {
 				return retryErr // An SSH checkout never initializes a remote branch.
 			}
@@ -284,6 +290,11 @@ func prepareRepository(ctx context.Context, workspace string, repository domain.
 					}
 				}
 			}
+		}
+	}
+	if repository.ExplicitBaseBranch {
+		if _, ok := gitRevParse(ctx, workspace, "refs/remotes/origin/"+baseBranch); !ok {
+			return fmt.Errorf("不存在远端基线分支 %q", baseBranch)
 		}
 	}
 	if err := applyWorkspaceGitAuth(ctx, workspace); err != nil {
@@ -322,7 +333,7 @@ func prepareRepository(ctx context.Context, workspace string, repository domain.
 		if repository.CreateNewWorkBranch {
 			// A freshly cloned workspace is where a named branch is created, so this
 			// is the one place that must refuse an already existing remote branch.
-			checkout = func() error { return checkoutNewWorkBranch(ctx, workspace, repository.WorkBranch) }
+			checkout = func() error { return checkoutNewWorkBranch(ctx, workspace, repository.WorkBranch, "") }
 		}
 		if err := checkout(); err != nil {
 			return err
@@ -507,7 +518,11 @@ func resumeRepository(ctx context.Context, workspace string, repository domain.R
 					return err
 				}
 			} else {
-				checkout = func() error { return checkoutNewWorkBranch(ctx, workspace, repository.WorkBranch) }
+				explicitBase := ""
+				if repository.ExplicitBaseBranch {
+					explicitBase = baseBranch
+				}
+				checkout = func() error { return checkoutNewWorkBranch(ctx, workspace, repository.WorkBranch, explicitBase) }
 			}
 		}
 		if err := checkout(); err != nil {
@@ -551,7 +566,7 @@ func checkoutContinuedWorkBranch(ctx context.Context, workspace, branch string) 
 // checkoutNewWorkBranch creates the caller-named work branch. The caller asked
 // for a new branch, so a same-named remote (or leftover local) branch is an
 // error: silently checking it out would put the run on other people's work.
-func checkoutNewWorkBranch(ctx context.Context, workspace, workBranch string) error {
+func checkoutNewWorkBranch(ctx context.Context, workspace, workBranch, explicitBase string) error {
 	workBranch = strings.TrimSpace(workBranch)
 	if workBranch == "" {
 		return fmt.Errorf("creating a work branch requires its name")
@@ -562,7 +577,18 @@ func checkoutNewWorkBranch(ctx context.Context, workspace, workBranch string) er
 	if err := gitwork.RequireNewRemoteWorkBranch(ctx, workspace, workBranch); err != nil {
 		return err
 	}
-	return createWorkBranchFromBase(ctx, workspace, workBranch)
+	if explicitBase == "" {
+		return createWorkBranchFromBase(ctx, workspace, workBranch)
+	}
+	// An interrupted checkout can retain an older local agentflow-base.
+	// Branch directly from the freshly fetched remote head.
+	if err := gitwork.FetchBranch(ctx, workspace, explicitBase, "--no-tags"); err != nil {
+		return fmt.Errorf("无法获取基线分支 %q: %w", explicitBase, err)
+	}
+	if _, err := gitC(ctx, workspace, "checkout", "--quiet", "-b", workBranch, "refs/remotes/origin/"+explicitBase); err != nil {
+		return fmt.Errorf("create work branch %s: %w", workBranch, err)
+	}
+	return nil
 }
 
 func fetchRepositoryWorkBranch(ctx context.Context, workspace string, repository domain.RepositoryContext, shallowClone bool) error {

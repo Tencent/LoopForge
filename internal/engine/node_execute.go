@@ -786,7 +786,7 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 		}
 		return nil
 	}); err != nil {
-		if ctx.Err() != nil || errors.Is(err, gitwork.ErrWorkBranchExists) || !firstRepositoryAgent(wf, node) {
+		if ctx.Err() != nil || errors.Is(err, gitwork.ErrWorkBranchExists) || !allowRepositoryPreparationFallback(current, node) {
 			failNode(err, nodeRejects(node))
 			return
 		}
@@ -1339,7 +1339,7 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 						if strings.EqualFold(candidate.gate.Mode, "manual") || strings.EqualFold(candidate.gate.Mode, "submit") {
 							continue
 						}
-						if joinGateCommands(candidate.gate.Commands, effectiveNode.ArtifactOutputs) == "" {
+						if verificationCommand(candidate.gate, effectiveNode.ArtifactOutputs) == "" {
 							continue
 						}
 						skippedGates++
@@ -1412,7 +1412,7 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 					e.observe(runID, node.ID, domain.TelemetryEvent{Category: "verification", Name: "gate.mr.passed", Phase: "finish", Message: lang.Text("门禁通过：", "Gate passed: ") + gate.Name, Attributes: map[string]any{"gateId": gate.ID, "gateName": gate.Name, "iteration": iteration}})
 					continue
 				}
-				gateCmd := joinGateCommands(gate.Commands, effectiveNode.ArtifactOutputs)
+				gateCmd := verificationCommand(gate, effectiveNode.ArtifactOutputs)
 				if gateCmd == "" {
 					continue
 				}
@@ -1831,36 +1831,6 @@ func clipHumanGateDetail(detail string) string {
 		return detail
 	}
 	return detail[:limit] + "…"
-}
-
-// joinGateCommands binds each configured gate command against the node's
-// artifact contracts and joins them into a single script so the gate runs as
-// one shell/process invocation instead of one invocation per line. Running
-// each line as an independent `sh -lc` call previously broke any multi-line
-// construct a user wrote into a gate (if/for/function blocks, line
-// continuations, heredocs, ...) with confusing "unexpected end of file" /
-// "unexpected token" syntax errors, because a block that only makes sense as
-// a whole was split across unrelated shell invocations. Joining preserves
-// per-line bindings (artifact-aware grep, git diff excludes) while letting
-// multi-line control flow work as a normal shell script. `set -e` is
-// prepended for multi-command gates so the first failing statement still
-// aborts the remaining commands, matching the previous fail-fast behavior.
-func joinGateCommands(commands []string, artifacts []domain.ArtifactContract) string {
-	bound := make([]string, 0, len(commands))
-	for _, cmd := range commands {
-		trimmed := strings.TrimSpace(cmd)
-		if trimmed == "" {
-			continue
-		}
-		bound = append(bound, bindVerificationCommand(trimmed, artifacts))
-	}
-	if len(bound) == 0 {
-		return ""
-	}
-	if len(bound) == 1 {
-		return bound[0]
-	}
-	return "set -e\n" + strings.Join(bound, "\n")
 }
 
 // agentLoopSkipMessage explains why a failed iteration does not self-correct.

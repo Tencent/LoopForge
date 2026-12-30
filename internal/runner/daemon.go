@@ -1384,6 +1384,7 @@ func invocationRepositoryContexts(inv *domain.RunnerInvocation) []domain.Reposit
 			WorkspaceDir:              repository.Dir,
 			CloneURL:                  repository.CloneURL,
 			BaseBranch:                repository.Ref,
+			ExplicitBaseBranch:        repository.ExplicitBaseBranch,
 			WorkBranch:                repository.WorkBranch,
 			RequireExistingWorkBranch: repository.RequireExistingWorkBranch,
 			CreateNewWorkBranch:       repository.CreateNewWorkBranch,
@@ -1608,6 +1609,11 @@ func cloneRepository(ctx context.Context, workspace string, repo *domain.RunnerR
 		cloneCtx, cancel = context.WithTimeout(cloneCtx, watch.Timeout)
 		defer cancel()
 	}
+	if repo.ExplicitBaseBranch {
+		if _, ok := gitwork.RevParse(cloneCtx, workspace, "refs/remotes/origin/"+ref); !ok {
+			return fmt.Errorf("不存在远端基线分支 %q", ref)
+		}
+	}
 	if repo.RequireExistingWorkBranch {
 		return checkoutExistingRepositoryBranch(cloneCtx, workspace, repo)
 	}
@@ -1727,7 +1733,12 @@ func checkoutCreatedRepositoryBranch(ctx context.Context, workspace string, repo
 		return err
 	}
 	base := strings.TrimSpace(repo.Ref)
-	if base == "" {
+	if repo.ExplicitBaseBranch {
+		if err := gitwork.CheckoutRemoteBase(repoCtx, workspace, base); err != nil {
+			return err
+		}
+		base = "HEAD"
+	} else if base == "" {
 		base = "HEAD"
 	} else if _, ok := gitwork.RevParse(repoCtx, workspace, "refs/remotes/origin/"+base); ok {
 		base = "origin/" + base
@@ -1797,7 +1808,7 @@ func (d *Daemon) defaultWorkspace(taskID string) string {
 }
 
 // runnerVersion is reported at registration; it matches the module build.
-var runnerVersion = domain.RunnerVersionEventBatches
+var runnerVersion = domain.RunnerVersionExplicitBaseBranch
 
 // Version returns the runner build version reported at registration.
 func Version() string { return runnerVersion }

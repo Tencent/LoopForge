@@ -961,6 +961,7 @@ func (r *CatalogRepo) PutScheduleJob(v domain.ScheduleJob) error {
 		}
 		v.UpdatedAt = now
 		v.NextRunAt = nil
+		v.LastFinishedAt = old.LastFinishedAt
 		if v.Enabled && (old.ID == "" || !old.Enabled) {
 			v.EnabledAt = now
 		} else {
@@ -1257,6 +1258,10 @@ func normalizeSandboxProfile(profile domain.SandboxProfile) domain.SandboxProfil
 	case domain.SandboxDriverLocal, domain.SandboxDriverNative, domain.SandboxDriverSeatbelt, domain.SandboxDriverBwrap:
 		profile.Driver = domain.SandboxDriverNative
 		profile.ReadOnlyRootFS = false
+		profile.NativeWritablePaths = domain.NormalizeNativeWritablePaths(profile.NativeWritablePaths)
+	default:
+		// Only native sandboxes write to host directories.
+		profile.NativeWritablePaths = nil
 	}
 	return profile
 }

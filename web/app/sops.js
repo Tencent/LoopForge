@@ -233,6 +233,16 @@ function workflowStepsHTML(workflow){
   if(!groups.length)return `<p>${lfT('还没有步骤','No steps yet')}</p>`;
   return `<ol class="sop-readiness-steps">${groups.map(group=>`<li>${escapeHTML(group.map(workflowStepLabel).join(lfT('、',', ')))}${group.length>1?` <small>${lfT('同一阶段','same stage')}</small>`:''}</li>`).join('')}</ol>`;
 }
+function sopRepositoryBranchLabel(repo){
+  let start=lfT(`从 ${repo.startBranch} 新建`,`Branch from ${repo.startBranch}`);
+  if(repo.reuseCheckout){
+    start=lfT(`已有对话检出时从当前 HEAD 新建，否则从 ${repo.startBranch} 新建`,
+      `Branch from the conversation checkout's HEAD if available, otherwise from ${repo.startBranch}`);
+  }else if(repo.continue){
+    start=lfT(`继续 ${repo.startBranch}`,`Continue ${repo.startBranch}`);
+  }
+  return `${start} · ${lfT(`MR 目标 ${repo.targetBranch}`,`MR target ${repo.targetBranch}`)}`;
+}
 function workflowReadinessDetails(workflow,check){
   const target={automatic:lfT('项目自动分配','Project automatic assignment'),runner:check.machine,cloud:lfT('平台端','Platform server'),cloud_pool:lfT('平台执行机器池','Platform execution machine pool')}[check.target];
   const location=check.machine&&['automatic','cloud_pool'].includes(check.target)
@@ -241,11 +251,12 @@ function workflowReadinessDetails(workflow,check){
     ?check.repositories.join(lfT('、',', '))||lfT('无绑定仓库，使用任务工作区','No repository bound. Uses the task workspace.')
     :'';
   const sandbox=check.autoSandbox?lfT(`运行时自动选择，当前可用沙箱为「${check.sandbox}」`,`The run selects a sandbox automatically. ${check.sandbox} is currently available.`):check.sandbox;
+  const repositoryBranches=(check.repositoryBranches||[]).map(repo=>[repo.name,sopRepositoryBranchLabel(repo)]);
   const rows=[
     [lfT('凭据核验身份','Credentials checked for'),check.responsibleUser||lfT('身份待核验','Identity to verify')],
     [lfT('执行位置','Execution location'),location],
     [lfT('运行沙箱','Run sandbox'),sandbox],
-    [lfT('代码仓库','Repository'),repositories]
+    ...(repositoryBranches.length?repositoryBranches:[[lfT('代码仓库','Repository'),repositories]])
   ].filter(([,value])=>value);
   const warnings=check.warnings||[];
   const requirementKey=row=>`${row.key}:${row.nodeId||''}`;

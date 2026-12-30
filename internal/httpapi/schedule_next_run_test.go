@@ -76,3 +76,39 @@ func TestScheduleJobResponsesCarryNextRunAt(t *testing.T) {
 		t.Fatalf("re-enabled job: %+v", on)
 	}
 }
+
+func TestCronNextRunAfterLongExecutionAndConfigEdit(t *testing.T) {
+	f := cvBNewHTTPFixture(t)
+	if err := f.s.PutWorkflow(domain.WorkflowDefinition{ID: "cron-wf", Name: "Scheduled", SandboxProfileID: "test-native"}); err != nil {
+		t.Fatal(err)
+	}
+	start := time.Now().UTC().Truncate(time.Hour).Add(time.Hour)
+	job := domain.ScheduleJob{ID: "long-cron", ProjectID: "platform", Enabled: true, Cron: "0 * * * *", LastRunAt: start, LastStatus: "running"}
+	if err := f.s.PutScheduleJob(job); err != nil {
+		t.Fatal(err)
+	}
+	job.LastStatus = "success"
+	job.LastFinishedAt = start.Add(150 * time.Minute)
+	if err := f.s.SaveScheduleJobResult(job); err != nil {
+		t.Fatal(err)
+	}
+	edited := requestJSON[domain.ScheduleJob](t, f.h, http.MethodPost, "/api/schedule-jobs", map[string]any{
+		"id": job.ID, "projectId": job.ProjectID, "enabled": true, "cron": job.Cron,
+		"name": "renamed", "workflowId": "cron-wf", "lastFinishedAt": start.Add(24 * time.Hour),
+	}, http.StatusOK)
+	check := func(got domain.ScheduleJob) {
+		t.Helper()
+		if !got.LastRunAt.Equal(start) || !got.LastFinishedAt.Equal(job.LastFinishedAt) || got.NextRunAt == nil || !got.NextRunAt.Equal(start.Add(3*time.Hour)) {
+			t.Fatalf("start=%v finish=%v next=%v", got.LastRunAt, got.LastFinishedAt, got.NextRunAt)
+		}
+	}
+	check(edited)
+	listed := requestJSON[[]domain.ScheduleJob](t, f.h, http.MethodGet, "/api/schedule-jobs", nil, http.StatusOK)
+	for _, v := range listed {
+		if v.ID == job.ID {
+			check(v)
+			return
+		}
+	}
+	t.Fatal("edited cron job missing from list")
+}

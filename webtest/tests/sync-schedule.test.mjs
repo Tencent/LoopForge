@@ -376,13 +376,49 @@ test('an AI job runs with the saver\'s key without asking whose key to use', asy
   assert.doesNotMatch(row, /的 Key/, 'the row no longer says whose key runs the job');
 });
 
-test('running a schedule job updates the UI immediately and persists the server outcome', async (t) => {
+test('running a dispatch job previews repository branches and persists the confirmed outcome', async (t) => {
   const app = await loadApp();
   t.after(app.close);
   app.evaluate(`state.data.scheduleJobs=[{id:'job-1',projectId:'project-1',name:'Manual job',intervalSec:3600,enabled:true,lastStatus:''}];renderScheduleJobs()`);
-  app.router.post('/api/schedule-jobs/job-1/run', { id: 'job-1', projectId: 'project-1', name: 'Manual job', intervalSec: 3600, enabled: true, lastStatus: 'succeeded', lastRunAt: '2026-10-31T03:00:00Z', lastPulled: 4, lastDispatched: 2 });
-  await app.evaluate(`runScheduleJob('job-1')`);
-  const call = app.router.calls.find(c => c.method === 'POST' && c.path === '/api/schedule-jobs/job-1/run');
+  const previewPath = '/api/schedule-jobs/job-1/preflight';
+  const runPath = '/api/schedule-jobs/job-1/run';
+  app.router.get(previewPath, {
+    dispatchLimit: 2,
+    issues: [{
+      issueId: 'issue-1',
+      issueTitle: 'Mixed baselines',
+      repositories: [
+        { name: 'API', startBranch: 'release/1.0', targetBranch: 'release/1.0' },
+        { name: 'Web', startBranch: 'integration', targetBranch: 'integration' },
+      ],
+    }],
+  });
+  app.router.post(runPath, { id: 'job-1', projectId: 'project-1', name: 'Manual job', intervalSec: 3600, enabled: true, lastStatus: 'succeeded', lastRunAt: '2026-10-31T03:00:00Z', lastPulled: 4, lastDispatched: 2 });
+
+  const cancelled = app.evaluate(`runScheduleJob('job-1')`);
+  await settle();
+  const modal = app.document.querySelector('#confirmModal');
+  const panel = modal.querySelector('[data-workflow-readiness]');
+  assert.equal(modal.classList.contains('open'), true);
+  assert.match(panel.textContent, /Mixed baselines/);
+  assert.match(panel.textContent, /API · 从 release\/1\.0 新建 · MR 目标 release\/1\.0/);
+  assert.match(panel.textContent, /Web · 从 integration 新建 · MR 目标 integration/);
+  assert.equal(app.router.calls.some(c => c.path === runPath), false);
+  app.document.querySelector('#confirmCancelBtn').click();
+  await cancelled;
+  assert.equal(app.router.calls.some(c => c.path === runPath), false);
+  assert.equal(app.evaluate(`state.data.scheduleJobs[0].lastStatus`), '');
+
+  const confirmed = app.evaluate(`runScheduleJob('job-1')`);
+  await settle();
+  assert.equal(modal.classList.contains('open'), true);
+  app.document.querySelector('#confirmOkBtn').click();
+  await confirmed;
+  const dispatchCalls = app.router.calls.filter(c => c.path === previewPath || c.path === runPath);
+  assert.deepEqual(dispatchCalls.map(c => [c.method, c.path]), [
+    ['GET', previewPath], ['GET', previewPath], ['POST', runPath],
+  ]);
+  const call = dispatchCalls.at(-1);
   assert.deepEqual(call.body, {});
   assert.equal(app.evaluate(`state.data.scheduleJobs[0].lastStatus`), 'succeeded');
   assert.match(app.document.querySelector('#scheduleJobList').textContent, /候选 4|启动 2/);

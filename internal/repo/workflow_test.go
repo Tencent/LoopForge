@@ -132,6 +132,12 @@ func TestNormalizeSandboxProfileKeepsOnlyDriverRelevantFields(t *testing.T) {
 	if native := normalizeSandboxProfile(domain.SandboxProfile{Driver: "seatbelt", Dockerfile: recipe, DockerfileID: "runtime"}); native.Dockerfile != nil || native.DockerfileID != "" {
 		t.Fatalf("native drops a Dockerfile: %+v", native)
 	}
+	if native := normalizeSandboxProfile(domain.SandboxProfile{Driver: "native", NativeWritablePaths: []string{" /opt/cache ", "", "/opt/cache"}}); len(native.NativeWritablePaths) != 1 || native.NativeWritablePaths[0] != "/opt/cache" {
+		t.Fatalf("native keeps its normalized writable paths: %+v", native)
+	}
+	if docker := normalizeSandboxProfile(domain.SandboxProfile{Driver: "docker", Dockerfile: recipe, NativeWritablePaths: []string{"/opt/cache"}}); docker.NativeWritablePaths != nil {
+		t.Fatalf("docker drops native writable paths: %+v", docker)
+	}
 	if light.Environment["TOOL_MODE"] != "test" || docker.Environment["TOOL_MODE"] != "test" {
 		t.Fatalf("managed sandbox lost environment: light=%+v docker=%+v", light, docker)
 	}
