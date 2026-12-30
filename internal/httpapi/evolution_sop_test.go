@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"agentflow/internal/domain"
+	"agentflow/internal/locale"
 	"agentflow/internal/repo"
 )
 
@@ -134,6 +135,39 @@ func TestEvolutionSOPWorkbenchEndpoints(t *testing.T) {
 	}
 	if len(detail.ChangeFiles) != 1 || len(detail.ChangeFiles[0].Lines) == 0 {
 		t.Fatalf("expected changeFiles diff, got %+v", detail.ChangeFiles)
+	}
+}
+
+func TestEvolutionSOPLocalizesExternalEditNote(t *testing.T) {
+	for _, tc := range []struct {
+		source string
+		lang   string
+		want   string
+	}{
+		{domain.EvoVersionManual, "en", "Manually edited “进化开发” · Awaiting verification in a new run"},
+		{domain.EvoVersionChatbot, "en", "Chatbot edited “进化开发” · Awaiting verification in a new run"},
+		{domain.EvoVersionManual, "zh", "手动修改「进化开发」 · 等待新运行验证"},
+		{domain.EvoVersionChatbot, "zh", "Chatbot 已调整「进化开发」 · 等待新运行验证"},
+	} {
+		t.Run(tc.source+"/"+tc.lang, func(t *testing.T) {
+			env := newEvoTestEnv(t)
+			if _, err := env.store.AppendAssetVersion(domain.AssetVersion{
+				AssetKind: domain.EvoAssetAgent, AssetID: env.agent.ID, Content: env.agent.Prompt, Source: tc.source,
+			}); err != nil {
+				t.Fatal(err)
+			}
+			req := httptest.NewRequest(http.MethodGet, "/api/evolution/overview?projectId=evo-p", nil)
+			req.Header.Set("X-LoopForge-Language", tc.lang)
+			rec := httptest.NewRecorder()
+			env.router.ServeHTTP(rec, req)
+			var overview domain.EvoOverview
+			if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &overview) != nil || len(overview.SOPs) != 1 {
+				t.Fatalf("unexpected overview: status=%d body=%s", rec.Code, rec.Body.String())
+			}
+			if got := overview.SOPs[0].LastRunNote; got != tc.want {
+				t.Errorf("LastRunNote = %q, want %q", got, tc.want)
+			}
+		})
 	}
 }
 
@@ -833,7 +867,7 @@ func TestEvolutionSOPRollbackHashFallbackPreservesPreRollbackRuns(t *testing.T) 
 	}
 
 	// Zero runs after v3 rollback -> v1 must have 2 runs and current v3 rollback row must have 0 runs.
-	detail, ok := env.h.buildSOPDetail("evo-p", wf.ID, 14)
+	detail, ok := env.h.buildSOPDetail(locale.Chinese, "evo-p", wf.ID, 14)
 	if !ok {
 		t.Fatal("expected SOP detail")
 	}
@@ -1014,7 +1048,7 @@ func TestEvolutionSOPGrayRoundShowsRolledBack(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	detail, ok := env.h.buildSOPDetail("evo-p", wf.ID, 14)
+	detail, ok := env.h.buildSOPDetail(locale.Chinese, "evo-p", wf.ID, 14)
 	if !ok {
 		t.Fatal("expected SOP detail")
 	}

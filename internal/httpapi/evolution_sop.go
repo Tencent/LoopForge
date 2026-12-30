@@ -216,7 +216,7 @@ func (h *evolutionHandlers) listSOPs(c *gin.Context) {
 		return
 	}
 	days := evoWindowDays(c.Query("days"))
-	c.JSON(http.StatusOK, h.buildSOPSummaries(projectID, days))
+	c.JSON(http.StatusOK, h.buildSOPSummaries(locale.Request(c.Request), projectID, days))
 }
 
 func (h *evolutionHandlers) sopDetail(c *gin.Context) {
@@ -230,7 +230,7 @@ func (h *evolutionHandlers) sopDetail(c *gin.Context) {
 		return
 	}
 	days := evoWindowDays(c.Query("days"))
-	detail, ok := h.buildSOPDetail(projectID, workflowID, days)
+	detail, ok := h.buildSOPDetail(locale.Request(c.Request), projectID, workflowID, days)
 	if !ok {
 		c.JSON(http.StatusNotFound, gin.H{"error": "LOOP 不存在"})
 		return
@@ -920,7 +920,7 @@ func countSOPPendingRuns(sopRuns []domain.Run, sopProposals []domain.EvoProposal
 	return pending
 }
 
-func (h *evolutionHandlers) buildSOPSummaries(projectID string, days int) []domain.EvoSOPSummary {
+func (h *evolutionHandlers) buildSOPSummaries(lang locale.Language, projectID string, days int) []domain.EvoSOPSummary {
 	runs := h.loadWindowRuns(projectID, days, evoSOPWindowLimit)
 	evals, detections := h.loadSOPRunEvals(runs)
 	signals := h.repo.EvoSignals(projectID, time.Now().UTC().AddDate(0, 0, -days))
@@ -940,7 +940,7 @@ func (h *evolutionHandlers) buildSOPSummaries(projectID string, days int) []doma
 		if !ok {
 			policy = domain.DefaultEvoSOPPolicy(projectID, wf.ID)
 		}
-		summary, _ := h.computeSOPSummary(projectID, wf, policy, projectModel, budget, runs, evals, detections, signals, findings, proposals)
+		summary, _ := h.computeSOPSummary(lang, projectID, wf, policy, projectModel, budget, runs, evals, detections, signals, findings, proposals)
 		out = append(out, summary)
 	}
 	stageRank := map[string]int{
@@ -962,7 +962,7 @@ func (h *evolutionHandlers) buildSOPSummaries(projectID string, days int) []doma
 	return out
 }
 
-func (h *evolutionHandlers) buildSOPDetail(projectID, workflowID string, days int) (domain.EvoSOPDetail, bool) {
+func (h *evolutionHandlers) buildSOPDetail(lang locale.Language, projectID, workflowID string, days int) (domain.EvoSOPDetail, bool) {
 	runs := h.loadWindowRuns(projectID, days, evoSOPWindowLimit)
 	wf, ok := h.resolveSOPWorkflow(projectID, workflowID, runs)
 	if !ok {
@@ -979,7 +979,7 @@ func (h *evolutionHandlers) buildSOPDetail(projectID, workflowID string, days in
 	}
 
 	budget := h.projectBudgetStatus(projectID, time.Now().UTC())
-	summary, ctx := h.computeSOPSummary(projectID, wf, policy, projectModel, budget, runs, evals, detections, signals, findings, proposals)
+	summary, ctx := h.computeSOPSummary(lang, projectID, wf, policy, projectModel, budget, runs, evals, detections, signals, findings, proposals)
 	baseline := evolution.EffectiveSOPScoreBaseline(policy, ctx.sopRuns)
 	recentEdits := h.collectSOPExternalEdits(wf, ctx.sopRuns)
 	assets := h.collectSOPAssets(projectID, wf, ctx.sopRuns)
@@ -1190,6 +1190,7 @@ type sopSummaryContext struct {
 }
 
 func (h *evolutionHandlers) computeSOPSummary(
+	lang locale.Language,
 	projectID string,
 	wf domain.WorkflowDefinition,
 	policy domain.EvoSOPPolicy,
@@ -1283,15 +1284,15 @@ func (h *evolutionHandlers) computeSOPSummary(
 	if stage != domain.EvoSOPStageSleeping {
 		if latestEdit := h.latestSOPExternalEdit(assetKeys); latestEdit != nil {
 			if lastRun == nil || latestEdit.CreatedAt.After(lastRun.CreatedAt) {
-				src := "手动修改"
-				if latestEdit.Source == domain.EvoVersionChatbot {
-					src = "Chatbot 已调整"
-				}
 				name := latestEdit.AssetName
 				if name == "" {
 					name = latestEdit.AssetID
 				}
-				lastNote = fmt.Sprintf("%s「%s」 · 等待新运行验证", src, name)
+				format := lang.Text("手动修改「%s」 · 等待新运行验证", "Manually edited “%s” · Awaiting verification in a new run")
+				if latestEdit.Source == domain.EvoVersionChatbot {
+					format = lang.Text("Chatbot 已调整「%s」 · 等待新运行验证", "Chatbot edited “%s” · Awaiting verification in a new run")
+				}
+				lastNote = fmt.Sprintf(format, name)
 			}
 		}
 	}
