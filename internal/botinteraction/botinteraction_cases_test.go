@@ -54,7 +54,10 @@ func TestProcessBuiltInReplies(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer store.Close()
-	bot := domain.NotificationBot{ID: "cvs-process", BotID: "external", OwnerID: 9, ProjectID: "p", Enabled: true, InteractionEnabled: true}
+	verifiedAt := time.Now().UTC()
+	bot := domain.NotificationBot{ID: "cvs-process", BotID: "external", OwnerID: 9, ProjectID: "p", Enabled: true, InteractionEnabled: true,
+		GroupTargets: []domain.BotChat{{ID: "group-chat", Type: "group", VerifiedAt: &verifiedAt}},
+	}
 	if err := store.SaveNotificationBot(bot, "secret"); err != nil {
 		t.Fatal(err)
 	}
