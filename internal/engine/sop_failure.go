@@ -39,12 +39,14 @@ func (e *Engine) sopFailure(ctx context.Context, cause error, id string, node do
 	return e.describeSOPFailure(cause, child, lang)
 }
 
-// Before SOPBindingFailed, the persisted handoff diagnostic could include
-// a storage error. Match only the bound child and the original separator.
+// Legacy reads named the bound child. Writes used a fixed message. Both
+// could append the storage error after the original ": " separator.
 func legacyHandoffFailure(step *domain.NodeRun) bool {
 	for _, msg := range []string{
 		fmt.Sprintf("读取子 LOOP %s 的产物失败", step.ChildRunID),
 		fmt.Sprintf("Could not read artifacts from child LOOP %s.", step.ChildRunID),
+		"保存子 LOOP 产物失败",
+		"Could not save child LOOP artifacts",
 	} {
 		if step.Error == msg || strings.HasPrefix(step.Error, msg+": ") {
 			return true

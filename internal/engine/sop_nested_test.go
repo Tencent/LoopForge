@@ -125,6 +125,12 @@ func TestNestedSOPLegacyChildFailure(t *testing.T) {
 		{"Could not read artifacts from child LOOP leaf.", true},
 		{"读取子 LOOP leaf 的产物失败: database unavailable", true},
 		{"Could not read artifacts from child LOOP leaf.: database unavailable", true},
+		{"保存子 LOOP 产物失败", true},
+		{"Could not save child LOOP artifacts", true},
+		{"保存子 LOOP 产物失败: database unavailable", true},
+		{"Could not save child LOOP artifacts: database unavailable", true},
+		{"保存子 LOOP 产物失败后已恢复", false},
+		{"log: Could not save child LOOP artifacts: storage failure", false},
 		{"读取子 LOOP leaf 的产物失败后已恢复", false},
 		{"Could not read artifacts from child LOOP other.: storage failure", false},
 		{"log: Could not read artifacts from child LOOP leaf.: storage failure", false},
@@ -148,6 +154,32 @@ func TestNestedSOPLegacyChildFailure(t *testing.T) {
 				t.Errorf("ordinary failure no longer retried: %+v", top)
 			}
 		})
+	}
+}
+
+func TestNestedSOPLegacyWriteFailureDoesNotReject(t *testing.T) {
+	e, s := nestedSOPTree(t, false)
+	mid, _ := s.RunState("middle")
+	mid.Status = "failed"
+	mid.Nodes["step"].Status = "failed"
+	mid.Nodes["step"].Error = "Could not save child LOOP artifacts: storage failure"
+	if err := s.PutRun(mid); err != nil {
+		t.Fatal(err)
+	}
+	root, _ := s.RunState("root")
+	wf := &root.WorkflowSnapshot
+	wf.Nodes[0].MaxAttempts, wf.Nodes[0].RejectTo = 1, "prepare"
+	wf.Nodes = append(wf.Nodes, domain.WorkflowNode{ID: "prepare", Type: "approval"})
+	wf.Edges = []domain.WorkflowEdge{{Source: "prepare", Target: "step", When: "success"}}
+	root.Nodes["prepare"] = &domain.NodeRun{NodeID: "prepare", Status: "succeeded", Attempt: 1}
+	if err := s.PutRun(root); err != nil {
+		t.Fatal(err)
+	}
+	step := runNestedSOPStep(t, e, s, "root")
+	got, _ := s.RunState("root")
+	prepare := got.Nodes["prepare"]
+	if step.Status != "failed" || step.ChildRunID != "middle" || prepare.Status != "succeeded" || prepare.ReworkCount != 0 {
+		t.Fatalf("step=%q child=%q prepare=%q reworks=%d", step.Status, step.ChildRunID, prepare.Status, prepare.ReworkCount)
 	}
 }
 
