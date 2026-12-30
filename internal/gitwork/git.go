@@ -87,7 +87,7 @@ func command(ctx context.Context, workspace string, sshEnv map[string]string, ar
 	dir := CommandDir(workspace)
 	credential, endpoint, remote := httpCredentialForCommand(ctx, args)
 	authArgs := scopedHTTPAuthArgs(credential)
-	commandArgs := append([]string{"-c", "core.fsmonitor="}, authArgs...)
+	commandArgs := append([]string{"-c", "core.fsmonitor=", "-c", "core.hooksPath=" + os.DevNull}, authArgs...)
 	cmd := exec.CommandContext(ctx, "git", append(commandArgs, args...)...)
 	cmd.Dir = dir
 	cmd.Env = WithEnvValue(Env(""), "PWD", dir)
