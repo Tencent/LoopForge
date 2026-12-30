@@ -671,6 +671,13 @@ function fillIssueRepositories(projectId,selected){
     const checked=sel.includes(r.id)?' checked':'';
     return `<label class="repo-check"><input type="checkbox" value="${escapeHTML(r.id)}"${checked}><span>${escapeHTML(r.name)} · ${escapeHTML(r.defaultBranch)}${r.id===def?'（默认）':''}</span></label>`;
   }).join('');
+  const bulk=$('#issueRepoBulk');if(bulk)bulk.hidden=repos.length<2;
+}
+// Select every repository, or invert the selection (with all selected this
+// clears the list, so picking one of many repositories takes two clicks).
+function bulkSelectIssueRepositories(mode){
+  document.querySelectorAll('#issueRepoChecks input[type="checkbox"]').forEach(input=>{input.checked=mode==='all'||!input.checked});
+  refreshIssueBaseBranchInput();
 }
 function selectedIssueRepositoryIds(){
   return [...document.querySelectorAll('#issueRepoChecks input[type="checkbox"]:checked')].map(i=>i.value).filter(Boolean);
@@ -699,10 +706,17 @@ function updateIssueBaseBranchInput(input,hint,repositoryIds){
   input.placeholder=mainBranch?t(`留空从主分支 ${mainBranch} 新建`,`Leave blank to branch from ${mainBranch}`):t('留空从各仓库配置的主分支新建','Leave blank to branch from each repo’s default branch');
   if(hint)hint.textContent=repos.length!==1?'指定继续开发分支时请选择一个仓库；留空从各仓库配置的主分支分别新建工作分支。':'留空从配置主分支新建工作分支；填写时直接继续该已有分支，不新建。';
 }
+// Branches typed in this edit form, by repository. Unticking a repository
+// hides its input; ticking it again brings the branch back. Saving only
+// sends the ticked ones.
+let issueBranchMemo={},issueBaselineMemo={};
 function refreshIssueBaseBranchInput(){
+  const input=$('#issueForm')?.elements.baseBranch,host=$('#issueRepositoryBranches');
   const ids=selectedIssueRepositoryIds();
-  renderIssueRepositoryBranchInputs($('#issueForm')?.elements.baseBranch,$('#issueBaseBranchHint'),$('#issueRepositoryBranches'),ids);
-  renderIssueRepositoryBaselines(ids);
+  Object.assign(issueBranchMemo,selectedIssueRepositoryBranches(input,host));
+  Object.assign(issueBaselineMemo,selectedIssueRepositoryBaselines());
+  renderIssueRepositoryBranchInputs(input,$('#issueBaseBranchHint'),host,ids,issueBranchMemo);
+  renderIssueRepositoryBaselines(ids,issueBaselineMemo);
 }
 function selectedIssueRepositoryBaselines(){
   const inputs=$('#issueRepositoryBaselines')?.querySelectorAll('[data-repository-baseline]')||[];
@@ -765,7 +779,7 @@ function fillIssueRelations(projectId,issue={}){
   const deps=new Set(issue.dependsOn||[]),above=new Set();
   for(let up=all.find(x=>x.id===issue.parentId);up&&!above.has(up.id);up=all.find(x=>x.id===up.parentId))above.add(up.id);
   const candidates=all.filter(x=>!above.has(x.id)||deps.has(x.id));
-  box.innerHTML=candidates.length?candidates.map(x=>`<label class="repo-check"><input type="checkbox" value="${escapeHTML(x.id)}"${deps.has(x.id)?' checked':''}><span data-i18n-skip>${escapeHTML(label(x))}</span><small>${escapeHTML(issueStatusLabel(x.status||'backlog'))}</small></label>`).join(''):`<p class="muted">${escapeHTML(lfT('当前项目还没有其他需求','This project has no other requirements yet'))}</p>`;
+  box.innerHTML=candidates.length?candidates.map(x=>`<label class="repo-check" title="${escapeHTML(label(x))}"><input type="checkbox" value="${escapeHTML(x.id)}"${deps.has(x.id)?' checked':''}><span data-i18n-skip>${escapeHTML(label(x))}</span><small>${escapeHTML(issueStatusLabel(x.status||'backlog'))}</small></label>`).join(''):`<p class="muted">${escapeHTML(lfT('当前项目还没有其他需求','This project has no other requirements yet'))}</p>`;
   f.elements.autoDispatch.checked=!!issue.autoDispatch;
 }
 function selectedIssueDependencies(){return [...document.querySelectorAll('#issueDependsOnChecks input[type="checkbox"]:checked')].map(input=>input.value)}
@@ -818,9 +832,12 @@ function openIssue(issue=null){
   f.elements.workflowId.onchange=()=>{workflowTouched=true};
   delete f.elements.baseBranch.dataset.repositoryIds;
   const selectedRepositories=selectedIssueRepositoryIds();
-  renderIssueRepositoryBranchInputs(f.elements.baseBranch,$('#issueBaseBranchHint'),$('#issueRepositoryBranches'),selectedRepositories,v.repositoryBranches||{[selectedRepositories[0]]:storedIssueWorkBranch(v)});
-  renderIssueRepositoryBaselines(selectedRepositories,v.repositoryBaseBranches||{});
+  issueBranchMemo={...(v.repositoryBranches||{[selectedRepositories[0]]:storedIssueWorkBranch(v)})};
+  issueBaselineMemo={...v.repositoryBaseBranches};
+  renderIssueRepositoryBranchInputs(f.elements.baseBranch,$('#issueBaseBranchHint'),$('#issueRepositoryBranches'),selectedRepositories,issueBranchMemo);
+  renderIssueRepositoryBaselines(selectedRepositories,issueBaselineMemo);
   f.elements.projectId.onchange=()=>{
+    issueBranchMemo={};issueBaselineMemo={};
     fillIssueRepositories(f.elements.projectId.value);
     fillIssueAssignees(f.elements.projectId.value,'');
     fillIssueRunners(f.elements.projectId.value,'');
@@ -830,6 +847,7 @@ function openIssue(issue=null){
     renderIssueRepositoryBaselines(ids,{});
   };
   $('#issueRepoChecks').onchange=refreshIssueBaseBranchInput;
+  const repoBulk=$('#issueRepoBulk');if(repoBulk)repoBulk.onclick=e=>{const mode=e.target.closest('[data-repo-bulk]')?.dataset.repoBulk;if(mode)bulkSelectIssueRepositories(mode)};
   $('#issueModalTitle').textContent=issue?`${issueKeyFor(v,projects.find(p=>p.id===v.projectId))} ${v.title}`:'新建工作项';
   const task=(state.data.tasks||[]).find(t=>t.id===v.latestTaskId);
   let stateHtml=task?`最近任务 ${escapeHTML(task.id)} · ${taskStatusLabel(task.status)} · Run ${escapeHTML(task.runId)}`:'';
@@ -1070,6 +1088,10 @@ function issueFromForm(){
   const workflowId=selectedWorkflow||defaultSOPForIssue({...old,source});
   const sopMode=selectedWorkflow&&issueWithoutSOP(old)?'sop':old.sopMode;
   const repositoryIds=selectedIssueRepositoryIds(),status=f.elements.status.value;
+  if(!repositoryIds.length&&$('#issueRepoChecks input[type="checkbox"]')){
+    $('#issueRepoChecks input[type="checkbox"]').focus();
+    throw new Error(lfT('请至少选择一个代码仓库','Select at least one repository'));
+  }
   const closeSource=status==='closed'?(old.status==='closed'?old.closeSource||'manual':'manual'):'';
   return {...old,id,projectId:f.elements.projectId.value,title:f.elements.title.value.trim(),description:f.elements.description.value,priority:f.elements.priority.value,status,closeSource,automationState:f.elements.automationIgnored.checked?'ignored':'eligible',source,workflowId,sopMode,repositoryId:repositoryIds[0]||'',repositoryIds,baseBranch:f.elements.baseBranch.value.trim(),repositoryBranches:selectedIssueRepositoryBranches(f.elements.baseBranch,$('#issueRepositoryBranches')),repositoryBaseBranches:selectedIssueRepositoryBaselines(),executionRunnerId:f.elements.executionRunnerId?.value||'',assigneeUserId,tapdId:source==='local'?f.elements.tapdId.value.trim():'',externalRef:trackerRefOf(old)||old.externalRef||undefined,parentId:f.elements.parentId?f.elements.parentId.value:old.parentId||'',dependsOn:$('#issueDependsOnChecks')?selectedIssueDependencies():old.dependsOn||[],autoDispatch:f.elements.autoDispatch?f.elements.autoDispatch.checked:!!old.autoDispatch};
 }
