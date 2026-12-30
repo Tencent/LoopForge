@@ -7,6 +7,7 @@ import React, {
   useState,
 } from "react";
 import TurnNavigator from "./TurnNavigator";
+import SelectionQuotePopover from "./SelectionQuotePopover";
 import {
   extractConversationTurns,
   findActiveTurnIndex,
@@ -24,10 +25,12 @@ export default function MessageHistory({
   live = null,
   busy = false,
   generation = null,
+  onQuoteSelection = null,
   children,
 }) {
   const [limit, setLimit] = useState(pageSize);
   const [readingFrom, setReadingFrom] = useState(null);
+  const stageRef = useRef(null);
   const anchor = useRef(null);
   const columnRef = useRef(null);
   const pendingJumpRef = useRef(null);
@@ -293,7 +296,7 @@ export default function MessageHistory({
   }
 
   return (
-    <div className="message-stage">
+    <div className="message-stage" ref={stageRef}>
       <div className="message-scroll" ref={scroll} onScroll={onScroll}>
         <div className="message-column" ref={columnRef}>
           {loading ? <div className="loading-session">正在恢复对话…</div> : null}
@@ -307,6 +310,11 @@ export default function MessageHistory({
           {children}
         </div>
       </div>
+      <SelectionQuotePopover
+        stageRef={stageRef}
+        scrollRef={scroll}
+        onQuote={onQuoteSelection}
+      />
       <TurnNavigator
         turns={turns}
         activeIndex={activeTurnIndex}
