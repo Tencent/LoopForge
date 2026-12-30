@@ -776,8 +776,14 @@ function classifyApprovalRuns(items){
   const effective=[...dedup.values()], newest=new Map();
   for(const run of effective){const issueId=approvalIssueId(run);if(!issueId)continue;const ts=approvalRunTimestamp(run);if(ts>(newest.get(issueId)||0))newest.set(issueId,ts)}
   const byId=new Map(effective.map(run=>[run.id,run]));
-  const related=(a,b)=>{let current=a,seen=new Set();while(current&&!seen.has(current.id)){seen.add(current.id);const parent=current.executionContext?.parentRunId;if(!parent)return false;if(parent===b.id)return true;current=byId.get(parent)}return false};
-  for(const run of effective){const issueId=approvalIssueId(run),ts=approvalRunTimestamp(run);let historical=!!issueId&&ts>0&&ts<newest.get(issueId);if(historical){for(const other of effective){if(other!==run&&approvalIssueId(other)===issueId&&(related(run,other)||related(other,run))){historical=false;break}}}run._approvalIssueId=issueId;run._approvalHistorical=historical;}
+  // A timestamp alone cannot establish replacement: two independent LOOPs may
+  // legitimately wait for approval for the same requirement.  Only an explicit
+  // supersession marker can hide the older card; parent/child runs remain live.
+  for(const run of effective){
+    const issueId=approvalIssueId(run),replacement=run.supersededByRunId||run.executionContext?.supersededByRunId;
+    run._approvalIssueId=issueId;
+    run._approvalHistorical=!!replacement&&byId.has(replacement);
+  }
   return effective;
 }
 function approvalGroupLabel(issueId){

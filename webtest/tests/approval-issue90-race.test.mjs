@@ -68,6 +68,19 @@ test('older detail responses cannot overwrite a newer approval render or its run
   assert.ok(app.document.querySelector('#approvalList [data-open-issue="issue-90"]'));
 });
 
+test('parallel waiting LOOPs for one issue remain actionable', async t => {
+  const app = await loadApp();
+  t.after(app.close);
+  const result = app.evaluate(`(() => {
+    state.data.tasks=[{runId:'parallel-a',issueId:'issue-90'},{runId:'parallel-b',issueId:'issue-90'}];
+    const node={id:'review',status:'waiting_approval'};
+    const run=(id, createdAt)=>({id,status:'waiting',createdAt,workflowSnapshot:{nodes:[{id:'review',type:'approval'}]},nodes:{review:node}});
+    const classified=classifyApprovalRuns([run('parallel-a','2026-12-30T10:00:00Z'),run('parallel-b','2026-12-30T11:00:00Z')]);
+    return classified.map(r=>[r.id,r._approvalHistorical]);
+  })()`);
+  assert.deepEqual(result, [['parallel-a', false], ['parallel-b', false]]);
+});
+
 test('run list merge respects explicit clearing, membership, and run-local card association', async t => {
   const app=await loadApp();t.after(app.close);
   app.evaluate(`state.data.runs=[${JSON.stringify(full)}];state.data.tasks=[];state.data.issues=[${JSON.stringify(issue)}]`);
