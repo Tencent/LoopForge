@@ -4,20 +4,31 @@ import HarnessIcon from "./HarnessIcon";
 import { displayCopy, isEnglishUI, uiText } from "./display-copy.js";
 import "./sandbox-picker.css";
 
-const SANDBOX_KINDS = ["docker", "native"];
+const SANDBOX_KINDS = ["microsandbox", "docker", "native"];
 const SANDBOX_KIND_LABELS = {
+  microsandbox: "Microsandbox",
   docker: "Docker",
   native: "系统轻量隔离",
 };
 
 export function sandboxDriverPresentation(driver) {
+  if (driver === "microsandbox") return { label: SANDBOX_KIND_LABELS.microsandbox, icon: "layers" };
   if (driver === "" || driver === "docker") return { label: SANDBOX_KIND_LABELS.docker, icon: "sandbox-container" };
   if (["native", "seatbelt", "bwrap"].includes(driver)) return { label: SANDBOX_KIND_LABELS.native, icon: "sandbox-shield" };
   return { label: driver || "未知类型", icon: "terminal" };
 }
 
 function sandboxKind(sandbox) {
-  return !sandbox.driver || sandbox.driver === "docker" ? "docker" : "native";
+  const driver = sandbox?.driver || "";
+  if (driver === "microsandbox") return "microsandbox";
+  if (!driver || driver === "docker") return "docker";
+  if (["native", "seatbelt", "bwrap"].includes(driver)) return "native";
+  return driver;
+}
+
+function sandboxGroupRank(sandbox) {
+  const idx = SANDBOX_KINDS.indexOf(sandboxKind(sandbox));
+  return idx === -1 ? SANDBOX_KINDS.length : idx;
 }
 
 function sandboxDisplayName(sandbox) {
@@ -33,10 +44,22 @@ function sandboxDisplayName(sandbox) {
 export function conversationSandboxOptions(sandboxes, project, selected = "") {
   const available = (sandboxes || [])
     .filter((s) => s.projectId === project?.id || s.shared)
-    .sort((a, b) => SANDBOX_KINDS.indexOf(sandboxKind(a)) - SANDBOX_KINDS.indexOf(sandboxKind(b)));
+    .map((s, index) => ({ s, index }))
+    .sort((a, b) => (sandboxGroupRank(a.s) - sandboxGroupRank(b.s)) || (a.index - b.index))
+    .map(({ s }) => s);
   const options = [
-    { value: "", label: "由 Agent 选择" },
-    ...available.map((s) => ({ value: s.id, label: sandboxDisplayName(s), kind: sandboxKind(s) })),
+    { value: "", label: "由 Agent 选择", kind: "auto" },
+    ...available.map((s) => {
+      const kind = sandboxKind(s);
+      const label = sandboxDisplayName(s);
+      return {
+        value: s.id,
+        label: s.shared && s.projectId && s.projectId !== project?.id ? `${label}（共享）` : label,
+        driver: s.driver,
+        kind,
+        ...(SANDBOX_KIND_LABELS[kind] ? { section: SANDBOX_KIND_LABELS[kind] } : {}),
+      };
+    }),
   ];
   if (selected && !available.some((s) => s.id === selected)) {
     options.push({
@@ -87,11 +110,13 @@ export default function SandboxPicker({ chat, onCreate }) {
     .map((o) => ({
       id: o.value,
       label: o.label,
+      section: o.section,
       system: !o.value,
-      description: o.value ? SANDBOX_KIND_LABELS[o.kind] : "按 AI 助手设置里倾向的沙箱和任务需要自动选择",
-      icon: o.value ? "terminal" : "folder",
+      description: o.value ? (SANDBOX_KIND_LABELS[o.kind] || o.kind) : "按 AI 助手设置里倾向的沙箱和任务需要自动选择",
+      icon: o.value ? sandboxDriverPresentation(o.driver).icon : "folder",
     }));
   return (
+    <span className="sandbox-picker-wrap">
     <span className="menu-anchor sandbox-context" title={label} data-i18n-skip-attrs={named ? "title" : undefined}>
       <button
         ref={trigger}
@@ -129,6 +154,16 @@ export default function SandboxPicker({ chat, onCreate }) {
             : []
         }
       />
+    </span>
+    {selected?.kind === "microsandbox" ? (
+      <span
+        className="sandbox-static-hint"
+        role="note"
+        data-i18n-skip=""
+      >
+        {uiText("仅支持已就绪的 Microsandbox 执行机器。", "Only ready Microsandbox execution machines are supported.")}
+      </span>
+    ) : null}
     </span>
   );
 }

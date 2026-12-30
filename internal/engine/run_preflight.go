@@ -290,7 +290,7 @@ func (e *Engine) PreflightSOPDefinition(ctx context.Context, wf domain.WorkflowD
 		if !found || runner.Status != domain.RunnerStatusOnline {
 			return out, errors.New(lang.Text("所选执行机器当前离线，请上线后重试或切换执行机器", "The selected runner is offline. Start it before retrying or select another runner."))
 		}
-		if profile.Driver != domain.SandboxDriverDocker && !runner.SupportsNativeSandbox(profile.Driver) {
+		if runtime.NativeSandboxDriver(profile.Driver) && !runner.SupportsNativeSandbox(profile.Driver) {
 			return out, fmt.Errorf(lang.Text("所选执行机器不支持沙箱「%s」", "The selected runner does not support sandbox %q."), out.Sandbox)
 		}
 	} else {
@@ -298,7 +298,7 @@ func (e *Engine) PreflightSOPDefinition(ctx context.Context, wf domain.WorkflowD
 		if e.executes() && profile.Driver == domain.SandboxDriverDocker && !runtime.DockerReady() {
 			return out, errors.New(lang.Text("平台当前无法连接 Docker，请修复执行环境或选择其他沙箱", "The platform cannot connect to Docker. Repair the execution environment or select another sandbox."))
 		}
-		if e.executes() && profile.Driver != domain.SandboxDriverDocker && !runtime.NativeSandboxAvailable(profile.Driver) {
+		if e.executes() && runtime.NativeSandboxDriver(profile.Driver) && !runtime.NativeSandboxAvailable(profile.Driver) {
 			return out, fmt.Errorf(lang.Text("平台当前不支持沙箱「%s」", "The platform does not support sandbox %q."), out.Sandbox)
 		}
 	}

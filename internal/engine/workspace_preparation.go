@@ -31,6 +31,13 @@ func (e *Engine) workspaceSandboxProfile(run domain.Run) (domain.SandboxProfile,
 	if err := domain.ValidateFrozenSandbox(spec.Profile); err != nil {
 		return domain.SandboxProfile{}, runtime.SandboxResources{}, err
 	}
+	if strings.TrimSpace(spec.Profile.Driver) == domain.SandboxDriverMicrosandbox {
+		hasRecipe := spec.Dockerfile != nil && strings.TrimSpace(spec.Dockerfile.Content) != ""
+		legacyRecipe := spec.Profile.Dockerfile != nil && strings.TrimSpace(spec.Profile.Dockerfile.Content) != ""
+		if !hasRecipe && !legacyRecipe {
+			return domain.SandboxProfile{}, runtime.SandboxResources{}, fmt.Errorf("Microsandbox 沙箱 %s 的快照缺少 Dockerfile", spec.Profile.ID)
+		}
+	}
 	return spec.Profile, sandboxResourcesFromSnapshot(spec), nil
 }
 

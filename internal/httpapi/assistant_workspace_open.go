@@ -76,8 +76,13 @@ func conversationSandboxKind(profile domain.SandboxProfile) string {
 	switch strings.TrimSpace(profile.Driver) {
 	case "", domain.SandboxDriverDocker:
 		return domain.SandboxDriverDocker
+	case domain.SandboxDriverMicrosandbox:
+		return domain.SandboxDriverMicrosandbox
+	case domain.SandboxDriverNative, domain.SandboxDriverSeatbelt, domain.SandboxDriverBwrap:
+		return domain.SandboxDriverNative
+	default:
+		return strings.TrimSpace(profile.Driver)
 	}
-	return domain.SandboxDriverNative
 }
 
 // conversationSandboxChoices lists the environments the agent may open for
@@ -119,7 +124,10 @@ func workspaceSandboxGuide(choices []domain.SandboxProfile, preferred string) st
 		if profile.ID != preferred {
 			continue
 		}
-		if conversationSandboxKind(profile) == domain.SandboxDriverNative {
+		switch conversationSandboxKind(profile) {
+		case domain.SandboxDriverMicrosandbox:
+			return fmt.Sprintf("用户在 AI 助手设置里倾向 Microsandbox 沙箱：新开工作区且没有特殊要求时用 %s，任务需要的语言或工具链只有其他环境具备时再换", preferred)
+		case domain.SandboxDriverNative:
 			return fmt.Sprintf("用户在 AI 助手设置里倾向 native 沙箱（执行机器上的系统轻量隔离，使用执行机器已装的工具链）：新开工作区且没有特殊要求时用 %s，任务需要的语言或工具链只有其他环境具备时再换", preferred)
 		}
 		return fmt.Sprintf("用户在 AI 助手设置里倾向 Docker 沙箱：新开工作区且没有特殊要求时用 %s，任务需要的语言或工具链只有其他环境具备时再换", preferred)
@@ -519,7 +527,7 @@ func (h *agentToolGateway) bindConversationWorkspace(ctx context.Context, s *Age
 		return binding, fmt.Errorf("工作区 %s 位于%s，与当前对话绑定的%s不在同一执行机器上；如需直接操作该工作区，请在「%s」下新建对话后再接入", binding.Run.ID, srcMachine, convMachine, srcMachine)
 	}
 	if snapshot := binding.Run.WorkflowSnapshot.SandboxSnapshot; snapshot != nil && !domain.ConversationSandboxDriver(snapshot.Profile.Driver) {
-		return binding, fmt.Errorf("对话工作区只支持 Docker 或 native 沙箱（工作区 %s 使用的是 %s）", binding.Run.ID, snapshot.Profile.Driver)
+		return binding, fmt.Errorf("对话工作区只支持 Microsandbox、Docker 或系统轻量隔离沙箱（工作区 %s 使用的是 %s）", binding.Run.ID, snapshot.Profile.Driver)
 	}
 	if binding.Run.ID == s.workspaceRunID {
 		binding.Reused = true

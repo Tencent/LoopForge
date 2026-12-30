@@ -39,7 +39,7 @@ func (d *Daemon) conversationProcess(ctx context.Context, request domain.RunnerW
 			return response
 		}
 		if request.Sandbox == nil || !domain.ConversationSandboxDriver(request.Sandbox.Profile.Driver) {
-			return domain.RunnerWorkspaceResponse{Status: 400, Code: domain.WorkspaceErrorConversationSetup, Error: "对话工作区只支持 Docker 或 native 沙箱"}
+			return domain.RunnerWorkspaceResponse{Status: 400, Code: domain.WorkspaceErrorConversationSetup, Error: "对话工作区只支持 Microsandbox、Docker 或系统轻量隔离沙箱"}
 		}
 	}
 	d.conversationMu.Lock()

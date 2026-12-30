@@ -54,11 +54,7 @@ func RepositoryCacheRoot() string {
 // NativeSandboxDriver reports whether driver is the OS process sandbox, whose
 // workspaces see the host filesystem read-only.
 func NativeSandboxDriver(driver string) bool {
-	switch strings.TrimSpace(driver) {
-	case domain.SandboxDriverNative, domain.SandboxDriverSeatbelt, domain.SandboxDriverBwrap:
-		return true
-	}
-	return false
+	return domain.NativeSandboxDriver(driver)
 }
 
 // WithRepositoryCacheFor lets host-side checkout preparation reuse a private

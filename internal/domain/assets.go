@@ -233,8 +233,10 @@ func (p SandboxProfile) ValidateResourceLimits() error {
 	if !p.HasCPUMemoryLimits() && p.StorageMiB == 0 {
 		return nil
 	}
-	if strings.TrimSpace(p.Driver) != SandboxDriverDocker {
-		return fmt.Errorf("只有 Docker 沙箱可以配置 CPU、内存和存储上限")
+	switch strings.TrimSpace(p.Driver) {
+	case SandboxDriverDocker, SandboxDriverMicrosandbox:
+	default:
+		return fmt.Errorf("只有 Docker 或 Microsandbox 沙箱可以配置 CPU、内存和存储上限")
 	}
 	if p.CPUMillicores != 0 && (p.CPUMillicores < DockerSandboxMinCPUMillicores || p.CPUMillicores > DockerSandboxMaxCPUMillicores) {
 		return fmt.Errorf("cpuMillicores 必须为 0 或 %d 至 %d 之间的整数", DockerSandboxMinCPUMillicores, DockerSandboxMaxCPUMillicores)
@@ -311,15 +313,40 @@ func recipeDriverLabel(driver string) string {
 // RunnerSandbox is the runner spec of a stored profile: its Dockerfile
 // becomes the recipe a runner builds, named after the sandbox. The spec's
 // profile drops the embedded copy.
+// CloneStringMap copies a string map into a fresh map (nil stays nil).
+func CloneStringMap(m map[string]string) map[string]string {
+	if m == nil {
+		return nil
+	}
+	out := make(map[string]string, len(m))
+	for k, v := range m {
+		out[k] = v
+	}
+	return out
+}
+
+// CloneSandboxProfile returns an independent copy of a sandbox profile's
+// mutable collections (environment and embedded Dockerfile build context).
+func CloneSandboxProfile(p SandboxProfile) SandboxProfile {
+	out := p
+	out.Environment = CloneStringMap(p.Environment)
+	if p.Dockerfile != nil {
+		d := *p.Dockerfile
+		d.Files = CloneStringMap(p.Dockerfile.Files)
+		out.Dockerfile = &d
+	}
+	return out
+}
+
 func RunnerSandbox(profile SandboxProfile) *RunnerSandboxSpec {
-	spec := &RunnerSandboxSpec{Profile: profile}
+	spec := &RunnerSandboxSpec{Profile: CloneSandboxProfile(profile)}
 	// The description is catalog copy only; keeping it out of the runner spec
 	// keeps the run snapshot and preparation fingerprints execution-only.
 	spec.Profile.Description = ""
 	spec.Profile.Dockerfile = nil
 	if d := profile.Dockerfile; d != nil && strings.TrimSpace(d.Content) != "" {
 		spec.Profile.DockerfileID = profile.ID
-		spec.Dockerfile = &DockerfileDefinition{ID: profile.ID, Name: profile.Name, ProjectID: profile.ProjectID, Shared: profile.Shared, Content: d.Content, Files: d.Files}
+		spec.Dockerfile = &DockerfileDefinition{ID: profile.ID, Name: profile.Name, ProjectID: profile.ProjectID, Shared: profile.Shared, Content: d.Content, Files: CloneStringMap(d.Files)}
 	}
 	return spec
 }
@@ -339,12 +366,22 @@ const (
 	SandboxDriverBwrap        = "bwrap"
 )
 
-// ConversationSandboxDriver reports whether a conversation workspace can run
-// in a sandbox of driver: Docker, or the native lightweight sandbox (stored as
-// native, or already resolved to seatbelt / bwrap).
+// NativeSandboxDriver reports whether driver is in the OS lightweight native
+// family (stored as native, or already resolved to seatbelt / bwrap).
+func NativeSandboxDriver(driver string) bool {
+	switch strings.TrimSpace(driver) {
+	case SandboxDriverNative, SandboxDriverSeatbelt, SandboxDriverBwrap:
+		return true
+	}
+	return false
+}
+
+// ConversationSandboxDriver reports whether a conversation workspace can use
+// a sandbox of driver: Microsandbox, Docker, or the native lightweight sandbox
+// (stored as native, or already resolved to seatbelt / bwrap).
 func ConversationSandboxDriver(driver string) bool {
 	switch strings.TrimSpace(driver) {
-	case SandboxDriverDocker, SandboxDriverNative, SandboxDriverSeatbelt, SandboxDriverBwrap:
+	case SandboxDriverMicrosandbox, SandboxDriverDocker, SandboxDriverNative, SandboxDriverSeatbelt, SandboxDriverBwrap:
 		return true
 	default:
 		return false
@@ -354,8 +391,17 @@ func ConversationSandboxDriver(driver string) bool {
 // ValidateFrozenSandbox validates settings carried by a frozen run or task.
 // The removed local driver would run unisolated.
 func ValidateFrozenSandbox(profile SandboxProfile) error {
-	if strings.TrimSpace(profile.Driver) == SandboxDriverLocal {
+	driver := strings.TrimSpace(profile.Driver)
+	if driver == SandboxDriverLocal {
 		return fmt.Errorf("沙箱 %s 使用已移除的 local 类型，请改用 native 沙箱后重新发起", profile.ID)
+	}
+	if driver == SandboxDriverMicrosandbox {
+		if profile.Privileged {
+			return fmt.Errorf("Microsandbox 沙箱不支持特权模式")
+		}
+		if profile.ReadOnlyRootFS {
+			return fmt.Errorf("Microsandbox 沙箱不支持根文件系统只读")
+		}
 	}
 	return profile.ValidateResourceLimits()
 }

@@ -187,3 +187,16 @@ describe("execution machine picker", () => {
     expect(trigger).toHaveAttribute("aria-expanded", "false");
   });
 });
+
+describe("microsandbox workspace environment display", () => {
+  test("locked conversation header shows microsandbox driver presentation from frozen sandbox", () => {
+    const { container } = render(<ExecutionMachinePicker chat={fixture({
+      session: { id: "t1", messages: [{}], executionTarget: { pool: "cloud" }, runId: "r1" },
+      workspaceSandbox: { id: "msb-frozen", name: "冻结微沙箱", driver: "microsandbox" },
+    })} />);
+    const el = container.querySelector(".machine-sandbox");
+    expect(el).not.toBeNull();
+    expect(el.getAttribute("title")).toContain("Microsandbox");
+    expect(el.getAttribute("title")).not.toContain("系统轻量隔离");
+  });
+});
