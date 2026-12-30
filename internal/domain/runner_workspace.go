@@ -301,6 +301,16 @@ type BrowserRequest struct {
 	Detail bool          `json:"detail,omitempty"`
 }
 
+// ControlTimeout bounds browser commands even when a Runner receives them
+// over a persistent connection without the originating HTTP deadline.
+func (r BrowserRequest) ControlTimeout() time.Duration {
+	if r.Ensure {
+		// The first browser on a host may need its sidecar image built.
+		return 4 * time.Minute
+	}
+	return 15 * time.Second
+}
+
 // BrowserPoint is a position as a fraction of the viewport (0..1).
 type BrowserPoint struct {
 	X float64 `json:"x"`
