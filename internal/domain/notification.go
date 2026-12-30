@@ -13,8 +13,7 @@ type BotChat struct {
 	Name            string `json:"name"`
 	Type            string `json:"type"`
 	LastMessageTime string `json:"lastMessageTime,omitempty"`
-	// VerifiedAt is set for Feishu/DingTalk targets after a trial
-	// proactive send succeeded (target_verified_at of the bound sender).
+	// VerifiedAt is set after a successful trial send.
 	VerifiedAt *time.Time `json:"verifiedAt,omitempty"`
 }
 type NotificationBot struct {
@@ -27,15 +26,18 @@ type NotificationBot struct {
 	Channel string `json:"channel,omitempty"`
 	// BotID is the external application identity: the WeCom Bot ID, Feishu
 	// App ID or DingTalk Client ID.
-	BotID              string     `json:"botId"`
-	InteractionEnabled bool       `json:"interactionEnabled"`
-	Enabled            bool       `json:"enabled"`
-	SecretConfigured   bool       `json:"secretConfigured"`
-	Target             *BotChat   `json:"target,omitempty"`
-	Health             string     `json:"health"`
-	LastCheckedAt      *time.Time `json:"lastCheckedAt,omitempty"`
-	CreatedAt          time.Time  `json:"createdAt"`
-	UpdatedAt          time.Time  `json:"updatedAt"`
+	BotID              string `json:"botId"`
+	InteractionEnabled bool   `json:"interactionEnabled"`
+	Enabled            bool   `json:"enabled"`
+	SecretConfigured   bool   `json:"secretConfigured"`
+	// Target is the legacy/default recipient for bindings without a targetId.
+	Target *BotChat `json:"target,omitempty"`
+	// GroupTargets contains WeCom intelligent bot groups that passed a trial send.
+	GroupTargets  []BotChat  `json:"groupTargets,omitempty"`
+	Health        string     `json:"health"`
+	LastCheckedAt *time.Time `json:"lastCheckedAt,omitempty"`
+	CreatedAt     time.Time  `json:"createdAt"`
+	UpdatedAt     time.Time  `json:"updatedAt"`
 
 	// WriteApproval is readonly, auto or confirm (WeCom only). Empty means a legacy WeCom record,
 	// which keeps the automatic execution it had before channels existed.
@@ -129,6 +131,33 @@ func (b NotificationBot) ChannelKind() string {
 	}
 }
 
+// NotificationTarget resolves a binding without falling back when it names a
+// specific group. Existing bindings continue to use the legacy recipient.
+func (b NotificationBot) NotificationTarget(id string) *BotChat {
+	if id == "" {
+		return b.Target
+	}
+	if b.ChannelKind() == BotChannelWeCom {
+		for _, group := range b.GroupTargets {
+			if group.ID == id && group.Type == "group" && group.VerifiedAt != nil {
+				return &group
+			}
+		}
+	}
+	return nil
+}
+
+// HasWeComDeliveryTarget checks the pinned recipient against the current
+// bindings, including legacy recipients and old records without a target type.
+func (b NotificationBot) HasWeComDeliveryTarget(id, chatType string) bool {
+	for _, target := range []*BotChat{b.Target, b.NotificationTarget(id)} {
+		if target != nil && target.ID == id && (chatType == "" || target.Type == chatType) {
+			return true
+		}
+	}
+	return false
+}
+
 // IsWebhook reports a send-only WeCom group webhook configuration.
 func (b NotificationBot) IsWebhook() bool {
 	return b.ChannelKind() == BotChannelWeComWebhook
@@ -188,6 +217,7 @@ func boolFlag(v bool) string {
 
 type NotificationBinding struct {
 	BotID         string   `json:"botId"`
+	TargetID      string   `json:"targetId,omitempty"`
 	Events        []string `json:"events"` // succeeded, failed, waiting
 	Template      string   `json:"template,omitempty"`
 	Scope         string   `json:"scope,omitempty"`       // node (default), run

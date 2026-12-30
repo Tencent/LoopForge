@@ -155,6 +155,9 @@ func (s *Service) waitSent(ctx context.Context, id, what string) (domain.BotInte
 		case domain.BotReplyFailed:
 			switch record.TerminalReason {
 			case domain.BotTerminalTargetUnavailable:
+				if record.LastError == ErrWeComNotificationTargetUnlinked.Error() {
+					return record, ErrWeComNotificationTargetUnlinked
+				}
 				return record, ErrWeComOriginUnavailable
 			case domain.BotTerminalNotificationExpired:
 				return record, ErrCardExpired

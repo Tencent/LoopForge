@@ -4693,8 +4693,8 @@ paths:
           description: "`push_target_unverified`, `bot_deleted` or `state_conflict`"
   /api/notification-bots/{id}/targets/verify:
     post:
-      summary: Send a trial proactive message to a bound member (Feishu, DingTalk)
-      description: Records `targetVerifiedAt` on the member's binding when the platform confirms delivery. Does not change the notification recipient.
+      summary: Send a trial notification to a recipient
+      description: WeCom intelligent bots add the group to groupTargets after a successful trial and return the updated Bot. Feishu and DingTalk verify the member's binding and return the target. The default recipient is unaffected.
       operationId: verifyBotPushTarget
       parameters:
         - {name: id, in: path, required: true, schema: {type: string}}
@@ -4706,14 +4706,29 @@ paths:
               type: object
               required: [targetId]
               properties:
-                targetId: {type: string, description: Sender ID of the bound member (Feishu open_id, DingTalk staffId)}
+                targetId: {type: string, description: WeCom group ID or bound member ID (Feishu open_id, DingTalk staffId)}
       responses:
         "200":
-          description: Verified target
+          description: Updated Bot (WeCom) or verified target (Feishu and DingTalk)
         "409":
-          description: "`push_target_unverified` or `push_target_unavailable`"
+          description: "Unverified or unavailable target, or concurrent Bot configuration change"
         "502":
           description: "`push_trial_failed`; `outcome` is `rejected`, `not_delivered` or `unknown`"
+  /api/notification-bots/{id}/targets:
+    delete:
+      summary: Unlink a WeCom intelligent bot group
+      description: Queued deliveries retain their original target and cannot be redirected to another group.
+      operationId: unlinkWeComBotGroup
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: string}}
+        - {name: targetId, in: query, required: true, schema: {type: string}}
+      responses:
+        "200":
+          description: Updated Bot
+        "404":
+          description: Bot or target is not bound
+        "409":
+          description: Concurrent Bot configuration change
   /api/notification-bots/{id}/sessions:
     get:
       summary: List selectable notification targets
@@ -6570,6 +6585,7 @@ components:
       required: [botId, events]
       properties:
         botId: {type: string, description: Platform Bot reference from notification_bots_list}
+        targetId: {type: string, description: Verified WeCom group ID. If omitted, use the Bot’s existing default recipient.}
         events: {type: array, maxItems: 3, items: {type: string, enum: [succeeded, failed, waiting]}}
         scope: {type: string, enum: [node, run], description: Run scope supports succeeded and failed only. Scheduled tasks use no scope.}
         template: {type: string, maxLength: 12000, description: Free Markdown with business/output/AI variables}

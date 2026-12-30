@@ -189,6 +189,9 @@
 .bot-session-hl+.bot-session{margin-top:0}
 .bot-session:has(input:checked){border-color:transparent}
 .bot-session>span:nth-child(2){flex:1;min-width:0;overflow-wrap:anywhere}
+.bot-group-row{cursor:default;flex-wrap:wrap}
+.bot-group-row>span:first-child{flex:1;min-width:0;overflow-wrap:anywhere}
+.bot-group-actions{display:flex;gap:4px;flex-shrink:0}
 .bot-session small{display:block;margin-top:3px;color:var(--hui-tertiary)}
 .bot-summary{display:grid;grid-template-columns:96px minmax(0,1fr);gap:8px 12px;align-items:center;max-width:520px;padding:14px;border:1px solid var(--bot-line);border-radius:10px;background:var(--hui-canvas);font-size:13px}
 .bot-summary>.muted{color:var(--hui-tertiary)}

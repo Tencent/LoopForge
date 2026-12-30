@@ -727,9 +727,14 @@ func (r *NotificationsRepo) enqueueOriginNotification(tx *gorm.DB, run domain.Ru
 		values["error"] = lang.Text("请在平台查看运行详情", "View the run in LoopForge.")
 	}
 	key := fmt.Sprintf("origin:%s:%d:%s", run.ID, seq, bot.ID)
-	if bot.Target != nil && bot.Target.ID == target && kind != "run.succeeded" && kind != "run.failed" {
-		// Same Bot and receiver as the LOOP's node reminders: share the key.
-		key = fmt.Sprintf("run:%s:%d:%s", run.ID, seq, bot.ID)
+	if kind != "run.succeeded" && kind != "run.failed" {
+		for _, binding := range domain.WorkflowNotifications(run.WorkflowSnapshot) {
+			receiver := bot.NotificationTarget(binding.TargetID)
+			if binding.BotID == bot.ID && receiver != nil && receiver.ID == target && receiver.Type == targetType {
+				// Same Bot and receiver as the LOOP's node reminders: share the key.
+				key = fmt.Sprintf("run:%s:%d:%s", run.ID, seq, bot.ID)
+			}
+		}
 	}
 	content, source, renderErr := domain.RenderNotification(domain.NotificationBinding{BotID: bot.ID, Events: []string{trigger}, Template: template}, domain.NotificationContext{Language: lang, Values: values, SourceType: "run"})
 	if renderErr != nil {
@@ -793,6 +798,9 @@ func (r *NotificationsRepo) enqueueTaskNotifications(tx *gorm.DB, sourceType, id
 		values := map[string]string{"project": r.notificationProjectName(tx, projectID), "task.name": name, "status": notificationStatus(trigger, lang.Text("任务", "Task"), lang), "error": errorText, "issue.title": lang.Text("未关联需求", "No linked requirement")}
 		item := domain.NotificationDelivery{ProjectID: projectID, BotID: binding.BotID, EventType: trigger, SourceType: sourceType, SourceID: id, SourceName: name}
 		key := fmt.Sprintf("%s:%s:%d:%s:%s", sourceType, id, at.UTC().UnixMilli(), trigger, binding.BotID)
+		if binding.TargetID != "" {
+			key += fmt.Sprintf(":group:%q", binding.TargetID)
+		}
 		context := domain.NotificationContext{Language: lang, Values: values, Result: result, Fallback: name + lang.Text("：", ": ") + values["status"] + lang.Text("。请在平台查看详情。", ". View the execution in LoopForge."), SourceType: sourceType}
 		if err := r.enqueueNotification(tx, key, binding, context, item, time.Time{}); err != nil {
 			return err
@@ -834,13 +842,19 @@ func (r *NotificationsRepo) enqueueNotification(tx *gorm.DB, key string, binding
 	if err := json.Unmarshal(row.Payload, &bot); err != nil {
 		return err
 	}
-	if !bot.Enabled || bot.Target == nil || bot.ProjectID != item.ProjectID {
+	if !bot.Enabled || bot.ProjectID != item.ProjectID {
+		return nil
+	}
+	target := bot.NotificationTarget(binding.TargetID)
+	if target == nil && binding.TargetID == "" {
 		return nil
 	}
 	item.ID = hexSHA256(key)
-	item.TargetID = bot.Target.ID
-	item.TargetName = bot.Target.Name
-	item.TargetType = bot.Target.Type
+	if target != nil {
+		item.TargetID, item.TargetName, item.TargetType = target.ID, target.Name, target.Type
+	} else {
+		item.TargetID, item.TargetName, item.TargetType = binding.TargetID, binding.TargetID, "group"
+	}
 	content, source, renderErr := domain.RenderNotification(binding, context)
 	item.WaitingPolicy = binding.WaitingPolicy
 	if item.WaitingPolicy == "" {
@@ -867,6 +881,10 @@ func (r *NotificationsRepo) enqueueNotification(tx *gorm.DB, key string, binding
 		item.LastError = renderErr.Error()
 		item.ContentSource = "invalid"
 	}
+	if target == nil {
+		item.Status = "target_unavailable"
+		item.LastError = "所选接收群已解绑或未通过试发验证"
+	}
 	if item.Status == "pending" && item.SourceType == "run" && item.NodeID == "" && item.EventType == "succeeded" && domain.NotificationUsesAI(binding) {
 		request, err := json.Marshal(domain.NotificationReportRequest{Binding: binding, Context: context})
 		if err != nil {
@@ -888,14 +906,14 @@ func (r *NotificationsRepo) ValidateNotificationBindings(projectID string, bindi
 }
 func (r *NotificationsRepo) validateNotificationBindings(db *gorm.DB, projectID string, bindings []domain.NotificationBinding, task bool) error {
 	if len(bindings) > 3 {
-		return fmt.Errorf("最多配置 3 个通知 Bot")
+		return fmt.Errorf("最多配置 3 条通知")
 	}
-	seen := map[string]bool{}
+	type recipient struct{ botID, targetID string }
+	seen := map[recipient]bool{}
 	for _, binding := range bindings {
-		if binding.BotID == "" || seen[binding.BotID] {
-			return fmt.Errorf("通知 Bot 不能为空或重复")
+		if binding.BotID == "" {
+			return fmt.Errorf("通知 Bot 不能为空")
 		}
-		seen[binding.BotID] = true
 		if err := domain.ValidateNotificationBinding(binding); err != nil {
 			return err
 		}
@@ -911,9 +929,18 @@ func (r *NotificationsRepo) validateNotificationBindings(db *gorm.DB, projectID 
 		if err != nil || bot.ProjectID != projectID {
 			return fmt.Errorf("通知 Bot 不属于当前项目")
 		}
-		if bot.Target == nil {
-			return fmt.Errorf("请先为通知 Bot 绑定接收会话")
+		target := bot.NotificationTarget(binding.TargetID)
+		if target == nil {
+			if binding.TargetID != "" {
+				return fmt.Errorf("接收群不属于该 Bot，或尚未通过试发验证")
+			}
+			return fmt.Errorf("请为通知 Bot 选择已验证的接收群，或绑定接收会话")
 		}
+		key := recipient{bot.ID, target.ID}
+		if seen[key] {
+			return fmt.Errorf("同一个 Bot 的接收会话不能重复")
+		}
+		seen[key] = true
 		if binding.Mentions != nil && !binding.Mentions.Empty() && !bot.IsWebhook() {
 			return fmt.Errorf("只有企业微信群机器人可以在通知里提醒成员")
 		}

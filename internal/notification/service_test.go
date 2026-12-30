@@ -14,6 +14,7 @@ type fakeProvider struct {
 	chats      []domain.BotChat
 	err        error
 	sent       int
+	targets    []string
 	content    string
 	onSessions func()
 }
@@ -24,7 +25,8 @@ func (f *fakeProvider) Sessions(context.Context, string, string) ([]domain.BotCh
 	}
 	return f.chats, f.err
 }
-func (f *fakeProvider) Send(_ context.Context, _, _, _, content string) error {
+func (f *fakeProvider) Send(_ context.Context, _, _, target, content string) error {
+	f.targets = append(f.targets, target)
 	f.sent++
 	f.content = content
 	return f.err
@@ -580,4 +582,118 @@ func TestWeComNodeQuestionIsSentAsText(t *testing.T) {
 		!strings.Contains(post.Content, "问题：登录要不要支持邮箱？") {
 		t.Fatalf("origin post = %+v %v", post, err)
 	}
+}
+
+func TestWeComGroupNotificationsPinRecipients(t *testing.T) {
+	svc, provider, bot, run := serviceFixture(t)
+	now := time.Now().UTC()
+	provider.chats = append(provider.chats,
+		domain.BotChat{ID: "A", Name: "日报群", Type: "group", VerifiedAt: &now},
+		domain.BotChat{ID: "B", Name: "发布群", Type: "group", VerifiedAt: &now})
+	bot.GroupTargets = append([]domain.BotChat(nil), provider.chats[1:]...)
+	if err := svc.Store.SaveNotificationBot(bot, ""); err != nil {
+		t.Fatal(err)
+	}
+
+	job := domain.ScheduleJob{ID: "job-wecom-groups", ProjectID: bot.ProjectID, Name: "日报", SkipDispatch: true,
+		AssistantPrompt: "汇总进展", IntervalSec: 3600, Notifications: []domain.NotificationBinding{
+			{BotID: bot.ID, TargetID: "A", Events: []string{"succeeded"}},
+			{BotID: bot.ID, TargetID: "B", Events: []string{"succeeded"}},
+		}}
+	if err := svc.Store.PutScheduleJob(job); err != nil {
+		t.Fatal(err)
+	}
+	job.LastRunAt, job.LastStatus = now, "running"
+	if err := svc.Store.PutScheduleJob(job); err != nil {
+		t.Fatal(err)
+	}
+	job.LastStatus = "success"
+	if err := svc.Store.PutScheduleJob(job); err != nil {
+		t.Fatal(err)
+	}
+	job.Notifications = job.Notifications[:1]
+	if err := svc.Store.PutScheduleJob(job); err != nil {
+		t.Fatal(err)
+	}
+
+	// Explicit LOOP groups apply to node reminders as well as completion reports.
+	run.ID = "wecom-group-run"
+	run.WorkflowSnapshot.Notifications = []domain.NotificationBinding{{BotID: bot.ID, TargetID: "B"}}
+	if err := svc.Store.PutRun(run); err != nil {
+		t.Fatal(err)
+	}
+	items, err := svc.Store.NotificationDeliveries(bot.ProjectID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	scheduled := map[string]domain.NotificationDelivery{}
+	for _, item := range items {
+		if item.SourceID == job.ID {
+			scheduled[item.TargetID] = item
+		}
+		if item.RunID == run.ID && item.TargetID != "B" {
+			t.Fatalf("LOOP reminder went to %q", item.TargetID)
+		}
+	}
+	if len(scheduled) != 2 || scheduled["A"].TargetName != "日报群" || scheduled["B"].TargetName != "发布群" {
+		t.Fatalf("scheduled recipients: %+v", scheduled)
+	}
+
+	// A provider error makes A retryable while the same Bot delivers to B.
+	provider.chats = []domain.BotChat{*bot.Target, bot.GroupTargets[1]}
+	for {
+		processed, err := svc.ProcessOne(context.Background())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !processed {
+			break
+		}
+	}
+	a, err := svc.Store.NotificationDelivery(scheduled["A"].ID)
+	if err != nil || a.Status != "target_unavailable" || a.TargetID != "A" {
+		t.Fatalf("original target lost: %+v, %v", a, err)
+	}
+	if got := strings.Join(provider.targets, ","); strings.Count(got, "B") != 2 || strings.Contains(got, "A") || !strings.Contains(got, "chat") {
+		t.Fatalf("expected legacy chat and two B deliveries, got %q", got)
+	}
+
+	// The provider can see A again, but someone unlinked it in LoopForge.
+	provider.chats = append(provider.chats, bot.GroupTargets[0])
+	bot.GroupTargets = bot.GroupTargets[1:]
+	if err := svc.Store.SaveNotificationBot(bot, ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.Store.RetryNotification(bot.ProjectID, a.ID); err != nil {
+		t.Fatal(err)
+	}
+	before := provider.sent
+	processed, err := svc.ProcessOne(context.Background())
+	if err != nil || !processed || provider.sent != before {
+		t.Fatalf("retry changed recipient: sent=%d before=%d, %v", provider.sent, before, err)
+	}
+	a, err = svc.Store.NotificationDelivery(a.ID)
+	if err != nil || a.Status != "target_unavailable" || a.TargetID != "A" || !strings.Contains(a.LastError, "解绑") {
+		t.Fatalf("missing unlinked reason: %+v, %v", a, err)
+	}
+	job.LastRunAt, job.LastStatus = now.Add(time.Second), "running"
+	if err := svc.Store.PutScheduleJob(job); err != nil {
+		t.Fatalf("unlinked recipient prevented the job from running: %v", err)
+	}
+	job.LastStatus = "success"
+	if err := svc.Store.PutScheduleJob(job); err != nil {
+		t.Fatal(err)
+	}
+	items, err = svc.Store.NotificationDeliveries(bot.ProjectID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, item := range items {
+		if item.SourceID == job.ID && item.ID != a.ID && item.TargetID == "A" &&
+			item.Status == "target_unavailable" && strings.Contains(item.LastError, "解绑") {
+			return
+		}
+	}
+	t.Fatal("no unavailable-target record for the next occurrence")
+
 }

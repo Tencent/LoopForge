@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"sort"
 	"strings"
@@ -683,7 +684,9 @@ func (r *AssistantRepo) PutAssistantTask(userID int64, v domain.AssistantTask) e
 		} else if err != gorm.ErrRecordNotFound {
 			return err
 		}
-		if !(prior.LastStatus == "running" && v.LastStatus != "running") {
+		// Unlinking a group must not prevent the scheduled work from running.
+		bindingsChanged := prior.ProjectID != v.ProjectID || !reflect.DeepEqual(prior.Notifications, v.Notifications)
+		if bindingsChanged && !(prior.LastStatus == "running" && v.LastStatus != "running") {
 			if err := r.notifications.validateNotificationBindings(tx, v.ProjectID, v.Notifications, true); err != nil {
 				return err
 			}
