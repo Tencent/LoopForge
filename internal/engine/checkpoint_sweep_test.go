@@ -13,8 +13,11 @@ import (
 func TestCheckpointSweepSkipsSettledHistory(t *testing.T) {
 	e, s := newRecoveryEngine(t)
 	now := time.Now().UTC()
-	for _, id := range []string{"old", "live", "restoring"} {
+	for _, id := range []string{"old", "succeeded", "cancelled", "live", "restoring"} {
 		run := domain.Run{ID: id, Status: "failed", AdmissionState: "released", UpdatedAt: now, WorkspaceCleanedAt: now}
+		if id == "succeeded" || id == "cancelled" {
+			run.Status = id
+		}
 		if id == "live" {
 			run.WorkspaceCleanedAt = time.Time{}
 			run.Status = "running"
@@ -34,7 +37,7 @@ func TestCheckpointSweepSkipsSettledHistory(t *testing.T) {
 
 	var nodeQueries int
 	if err := s.DB.Callback().Query().Before("gorm:query").Register("test:count_checkpoint_reads", func(tx *gorm.DB) {
-		if tx.Statement.Table == "run_nodes" {
+		if tx.Statement.Table == "run_nodes" || tx.Statement.Table == "run_events" || tx.Statement.Table == "run_artifacts" {
 			nodeQueries++
 		}
 	}); err != nil {
@@ -46,7 +49,7 @@ func TestCheckpointSweepSkipsSettledHistory(t *testing.T) {
 	}
 	nodeQueries = 0
 	live := e.liveSandboxRunIDs()
-	if !slices.Contains(live, "live") || !slices.Contains(live, "restoring") || slices.Contains(live, "old") || nodeQueries != 0 {
+	if !slices.Contains(live, "live") || !slices.Contains(live, "restoring") || slices.Contains(live, "old") || slices.Contains(live, "succeeded") || slices.Contains(live, "cancelled") || nodeQueries != 0 {
 		t.Fatalf("live IDs %v, node queries %d", live, nodeQueries)
 	}
 }
@@ -81,5 +84,30 @@ func TestCheckpointSweepRetriesMissingAndFailedRunnerCleanup(t *testing.T) {
 		if run, ok := s.RunState(id); !ok || run.WorkspaceCleanedAt.IsZero() != (id != "done") {
 			t.Errorf("%s cleanup marker = %v, found = %v", id, run.WorkspaceCleanedAt, ok)
 		}
+	}
+}
+
+func TestCleanedTerminalCheckpointsDoNotLoadNodes(t *testing.T) {
+	e, s := newRecoveryEngine(t)
+	now := time.Now().UTC()
+	for _, status := range []string{"succeeded", "cancelled"} {
+		if err := s.PutRun(domain.Run{ID: status, Status: status, WorkspaceCleanedAt: now, AdmissionState: "released"}); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.DB.Create(&repo.WorkspaceCheckpoint{RunID: status, LastUsedAt: now, SavedAt: &now}).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := s.DB.Callback().Query().Before("gorm:query").Register("test:no_terminal_detail_reads", func(tx *gorm.DB) {
+		switch tx.Statement.Table {
+		case "run_nodes", "run_events", "run_artifacts":
+			t.Errorf("unexpected detail read: %s", tx.Statement.Table)
+		}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	e.reconcileTerminalWorkspaceCleanup()
+	if ids := e.liveSandboxRunIDs(); len(ids) != 0 {
+		t.Fatalf("cleaned terminal checkpoints remain live: %v", ids)
 	}
 }

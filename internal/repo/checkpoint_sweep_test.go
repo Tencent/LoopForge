@@ -59,6 +59,16 @@ func TestCheckpointSweepProjectsOnlyCandidates(t *testing.T) {
 	if len(recorder.queries) != 1 || strings.Contains(recorder.queries[0], "SELECT *") {
 		t.Fatalf("unexpected checkpoint inventory queries: %v", recorder.queries)
 	}
+	recorder.queries = nil
+	uncleaned := s.UncleanedCheckpointWorkspaceRunIDs()
+	if len(recorder.queries) != 1 || strings.Contains(recorder.queries[0], "SELECT *") {
+		t.Fatalf("unexpected uncleaned checkpoint queries: %v", recorder.queries)
+	}
+	for _, name := range []string{"active", "cleaned", "missing", "done", "retry"} {
+		if slices.Contains(uncleaned, prefix+name) != (name == "active") {
+			t.Errorf("uncleaned candidate %q: %v", name, uncleaned)
+		}
+	}
 	for _, name := range []string{"active", "cleaned", "missing", "done", "retry"} {
 		if want := name != "cleaned" && name != "done"; slices.Contains(ids, prefix+name) != want {
 			t.Errorf("candidate %q, want included=%t", name, want)

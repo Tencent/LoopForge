@@ -121,10 +121,13 @@ func (e *Engine) reconcileTerminalWorkspaceCleanup() {
 	for _, run := range e.repo.TerminalWorkspaceCleanupRuns() {
 		visit(run)
 	}
-	for _, id := range e.repo.CheckpointWorkspaceRunIDs() {
+	for _, id := range e.repo.UncleanedCheckpointWorkspaceRunIDs() {
 		visit(domain.Run{ID: id})
 	}
 	for _, run := range e.repo.IdleReclaimableSOPRuns(now.Add(-ConversationWorkspaceIdleTimeout())) {
+		visit(run)
+	}
+	for _, run := range e.repo.CleanedCheckpointWorkspaceCleanupRuns() {
 		visit(run)
 	}
 	for _, run := range e.repo.CleanedSOPRunsHoldingAdmission() {

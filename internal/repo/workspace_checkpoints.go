@@ -440,11 +440,44 @@ func (r *RunsRepo) RestoreCheckpointWorkspaceBinding(runID, token, host, root st
 	})
 }
 
+// UncleanedCheckpointWorkspaceRunIDs projects only checkpoints whose workspace
+// still needs attention. Settled history must not trigger per-run node loads.
+func (r *RunsRepo) UncleanedCheckpointWorkspaceRunIDs() []string {
+	var ids []string
+	r.DB.Table("run_workspace_checkpoints").
+		Joins("JOIN runs ON runs.id = run_workspace_checkpoints.run_id").
+		Where("runs.workspace_cleaned_at IS NULL").
+		Pluck("run_workspace_checkpoints.run_id", &ids)
+	return ids
+}
+
+// CleanedCheckpointWorkspaceCleanupRuns preserves repair of missing Runner
+// cleanup tasks after a crash, without loading nodes for settled checkpoints.
+func (r *RunsRepo) CleanedCheckpointWorkspaceCleanupRuns() []domain.Run {
+	var rows []runRow
+	if err := r.checkpointWorkspaceCleanupQuery().Where("runs.workspace_cleaned_at IS NOT NULL").Select("runs.*").Scan(&rows).Error; err != nil {
+		return nil
+	}
+	runs := make([]domain.Run, 0, len(rows))
+	for _, row := range rows {
+		runs = append(runs, runFromRow(row))
+	}
+	return runs
+}
+
 // CheckpointWorkspaceRunIDs limits the cleanup sweep to outstanding work.
 // A settled checkpoint can still need repair if the Runner cleanup failed,
 // or the process exited between marking the workspace and queuing the task.
 // The engine rechecks the actual task and Runner before resetting a marker.
 func (r *RunsRepo) CheckpointWorkspaceRunIDs() []string {
+	var ids []string
+	if err := r.checkpointWorkspaceCleanupQuery().Pluck("cp.run_id", &ids).Error; err != nil {
+		return nil
+	}
+	return ids
+}
+
+func (r *RunsRepo) checkpointWorkspaceCleanupQuery() *gorm.DB {
 	taskID := "'rt-cleanup-' || runs.id"
 	if r.isMySQL() {
 		taskID = "CONCAT('rt-cleanup-', runs.id)"
@@ -456,17 +489,11 @@ func (r *RunsRepo) CheckpointWorkspaceRunIDs() []string {
 	// default-runner lookup enforces ownership and ignores cloud targets.
 	missing := "cleanup.id IS NULL AND ((" + mode + " = ? AND " + runner + " IN (SELECT id FROM runners)) OR " +
 		"(COALESCE(" + mode + ", '') = '' AND " + user + " IN (SELECT user_id FROM user_runner_prefs)))"
-	var ids []string
-	err := r.DB.Table("run_workspace_checkpoints AS cp").
+	return r.DB.Table("run_workspace_checkpoints AS cp").
 		Joins("JOIN runs ON runs.id = cp.run_id").
 		Joins("LEFT JOIN runner_tasks AS cleanup ON cleanup.id = "+taskID).
 		Where("runs.workspace_cleaned_at IS NULL OR cleanup.status IN ? OR ("+missing+")",
-			[]string{domain.RunnerTaskFailed, domain.RunnerTaskCanceled}, domain.ExecutionModeRunner).
-		Pluck("cp.run_id", &ids).Error
-	if err != nil {
-		return nil
-	}
-	return ids
+			[]string{domain.RunnerTaskFailed, domain.RunnerTaskCanceled}, domain.ExecutionModeRunner)
 }
 
 func (r *RunsRepo) SaveWorkspaceCheckpoint(runID, token string, now time.Time, archive []byte) error {
