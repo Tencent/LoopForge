@@ -17,6 +17,7 @@ import (
 //	  {"op":"update_node","id":"impl","set":{"prompt":"…"}},
 //	  {"op":"remove_node","id":"old"},
 //	  {"op":"add_edge","source":"impl","target":"review"},
+//	  {"op":"update_edge","id":"e1","set":{"target":"review"}},
 //	  {"op":"remove_edge","source":"a","target":"b"},
 //	  {"op":"update_workflow","set":{"name":"…","description":"…"}}]}}
 type sopDesignerOperation struct {
@@ -218,6 +219,47 @@ func applySOPDesignerOperations(canvas json.RawMessage, body map[string]json.Raw
 				when = "success"
 			}
 			edges = append(edges, map[string]any{"id": sopDesignerEdgeID(edges, op.Source, op.Target), "source": op.Source, "target": op.Target, "when": when})
+		case "update_edge":
+			// Keep the edge ID and any existing guard when rewiring a step.
+			if op.ID == "" || len(op.Set) == 0 {
+				return nil, fail("修改连线需要 id 和非空的 set")
+			}
+			at := edgeIndex(op)
+			if at < 0 {
+				return nil, fail("连线 %s 不存在", op.ID)
+			}
+			edge := edges[at]
+			for key, value := range op.Set {
+				switch key {
+				case "source", "target":
+					endpoint, ok := value.(string)
+					if !ok || indexOf(strings.TrimSpace(endpoint)) < 0 {
+						return nil, fail("连线 %s 的 %s 必须是已有节点 id", op.ID, key)
+					}
+					edge[key] = strings.TrimSpace(endpoint)
+				case "condition":
+					guard, ok := value.(map[string]any)
+					if !ok || (guard["type"] != "route" && guard["type"] != "artifact") {
+						return nil, fail("连线条件必须是 route 或 artifact，请在画布中确认清除条件")
+					}
+					edge[key] = guard
+				default:
+					return nil, fail("不能用 update_edge 修改 %s", key)
+				}
+			}
+			source, _ := edge["source"].(string)
+			target, _ := edge["target"].(string)
+			if source == "" || target == "" || indexOf(source) < 0 || indexOf(target) < 0 {
+				return nil, fail("连线 %s 的起终点必须是已有节点 id", op.ID)
+			}
+			if source == target {
+				return nil, fail("节点不能连向自己")
+			}
+			for i, other := range edges {
+				if i != at && (other["id"] == op.ID || (other["source"] == source && other["target"] == target)) {
+					return nil, fail("连线 id 或起终点重复")
+				}
+			}
 		case "remove_edge":
 			at := edgeIndex(op)
 			if at < 0 {
@@ -240,7 +282,7 @@ func applySOPDesignerOperations(canvas json.RawMessage, body map[string]json.Raw
 				}
 			}
 		default:
-			return nil, fail("未知操作，可用 add_node、update_node、remove_node、add_edge、remove_edge、update_workflow")
+			return nil, fail("未知操作，可用 add_node、update_node、remove_node、add_edge、update_edge、remove_edge、update_workflow")
 		}
 	}
 	wf["nodes"], wf["edges"] = nodes, edges

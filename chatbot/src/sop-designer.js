@@ -18,6 +18,7 @@ export const BEGIN = "agentflow-sop-designer-begin"; // {requestId}
 export const DRAFT = "agentflow-sop-designer-draft"; // {buffer}
 export const REPLY = "agentflow-sop-designer-reply"; // {generationId, message, draft}
 export const END = "agentflow-sop-designer-end"; // {error}
+export const REQUEST_DELETE = "agentflow-sop-designer-request-delete";
 export const CONFIGURE_ROLE = "agentflow-sop-designer-role";
 export const PLACE = "agentflow-sop-designer-place"; // {draft}
 export const RESET = "agentflow-sop-designer-reset";
@@ -37,6 +38,12 @@ export function scenarioPage(page, size = 4) {
   const pages = Math.ceil(SCENARIOS.length / size);
   const start = (((page % pages) + pages) % pages) * size;
   return SCENARIOS.slice(start, start + size);
+}
+
+// Only an explicit submission from the composer can open the native dialog.
+// Never infer a destructive action from a model response or a saved message.
+export function isDeleteWorkflowRequest(text) {
+  return /^(?:\/delete|(?:请)?(?:帮我)?删除(?:当前|这个|这条)(?:流程|LOOP|SOP)|delete (?:this|the current) (?:workflow|loop|sop))[。.!！]?$/i.test(text.trim());
 }
 
 export function designerParams(search) {

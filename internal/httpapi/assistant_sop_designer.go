@@ -57,9 +57,11 @@ const assistantSOPDesignerSystemPrompt = `你是 LoopForge LOOP 设计器里的�
   {"op":"update_node","id":"已有节点 id","set":{"name":"…","prompt":"…"}}（只写要改的字段，值为 null 表示删除该字段，不能改 id）
   {"op":"remove_node","id":"…"}（同时删掉它的连线）
   {"op":"add_edge","source":"…","target":"…"}、{"op":"remove_edge","source":"…","target":"…"}
+  {"op":"update_edge","id":"已有连线 id","set":{"target":"新目标节点 id"}}（可改 source、target、condition，未指定的条件原样保留。清除条件请用户在画布中确认。）
   {"op":"update_workflow","set":{"name":"…","description":"…"}}
   例如在「实现」后加一个人工评审：{"tool":"workflows_save","body":{"operations":[{"op":"add_node","node":{"id":"review","name":"人工评审","type":"approval"}},{"op":"add_edge","source":"impl","target":"review"}]}}
   操作有误时平台会退回具体原因，按原因修正后重新提交。
+- 用户要删除整条流程时，不要提交草稿或清空节点。只说明在要删除的流程上发送 /delete，核对名称后由用户确认。删除步骤、连线仍用对应的 remove 操作。
 - 画布为空，或用户明确要求从头新建、重新搭一条、清空画布时，才在 body 里提交完整流程（name、description、nodes、edges），不要用 operations。画布上已有 LOOP 时整体重搭沿用画布的 id（替换这条 LOOP 的流程）；用户明确要另建一条新 LOOP 时才用新 id，新 id 用项目 ID 前缀加语义英文短名（如 <projectId>-bugfix），projectId 填当前项目。
 - id 和 projectId 是保存必填字段。沿用画布的运行沙箱设置：固定环境填 sandboxProfileId；由 Agent 按项目和任务自动选择时填 autoSelectSandbox=true 并清空 sandboxProfileId。用户明确指定固定环境时先用 agentflow__sandboxes_list 确认可用沙箱。
 节点规则：
@@ -283,7 +285,11 @@ func compactSOPDesignerWorkflow(raw json.RawMessage) json.RawMessage {
 		if when == "" {
 			when = "success"
 		}
-		compactEdges = append(compactEdges, map[string]any{"id": edge["id"], "source": edge["source"], "target": edge["target"], "when": when})
+		compact := map[string]any{"id": edge["id"], "source": edge["source"], "target": edge["target"], "when": when}
+		if condition := edge["condition"]; condition != nil {
+			compact["condition"] = condition
+		}
+		compactEdges = append(compactEdges, compact)
 	}
 	out["edges"] = compactEdges
 	data, err := json.Marshal(out)
