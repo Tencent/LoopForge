@@ -224,8 +224,18 @@ func (r *RunsRepo) RunSummariesWithEventsFor(filter domain.AnalyticsFilter, issu
 }
 
 func (r *RunsRepo) runSummariesFor(filter domain.AnalyticsFilter, issueID string) ([]domain.Run, map[string][]domain.RunEvent, error) {
+	headers, err := r.RunSummaryHeadersFor(filter, issueID)
+	if err != nil {
+		return nil, nil, err
+	}
+	return r.HydrateRunSummaries(headers)
+}
+
+// RunSummaryHeadersFor filters and orders the run records before reading any
+// related nodes, artifact counts or timing events.
+func (r *RunsRepo) RunSummaryHeadersFor(filter domain.AnalyticsFilter, issueID string) ([]domain.Run, error) {
 	if filter.ProjectIDs != nil && len(filter.ProjectIDs) == 0 && filter.PersonalOwnerID <= 0 {
-		return []domain.Run{}, nil, nil
+		return []domain.Run{}, nil
 	}
 	q := r.DB
 	if filter.ProjectIDs != nil {
@@ -273,7 +283,7 @@ func (r *RunsRepo) runSummariesFor(filter domain.AnalyticsFilter, issueID string
 	// preserves newest-first ordering and its ID tie-breaker without a
 	// MySQL filesort over JSON/TEXT columns or a second header fetch.
 	if err := q.Select("id", "kind", "workflow_id", "status", "admission_state", "queue_entered_at", "quota_exempt", "cancel_requested", "pause_requested", "human_context", "revision", "SUBSTR(input, 1, 500) AS input", "repository", "repositories", snapshotExpr, "execution_context", "usage_json", "tool_calls", "telemetry_sequence", "log_sequence", "owner_instance_id", "lease_until", "execution_generation", "workspace_host", "workspace_root", "workspace_cleaned_at", "created_at", "updated_at").Find(&rows).Error; err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	candidates := make([]domain.Run, 0, len(rows))
 	for _, row := range rows {
@@ -299,15 +309,26 @@ func (r *RunsRepo) runSummariesFor(filter domain.AnalyticsFilter, issueID string
 	if strings.TrimSpace(filter.UserID) != "" {
 		candidates = r.filterRunsByResponsibleUser(candidates, filter.UserID)
 	}
+	sort.Slice(candidates, func(i, j int) bool {
+		if candidates[i].CreatedAt.Equal(candidates[j].CreatedAt) {
+			return candidates[i].ID > candidates[j].ID
+		}
+		return candidates[i].CreatedAt.After(candidates[j].CreatedAt)
+	})
+	if len(candidates) == 0 && strings.TrimSpace(filter.ProjectID) == "" {
+		return nil, nil
+	}
+	return candidates, nil
+}
+
+// HydrateRunSummaries attaches list-safe details to runs in their input order.
+func (r *RunsRepo) HydrateRunSummaries(candidates []domain.Run) ([]domain.Run, map[string][]domain.RunEvent, error) {
+	if len(candidates) == 0 {
+		return candidates, nil, nil
+	}
 	ids := make([]string, 0, len(candidates))
 	for _, run := range candidates {
 		ids = append(ids, run.ID)
-	}
-	if len(ids) == 0 {
-		if strings.TrimSpace(filter.ProjectID) != "" {
-			return []domain.Run{}, nil, nil
-		}
-		return nil, nil, nil
 	}
 	nodes, err := r.runNodeSummaries(ids)
 	if err != nil {
@@ -341,17 +362,6 @@ func (r *RunsRepo) runSummariesFor(filter domain.AnalyticsFilter, issueID string
 		run.ArtifactCount = artifactCounts[run.ID]
 		timing := domain.ComputeRunTiming(*run, timingEvents[run.ID], now)
 		run.Timing = &timing
-	}
-	sort.Slice(out, func(i, j int) bool {
-		if out[i].CreatedAt.Equal(out[j].CreatedAt) {
-			return out[i].ID > out[j].ID
-		}
-		return out[i].CreatedAt.After(out[j].CreatedAt)
-	})
-	if len(out) == 0 {
-		// 与 master 的 database/sql 实现保持同一 wire 行为：空结果序列化为
-		// null 而非 []（nil slice 语义）。
-		return nil, nil, nil
 	}
 	return out, timingEvents, nil
 }
