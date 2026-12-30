@@ -313,7 +313,7 @@ func devServerRequestHeader(r *http.Request, prefix string, port int) map[string
 
 // devServerRewriteVersion tags the ETags of rewritten responses: a cached
 // copy rewritten by an older gateway must not be revalidated as current.
-const devServerRewriteVersion = "-af1"
+const devServerRewriteVersion = "-af3"
 
 func devServerETag(etag string) string {
 	if strings.HasSuffix(etag, `"`) {
@@ -443,6 +443,8 @@ func rewriteDevServerCookie(raw, prefix string) string {
 	return strings.Join(out, "; ")
 }
 
+var devServerSizeError = regexp.MustCompile(`^响应超过 ([0-9]+) MB，预览暂不支持$`)
+
 var devServerPortError = regexp.MustCompile(`^端口 ([0-9]+) (上没有正在监听的开发服务器|的开发服务器响应超时)$`)
 
 func devServerErrorMessage(lang locale.Language, message string, status int) string {
@@ -469,7 +471,15 @@ func devServerErrorMessage(lang locale.Language, message string, status int) str
 
 func devServerFail(c *gin.Context, status int, message string, retry bool) {
 	lang := locale.Request(c.Request)
-	message = devServerErrorMessage(lang, message, status)
+	if match := devServerSizeError.FindStringSubmatch(message); match != nil {
+		// A failed subresource's body is not visible to the user. Expose the
+		// reason to the same-origin frame via the Resource Timing API.
+		c.Header("Server-Timing", "af-preview-too-large")
+		retry = false
+		message = lang.Text("响应超过 "+match[1]+" MiB，请切换到 Agent 浏览器画面", "Response exceeds "+match[1]+" MiB. Switch to Agent Browser.")
+	} else {
+		message = devServerErrorMessage(lang, message, status)
+	}
 	c.Header("Content-Language", lang.Text("zh-CN", "en"))
 	c.Header("Cache-Control", "no-store")
 	if !devServerNavigation(c.Request) {

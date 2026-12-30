@@ -54,10 +54,10 @@ func ScrubWorkspaceGitSecrets(ctx context.Context, homes []string, workspace str
 		}
 	}
 	if strings.TrimSpace(workspace) != "" {
-		for _, checkout := range gitwork.Checkouts(ctx, workspace) {
-			config := filepath.Join(workspace, filepath.FromSlash(checkout.Dir), ".git", "config")
+		for _, checkout := range gitwork.CheckoutPaths(ctx, workspace) {
+			config := filepath.Join(workspace, filepath.FromSlash(checkout), ".git", "config")
 			for _, key := range scrubGitConfigFile(ctx, workspace, config) {
-				cleaned = append(cleaned, path.Join(checkout.Dir, ".git/config")+" "+key)
+				cleaned = append(cleaned, path.Join(checkout, ".git/config")+" "+key)
 			}
 		}
 	}

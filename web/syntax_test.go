@@ -985,6 +985,10 @@ global.state = {
 };
 eval(code.slice(code.indexOf('function runContext(r){'), code.indexOf('function taskTriggerInfo(')));
 eval(code.slice(code.indexOf('function runProjectId(r){'), code.indexOf('function preferredWorkflow(')));
+eval(code.slice(code.indexOf('function waitingNodeId('), code.indexOf('function turnsExhausted(')));
+eval(code.slice(code.indexOf('function approvalKey('), code.indexOf('function approvalSelection(')));
+eval(code.slice(code.indexOf('function runIssueLink('), code.indexOf('function gongfengIssueClosed(')));
+eval(code.slice(code.indexOf('function approvalGroups('), code.indexOf('function approvalGroupHTML(')));
 eval(code.slice(code.indexOf('function approvalItems(){'), code.indexOf('async function cancelRunFlow(')));
 assert.deepEqual(approvalItems().map(r => r.id), ['run-gslb']);
 state.projectFilter = 'platform';
@@ -1391,12 +1395,8 @@ assert.equal(state.obsUserFilter, '7');
 state.obsUserFilterReady=false;state.obsUserFilter='';state.obsScope='project';
 ensureObsUserFilter();
 assert.equal(state.obsUserFilter, '', 'project dimension must not default to current user');
-assert.ok(code.includes("api('/api/analytics'+analyticsQuery"));
-assert.ok(code.includes("obsScope()==='user'&&state.obsUserFilter"));
-assert.ok(code.includes('grain='));
-assert.ok(code.includes('crossProject'));
 assert.ok(!code.includes('function obsQuality('));
-eval(code.slice(code.indexOf('function obsTrendGrain(){'), code.indexOf('function ensureObsUserFilter')));
+eval(code.slice(code.indexOf('function obsScope(){'), code.indexOf('function ensureObsUserFilter')));
 function formatTokens(n){return String(n)}
 function escapeHTML(s){return String(s)}
 function lfT(zh){return zh}
@@ -1426,7 +1426,32 @@ const scoped=obsScopedView();
 assert.equal(scoped.total, 1);
 assert.equal(scoped.tokens, 100);
 assert.equal(scoped.demo.humanInterventions, 0);
-assert.ok(!code.slice(code.indexOf('async function refreshObs(){'), code.indexOf('function runCost(')).includes("api('/api/runs"));
+// Exercise the request rather than matching the spelling of the export call.
+const requests=[];
+function api(path){requests.push(new URL(path,'http://localhost'));return {}}
+function projectQuery(){return '?projectId=project-a'}
+function obsTimeZone(){return 'UTC'}
+function renderObservability(){}
+const loader=code.slice(code.indexOf('function obsAnalyticsContext('),code.indexOf('function obsUserName(id){'));
+(async()=>{
+  state.obsTab='overview';state.obsTrendGrain='week';
+  const across=new URLSearchParams(eval(loader+'\nanalyticsQuery({crossProject:true})'));
+  assert.equal(across.has('projectId'),false);
+  assert.equal(across.has('dashboard'),false);
+  await eval(loader+'\nrefreshObs()');
+  state.obsScope='user';state.obsUserFilter='7';state.obsTab='delivery';
+  await eval(loader+'\nrefreshObs()');
+  assert.deepEqual(requests.map(r=>r.pathname),['/api/analytics','/api/analytics']);
+  const [overview,delivery]=requests.map(r=>r.searchParams);
+  assert.equal(overview.get('projectId'),'project-a');
+  assert.equal(overview.get('scope'),'overview');
+  assert.equal(overview.get('dashboard'),'1');
+  assert.equal(overview.get('grain'),'week');
+  assert.equal(overview.has('userId'),false);
+  assert.equal(delivery.has('projectId'),false);
+  assert.equal(delivery.has('scope'),false);
+  assert.equal(delivery.get('userId'),'7');
+})().catch(error=>{console.error(error);process.exitCode=1});
 `
 	out, err := exec.Command(node, "-e", script).CombinedOutput()
 	if err != nil {
@@ -2532,6 +2557,7 @@ eval(code.slice(code.indexOf('function waitingNodeId('), code.indexOf('function 
 eval(code.slice(code.indexOf('function runAcceptsApproval('), code.indexOf('function runRecoveryGuidance(')));
 eval(code.slice(code.indexOf('function restoredSOPResumeNode('), code.indexOf('function approvalCalloutHTML(')));
 eval(code.slice(code.indexOf('function approvalStatusBadgeHTML('), code.indexOf('function closeApprovalMoreMenus(')));
+eval(code.slice(code.indexOf('function runIssueLink('), code.indexOf('function gongfengIssueClosed(')));
 eval(code.slice(code.indexOf('function issueKeyFor('), code.indexOf('function issueMatchesQuery(')));
 const between = (html, from, to) => html.slice(html.indexOf(from), html.indexOf(to, html.indexOf(from)));
 const node = {id:'gate', name:'confirm-brief', type:'agent'};
@@ -2808,21 +2834,12 @@ func TestApprovalBadgeRefreshesOutsideApprovals(t *testing.T) {
 	if !strings.Contains(read("app.js"), "switchView(view);\n  settleBootLoader();\n  if(!['approvals','issues','runs','sops'].includes(state.currentView))preloadApprovalBadge();") {
 		t.Fatal("boot must preload the approval badge when the first view does not fetch runs")
 	}
-	if !strings.Contains(read("app/approvals.js"), "async function preloadApprovalBadge(){try{const runs=await api('/api/runs',{silent:true});") {
-		t.Fatal("preloadApprovalBadge must fetch /api/runs silently")
-	}
+	// approval_badge_test.js checks the silent requests and failure handling.
+	// webtest/tests/approval-issue.test.mjs exercises the badge on boot and both list views.
 	issues := strings.Join(strings.Fields(read("app/issues.js")), "")
 	for _, want := range []string{"if(!applyIssueSnapshot(ticket,{issues,tasks,runs}))return;updateApprovalBadge();", "refreshIssuesPending=null;renderIssues()"} {
 		if !strings.Contains(issues, want) {
 			t.Fatalf("app/issues.js must refresh the approval badge and requirements after loading runs: missing %q", want)
-		}
-	}
-	for file, want := range map[string]string{
-		"app/runs.js": "state.data.runs=list;updateApprovalBadge();renderRuns();",
-		"app/sops.js": "state.data.runs=runs;updateApprovalBadge();renderSOPCatalog()",
-	} {
-		if !strings.Contains(strings.Join(strings.Fields(read(file)), ""), want) {
-			t.Fatalf("%s must refresh the approval badge after loading runs: missing %q", file, want)
 		}
 	}
 }

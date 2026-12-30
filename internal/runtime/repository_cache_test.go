@@ -60,7 +60,7 @@ func TestSeatbeltHidesRepositoryCache(t *testing.T) {
 	if err := os.WriteFile(fixture, []byte("repository cache fixture"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	profile, err := seatbeltProfileCommand(workspace, SandboxRequirements{})
+	profile, err := seatbeltProfileCommand(workspace, SandboxRequirements{}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

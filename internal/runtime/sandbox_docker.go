@@ -103,7 +103,9 @@ func removeDockerWorkspaceContainers(ctx context.Context, container string) erro
 }
 
 func removeDockerContainer(ctx context.Context, name string) error {
-	out, err := exec.CommandContext(ctx, "docker", "rm", "-f", name).CombinedOutput()
+	// Docker allocates anonymous volumes for Dockerfile VOLUME declarations.
+	// Remove those with their container so old sandboxes do not leave them behind.
+	out, err := exec.CommandContext(ctx, "docker", "rm", "-f", "-v", name).CombinedOutput()
 	if err != nil && !dockerObjectGone(string(out), err) {
 		return fmt.Errorf("remove Docker container %s: %w: %s", name, err, strings.TrimSpace(string(out)))
 	}
@@ -184,6 +186,10 @@ func (s *dockerSandbox) Exec(ctx context.Context, command CommandSpec, sink Even
 }
 
 func (s *dockerSandbox) execOnce(ctx context.Context, command CommandSpec, sink EventSink) (out string, err error) {
+	if command.runnerDockerExit != nil {
+		// A cwd recovery can retry execOnce in a new container.
+		*command.runnerDockerExit = ""
+	}
 	command, err = sandboxCommandEnvironment(ctx, command, s.profile.Environment)
 	if err != nil {
 		return "", fmt.Errorf("%w: %w", errProcessNotStarted, err)
@@ -233,12 +239,25 @@ func (s *dockerSandbox) execOnce(ctx context.Context, command CommandSpec, sink 
 	args = append(args, toolchain...)
 	args = append(args, s.name)
 	argv := dockerProcessArgv(command)
-	processFile := ""
-	if command.OwnProcessGroup && (s.requirements.ConversationRoot != "" || len(toolchain) > 0) {
+	supervise := s.requirements.ConversationRoot != "" || len(toolchain) > 0
+	// Canceling docker exec alone leaves a push running inside the container.
+	// A mounted toolchain may be unusable on a minimal image (e.g. musl).
+	managedPush := command.Provider == "git" && command.OwnProcessGroup
+	if managedPush || command.runnerDockerExit != nil && !supervise {
+		// Built-in images include Python. Keep Git and ordinary scripts working
+		// on minimal custom images without claiming a confirmed stop there.
+		probe := []string{"python3", "-c", "import ctypes"}
+		if len(toolchain) > 0 {
+			probe = withToolchainPath(probe)
+		}
+		probeArgs := append(append([]string{"exec"}, toolchain...), s.name)
+		supervise = isBuiltInIsolatedDockerfile(s.dockerfile) ||
+			exec.CommandContext(ctx, "docker", append(probeArgs, probe...)...).Run() == nil
+	}
+	if command.OwnProcessGroup && supervise {
+		processFile := "/tmp/agentflow-process-" + rand.Text() + ".pid"
 		if s.requirements.ConversationRoot != "" {
 			processFile = filepath.Join(s.requirements.ConversationRoot, "home", "tmp", fmt.Sprintf("process-%d.pid", time.Now().UnixNano()))
-		} else {
-			processFile = fmt.Sprintf("/tmp/agentflow-process-%d.pid", time.Now().UnixNano())
 		}
 		argv = dockerConversationProcessArgv(processFile, argv)
 		defer func() {
@@ -247,6 +266,11 @@ func (s *dockerSandbox) execOnce(ctx context.Context, command CommandSpec, sink 
 			stopArgs := append(append(append([]string{"exec"}, toolchain...), s.name), dockerConversationStopArgv(processFile)...)
 			if stopErr := exec.CommandContext(stopCtx, "docker", stopArgs...).Run(); stopErr != nil {
 				err = errors.Join(err, fmt.Errorf("停止 CLI 子进程失败: %w", stopErr))
+				if command.runnerDockerExit != nil {
+					*command.runnerDockerExit = domain.RunnerDockerExitUnconfirmed
+				}
+			} else if command.runnerDockerExit != nil {
+				*command.runnerDockerExit = domain.RunnerDockerExitConfirmed
 			}
 		}()
 	}
@@ -444,6 +468,9 @@ func (s *dockerSandbox) prepareSOPCLI(ctx context.Context, command CommandSpec) 
 	args = append(append(args, s.toolchainExecEnv()...), s.name)
 	args = append(args, dockerWorkspaceExecArgv([]string{"sh", "-c", dockerCLIProbe, "loopforge-cli-probe", spec.Binary})...)
 	output, err := exec.CommandContext(ctx, "docker", args...).CombinedOutput()
+	if err := ctx.Err(); err != nil {
+		return command, "", err
+	}
 	if err == nil {
 		return command, "", nil
 	}
@@ -452,12 +479,21 @@ func (s *dockerSandbox) prepareSOPCLI(ctx context.Context, command CommandSpec) 
 	}
 	// The published image can use the existing, shared host installations.
 	// Other sandboxes prepare the official CLI in the current container.
-	cliPath, err := s.onDemandCLIPath(ctx, command)
-	if err != nil || cliPath != "" {
-		return command, cliPath, err
+	cliPath, hostErr := s.onDemandCLIPath(ctx, command)
+	if err := ctx.Err(); err != nil {
+		return command, "", err
+	}
+	if cliPath != "" || (hostErr != nil && !errors.Is(hostErr, errOpenCodeHostTools)) {
+		return command, cliPath, hostErr
 	}
 	binary, err := s.ensureDockerCLI(ctx, command.Provider, "/workspace")
+	if err := ctx.Err(); err != nil {
+		return command, "", err
+	}
 	if err != nil {
+		if hostErr != nil {
+			return command, "", errors.Join(hostErr, err)
+		}
 		return command, "", err
 	}
 	command.Argv = append([]string{binary}, command.Argv[1:]...)
@@ -467,6 +503,41 @@ func (s *dockerSandbox) prepareSOPCLI(ctx context.Context, command CommandSpec) 
 func isDockerCLIMissing(err error) bool {
 	var exit *exec.ExitError
 	return errors.As(err, &exit) && exit.ExitCode() == 127
+}
+
+var errOpenCodeHostTools = errors.New("宿主机安装 OpenCode 需要 npm 和支持 ES 模块的 Node.js")
+
+// OpenCode's npm postinstall is an ES module. An old Node can run npm but
+// cannot load that script. Check syntax without installing or running any
+// package. A missing, incompatible or unresponsive host tool can use
+// the image's installer. An npm failure must not trigger a second download.
+func checkOpenCodeHostTools(ctx context.Context) error {
+	if _, err := exec.LookPath("npm"); errors.Is(err, exec.ErrNotFound) {
+		return errOpenCodeHostTools
+	} else if err != nil {
+		return err
+	}
+	probe, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(probe, "node", "--input-type=module", "--check")
+	cmd.Stdin = strings.NewReader("export {};\n")
+	cmd.WaitDelay = 500 * time.Millisecond
+	err := cmd.Run()
+	if probeErr := probe.Err(); probeErr != nil {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		return fmt.Errorf("%w: node --check: %v", errOpenCodeHostTools, probeErr)
+	}
+	var exit *exec.ExitError
+	// Node exits with 9 for an unrecognized command-line option.
+	if errors.Is(err, exec.ErrNotFound) || (errors.As(err, &exit) && exit.ExitCode() == 9) {
+		return errOpenCodeHostTools
+	}
+	if err != nil {
+		return fmt.Errorf("检查宿主机 Node.js 模块支持失败: %w", err)
+	}
+	return nil
 }
 
 // onDemandCLIPath installs a CLI the published runtime image does not bundle
@@ -486,6 +557,13 @@ func (s *dockerSandbox) onDemandCLIPath(ctx context.Context, command CommandSpec
 			return "", err
 		}
 		return ClaudeCodeBinDir(), nil
+	}
+	if spec.Engine == AgentCLIOpenCode {
+		if _, cached := OnDemandCLIPath(spec.Engine); !cached {
+			if err := checkOpenCodeHostTools(ctx); err != nil {
+				return "", err
+			}
+		}
 	}
 	path, err := InstallOnDemandCLI(ctx, spec.Engine)
 	if err != nil {
@@ -1142,19 +1220,19 @@ func (s *dockerSandbox) start(ctx context.Context, mode dockerStartMode) error {
 		}
 	}
 	if out, err := exec.CommandContext(ctx, "docker", "start", name).CombinedOutput(); err != nil {
-		_ = exec.CommandContext(ctx, "docker", "rm", "-f", name).Run()
+		_ = removeDockerContainer(ctx, name)
 		dropEphemeralDockerImage(s.builtImage)
 		s.builtImage = ""
 		return fmt.Errorf("docker start: %w: %s", err, out)
 	}
 	if err := waitDockerWorkspaceReady(ctx, name); err != nil {
-		_ = exec.Command("docker", "rm", "-f", name).Run()
+		_ = removeDockerContainer(context.Background(), name)
 		s.started = false
 		return err
 	}
 	if p.Privileged {
 		if err := preparePrivilegedDockerCgroup(ctx, name); err != nil {
-			_ = exec.Command("docker", "rm", "-f", name).Run()
+			_ = removeDockerContainer(context.Background(), name)
 			dropEphemeralDockerImage(s.builtImage)
 			s.builtImage = ""
 			s.started = false

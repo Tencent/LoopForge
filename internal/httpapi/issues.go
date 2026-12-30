@@ -42,13 +42,14 @@ type issuesHandlers struct {
 
 func (h issuesHandlers) importTAPD(c *gin.Context) {
 	var req struct {
-		ProjectID          string            `json:"projectId"`
-		URL                string            `json:"url"`
-		WorkflowID         string            `json:"workflowId"`
-		RepositoryID       string            `json:"repositoryId"`
-		RepositoryIDs      []string          `json:"repositoryIds"`
-		BaseBranch         *string           `json:"baseBranch"`
-		RepositoryBranches map[string]string `json:"repositoryBranches"`
+		ProjectID              string            `json:"projectId"`
+		URL                    string            `json:"url"`
+		WorkflowID             string            `json:"workflowId"`
+		RepositoryID           string            `json:"repositoryId"`
+		RepositoryIDs          []string          `json:"repositoryIds"`
+		BaseBranch             *string           `json:"baseBranch"`
+		RepositoryBranches     map[string]string `json:"repositoryBranches"`
+		RepositoryBaseBranches map[string]string `json:"repositoryBaseBranches"`
 	}
 	if !decode(c, &req) {
 		return
@@ -74,7 +75,10 @@ func (h issuesHandlers) importTAPD(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, map[string]string{"error": "请至少选择一个代码仓库"})
 		return
 	}
-	probe := domain.Issue{ProjectID: req.ProjectID, RepositoryIDs: ids, RepositoryID: ids[0], RepositoryBranches: req.RepositoryBranches}
+	probe := domain.Issue{
+		ProjectID: req.ProjectID, RepositoryIDs: ids, RepositoryID: ids[0],
+		RepositoryBranches: req.RepositoryBranches, RepositoryBaseBranches: req.RepositoryBaseBranches,
+	}
 	if req.BaseBranch != nil {
 		probe.BaseBranch = *req.BaseBranch
 	}
@@ -145,12 +149,14 @@ func (h issuesHandlers) applyTAPDImportRepositories(issue *domain.Issue, previou
 	}
 	issue.RepositoryIDs = probe.RepositoryIDs
 	issue.RepositoryID = probe.RepositoryID
+	issue.RepositoryBaseBranches = probe.RepositoryBaseBranches
 	if explicitBranches {
 		issue.RepositoryBranches = probe.RepositoryBranches
 	} else {
 		h.inheritIssueRepositoryBranches(issue, previous)
 		h.normalizeLegacyIssueBaseBranch(issue)
 	}
+	inheritIssueRepositoryBaselines(issue, previous, probe.RepositoryIDs)
 }
 
 func (h issuesHandlers) issues(c *gin.Context) {
@@ -292,6 +298,9 @@ func (h issuesHandlers) issues(c *gin.Context) {
 		}
 		if found && req.BaseBranch == nil {
 			h.normalizeLegacyIssueBaseBranch(&v)
+		}
+		if found {
+			inheritIssueRepositoryBaselines(&v, existing, v.EffectiveRepositoryIDs())
 		}
 		if !found && v.AssigneeUserID == 0 {
 			if current, ok := h.requestUser(c.Request, true); ok && current != nil && current.ID > 0 {
@@ -699,6 +708,16 @@ func issueChangeDetail(before, after domain.Issue) (string, []domain.IssueFieldC
 			change("工作分支（"+repository+"）", branch(before.RepositoryBranches[repository]), branch(after.RepositoryBranches[repository]))
 		}
 	}
+	if !maps.Equal(before.RepositoryBaseBranches, after.RepositoryBaseBranches) {
+		baselines := maps.Clone(before.RepositoryBaseBranches)
+		if baselines == nil {
+			baselines = make(map[string]string)
+		}
+		maps.Copy(baselines, after.RepositoryBaseBranches)
+		for _, repository := range slices.Sorted(maps.Keys(baselines)) {
+			change("基线分支（"+repository+"）", before.RepositoryBaseBranches[repository], after.RepositoryBaseBranches[repository])
+		}
+	}
 	runner := func(id string) string {
 		if id == "" {
 			return "跟随 LOOP"
@@ -859,6 +878,9 @@ func (h issuesHandlers) bindIssueRepositories(v *domain.Issue) error {
 		repositories = append(repositories, repository)
 	}
 	if err := normalizeIssueRepositoryBranches(v, repositories); err != nil {
+		return err
+	}
+	if err := normalizeIssueRepositoryBaselines(v, repositories); err != nil {
 		return err
 	}
 	if len(ids) > 0 {

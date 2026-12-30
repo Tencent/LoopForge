@@ -192,6 +192,10 @@ func (s *ClaudeStream) Finished() bool { return s.done }
 // NewAgentCLITranslator returns the translator from an agent CLI's native
 // headless output (one JSON object per line) to ClaudeStream lines.
 func NewAgentCLITranslator(kind string) func(string) []string {
+	return newAgentCLITranslator(kind, &ClaudeStream{})
+}
+
+func newAgentCLITranslator(kind string, stream *ClaudeStream) func(string) []string {
 	var translate func(*ClaudeStream, map[string]any) []string
 	switch kind {
 	case AgentCLIOpenCode:
@@ -211,7 +215,6 @@ func NewAgentCLITranslator(kind string) func(string) []string {
 	default:
 		return nil
 	}
-	stream := &ClaudeStream{}
 	return func(line string) []string {
 		line = strings.TrimSpace(line)
 		if line == "" || line[0] != '{' {
@@ -359,7 +362,7 @@ func (o *openCodeStream) part(s *ClaudeStream, raw map[string]any) (out []string
 		tokens, _ := part["tokens"].(map[string]any)
 		cache, _ := tokens["cache"].(map[string]any)
 		s.AddUsage(int64Value(tokens["input"]), int64Value(tokens["output"]), int64Value(cache["read"]), int64Value(cache["write"]), int64Value(tokens["reasoning"]))
-		if reason := stringValue(part["reason"]); !o.native && reason != "tool-calls" && reason != "" {
+		if reason := stringValue(part["reason"]); !o.native && reason != "tool-calls" && reason != "unknown" && reason != "" {
 			out = append(out, s.Result("", o.failure != "" && s.LastText == "")...)
 		}
 	case "result":
@@ -988,7 +991,15 @@ func (p *piStream) translate(s *ClaudeStream, raw map[string]any) []string {
 			return nil
 		}
 		usage, _ := message["usage"].(map[string]any)
-		s.AddUsage(int64Value(usage["input"]), int64Value(usage["output"]), int64Value(usage["cacheRead"]), int64Value(usage["cacheWrite"]), int64Value(usage["reasoning"]))
+		input, output := int64Value(usage["input"]), int64Value(usage["output"])
+		read, write := int64Value(usage["cacheRead"]), int64Value(usage["cacheWrite"])
+		s.AddUsage(input, output, read, write, int64Value(usage["reasoning"]))
+		// Pi reports uncached input separately. Older messages may omit the total.
+		total := int64Value(usage["totalTokens"])
+		if total <= 0 {
+			total = input + output + read + write
+		}
+		s.usage["total_tokens"] += total
 		if stringValue(message["stopReason"]) == "error" {
 			p.failure = stringValue(message["errorMessage"])
 		}
@@ -1112,6 +1123,9 @@ func (d *dshStream) translate(s *ClaudeStream, raw map[string]any) []string {
 	case "error":
 		d.failure = errorText(raw)
 	case "final":
+		if s.Finished() {
+			return nil
+		}
 		if session := stringValue(raw["sessionId"]); session != "" {
 			s.SessionID = session
 		}
@@ -1125,7 +1139,12 @@ func (d *dshStream) translate(s *ClaudeStream, raw map[string]any) []string {
 			}
 			out = append(out, s.Text(held)...)
 		}
-		if failed && text == "" {
+		if failed {
+			// A failed final can repeat the last assistant message or carry
+			// progress that has not yet streamed. Keep prose out of errors.
+			if text != "" && text != s.LastText && text != d.failure {
+				out = append(out, s.Text(text)...)
+			}
 			if text = d.failure; text == "" {
 				text = "DeepSeek Harness 运行结束：" + stringValue(reason["kind"])
 			}

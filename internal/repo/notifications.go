@@ -554,11 +554,8 @@ func (r *NotificationsRepo) enqueueRunNotifications(tx *gorm.DB, run domain.Run,
 				continue
 			}
 			values := map[string]string{"project": r.notificationProjectName(tx, projectID), "workflow": run.WorkflowSnapshot.Name, "node": node.Name, "input": run.Input, "status": notificationStatus(trigger, labelPrefix, lang), "issue.title": lang.Text("未关联需求", "No linked requirement")}
-			if run.ExecutionContext.IssueID != "" {
-				if issue, ok := r.issues.issueInTx(tx, run.ExecutionContext.IssueID); ok && issue.ProjectID == projectID {
-					values["issue.title"] = issue.Title
-					values["issue.id"] = issue.ID
-				}
+			if issue, ok := r.issues.notificationIssue(tx, run, projectID); ok {
+				values["issue.title"], values["issue.id"] = issue.Title, issue.ID
 			}
 			values["error"] = event.Message
 			result := ""
@@ -698,10 +695,8 @@ func (r *NotificationsRepo) enqueueOriginNotification(tx *gorm.DB, run domain.Ru
 		trigger = runTrigger
 	}
 	values := map[string]string{"project": r.notificationProjectName(tx, projectID), "workflow": workflowName, "node": node.Name, "input": run.Input, "status": notificationStatus(trigger, lang.Text("节点", "Node"), lang), "issue.title": lang.Text("未关联需求", "No linked requirement"), "error": event.Message}
-	if run.ExecutionContext.IssueID != "" {
-		if issue, ok := r.issues.issueInTx(tx, run.ExecutionContext.IssueID); ok && issue.ProjectID == projectID {
-			values["issue.title"], values["issue.id"] = issue.Title, issue.ID
-		}
+	if issue, ok := r.issues.notificationIssue(tx, run, projectID); ok {
+		values["issue.title"], values["issue.id"] = issue.Title, issue.ID
 	}
 	item := domain.NotificationDelivery{ProjectID: projectID, BotID: bot.ID, RunID: run.ID, EventType: trigger, SourceType: "run", SourceID: run.ID, SourceName: workflowName, Origin: domain.NotificationOriginChat, TargetID: target, TargetType: targetType, TargetName: targetName, WaitingPolicy: "actionable"}
 	if targetType == "single" {

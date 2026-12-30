@@ -2,6 +2,9 @@ package runtime
 
 import (
 	"context"
+	"errors"
+	"io/fs"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
@@ -141,3 +144,56 @@ fi
 env -i "PATH=$PATH" "HOME=$probe_home" "TMPDIR=$probe_home" "$@" </dev/null >"$probe_home/output" 2>&1
 cat "$probe_home/output"
 `
+
+// On a fresh private HOME, OpenCode waits for an npm install of
+// @opencode-ai/plugin even when no plugin imports it. Roles use no such
+// imports and the chat approval hook is self-contained. Seed the two
+// manifests and create node_modules last, as OpenCode checks all three.
+// Leave any existing dependency setup or local role plugins to OpenCode.
+const openCodePluginNodeModules = ".config/opencode/node_modules"
+
+var openCodePluginDependencyFiles = []struct{ rel, data string }{
+	{".config/opencode/package.json", `{"dependencies":{"@opencode-ai/plugin":"*"}}`},
+	{".config/opencode/package-lock.json", `{"lockfileVersion":3,"requires":true,"packages":{"":{"dependencies":{"@opencode-ai/plugin":"*"}}}}`},
+}
+
+func seedOpenCodePluginDependencies(home AgentCLIHome) error {
+	root, err := openAgentCLIHome(home)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	existing := []string{openCodePluginNodeModules, openCodePluginDependencyFiles[0].rel, openCodePluginDependencyFiles[1].rel}
+	if home.workspace {
+		for _, dir := range []string{".config", ".config/opencode"} {
+			if err := ensureRootDirectory(root, dir); err != nil {
+				return err
+			}
+		}
+		existing = append(existing, ".config/opencode/plugin", ".config/opencode/plugins", ".config/opencode/opencode.jsonc", ".config/opencode/config.json")
+	}
+	for _, rel := range existing {
+		if _, err := root.Lstat(rel); err == nil {
+			return nil
+		} else if !errors.Is(err, fs.ErrNotExist) {
+			return err
+		}
+	}
+	for _, file := range openCodePluginDependencyFiles {
+		f, err := root.OpenFile(file.rel, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+		if errors.Is(err, fs.ErrExist) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		_, err = f.WriteString(file.data)
+		if closeErr := f.Close(); err == nil {
+			err = closeErr
+		}
+		if err != nil {
+			return err
+		}
+	}
+	return root.Mkdir(openCodePluginNodeModules, 0o700)
+}

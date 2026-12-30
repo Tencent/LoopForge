@@ -84,6 +84,160 @@ func TestGitHubImportPreservesLocalWorkAndMergeChecksConfirmation(t *testing.T) 
 	}
 }
 
+func TestGitHubPullProjectIsolatesReboundRepositoryIssue(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/repos/example/new/issues" {
+			t.Errorf("unexpected GitHub path %q", r.URL.Path)
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`[{"id":101,"number":7,"title":"issue-a","body":"from new remote","state":"open","html_url":"https://github.com/example/new/issues/7"}]`))
+	}))
+	defer srv.Close()
+
+	for _, mode := range []string{"project", "auto"} {
+		t.Run(mode, func(t *testing.T) {
+			store := &memIssueStore{
+				issues: map[string]domain.Issue{
+					"gh-shared-7": {
+						ID: "gh-shared-7", ProjectID: "off", RepositoryID: "shared", Number: 7, Kind: "issue", Source: "github", Title: "issue-b",
+						ExternalRef: &domain.ExternalRef{Source: "github", ExternalID: "202", ExternalIID: 7, ExternalURL: "https://github.com/example/old/issues/7", ExternalType: "issue"},
+					},
+				},
+				repositories: map[string]domain.Repository{
+					"shared": {ID: "shared", ProjectID: "on", Provider: "github", Name: "new", GongfengProjectID: "github:example/new", WebURL: "https://github.com/example/new", DefaultBranch: "main"},
+				},
+				projects: map[string]domain.Project{"on": {ID: "on", AutoSyncEnabled: true}, "off": {ID: "off"}},
+			}
+			svc := NewService()
+			svc.Configure(domain.SyncConfig{})
+			svc.githubAPIBase = srv.URL
+			pull := func() error {
+				if mode == "auto" {
+					return svc.PullAuto(store)
+				}
+				return svc.PullProject(store, "on")
+			}
+			if err := pull(); err != nil {
+				t.Fatal(err)
+			}
+			other, ok := store.Issue("gh-shared-7")
+			if !ok || other.ProjectID != "off" || other.Title != "issue-b" || other.ExternalRef == nil || other.ExternalRef.ExternalID != "202" || other.ExternalRef.ExternalURL != "https://github.com/example/old/issues/7" {
+				t.Fatalf("rebound repository overwrote another project's GitHub issue: %+v", other)
+			}
+			own, ok := store.Issue("gh-on-shared-7")
+			if !ok || own.ProjectID != "on" || own.RepositoryID != "shared" || own.Title != "issue-a" || own.ExternalRef == nil || own.ExternalRef.ExternalID != "101" {
+				t.Fatalf("project-scoped GitHub issue = %+v, all=%+v", own, store.Issues())
+			}
+			if err := pull(); err != nil {
+				t.Fatal(err)
+			}
+			if len(store.Issues()) != 2 {
+				t.Fatalf("repeat pull duplicated project-scoped GitHub issue: %+v", store.Issues())
+			}
+			again, ok := store.Issue("gh-on-shared-7")
+			if !ok || again.Title != "issue-a" || again.ExternalRef == nil || again.ExternalRef.ExternalID != "101" {
+				t.Fatalf("repeat pull did not match project-scoped GitHub issue: %+v", again)
+			}
+		})
+	}
+}
+
+type countingIssueListStore struct {
+	*memIssueStore
+	issueListCalls int
+}
+
+func (s *countingIssueListStore) Issues() []domain.Issue {
+	s.issueListCalls++
+	return s.memIssueStore.Issues()
+}
+
+func TestGitHubPullHandlesRepoRenameAndRemoteChange(t *testing.T) {
+	t.Run("rename keeps same external id and local state", func(t *testing.T) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`[{"id":101,"number":7,"title":"renamed issue","body":"remote body","state":"open","html_url":"https://github.com/example/new/issues/7"}]`))
+		}))
+		defer srv.Close()
+		base := &memIssueStore{
+			issues: map[string]domain.Issue{
+				"gh-shared-7": {
+					ID: "gh-shared-7", ProjectID: "on", RepositoryID: "shared", Number: 7, Kind: "issue", Source: "github",
+					Title: "old issue", Description: "local edited", Status: "in_progress",
+					ExternalRef: &domain.ExternalRef{Source: "github", ExternalID: "101", ExternalIID: 7, ExternalURL: "https://github.com/example/old/issues/7", ExternalType: "issue"},
+				},
+			},
+			repositories: map[string]domain.Repository{
+				"shared": {ID: "shared", ProjectID: "on", Provider: "github", Name: "new", GongfengProjectID: "github:example/new", WebURL: "https://github.com/example/new", DefaultBranch: "main"},
+			},
+			projects: map[string]domain.Project{"on": {ID: "on"}},
+		}
+		store := &countingIssueListStore{memIssueStore: base}
+		svc := NewService()
+		svc.Configure(domain.SyncConfig{})
+		svc.githubAPIBase = srv.URL
+		if n, err := svc.pullGitHubIssues(store, base.repositories["shared"]); err != nil || n != 1 {
+			t.Fatalf("pull: %d %v", n, err)
+		}
+		if store.issueListCalls != 0 {
+			t.Fatalf("GitHub pull read the full issue table %d times", store.issueListCalls)
+		}
+		if len(base.issues) != 1 {
+			t.Fatalf("rename duplicated issue: %+v", base.issues)
+		}
+		got, ok := base.Issue("gh-shared-7")
+		if !ok || got.Status != "in_progress" || got.Description != "local edited" || got.Title != "renamed issue" || got.ExternalRef == nil || got.ExternalRef.ExternalURL != "https://github.com/example/new/issues/7" {
+			t.Fatalf("renamed issue = %+v", got)
+		}
+	})
+
+	t.Run("different remote with different external id stays separate", func(t *testing.T) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`[{"id":101,"number":7,"title":"new remote issue","body":"new body","state":"open","html_url":"https://github.com/example/new/issues/7"}]`))
+		}))
+		defer srv.Close()
+		base := &memIssueStore{
+			issues: map[string]domain.Issue{
+				"gh-shared-7": {
+					ID: "gh-shared-7", ProjectID: "on", RepositoryID: "shared", Number: 7, Kind: "issue", Source: "github",
+					Title: "old remote issue", Description: "local edited", Status: "in_progress",
+					ExternalRef: &domain.ExternalRef{Source: "github", ExternalID: "202", ExternalIID: 7, ExternalURL: "https://github.com/example/old/issues/7", ExternalType: "issue"},
+				},
+			},
+			repositories: map[string]domain.Repository{
+				"shared": {ID: "shared", ProjectID: "on", Provider: "github", Name: "new", GongfengProjectID: "github:example/new", WebURL: "https://github.com/example/new", DefaultBranch: "main"},
+			},
+			projects: map[string]domain.Project{"on": {ID: "on"}},
+		}
+		store := &countingIssueListStore{memIssueStore: base}
+		svc := NewService()
+		svc.Configure(domain.SyncConfig{})
+		svc.githubAPIBase = srv.URL
+		for i := 0; i < 2; i++ {
+			if n, err := svc.pullGitHubIssues(store, base.repositories["shared"]); err != nil || n != 1 {
+				t.Fatalf("pull %d: %d %v", i, n, err)
+			}
+		}
+		if store.issueListCalls != 0 {
+			t.Fatalf("GitHub pull read the full issue table %d times", store.issueListCalls)
+		}
+		if len(base.issues) != 2 {
+			t.Fatalf("different remote issues = %+v", base.issues)
+		}
+		old, ok := base.Issue("gh-shared-7")
+		if !ok || old.Title != "old remote issue" || old.Status != "in_progress" || old.Description != "local edited" || old.ExternalRef == nil || old.ExternalRef.ExternalID != "202" {
+			t.Fatalf("old remote issue changed: %+v", old)
+		}
+		fresh, ok := base.Issue("gh-on-shared-7")
+		if !ok || fresh.Title != "new remote issue" || fresh.ExternalRef == nil || fresh.ExternalRef.ExternalID != "101" {
+			t.Fatalf("new remote issue = %+v", fresh)
+		}
+	})
+}
+
 func TestGitHubPullMergedRefAndDeliveryState(t *testing.T) {
 	at := time.Date(2026, 11, 13, 4, 0, 0, 0, time.UTC)
 	cases := []struct {

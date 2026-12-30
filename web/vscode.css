@@ -23,7 +23,11 @@ body{display:flex;flex-direction:column}#workbench{position:relative;flex:1;min-
 .vscode-files li>button{width:100%;height:auto;min-height:24px;text-align:left;overflow-wrap:anywhere}
 .vscode-files .vscode-file-notice{display:flex;flex-direction:column;gap:2px;margin:0 0 8px;padding:6px 8px;border-left:3px solid #d7a13b;background:#3a2a12;color:#e6c07b;overflow-wrap:anywhere}
 .vscode-files .vscode-file-notice b{color:#f0d9a8;font-weight:500}
-.vscode-files pre{white-space:pre-wrap;overflow-wrap:anywhere}
+.vscode-files pre{position:relative;white-space:pre-wrap;overflow-wrap:anywhere}
+.vscode-editor .editor-container:has(>.vscode-media){position:relative}
+.vscode-media{position:absolute;inset:0;z-index:10;display:grid;place-items:center;grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,1fr);padding:12px;background:var(--vscode-editor-background,#1e1e1e);color:var(--vscode-editor-foreground,#ccc);overflow-wrap:anywhere}
+.vscode-media img,.vscode-media video{max-width:100%;max-height:100%;object-fit:contain}
+.vscode-media video{width:100%}
 @media(max-width:450px){.vscode-files{grid-template-columns:1fr;grid-template-rows:minmax(110px,1fr) minmax(0,2fr)}.vscode-files nav{border-right:0;border-bottom:1px solid #2b2b2b}}
 .vscode-toolbar-status{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .vscode-toolbar-actions{display:flex;align-items:center;gap:2px;flex:none}

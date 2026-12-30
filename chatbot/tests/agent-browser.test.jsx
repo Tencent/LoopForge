@@ -172,6 +172,51 @@ describe("AgentBrowser", () => {
     expect(lastSocket().url).toContain("/api/runs/run-5/browser/stream");
   });
 
+  test("keeps the current preview route during router startup and after it restores the prefix", () => {
+    const open = vi.spyOn(window, "open").mockImplementation(() => null);
+    const { container } = render(<AgentBrowser runId="run-5" request={{ id: "n1", url: "http://localhost:5173/" }} />);
+    const frame = container.querySelector("iframe.agent-browser-frame");
+    const replace = vi.fn(), reload = vi.fn();
+    const route = "/user%20list?tab=two#recent";
+    const target = "/devpreview/run-5/5173" + route;
+    const location = Object.assign(new URL(route, window.location.origin), { replace, reload });
+    Object.defineProperty(frame, "contentWindow", { value: { location }, configurable: true });
+    fireEvent.click(screen.getByLabelText("在新窗口打开"));
+    expect(open).toHaveBeenLastCalledWith(expect.stringContaining(target), "_blank", "noopener");
+    fireEvent.click(screen.getByLabelText("刷新"));
+    expect(replace).toHaveBeenCalledWith(expect.stringContaining(target));
+    expect(reload).not.toHaveBeenCalled();
+    location.pathname = "/devpreview/run-5/5173/user%20list";
+    fireEvent.click(screen.getByLabelText("在新窗口打开"));
+    expect(new URL(open.mock.calls.at(-1)[0], window.location.origin).pathname).toBe(location.pathname);
+    fireEvent.click(screen.getByLabelText("刷新"));
+    expect(reload).toHaveBeenCalledOnce();
+    Object.defineProperty(location, "href", { get() { throw new DOMException("unavailable", "SecurityError"); } });
+    fireEvent.click(screen.getByLabelText("在新窗口打开"));
+    expect(open).toHaveBeenLastCalledWith("/devpreview/run-5/5173/", "_blank", "noopener");
+    delete frame.contentWindow;
+  });
+
+  test("offers the same route in Agent Browser when a script is too large", async () => {
+    const { container } = render(<AgentBrowser runId="run-5" request={{ id: "n1", url: "http://localhost:5173/" }} />);
+    const frame = container.querySelector("iframe.agent-browser-frame");
+    const resources = vi.fn(() => [{ serverTiming: [{ name: "af-preview-too-large" }] }]);
+    Object.defineProperty(frame.contentWindow.performance, "getEntriesByType", { value: resources, configurable: true });
+    fireEvent.load(frame);
+    expect(screen.getByRole("status")).toHaveTextContent("请切换到 Agent 浏览器画面");
+    resources.mockReturnValue([]);
+    fireEvent.load(frame);
+    expect(screen.getByRole("status")).not.toHaveTextContent("请切换到 Agent 浏览器画面");
+    // A dynamic import can finish after the iframe's load event.
+    frame.contentWindow.__AGENTFLOW_DEV_SERVER__ = { oversizedScript: true };
+    act(() => frame.contentWindow.dispatchEvent(new Event("af-preview-oversized-script")));
+    expect(screen.getByRole("status")).toHaveTextContent("请切换到 Agent 浏览器画面");
+    expect(fetchMock).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByLabelText("切换到 Agent 浏览器画面"));
+    await waitFor(() => expect(fetchMock).toHaveBeenCalled());
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toMatchObject({ operation: "navigate", url: "http://localhost:5173/" });
+  });
+
   test("opens workspace files natively", async () => {
     const handled = vi.fn();
     const { container } = render(

@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -9,9 +10,127 @@ import (
 	"time"
 
 	"agentflow/internal/domain"
+	"agentflow/internal/locale"
 	"agentflow/internal/repo"
 	"agentflow/internal/runtime"
+
+	"gorm.io/gorm"
 )
+
+func TestWaitChildRunDrainDoesNotHydrateOrCancelChild(t *testing.T) {
+	t.Parallel()
+	s, err := repo.OpenTest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	for _, id := range []string{"parent", "child"} {
+		if err := s.PutRun(domain.Run{ID: id, Status: "running"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	reads := 0
+	if err := s.DB.Callback().Query().After("gorm:query").Register("test:drain_on_poll", func(tx *gorm.DB) {
+		reads++
+		if tx.Statement.Table != "runs" || len(tx.Statement.Selects) != 3 {
+			t.Errorf("unexpected query during wait: %s", tx.Statement.SQL.String())
+		}
+		if reads == 1 {
+			cancel()
+		}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	_, err = (&Engine{repo: s}).waitChildRun(ctx, "parent", "child")
+	// One poll, then one independent check for explicit parent cancellation.
+	if !errors.Is(err, context.Canceled) || reads != 2 {
+		t.Fatalf("reads=%d err=%v", reads, err)
+	}
+}
+
+func TestWaitChildRunMissingAndFailed(t *testing.T) {
+	t.Parallel()
+	s, err := repo.OpenTest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if err := s.PutRun(domain.Run{ID: "failed-child", Status: "failed"}); err != nil {
+		t.Fatal(err)
+	}
+	reads := 0
+	if err := s.DB.Callback().Query().Before("gorm:query").Register("test:count_wait_reads", func(tx *gorm.DB) {
+		reads++
+	}); err != nil {
+		t.Fatal(err)
+	}
+	e := &Engine{repo: s}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if _, err := e.waitChildRun(ctx, "parent", "missing", locale.English); err == nil || err.Error() != "Child LOOP run was not found." || reads != 1 {
+		t.Fatalf("missing child: reads=%d err=%v", reads, err)
+	}
+	child, err := e.waitChildRun(ctx, "parent", "failed-child")
+	if err != nil || child.Status != "failed" || reads != 2 {
+		t.Fatalf("failed child: status=%s reads=%d err=%v", child.Status, reads, err)
+	}
+}
+
+func TestWaitChildRunReadFailures(t *testing.T) {
+	t.Parallel()
+	fault := errors.New("injected run read failure")
+	for _, tc := range []struct {
+		name      string
+		table     string
+		failures  int
+		wantError bool
+	}{
+		{"status recovery", "runs", 3, false},
+		{"handoff recovery", "run_artifacts", 1, false},
+		{"persistent handoff failure", "run_artifacts", 3, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			s, err := repo.OpenTest()
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer s.Close()
+			child := domain.Run{ID: "child", Status: "succeeded", Artifacts: []domain.Artifact{{ID: "result", Name: "result", Content: "ready"}}}
+			if err := s.PutRun(child); err != nil {
+				t.Fatal(err)
+			}
+			reads := 0
+			if err := s.DB.Callback().Query().Before("gorm:query").Register("test:fail_wait_read", func(tx *gorm.DB) {
+				if tx.Statement.Table == tc.table {
+					reads++
+					if reads <= tc.failures {
+						tx.AddError(fault)
+					}
+				}
+			}); err != nil {
+				t.Fatal(err)
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			got, err := (&Engine{repo: s}).waitChildRun(ctx, "parent", child.ID)
+			if tc.wantError {
+				if shouldRetryFailedAttempt(domain.WorkflowNode{MaxAttempts: 2}, 1, err) || !errors.Is(err, errSOPHandoffRead) {
+					t.Fatalf("handoff error must not restart the child: %v", err)
+				}
+				if !errors.Is(err, fault) || reads != tc.failures {
+					t.Fatalf("reads=%d, expected wrapped database error, got %v", reads, err)
+				}
+				return
+			}
+			if err != nil || reads <= tc.failures || got.Status != "succeeded" || len(got.Artifacts) != 1 || got.Artifacts[0].Content != "ready" {
+				t.Fatalf("handoff after retry: status=%s artifacts=%v err=%v", got.Status, got.Artifacts, err)
+			}
+		})
+	}
+}
 
 func TestSOPNodeRunsChildAndHandsOffArtifacts(t *testing.T) {
 	t.Parallel()
@@ -19,7 +138,7 @@ func TestSOPNodeRunsChildAndHandsOffArtifacts(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer s.Close()
+	t.Cleanup(s.Close)
 	run := startSOPArtifactHandoff(t, s)
 	waitFor(t, s, run.ID, "succeeded")
 	finished, _ := s.Run(run.ID)
@@ -46,7 +165,7 @@ func TestSOPNodeArtifactWriteFailureKeepsSuccessfulChild(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer s.Close()
+	t.Cleanup(s.Close)
 	if err := s.DB.Exec("CREATE TRIGGER reject_import BEFORE INSERT ON run_artifacts " +
 		"WHEN NEW.node_id = 'prd-sop' BEGIN SELECT RAISE(ABORT, 'artifact write rejected'); END").Error; err != nil {
 		t.Fatal(err)
@@ -54,7 +173,7 @@ func TestSOPNodeArtifactWriteFailureKeepsSuccessfulChild(t *testing.T) {
 	run := startSOPArtifactHandoff(t, s)
 	finished := waitRun(t, s, run.ID, 5*time.Second, func(r domain.Run) bool { return r.Status == "failed" })
 	node := finished.Nodes["prd-sop"]
-	if node.Status != "failed" || node.Attempt != 1 || !strings.Contains(node.Error, "artifact write rejected") {
+	if node.Status != "failed" || node.Attempt != 1 || strings.Count(node.Error, "artifact write rejected") != 1 {
 		t.Fatalf("sop node did not report the first attempt's write error: %#v", node)
 	}
 	child, ok := s.RunState(node.ChildRunID)
@@ -103,6 +222,7 @@ func startSOPArtifactHandoff(t *testing.T, s *repo.Store) domain.Run {
 		t.Fatal(err)
 	}
 	e := New(s, runtime.NewManagerWithLimit(t.TempDir(), 2))
+	t.Cleanup(func() { drainTestEngine(t, e) })
 	run, err := e.Start(parent.ID, "做徽章")
 	if err != nil {
 		t.Fatal(err)
@@ -140,6 +260,7 @@ func TestSOPChildSuccessDoesNotDeliverParentIssue(t *testing.T) {
 		}
 	}
 	e := New(s, runtime.NewManagerWithLimit(t.TempDir(), 2))
+	defer drainTestEngine(t, e)
 	run, err := e.StartWithRepositoriesContext(parent.ID, "x", nil, domain.TelemetryContext{IssueID: issue.ID})
 	if err != nil {
 		t.Fatal(err)
@@ -204,6 +325,7 @@ func TestSOPNodeReattachesChildAfterDrain(t *testing.T) {
 	}
 
 	b := New(s, runtime.NewManagerWithLimit(root, 2))
+	defer drainTestEngine(t, b)
 	b.ConfigureExecution("worker-b", "shared-host", 2*time.Second, true)
 	if claimed := b.ResumeInterruptedRuns(); len(claimed) != 2 {
 		t.Fatalf("claimed %v", claimed)
@@ -270,6 +392,7 @@ func TestSOPNodePauseCascadesAndReusesFinishedChild(t *testing.T) {
 		}
 	}
 	e := New(s, runtime.NewManagerWithLimit(t.TempDir(), 2))
+	defer drainTestEngine(t, e)
 	run, err := e.Start(parent.ID, "")
 	if err != nil {
 		t.Fatal(err)
@@ -336,6 +459,7 @@ func TestSOPNodeRepointedWhilePausedStartsNewChild(t *testing.T) {
 		}
 	}
 	e := New(s, runtime.NewManagerWithLimit(t.TempDir(), 2))
+	defer drainTestEngine(t, e)
 	run, err := e.Start(parent.ID, "")
 	if err != nil {
 		t.Fatal(err)
@@ -417,6 +541,7 @@ func pauseParentThen(t *testing.T, cancelInstead bool) {
 		}
 	}
 	e := New(s, runtime.NewManagerWithLimit(t.TempDir(), 2))
+	defer drainTestEngine(t, e)
 	run, err := e.Start(parent.ID, "")
 	if err != nil {
 		t.Fatal(err)
@@ -482,6 +607,7 @@ func TestSOPChildRetryResumesFailedParent(t *testing.T) {
 		}
 	}
 	e := New(s, runtime.NewManagerWithLimit(t.TempDir(), 2))
+	defer drainTestEngine(t, e)
 	run, err := e.Start(parent.ID, "")
 	if err != nil {
 		t.Fatal(err)
@@ -557,6 +683,7 @@ func TestSOPNodeFollowsCancelledChildOnResume(t *testing.T) {
 	}
 	defer s.Close()
 	e := New(s, runtime.NewManagerWithLimit(t.TempDir(), 2))
+	defer drainTestEngine(t, e)
 	parentID, childID, _ := startPausedParentWithChild(t, s, e, "cancelled", false)
 	if err := e.Cancel(childID); err != nil {
 		t.Fatal(err)
@@ -580,6 +707,7 @@ func TestSOPRetryEarlierNodeCancelsLiveChild(t *testing.T) {
 	}
 	defer s.Close()
 	e := New(s, runtime.NewManagerWithLimit(t.TempDir(), 2))
+	defer drainTestEngine(t, e)
 	parentID, oldChild, marker := startPausedParentWithChild(t, s, e, "orphan", true)
 	if err := e.Retry(parentID, "first", "", ""); err != nil {
 		t.Fatal(err)
@@ -620,6 +748,7 @@ func TestSOPChildPassResumesFailedParent(t *testing.T) {
 		}
 	}
 	e := New(s, runtime.NewManagerWithLimit(t.TempDir(), 2))
+	defer drainTestEngine(t, e)
 	run, err := e.Start(parent.ID, "")
 	if err != nil {
 		t.Fatal(err)

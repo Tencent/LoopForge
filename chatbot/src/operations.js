@@ -12,6 +12,29 @@ const canonical = (value) =>
             .map((key) => [key, canonical(value[key])]),
         )
       : value;
+const sameJSON = (a, b) =>
+  a === b || JSON.stringify(canonical(a)) === JSON.stringify(canonical(b));
+
+// The visible transcript can have a compact activity preview, while the
+// confirmation reads the full trace. Neither that nor a title is a new turn.
+const messageContext = ({ content, activity, activityRef, ...context }) => context;
+export function sameDraftHistory(before, after, proposal) {
+  if (!before?.messages || !after?.messages || before.id !== after.id ||
+      (before.projectId || "") !== (after.projectId || "") ||
+      (before.historyRevision || 0) !== (after.historyRevision || 0) ||
+      before.messages.length !== after.messages.length) return false;
+  return before.messages.every((message, i) => {
+    const next = after.messages[i];
+    if (!sameJSON(messageContext(message), messageContext(next))) return false;
+    if (i !== proposal?.messageIndex) return message.content === next.content;
+    // Accepting a proposal changes just this decision. The server may
+    // reorder JSON keys when it rewrites the reply.
+    const expected = JSON.parse(message.content);
+    expected.drafts[proposal.draftIndex].decision = proposal.decision;
+    return sameJSON(expected, JSON.parse(next.content));
+  });
+}
+
 export function reviewedOperation(draft, review = {}) {
   const actual = {
     tool: draft.tool,
@@ -19,15 +42,11 @@ export function reviewedOperation(draft, review = {}) {
     query: draft.query,
     body: draft.body,
   };
-  if (
-    review.expected &&
-    JSON.stringify(canonical(actual)) !==
-      JSON.stringify(canonical(review.expected))
-  )
+  if (review.expected && !sameJSON(actual, review.expected))
     throw Object.assign(Error("操作内容已更新，请重新核对后再确认。"), {
       draftChanged: true,
     });
-  const result =
+  let result =
     review.bodyPatch && draft.tool === "issues_import_tapd"
       ? {
           ...draft,
@@ -38,6 +57,8 @@ export function reviewedOperation(draft, review = {}) {
           },
         }
       : draft;
+  if (draft.tool === "issues_dispatch" && review.expected && review.bodyPatch?.rerun === true)
+    result = { ...draft, body: { ...draft.body, rerun: true } };
   const invalid = operationValidation(result);
   if (invalid) throw Error(invalid);
   return result;
@@ -158,7 +179,9 @@ export function operationSummary(
     {
       issues_import_tapd:
         "从 TAPD 导入需求并关联所选仓库，导入后继续当前对话。",
-      issues_dispatch: "为这条需求派发 LOOP，创建新的运行。",
+      issues_dispatch: body.rerun === true
+        ? uiText("按当前需求重新运行这条 LOOP，保留原运行记录。", "Rerun this LOOP with the current requirement and keep previous runs.")
+        : "为这条需求派发 LOOP，创建新的运行。",
       runs_start: "启动一次新的 LOOP 运行。",
       runs_approve: "批准此节点，流程将继续执行后续节点。",
       runs_reject: "退回此节点，流程将按 LOOP 的退回路径继续。",

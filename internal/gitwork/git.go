@@ -14,6 +14,9 @@ import (
 // Run executes git with the context's host-scoped credential helper or SSH
 // key. Output is trimmed and redacted; on failure it is part of the error.
 func Run(ctx context.Context, workspace string, args ...string) (string, error) {
+	if isPush(args) {
+		return runPush(ctx, workspace, workspace, procwatch.Options{}, args, 1)
+	}
 	if run := workspaceExecutor(ctx); run != nil {
 		out, err := run(ctx, workspace, WorkspaceCommand{Args: args})
 		return strings.TrimSpace(out), err
@@ -55,10 +58,23 @@ const (
 // output is streamed to the context's observer, a command that stops printing
 // is killed, and the error carries only the last lines of output.
 func Watch(ctx context.Context, workspace string, opts procwatch.Options, args ...string) (string, error) {
+	if isPush(args) {
+		return runPush(ctx, workspace, workspace, opts, args, 1)
+	}
+	return watchGit(ctx, workspace, opts, args...)
+}
+
+func watchGit(ctx context.Context, workspace string, opts procwatch.Options, args ...string) (string, error) {
 	token := TokenFrom(ctx)
 	opts.Redact = func(line string) string { return redactContextGitSecrets(ctx, Redact(line, token)) }
 	if run := workspaceExecutor(ctx); run != nil {
-		return run(ctx, workspace, WorkspaceCommand{Args: args, Watch: &opts})
+		text, err := run(ctx, workspace, WorkspaceCommand{Args: args, Watch: &opts})
+		// Sandbox executors return the watched output separately from the
+		// exit status. Preserve the redacted reason just like host Watch.
+		if err != nil && text != "" && !strings.Contains(err.Error(), text) {
+			err = fmt.Errorf("%w: %s", err, opts.Redact(text))
+		}
+		return text, err
 	}
 	sshEnv, cleanup, err := sshCommandEnvironment(ctx, args)
 	if err != nil {
@@ -88,7 +104,7 @@ func command(ctx context.Context, workspace string, sshEnv map[string]string, ar
 	credential, endpoint, remote := httpCredentialForCommand(ctx, args)
 	authArgs := scopedHTTPAuthArgs(credential)
 	commandArgs := append([]string{"-c", "core.fsmonitor="}, authArgs...)
-	cmd := exec.CommandContext(ctx, "git", append(commandArgs, args...)...)
+	cmd := exec.CommandContext(ctx, "git", append(commandArgs, TransportArgs(args)...)...)
 	cmd.Dir = dir
 	cmd.Env = WithEnvValue(Env(""), "PWD", dir)
 	if len(sshEnv) == 0 {

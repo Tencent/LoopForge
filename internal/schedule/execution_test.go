@@ -58,6 +58,10 @@ func TestExecutionsRecordEachRunWithTrace(t *testing.T) {
 		t.Fatalf("executions = %+v", got)
 	}
 	failed, ok := got[0], got[1]
+	if failed.FinishedAt == nil || !second.LastFinishedAt.Equal(*failed.FinishedAt) ||
+		ok.FinishedAt == nil || !first.LastFinishedAt.Equal(*ok.FinishedAt) {
+		t.Fatal("job completion times must match their execution records")
+	}
 	if failed.TraceID != second.LastTraceID || failed.Status != "failed" || failed.Error != "engine down" || failed.TriggerOrigin != "timer" || failed.FinishedAt == nil || failed.JobKind != "trigger" {
 		t.Fatalf("failed execution = %+v", failed)
 	}
@@ -78,21 +82,29 @@ func TestRecoverFailsExecutionsFromStoppedProcess(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(st.Close)
-	before := time.Now().UTC().Add(-time.Minute)
-	job := domain.ScheduleJob{ID: "job", Name: "AI", ProjectID: "platform", SkipDispatch: true, AssistantPrompt: "p", Enabled: true, LastStatus: "running", LastRunAt: before, LastTraceID: "trace-old"}
-	if err := st.PutScheduleJob(job); err != nil {
-		t.Fatal(err)
+	// PutScheduleJob stamps EnabledAt on creation. Simulate the following
+	// hourly run being interrupted across two more scheduled occurrences.
+	start := time.Now().UTC().Truncate(time.Hour).Add(time.Hour)
+	cutoff := start.Add(150 * time.Minute)
+	for _, job := range []domain.ScheduleJob{
+		{ID: "job", Enabled: true, Cron: "0 * * * *", LastStatus: "running", LastRunAt: start, LastTraceID: "trace-old"},
+		{ID: "current", LastStatus: "running", LastRunAt: cutoff},
+		{ID: "newer", LastStatus: "running", LastRunAt: cutoff.Add(time.Minute)},
+	} {
+		if err := st.PutScheduleJob(job); err != nil {
+			t.Fatal(err)
+		}
 	}
 	for _, e := range []domain.ScheduleJobExecution{
-		{JobID: "job", TraceID: "trace-old", Status: "running", StartedAt: before},
-		{JobID: "job", TraceID: "trace-new", Status: "running", StartedAt: time.Now().UTC().Add(time.Minute)},
+		{JobID: "job", TraceID: "trace-old", Status: "running", StartedAt: start},
+		{JobID: "job", TraceID: "trace-new", Status: "running", StartedAt: cutoff.Add(time.Minute)},
 	} {
 		if err := st.PutScheduleJobExecution(e); err != nil {
 			t.Fatal(err)
 		}
 	}
 	svc := New(st, tracker.NewService(), nil)
-	svc.startedAt = time.Now().UTC()
+	svc.startedAt = cutoff
 	svc.recoverInterruptedJobs()
 
 	old, _ := st.ScheduleJobExecution(domain.ScheduleJobExecutionID("trace-old"))
@@ -102,7 +114,22 @@ func TestRecoverFailsExecutionsFromStoppedProcess(t *testing.T) {
 	if current, _ := st.ScheduleJobExecution(domain.ScheduleJobExecutionID("trace-new")); current.Status != "running" {
 		t.Fatalf("execution of this process changed: %+v", current)
 	}
-	if stored, _ := st.ScheduleJob("job"); stored.LastStatus != "failed" || stored.LastTraceID != "trace-old" {
+	stored, _ := st.ScheduleJob("job")
+	if stored.LastStatus != "failed" || stored.LastTraceID != "trace-old" {
 		t.Fatalf("job = %+v", stored)
+	}
+	if !stored.LastFinishedAt.Equal(cutoff) || !stored.LastFinishedAt.Equal(*old.FinishedAt) {
+		t.Errorf("job finished at %v, execution finished at %v, want %v", stored.LastFinishedAt, *old.FinishedAt, cutoff)
+	}
+	if next, ok := NextRunAt(stored); !ok || !next.Equal(start.Add(3*time.Hour)) {
+		t.Errorf("next cron = %v, want %v", next, start.Add(3*time.Hour))
+	}
+	if _, err := svc.claimJob("job", cutoff.Add(15*time.Second)); !errors.Is(err, errNotDue) {
+		t.Errorf("first poll after recovery claimed a missed occurrence: %v", err)
+	}
+	for _, id := range []string{"current", "newer"} {
+		if got, _ := st.ScheduleJob(id); got.LastStatus != "running" || !got.LastFinishedAt.IsZero() {
+			t.Errorf("job %s started by this process changed: status=%s finish=%v", id, got.LastStatus, got.LastFinishedAt)
+		}
 	}
 }

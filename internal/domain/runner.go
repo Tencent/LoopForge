@@ -195,6 +195,23 @@ const RunnerVersionCodeBuddyEnterprise = "0.13.6"
 // when claiming tasks, including on a restart with an existing session.
 const RunnerVersionRunLimitConcurrency = "0.13.7"
 
+// RunnerVersionDockerExit reports whether a Docker task and its descendants
+// stopped, independently of the host-side docker exec client's exit status.
+const RunnerVersionDockerExit = "0.13.8"
+
+// RunnerVersionEventBatches delivers burst output in bounded batches.
+const RunnerVersionEventBatches = "0.13.9"
+
+// RunnerVersionExplicitBaseBranch is the first Runner that requires an exact
+// remote branch head for an explicitly selected base, including on resume.
+const RunnerVersionExplicitBaseBranch = "0.13.10"
+
+const (
+	RunnerDockerExitConfirmed   = "confirmed"
+	RunnerDockerExitUnconfirmed = "unconfirmed"
+	RunnerTaskLeaseExpired      = "lease expired"
+)
+
 // CheckCodeBuddyEndpoint prevents older runners from treating an enterprise
 // endpoint as a generic gateway.
 func (r Runner) CheckCodeBuddyEndpoint(environment, baseURL string) error {
@@ -323,12 +340,13 @@ const RunnerVersionCreateNewWorkBranch = "0.9.1"
 // RunnerHeartbeat reports the applied task limit separately from the owner's
 // setting. Older daemons omit MaxConcurrency. Zero means unlimited.
 type RunnerHeartbeat struct {
-	Status                 string          `json:"status"`
-	RunningTasks           int             `json:"runningTasks"`
-	MaxConcurrency         *int            `json:"maxConcurrency,omitempty"`
-	Version                string          `json:"version,omitempty"`
-	Runtimes               []RunnerRuntime `json:"runtimes,omitempty"`
-	NativeSandboxAvailable bool            `json:"nativeSandboxAvailable"`
+	CheckpointCandidates   []RunnerCheckpointCandidate `json:"checkpointCandidates,omitempty"`
+	Status                 string                      `json:"status"`
+	RunningTasks           int                         `json:"runningTasks"`
+	MaxConcurrency         *int                        `json:"maxConcurrency,omitempty"`
+	Version                string                      `json:"version,omitempty"`
+	Runtimes               []RunnerRuntime             `json:"runtimes,omitempty"`
+	NativeSandboxAvailable bool                        `json:"nativeSandboxAvailable"`
 }
 
 type Runner struct {
@@ -393,6 +411,11 @@ func (r Runner) SupportsExistingWorkBranch() bool {
 // CreateNewWorkBranch can refuse an existing same-named branch.
 func (r Runner) SupportsCreateNewWorkBranch() bool {
 	return versionAtLeast(r.RunnerVersion, RunnerVersionCreateNewWorkBranch)
+}
+
+// SupportsExplicitBaseBranch excludes daemons that ignore ExplicitBaseBranch.
+func (r Runner) SupportsExplicitBaseBranch() bool {
+	return versionAtLeast(r.RunnerVersion, RunnerVersionExplicitBaseBranch)
 }
 
 // SupportsWorkspacePreparation guards the transient control protocol: older
@@ -618,6 +641,29 @@ type RunnerTask struct {
 	PreviewArchive *RunnerPreviewArchiveSpec `json:"previewArchive,omitempty"`
 }
 
+// ExitUnconfirmed applies to terminal workflow tasks. Old Docker runners
+// acknowledged cancellation after stopping only the local Docker client.
+func (t RunnerTask) ExitUnconfirmed() bool {
+	if t.Action != "" || t.NodeID == "" || t.StartedAt == nil {
+		return false
+	}
+	if t.Status == RunnerTaskFailed && t.Error == RunnerTaskLeaseExpired {
+		return true
+	}
+	if t.Sandbox == nil || strings.TrimSpace(t.Sandbox.Profile.Driver) != "docker" {
+		return false
+	}
+	if t.Outputs != nil {
+		switch t.Outputs.DockerExit {
+		case RunnerDockerExitConfirmed:
+			return false
+		case RunnerDockerExitUnconfirmed:
+			return true
+		}
+	}
+	return t.Status == RunnerTaskCanceled || t.DesiredState == RunnerTaskDesiredCancel
+}
+
 // RunnerSandboxRequirements freezes the union needed by every run node, so
 // interactive terminals and script/agent tasks use the same sandbox identity.
 type RunnerSandboxRequirements struct {
@@ -815,13 +861,14 @@ type RunnerInvocation struct {
 // GitToken is only set for private remotes and is cleared from the stored
 // payload once the task completes.
 type RunnerRepository struct {
-	RepositoryID string `json:"repositoryId,omitempty"`
-	Name         string `json:"name,omitempty"`
-	CloneURL     string `json:"cloneUrl,omitempty"`
-	Ref          string `json:"ref,omitempty"`
-	WorkBranch   string `json:"workBranch,omitempty"`
-	GitToken     string `json:"gitToken,omitempty"`
-	UseSSH       bool   `json:"useSsh,omitempty"`
+	RepositoryID       string `json:"repositoryId,omitempty"`
+	Name               string `json:"name,omitempty"`
+	CloneURL           string `json:"cloneUrl,omitempty"`
+	Ref                string `json:"ref,omitempty"`
+	ExplicitBaseBranch bool   `json:"explicitBaseBranch,omitempty"`
+	WorkBranch         string `json:"workBranch,omitempty"`
+	GitToken           string `json:"gitToken,omitempty"`
+	UseSSH             bool   `json:"useSsh,omitempty"`
 	// RequireExistingWorkBranch keeps explicit continuation on an existing
 	// remote head. Missing/deleted heads are errors, never branch creation.
 	RequireExistingWorkBranch bool `json:"requireExistingWorkBranch,omitempty"`
@@ -841,9 +888,9 @@ type RunnerRepository struct {
 	// receive intermediate node commits (it is not a shared base/integration
 	// branch). Only such repositories are touched by the work-branch actions.
 	SyncWorkBranch bool `json:"syncWorkBranch,omitempty"`
-	// IntegrateBranch is set only on integrate actions: the branch whose
-	// latest state is merged into WorkBranch. PushIntegrate additionally
-	// pushes the merged result to it (no Gongfeng MR is used).
+	// IntegrateBranch identifies a possible upstream for the read-only
+	// patch inventory. Only an integrate action merges it into WorkBranch.
+	// PushIntegrate additionally pushes the merged result to that branch.
 	IntegrateBranch string `json:"integrateBranch,omitempty"`
 	PushIntegrate   bool   `json:"pushIntegrate,omitempty"`
 	// SharedPushTarget is set on a work-branch push action when the caller asked
@@ -883,6 +930,7 @@ type RunnerInputFile struct {
 // an invocation or script.
 type RunnerTaskOutputs struct {
 	RecoveryState string `json:"recoveryState,omitempty"`
+	DockerExit    string `json:"dockerExit,omitempty"`
 	// Files maps a workspace-relative OutputFiles path to its content. Missing
 	// files and non-regular files are absent; oversized ones are in TooLarge.
 	Files      map[string]string       `json:"files,omitempty"`

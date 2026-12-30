@@ -1,7 +1,9 @@
 package httpapi
 
 import (
+	"agentflow/internal/apperr"
 	"agentflow/internal/domain"
+	"agentflow/internal/engine"
 	"agentflow/internal/locale"
 	"agentflow/internal/repo"
 	"crypto/sha256"
@@ -368,13 +370,23 @@ func (h issuesHandlers) dispatchIssueRoute(c *gin.Context, issue domain.Issue) {
 			return
 		}
 		plan, err := planIssueDispatch(h.deps, req, issue, responsibleUserID)
+		var check engine.SOPRunPreflight
 		if err != nil {
-			respond(c, err)
-			return
+			if e, ok := apperr.As(err); !ok || e.Fields["code"] != domain.IssueDispatchRepositoryRequiredCode {
+				respond(c, err)
+				return
+			}
+			check.WorkflowID = plan.workflowID
+		} else {
+			check, err = h.engine.PreflightSOPRun(c.Request.Context(), plan.workflowID, plan.repositories, plan.execution)
 		}
-		check, err := h.engine.PreflightSOPRun(c.Request.Context(), plan.workflowID, plan.repositories, plan.execution)
 		if err != nil {
 			check.Blocker = err.Error()
+		}
+		if req.WorkspaceRunID != "" && plan.execution.WorkspaceRunID == "" && check.Blocker == "" {
+			check.Warnings = append(check.Warnings, locale.Request(c.Request).Text(
+				"指定基线后将使用新的检出目录，对话工作区的改动会留在原处。",
+				"The selected base uses a fresh checkout. Changes in the conversation workspace stay there."))
 		}
 		c.Header("Cache-Control", "private, no-store")
 		c.JSON(http.StatusOK, check)

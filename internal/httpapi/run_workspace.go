@@ -3,10 +3,10 @@ package httpapi
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"io/fs"
 	"net/http"
 	"net/url"
@@ -51,7 +51,7 @@ func (h *runsHandlers) workspaceOwner(run domain.Run) (domain.Run, bool) {
 
 const (
 	workspaceTreeLimit = 50000
-	workspaceFileLimit = 1024 * 1024
+	workspaceFileLimit = runtime.WorkspaceFilePreviewLimit
 )
 
 type workspaceChange struct {
@@ -190,10 +190,22 @@ func (h *runsHandlers) acquireWorkspaceFileSlot(c *gin.Context, ownerID string) 
 }
 
 func (h *runsHandlers) runWorkspace(c *gin.Context) {
+	// Workspace reads reflect live state that changes when a workspace is
+	// reclaimed or restored. Without a cache header Chrome keeps a 410 Gone as
+	// fresh indefinitely, so a restored workspace would still read as reclaimed.
+	c.Header("Cache-Control", "no-store")
 	run, ok := h.repo.RunState(c.Param("id"))
 	if !ok {
 		c.JSON(http.StatusNotFound, map[string]string{"error": "run not found"})
 		return
+	}
+	media := c.FullPath() == "/api/runs/:id/workspace/file" && c.Query("media") == "1"
+	if media {
+		c.Header("Cache-Control", "no-store")
+		if c.Query("ref") != "" || c.Query("id") != "" {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "media preview requires a workspace file"})
+			return
+		}
 	}
 	owner, ok := h.workspaceOwner(run)
 	if !ok {
@@ -310,6 +322,20 @@ func (h *runsHandlers) runWorkspace(c *gin.Context) {
 				return
 			}
 			c.JSON(http.StatusOK, gin.H{"path": filepath.ToSlash(path), "content": content, "size": size, "ref": ref})
+			return
+		}
+		if media {
+			_, rel, err := resolveWorkspacePath(root, path, false)
+			if err != nil {
+				respondWorkspaceError(c, err)
+				return
+			}
+			data, _, err := runtime.ReadWorkspacePreview(root, rel, true)
+			if err != nil {
+				respondWorkspaceError(c, err)
+				return
+			}
+			serveWorkspaceMedia(c, rel, data)
 			return
 		}
 		content, size, err := readWorkspaceFile(root, path)
@@ -508,6 +534,7 @@ func (h *runsHandlers) proxyRunnerWorkspace(c *gin.Context, run, owner domain.Ru
 	request := domain.RunnerWorkspaceRequest{
 		RunID: runnerWorkspaceRunID(run), RunStatus: run.Status, WorkspaceLayout: run.ExecutionContext.RunnerWorkspaceLayout, Operation: operation,
 		Path: path, Query: c.Query("q"), Ref: ref, Repositories: run.RepositoryContexts(),
+		MediaPreview: operation == domain.RunnerWorkspaceOperationFile && c.Query("media") == "1",
 	}
 	if run.IsWorkspace() && len(request.Repositories) == 0 && request.WorkspaceLayout == domain.RunnerWorkspaceLayoutShared && request.ReadsGit() {
 		if err := h.engine.BindConversationGitRead(run, &request); err != nil {
@@ -563,7 +590,29 @@ func (h *runsHandlers) proxyRunnerWorkspace(c *gin.Context, run, owner domain.Ru
 			return
 		}
 	}
+	if request.MediaPreview {
+		var data []byte
+		// Older Runners ignore MediaPreview and return a text object or an error.
+		if len(response.Payload) > base64.StdEncoding.EncodedLen(workspaceFileLimit)+2 || json.Unmarshal(response.Payload, &data) != nil {
+			c.JSON(http.StatusBadGateway, gin.H{"error": "invalid workspace media response"})
+			return
+		}
+		serveWorkspaceMedia(c, request.Path, data)
+		return
+	}
 	c.Data(http.StatusOK, "application/json; charset=utf-8", response.Payload)
+}
+
+func serveWorkspaceMedia(c *gin.Context, path string, data []byte) {
+	kind := runtime.WorkspaceMediaType(path, data)
+	if len(data) > workspaceFileLimit || kind == "" {
+		c.JSON(http.StatusBadGateway, gin.H{"error": "invalid workspace media response"})
+		return
+	}
+	// Serve byte ranges over the original bytes, including when gzip is offered.
+	c.Writer.Header().Del("Content-Encoding")
+	c.Header("Content-Type", kind)
+	http.ServeContent(c.Writer, c.Request, "", time.Time{}, bytes.NewReader(data))
 }
 
 func searchWorkspace(ctx context.Context, root, query string) ([]workspaceSearchResult, bool, error) {
@@ -765,37 +814,8 @@ func readWorkspaceFile(root, raw string) (string, int64, error) {
 	if err != nil {
 		return "", 0, err
 	}
-	rootHandle, err := os.OpenRoot(root)
-	if err != nil {
-		return "", 0, err
-	}
-	defer rootHandle.Close()
-	file, err := rootHandle.Open(filepath.FromSlash(rel))
-	if err != nil {
-		return "", 0, err
-	}
-	defer file.Close()
-	info, err := file.Stat()
-	if err != nil {
-		return "", 0, err
-	}
-	if !info.Mode().IsRegular() {
-		return "", 0, fmt.Errorf("workspace path is not a regular file")
-	}
-	if info.Size() > workspaceFileLimit {
-		return "", info.Size(), fmt.Errorf("file exceeds the 1 MiB preview limit")
-	}
-	body, err := io.ReadAll(io.LimitReader(file, workspaceFileLimit+1))
-	if err != nil {
-		return "", 0, err
-	}
-	if len(body) > workspaceFileLimit {
-		return "", info.Size(), fmt.Errorf("file exceeds the 1 MiB preview limit")
-	}
-	if bytes.IndexByte(body, 0) >= 0 {
-		return "", info.Size(), fmt.Errorf("binary files cannot be previewed")
-	}
-	return string(body), info.Size(), nil
+	body, size, err := runtime.ReadWorkspacePreview(root, rel, false)
+	return string(body), size, err
 }
 
 func workspaceGitRepositoryName(label string) string {

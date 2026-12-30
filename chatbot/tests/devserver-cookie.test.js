@@ -4,7 +4,7 @@
 // task, and the platform itself, never see them.
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { afterEach, expect, test } from "vitest";
+import { afterEach, expect, test, vi } from "vitest";
 
 const source = readFileSync(resolve(__dirname, "../../internal/preview/devserver_intercept.js"), "utf8");
 const raw = Object.getOwnPropertyDescriptor(Document.prototype, "cookie");
@@ -62,4 +62,32 @@ test("paths already inside the preview are kept", () => {
   expect(document.cookie).not.toContain("a=1");
   history.replaceState(null, "", "/devpreview/run-c/4000/app/x");
   expect(document.cookie).toContain("a=1");
+});
+
+test("only an oversized script ends deferred router startup", () => {
+  let update;
+  const disconnect = vi.fn();
+  vi.stubGlobal("PerformanceObserver", class {
+    constructor(callback) { update = (entry) => callback({ getEntries: () => [entry] }); }
+    observe() {}
+    disconnect = disconnect;
+  });
+  try {
+    openPreview("run-script", 5173);
+    const dev = window.__AGENTFLOW_DEV_SERVER__;
+    const script = document.createElement("script");
+    document.head.appendChild(script);
+    script.dispatchEvent(new Event("error"));
+    script.remove();
+    expect(dev.oversizedScript).toBeFalsy();
+    const serverTiming = [{ name: "af-preview-too-large" }];
+    update({ initiatorType: "script", serverTiming: [] });
+    update({ initiatorType: "img", serverTiming });
+    expect(dev.oversizedScript).toBeFalsy();
+    update({ initiatorType: "script", serverTiming });
+    expect(dev.oversizedScript).toBe(true);
+    expect(disconnect).toHaveBeenCalledOnce();
+  } finally {
+    vi.unstubAllGlobals();
+  }
 });

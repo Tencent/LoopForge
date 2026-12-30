@@ -21,6 +21,7 @@ import (
 )
 
 var ErrAssistantPersonalWorkspaceProject = errors.New("此会话已有个人工作区，请在项目中新建对话")
+var ErrAssistantSessionVersion = errors.New("会话已更新，请重新读取后保存")
 var ErrAssistantSessionNotFound = errors.New("会话不存在")
 var ErrAssistantSessionTitleLocked = errors.New("共享流程运行会话不能重命名")
 
@@ -254,12 +255,28 @@ func (r *AssistantRepo) SetAssistantSessionMedia(userID int64, id string, expect
 }
 
 func (r *AssistantRepo) PutAssistantSession(userID int64, v domain.AssistantSession) error {
+	return r.PutAssistantSessionAtVersion(userID, v, nil)
+}
+
+// PutAssistantSessionAtVersion checks the client's transcript version while
+// holding the same row lock as the write. Internal writers pass nil.
+func (r *AssistantRepo) PutAssistantSessionAtVersion(userID int64, v domain.AssistantSession, expected *domain.AssistantSession) error {
 	return r.retryAssistantDeadlock(func() error {
 		return r.DB.Transaction(func(tx *gorm.DB) error {
 			var row assistantSessionRow
 			err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("id = ?", assistantRecordID(v.ID)).Take(&row).Error
 			if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
 				return err
+			}
+			if expected != nil {
+				// A concurrent create must not replace an existing transcript.
+				if expected.ID == "" {
+					if err == nil {
+						return ErrAssistantSessionVersion
+					}
+				} else if err != nil || !sameAssistantTranscript(decodeAssistantSession(row), *expected) {
+					return ErrAssistantSessionVersion
+				}
 			}
 			scoped := *r
 			base := *r.deps
@@ -314,9 +331,10 @@ func (r *AssistantRepo) SetAssistantSessionGeneratedTitle(userID int64, id, titl
 		if item.TitleEdited || item.TitleGenerated || item.ParentSessionID != "" {
 			return nil
 		}
+		// Like a manual rename, a summary does not advance the transcript
+		// version used by a pending confirmation or its follow-up.
 		item.Title = title
 		item.TitleGenerated = true
-		item.UpdatedAt = time.Time{}
 		scoped := *r
 		base := *r.deps
 		base.DB = tx

@@ -116,6 +116,15 @@ func safeRunnerPath(v string) string {
 	return b.String()
 }
 
+func allowRepositoryPreparationFallback(run domain.Run, node domain.WorkflowNode) bool {
+	for _, repository := range run.RepositoryContexts() {
+		if repository.ExplicitBaseBranch {
+			return false
+		}
+	}
+	return firstRepositoryAgent(run.WorkflowSnapshot, node)
+}
+
 // requireRunnerRepositoryCapabilities checks repository transport and branch
 // requirements before work is sent to the selected runner.
 func (e *Engine) requireRunnerRepositoryCapabilities(runnerID string, repositories []domain.RepositoryContext) error {
@@ -133,6 +142,9 @@ func runnerRepositoryCapabilityError(runner domain.Runner, repositories []domain
 		}
 		if repository.Provider == domain.RepositoryProviderHTTP && !runner.SupportsGitPlainHTTP() {
 			return errors.New(domain.RunnerGitPlainHTTPUpgradeMessage)
+		}
+		if repository.ExplicitBaseBranch && !runner.SupportsExplicitBaseBranch() {
+			return fmt.Errorf("指定仓库基线分支需要执行机器升级至 %s 或更新版本，请先更新 Runner", domain.RunnerVersionExplicitBaseBranch)
 		}
 		if repository.CreateNewWorkBranch {
 			if !runner.SupportsCreateNewWorkBranch() {
@@ -206,7 +218,7 @@ func (e *Engine) runnerSandboxSpec(run domain.Run) (*domain.RunnerSandboxSpec, e
 // user's saved provider credential; only the latter is placed in the
 // task-scoped invocation. The run's repository travels with the task so the
 // sandbox/workspace is created on that machine.
-func (e *Engine) dispatchRunnerTask(ctx context.Context, runnerID string, run domain.Run, node domain.WorkflowNode, sb *runEnvironment, workspace string, ex domain.ExecutorDefinition, agent domain.AgentDefinition, assets domain.AgentAssetBundle, prompt, invocationID string, options runtime.InvocationOptions, sink runtime.EventSink) (string, error) {
+func (e *Engine) dispatchRunnerTask(ctx context.Context, runnerID string, run domain.Run, generation int, node domain.WorkflowNode, sb *runEnvironment, workspace string, ex domain.ExecutorDefinition, agent domain.AgentDefinition, assets domain.AgentAssetBundle, prompt, invocationID string, options runtime.InvocationOptions, sink runtime.EventSink) (string, error) {
 	if err := e.requireRunnerRepositoryCapabilities(runnerID, run.RepositoryContexts()); err != nil {
 		return "", err
 	}
@@ -237,7 +249,7 @@ func (e *Engine) dispatchRunnerTask(ctx context.Context, runnerID string, run do
 		CredentialSource:              authMode,
 		GateResultPath:                options.GateResultPath,
 		DisableBrowser:                options.DisableBrowser || run.ExecutionContext.IsEvolutionReplay(),
-		RepositoryPreparationFallback: firstRepositoryAgent(run.WorkflowSnapshot, node),
+		RepositoryPreparationFallback: allowRepositoryPreparationFallback(run, node),
 	}
 	if strings.TrimSpace(options.GateResultPath) != "" {
 		invocation.Artifacts = append(invocation.Artifacts, gateResultContract(options.GateResultPath))
@@ -325,7 +337,7 @@ func (e *Engine) dispatchRunnerTask(ctx context.Context, runnerID string, run do
 	if err := validateRunnerArtifactPayload(run, task); err != nil {
 		return "", err
 	}
-	if err := e.repo.PutRunnerTask(task); err != nil {
+	if err := e.repo.QueueRunnerTaskAtLease(task, e.instanceID, generation); err != nil {
 		return "", err
 	}
 	e.notifyRunnerDispatch(ex.Kind)
@@ -336,7 +348,8 @@ func (e *Engine) dispatchRunnerTask(ctx context.Context, runnerID string, run do
 			Attributes: map[string]any{"provider": ex.Kind, "runnerId": runnerID, "taskId": task.ID},
 		})
 	}
-	final, err := e.awaitRunnerTask(ctx, task.ID, sink)
+	var resumeDiagnostic string
+	final, err := e.awaitDispatchedRunnerTask(ctx, task, runnerResumeSink(invocation, sink, &resumeDiagnostic))
 	if err != nil {
 		return "", err
 	}
@@ -378,11 +391,37 @@ func (e *Engine) dispatchRunnerTask(ctx context.Context, runnerID string, run do
 		if final.ExitCode != nil {
 			msg = fmt.Sprintf("%s (exit %d)", msg, *final.ExitCode)
 		}
-		return "", explainGitAuthFailure(runnerNodeError(final.Outputs, msg), strings.TrimSpace(sb.credentialSnapshot().GitHTTPCredentials["github.com"].Token) != "")
+		return resumeDiagnostic, explainGitAuthFailure(runnerNodeError(final.Outputs, msg), strings.TrimSpace(sb.credentialSnapshot().GitHTTPCredentials["github.com"].Token) != "")
 	case domain.RunnerTaskCanceled:
 		return "", errors.New("runner task canceled")
 	default:
 		return "", fmt.Errorf("runner task ended in unexpected state %q", final.Status)
+	}
+}
+
+// Failed runner tasks can report just an exit status. Their stderr travels
+// separately as observations. Retain only the diagnostic for this resume.
+func runnerResumeSink(inv *domain.RunnerInvocation, next runtime.EventSink, diagnostic *string) runtime.EventSink {
+	if inv.Executor.Kind != runtime.AgentCLIDeepSeek {
+		return next
+	}
+	return dshResumeSink(inv.ResumeSessionID, next, diagnostic)
+}
+
+func dshResumeSink(sessionID string, next runtime.EventSink, diagnostic *string) runtime.EventSink {
+	if sessionID == "" {
+		return next
+	}
+	return func(event domain.TelemetryEvent) {
+		if event.Name == "process.stderr" {
+			line := strings.TrimSpace(event.Message)
+			if m := missingDSHSession.FindStringSubmatch(line); m != nil && m[0] == line && m[1] == sessionID {
+				*diagnostic = line
+			}
+		}
+		if next != nil {
+			next(event)
+		}
 	}
 }
 
@@ -429,6 +468,8 @@ func bindRunnerRepositories(invocation *domain.RunnerInvocation, run domain.Run,
 			Name:                      run.Repository.Name,
 			CloneURL:                  run.Repository.CloneURL,
 			Ref:                       repositoryBaseBranch(run.Repository),
+			ExplicitBaseBranch:        run.Repository.ExplicitBaseBranch,
+			IntegrateBranch:           strings.TrimSpace(run.Repository.IntegrateBranch),
 			WorkBranch:                run.Repository.WorkBranch,
 			RequireExistingWorkBranch: run.Repository.RequireExistingWorkBranch,
 			CreateNewWorkBranch:       run.Repository.CreateNewWorkBranch,
@@ -446,6 +487,8 @@ func bindRunnerRepositories(invocation *domain.RunnerInvocation, run domain.Run,
 			Name:                      rc.Name,
 			CloneURL:                  rc.CloneURL,
 			Ref:                       repositoryBaseBranch(rc),
+			ExplicitBaseBranch:        rc.ExplicitBaseBranch,
+			IntegrateBranch:           strings.TrimSpace(rc.IntegrateBranch),
 			WorkBranch:                rc.WorkBranch,
 			RequireExistingWorkBranch: rc.RequireExistingWorkBranch,
 			CreateNewWorkBranch:       rc.CreateNewWorkBranch,
@@ -476,7 +519,7 @@ func shellSingleQuote(value string) string {
 // execution machine. Repository metadata is included so a script can also be
 // the first node; subsequent shared-layout nodes reuse the same checkout and
 // its workspace-local Git index flags.
-func (e *Engine) dispatchRunnerScript(ctx context.Context, runnerID string, run domain.Run, nodeID, workspace, language, script, artifactDirectory string, artifacts []domain.ArtifactContract, sb *runEnvironment, gitToken, gitUserName, gitUserEmail string, assets domain.AgentAssetBundle, sink runtime.EventSink) (string, error) {
+func (e *Engine) dispatchRunnerScript(ctx context.Context, runnerID string, run domain.Run, generation int, nodeID, workspace, language, script, artifactDirectory string, artifacts []domain.ArtifactContract, sb *runEnvironment, gitToken, gitUserName, gitUserEmail string, assets domain.AgentAssetBundle, sink runtime.EventSink) (string, error) {
 	if err := e.requireRunnerRepositoryCapabilities(runnerID, run.RepositoryContexts()); err != nil {
 		return "", err
 	}
@@ -525,7 +568,7 @@ func (e *Engine) dispatchRunnerScript(ctx context.Context, runnerID string, run 
 	if err := validateRunnerArtifactPayload(run, task); err != nil {
 		return "", err
 	}
-	if err := e.repo.PutRunnerTask(task); err != nil {
+	if err := e.repo.QueueRunnerTaskAtLease(task, e.instanceID, generation); err != nil {
 		return "", err
 	}
 	e.notifyRunnerDispatch("terminal")
@@ -536,7 +579,7 @@ func (e *Engine) dispatchRunnerScript(ctx context.Context, runnerID string, run 
 			Attributes: map[string]any{"provider": "terminal", "runnerId": runnerID, "taskId": task.ID},
 		})
 	}
-	final, err := e.awaitRunnerTask(ctx, task.ID, sink)
+	final, err := e.awaitDispatchedRunnerTask(ctx, task, sink)
 	if err != nil {
 		return "", err
 	}
@@ -728,7 +771,7 @@ func (e *Engine) queueRunnerPreviewArchive(run domain.Run, spec domain.RunnerPre
 // bound runner machine inside the node's task workspace. The invocation
 // carries the same repository git token as a script task: a gate such as
 // `git push` otherwise starts with prompts disabled and no credentials.
-func (e *Engine) dispatchRunnerCommand(ctx context.Context, runnerID, runID, nodeID, workspace, command string, gateSink runtime.EventSink) (string, error) {
+func (e *Engine) dispatchRunnerCommand(ctx context.Context, runnerID, runID string, generation int, nodeID, workspace, command string, gateSink runtime.EventSink) (string, error) {
 	task := domain.RunnerTask{
 		ID:          fmt.Sprintf("rt-%d-gate", time.Now().UnixNano()),
 		RunnerID:    runnerID,
@@ -749,14 +792,14 @@ func (e *Engine) dispatchRunnerCommand(ctx context.Context, runnerID, runID, nod
 		task.Invocation = e.gateCommandInvocation(run, nodeID)
 		task.ProjectCredentialIDs = run.WorkflowSnapshot.ProjectCredentialIDs
 	}
-	if err := e.repo.PutRunnerTask(task); err != nil {
+	if err := e.repo.QueueRunnerTaskAtLease(task, e.instanceID, generation); err != nil {
 		return "", err
 	}
 	e.notifyRunnerDispatch("terminal")
 	if gateSink != nil {
 		gateSink(domain.TelemetryEvent{Category: "process", Name: "process.started", Phase: "start", Message: "门禁命令下发到执行器：" + command})
 	}
-	final, err := e.awaitRunnerTask(ctx, task.ID, gateSink)
+	final, err := e.awaitDispatchedRunnerTask(ctx, task, gateSink)
 	if err != nil {
 		return "", err
 	}
@@ -829,10 +872,43 @@ func (e *Engine) subscribeRunnerTask(taskID string) (<-chan struct{}, func()) {
 	}
 }
 
+var errRunnerExitUnconfirmed = runtime.ErrAgentExitUnconfirmed
+
+func runnerExitError(task domain.RunnerTask) error {
+	if !task.ExitUnconfirmed() {
+		return nil
+	}
+	return fmt.Errorf("%w (runner=%s, task=%s)", errRunnerExitUnconfirmed, task.RunnerID, task.ID)
+}
+
 // awaitRunnerTask waits on in-process task notifications and polls the durable
 // task/event stream when API and worker run in separate processes. Run
 // cancellation also flags the remote task.
 func (e *Engine) awaitRunnerTask(ctx context.Context, taskID string, sink runtime.EventSink) (domain.RunnerTask, error) {
+	// Callers without a sink do not consume events or need protocol details.
+	task := domain.RunnerTask{ID: taskID}
+	if sink != nil {
+		var ok bool
+		task, ok = e.repo.RunnerTask(taskID)
+		if !ok {
+			return domain.RunnerTask{}, fmt.Errorf("runner task %s disappeared", taskID)
+		}
+	}
+	return e.awaitDispatchedRunnerTask(ctx, task, sink)
+}
+
+// The provider and invocation protocol are frozen at dispatch. Only keep these
+// fields while waiting. Read the full payload once when the task is terminal.
+func (e *Engine) awaitDispatchedRunnerTask(ctx context.Context, task domain.RunnerTask, sink runtime.EventSink) (domain.RunnerTask, error) {
+	taskID := task.ID
+	eventTask := domain.RunnerTask{ID: taskID, Provider: task.Provider}
+	if task.Invocation != nil {
+		eventTask.Invocation = &domain.RunnerInvocation{Executor: domain.ExecutorDefinition{Protocol: task.Invocation.Executor.Protocol}}
+	}
+	// Register before the first read and retain the same buffered subscription.
+	// Notifications arriving between a DB read and select stay queued.
+	changed, unsubscribe := e.subscribeRunnerTask(taskID)
+	defer unsubscribe()
 	var lastEventSeq int64
 	lastStatus := ""
 	reportStatus := func(task domain.RunnerTask) {
@@ -858,31 +934,26 @@ func (e *Engine) awaitRunnerTask(ctx context.Context, taskID string, sink runtim
 		}
 	}
 	for {
-		current, ok := e.repo.RunnerTask(taskID)
+		current, ok := e.repo.RunnerTaskControl(taskID)
 		if !ok {
 			return domain.RunnerTask{}, fmt.Errorf("runner task %s disappeared", taskID)
 		}
-		lastEventSeq = bridgeRunnerEventsToSink(current, e.repo.RunnerTaskEventsAfter(taskID, lastEventSeq), lastEventSeq, sink)
+		current.Provider = eventTask.Provider
+		if sink != nil {
+			lastEventSeq = bridgeRunnerEventsToSink(eventTask, e.repo.RunnerTaskEventsAfter(taskID, lastEventSeq), lastEventSeq, sink)
+		}
 		reportStatus(current)
 		switch current.Status {
 		case domain.RunnerTaskSuccess, domain.RunnerTaskFailed, domain.RunnerTaskCanceled:
+			final, ok := e.repo.RunnerTask(taskID)
+			if !ok {
+				return domain.RunnerTask{}, fmt.Errorf("runner task %s disappeared", taskID)
+			}
+			if final.Status != current.Status {
+				continue
+			}
 			e.flushAllObservations()
-			return current, nil
-		}
-		changed, unsubscribe := e.subscribeRunnerTask(taskID)
-		// Re-read after subscribing to close the check/subscribe race.
-		current, ok = e.repo.RunnerTask(taskID)
-		if !ok {
-			unsubscribe()
-			return domain.RunnerTask{}, fmt.Errorf("runner task %s disappeared", taskID)
-		}
-		lastEventSeq = bridgeRunnerEventsToSink(current, e.repo.RunnerTaskEventsAfter(taskID, lastEventSeq), lastEventSeq, sink)
-		reportStatus(current)
-		switch current.Status {
-		case domain.RunnerTaskSuccess, domain.RunnerTaskFailed, domain.RunnerTaskCanceled:
-			unsubscribe()
-			e.flushAllObservations()
-			return current, nil
+			return final, runnerExitError(final)
 		}
 		// Runner events and completion are written through the API process in
 		// production, while this await loop belongs to the worker process. Poll
@@ -892,14 +963,12 @@ func (e *Engine) awaitRunnerTask(ctx context.Context, taskID string, sink runtim
 		select {
 		case <-ctx.Done():
 			fallback.Stop()
-			unsubscribe()
 			_ = e.repo.CancelRunnerTask(taskID, time.Now().UTC())
 			return domain.RunnerTask{}, ctx.Err()
 		case <-changed:
 		case <-fallback.C:
 		}
 		fallback.Stop()
-		unsubscribe()
 	}
 }
 

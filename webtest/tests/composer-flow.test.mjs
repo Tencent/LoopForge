@@ -193,6 +193,7 @@ test('Ctrl+Enter hands the requirement to the chat and TAPD sync failures are re
 
   app.evaluate(`
     Object.assign(currentProject(),{tapdWorkspaceId:'ws',tapdIterationId:'it'});
+    state.data.mcpServers=[{id:'project-tapd',scope:'project',projectId:currentProject().id,marketId:'70',url:'https://tapd.example/mcp',headers:{Authorization:'Bearer test'}}];
     state.data.syncConfig={...(state.data.syncConfig||{}),tapdMcpUrl:'https://tapd.example/mcp'};
     openRequirementWizard();
   `);

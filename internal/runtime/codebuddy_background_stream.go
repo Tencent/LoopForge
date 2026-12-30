@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"agentflow/internal/domain"
+	"agentflow/internal/locale"
 )
 
 const CodeBuddyBackgroundAgentInstructions = `CodeBuddy can run an Agent in the background with run_in_background=true. Continue independent work after dispatch and wait when you need the result.
@@ -28,6 +29,7 @@ const (
 // trailing child notifications. Some CodeBuddy versions stop emitting them
 // after the parent finishes, so the wait must expire.
 type codeBuddyBackgroundStream struct {
+	language   locale.Language
 	mu         sync.Mutex
 	input      *os.File
 	active     map[string]struct{}
@@ -66,6 +68,9 @@ func (a *protocolAdapter) openSOPInput(command CommandSpec) (CommandSpec, func()
 	// A file descriptor keeps os/exec independent of the open input stream.
 	command.Stdin = reader
 	stream := newCodeBuddyBackgroundStream(writer)
+	if command.Telemetry != nil {
+		stream.language = locale.Language(command.Telemetry.Language)
+	}
 	a.codeBuddyStream = stream
 	go func() { _, _ = writer.Write(command.codeBuddySOPInput) }()
 	return command, func() {

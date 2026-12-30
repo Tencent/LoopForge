@@ -18,6 +18,9 @@ type WorkspaceCommand struct {
 	Watch      *procwatch.Options
 }
 
+// IsPush uses the same subcommand detection as the managed network deadline.
+func (cmd WorkspaceCommand) IsPush() bool { return isPush(cmd.Args) }
+
 type WorkspaceExecutor func(context.Context, string, WorkspaceCommand) (string, error)
 
 type workspaceExecutorKey struct{}
@@ -66,6 +69,11 @@ func ReadWorkspaceGit(ctx context.Context, dir string, args ...string) ([]byte, 
 // Fetches and pushes naming origin use the repository selected by the caller.
 func WorkspaceRemote(ctx context.Context, args []string) string {
 	for _, arg := range args {
+		// A push destination can be followed by HEAD:refs/heads/topic.
+		// That refspec also fits Git's loose host:path syntax.
+		if arg == "origin" && args[0] == "push" {
+			break
+		}
 		if strings.HasPrefix(arg, "https://") || strings.HasPrefix(arg, "http://") || IsSSHReference(arg) {
 			return arg
 		}

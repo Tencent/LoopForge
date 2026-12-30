@@ -76,6 +76,47 @@ eval(code.slice(code.indexOf('async function saveScheduleJob('), code.indexOf('f
   await saveScheduleJob({ preventDefault() {}, currentTarget: form }, { runNow: true });
   assert.deepEqual(ran, { id: 'job-created', opts: { openAfterRun: true, stayInModal: false } });
   assert.equal(closed, true);
+  const runCode = code.slice(code.indexOf('const scheduleRunPreviews='), code.indexOf('async function deleteScheduleJob('));
+  const startScheduleJob = eval(runCode + '\nrunScheduleJob');
+  state.data.scheduleJobs = [{ id: 'dispatch-job', name: '需求触发' }];
+  const elements = new Map();
+  global.$ = selector => {
+    if (!elements.has(selector)) elements.set(selector, {setAttribute() {}});
+    return elements.get(selector);
+  };
+  global.lfT = zh => zh;
+  global.escapeHTML = value => String(value).replaceAll('<', '&lt;');
+  global.setConfirmIcon = () => {};
+  global.sopRepositoryBranchLabel = item => item.startBranch + ' → ' + item.targetBranch;
+  global.startScheduleJobPoll = () => {};
+  global.refreshScheduleExecutions = async () => {};
+  let confirmed = false;
+  let panel;
+  global.document = {createElement() { return {setAttribute() {}, remove() {}}; }};
+  global.afOpenDialog = async setup => setup({
+    querySelector() { return {before(host) { panel = host; }}; },
+  }).value(confirmed);
+  const calls = [];
+  global.api = async (path, opts) => {
+    calls.push([path, opts?.method || 'GET']);
+    if (path.endsWith('/preflight')) return {dispatchLimit: 2, issues: [{issueTitle: '<mixed', repositories: [
+      {name: 'API', startBranch: 'release/1.0', targetBranch: 'release/1.0'},
+      {name: 'Web', startBranch: 'integration', targetBranch: 'integration'},
+    ]}]};
+    return {id: 'dispatch-job', lastStatus: 'running'};
+  };
+  await startScheduleJob('dispatch-job');
+  assert.deepEqual(calls, [['/api/schedule-jobs/dispatch-job/preflight', 'GET']]);
+  assert.match(panel.innerHTML, /&lt;mixed/);
+  assert.match(panel.innerHTML, /API · release\/1.0 → release\/1.0/);
+  assert.match(panel.innerHTML, /Web · integration → integration/);
+  confirmed = true;
+  await startScheduleJob('dispatch-job');
+  assert.deepEqual(calls.slice(1), [
+    ['/api/schedule-jobs/dispatch-job/preflight', 'GET'],
+    ['/api/schedule-jobs/dispatch-job/run', 'POST'],
+  ]);
+
 })().catch(err => { console.error(err); process.exit(1); });
 `
 	if out, err := exec.Command(node, "-e", script).CombinedOutput(); err != nil {

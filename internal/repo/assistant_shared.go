@@ -9,6 +9,7 @@ import (
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 	"log"
+	"sort"
 	"strings"
 	"time"
 )
@@ -39,9 +40,18 @@ func (r *AssistantRepo) EnsureRunAssistantSession(runID, projectID, title string
 	item := domain.AssistantSession{ID: id, RunID: runID, ProjectID: projectID, Title: title, UserID: userID, Shared: true, Source: domain.AssistantSourceSOP, CreatedAt: now, UpdatedAt: now}
 	// Existing task discussions become the initial shared transcript, preserving authors.
 	var rows []assistantSessionRow
-	if err := r.DB.Where("project_id = ?", projectID).Where(r.sqlJSONText("$.runId")+" = ?", "$.runId", runID).Order("created_at ASC").Find(&rows).Error; err != nil {
+	if err := r.DB.Where("project_id = ?", projectID).Where(r.sqlJSONText("$.runId")+" = ?", "$.runId", runID).Find(&rows).Error; err != nil {
 		return item, err
 	}
+	// MySQL filesort can exhaust its sort buffer on a single large JSON
+	// transcript. Keep the original ascending, NULL-first creation order.
+	sort.SliceStable(rows, func(i, j int) bool {
+		a, b := rows[i].Created, rows[j].Created
+		if a == nil || b == nil {
+			return a == nil && b != nil
+		}
+		return a.Before(*b)
+	})
 	for _, row := range rows {
 		old := decodeAssistantSession(row)
 		if old.RunID != runID || old.Shared {
@@ -123,10 +133,8 @@ func (r *AssistantRepo) PutSharedAssistantReceipt(userID int64, next domain.Assi
 			return err
 		}
 		old := decodeAssistantSession(row)
-		a, _ := json.Marshal(old.Messages)
-		b, _ := json.Marshal(expected.Messages)
-		if !(old.Shared || ProjectSharedAssistantSession(old)) || !old.UpdatedAt.Equal(expected.UpdatedAt) || !bytes.Equal(a, b) {
-			return fmt.Errorf("共享会话已更新，请重新打开")
+		if !(old.Shared || ProjectSharedAssistantSession(old)) || !sameAssistantTranscript(old, expected) {
+			return ErrAssistantSessionVersion
 		}
 		var active int64
 		if err := tx.Model(&assistantGenerationRow{}).Where("session_id = ? AND status = ?", next.ID, "running").Count(&active).Error; err != nil {
@@ -277,4 +285,13 @@ func (r *AssistantRepo) ReplaceAssistantTurn(source domain.AssistantSession, ind
 		saved.HistoryRevision++
 		return tx.Model(&assistantSessionRow{}).Where("id = ? AND user_id = ?", saved.ID, saved.UserID).Update("payload", encodeAssistantSession(saved)).Error
 	})
+}
+
+func sameAssistantTranscript(old, expected domain.AssistantSession) bool {
+	if !old.UpdatedAt.Equal(expected.UpdatedAt) {
+		return false
+	}
+	a, errA := json.Marshal(old.Messages)
+	b, errB := json.Marshal(expected.Messages)
+	return errA == nil && errB == nil && bytes.Equal(a, b)
 }

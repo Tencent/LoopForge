@@ -100,6 +100,18 @@ test('switching the language keeps the sign-up form and the typed user name', as
   dom.window.close();
 });
 
+test('workbench password sign-in keeps the server return link and disabled notice', async (t) => {
+  const app = await loadApp();
+  t.after(app.close);
+  const destination = app.evaluate('passwordLoginURL');
+  const loginUrl = '/login.html?return=%2F%3FprojectId%3Dp1%23%2Fissues';
+  assert.equal(destination({ loginUrl }), loginUrl);
+  assert.equal(destination({ loginUrl, accountDisabled: true }), '/login.html?reason=disabled');
+  for (const other of [undefined, '', '/login.html', 'https://sso.example/login', '/another-page']) {
+    assert.equal(destination({ loginUrl: other }), '/login.html');
+  }
+});
+
 // Issue #11: a 停用 account is told why it cannot sign in, both when the
 // password is refused and when the workbench sends its ended session here.
 test('a disabled account is told so in the page language', async () => {

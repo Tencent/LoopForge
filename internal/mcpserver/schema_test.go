@@ -69,6 +69,13 @@ func TestIssueSaveContractOffersSOPMode(t *testing.T) {
 		}
 	}
 	body := contractObject(contractObject(ToolInputSchema(save)["properties"])["body"])
+	// Some CLI tool adapters read the outer type without resolving allOf.
+	if body["type"] != "object" {
+		t.Fatalf("issues_save must advertise an object body, got %v", body["type"])
+	}
+	if err := ValidateToolInput(save, map[string]any{"body": `{"projectId":"p","title":"t"}`}); err == nil {
+		t.Fatal("issues_save accepted a stringified body")
+	}
 	found := false
 	for _, part := range body["allOf"].([]any) {
 		if mode, ok := contractObject(contractObject(part)["properties"])["sopMode"]; ok {
@@ -89,4 +96,27 @@ func TestIssueSaveContractOffersSOPMode(t *testing.T) {
 	if err := ValidateToolInput(save, map[string]any{"body": map[string]any{"projectId": "p", "title": "t", "sopMode": "off"}}); err == nil {
 		t.Fatal("undocumented sopMode accepted")
 	}
+}
+
+func TestWorkflowSaveContractOffersProjectID(t *testing.T) {
+	for _, op := range application.PublicOperations() {
+		if op.Name != "workflows_save" {
+			continue
+		}
+		body := contractObject(contractObject(ToolInputSchema(op)["properties"])["body"])
+		project := contractObject(contractObject(body["properties"])["projectId"])
+		if project["type"] != "string" {
+			t.Fatalf("workflows_save must advertise body.projectId as a string, got %v", project)
+		}
+		workflow := map[string]any{"id": "wf", "name": "Workflow", "nodes": []any{}, "edges": []any{}, "projectId": "p"}
+		if err := ValidateToolInput(op, map[string]any{"body": workflow}); err != nil {
+			t.Fatalf("project workflow: %v", err)
+		}
+		delete(workflow, "projectId")
+		if err := ValidateToolInput(op, map[string]any{"body": workflow}); err != nil {
+			t.Fatalf("legacy update without projectId: %v", err)
+		}
+		return
+	}
+	t.Fatal("workflows_save is missing")
 }

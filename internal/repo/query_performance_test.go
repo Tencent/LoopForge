@@ -91,13 +91,23 @@ func TestQuerySummaryProjectionAndScope(t *testing.T) {
 		t.Fatal("artifact summary changed")
 	}
 	found := false
+	headers := 0
 	for _, q := range recorder.queries {
+		if strings.Contains(strings.ReplaceAll(q, "`", ""), "FROM runs ") {
+			headers++
+			if strings.Contains(q, "ORDER BY") {
+				t.Fatalf("wide run headers should be sorted in memory: %s", q)
+			}
+		}
 		if strings.Contains(q, "run_nodes") {
 			found = true
 			if !strings.Contains(q, "JSON_OBJECT") || !strings.Contains(q, " IN ") {
 				t.Fatalf("unbounded payload query: %s", q)
 			}
 		}
+	}
+	if headers != 1 {
+		t.Fatalf("read run headers %d times, want a single projection", headers)
 	}
 	if !found {
 		t.Fatal("missing node projection")
