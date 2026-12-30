@@ -352,6 +352,7 @@ func (e *Engine) dispatchRunnerTask(ctx context.Context, runnerID string, run do
 	if err != nil {
 		return "", err
 	}
+	e.recordWorkBranchStates(run.ID, final.Outputs)
 	if reported != nil {
 		reported.absorb(final.Outputs)
 		e.recordWorkspaceFacts(run.ID, final.Outputs)
@@ -446,6 +447,8 @@ func bindRunnerRepositories(invocation *domain.RunnerInvocation, run domain.Run,
 			WorkBranch:                run.Repository.WorkBranch,
 			RequireExistingWorkBranch: run.Repository.RequireExistingWorkBranch,
 			CreateNewWorkBranch:       run.Repository.CreateNewWorkBranch,
+			WorkBranchEstablished:     run.Repository.WorkBranchEstablished,
+			WorkBranchHead:            run.Repository.WorkBranchHead,
 			ShallowClone:              shouldShallowClone(run.Repository),
 			PreserveCheckout:          run.UsesConversationWorkspace(),
 			UseSSH:                    run.Repository.Provider == domain.RepositoryProviderSSH || gitwork.IsSSHReference(run.Repository.CloneURL),
@@ -465,6 +468,8 @@ func bindRunnerRepositories(invocation *domain.RunnerInvocation, run domain.Run,
 			WorkBranch:                rc.WorkBranch,
 			RequireExistingWorkBranch: rc.RequireExistingWorkBranch,
 			CreateNewWorkBranch:       rc.CreateNewWorkBranch,
+			WorkBranchEstablished:     rc.WorkBranchEstablished,
+			WorkBranchHead:            rc.WorkBranchHead,
 			ShallowClone:              shouldShallowClone(rc),
 			PreserveCheckout:          run.UsesConversationWorkspace(),
 			UseSSH:                    rc.Provider == domain.RepositoryProviderSSH || gitwork.IsSSHReference(rc.CloneURL),
@@ -556,6 +561,7 @@ func (e *Engine) dispatchRunnerScript(ctx context.Context, runnerID string, run 
 	if err != nil {
 		return "", err
 	}
+	e.recordWorkBranchStates(run.ID, final.Outputs)
 	if reported != nil {
 		reported.absorb(final.Outputs)
 		e.recordWorkspaceFacts(run.ID, final.Outputs)
@@ -776,6 +782,7 @@ func (e *Engine) dispatchRunnerCommand(ctx context.Context, runnerID, runID stri
 	if err != nil {
 		return "", err
 	}
+	e.recordWorkBranchStates(runID, final.Outputs)
 	switch final.Status {
 	case domain.RunnerTaskSuccess:
 		if gateSink != nil {

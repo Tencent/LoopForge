@@ -875,6 +875,11 @@ type RunnerRepository struct {
 	// CreateNewWorkBranch creates WorkBranch from the base ref and fails when a
 	// same-named remote head already exists.
 	CreateNewWorkBranch bool `json:"createNewWorkBranch,omitempty"`
+	// WorkBranchEstablished and WorkBranchHead carry this run's recorded
+	// provenance for CreateNewWorkBranch checkouts. Older runners ignore these
+	// optional fields and keep the existing create-mode check.
+	WorkBranchEstablished bool   `json:"workBranchEstablished,omitempty"`
+	WorkBranchHead        string `json:"workBranchHead,omitempty"`
 	// ShallowClone carries the platform's decision for a fresh checkout.
 	// Older invocations without this field use full history.
 	ShallowClone bool `json:"shallowClone,omitempty"`
@@ -948,6 +953,19 @@ type RunnerTaskOutputs struct {
 	// RepositoryPreview is ready after the runner has verified the sites and
 	// written their index, or skipped when its checkouts contain no frontend.
 	RepositoryPreview string `json:"repositoryPreview,omitempty"`
+	// WorkBranches reports per-repository work-branch provenance observed
+	// during checkout or after execution. Older control planes ignore it.
+	WorkBranches []RunnerWorkBranchState `json:"workBranches,omitempty"`
+}
+
+// RunnerWorkBranchState reports provenance for a CreateNewWorkBranch checkout
+// owned by the current run.
+type RunnerWorkBranchState struct {
+	RepositoryID          string `json:"repositoryId,omitempty"`
+	Dir                   string `json:"dir,omitempty"`
+	WorkBranch            string `json:"workBranch,omitempty"`
+	WorkBranchEstablished bool   `json:"workBranchEstablished,omitempty"`
+	WorkBranchHead        string `json:"workBranchHead,omitempty"`
 }
 
 // RunnerWorkspaceFacts are workspace properties the control plane used to

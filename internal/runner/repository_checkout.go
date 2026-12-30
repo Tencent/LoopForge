@@ -49,12 +49,18 @@ func checkoutRepositoryForPreparation(ctx context.Context, workspace string, rep
 			if repository.CreateNewWorkBranch {
 				repoCtx := repositoryGitContext(ctx, *repository)
 				if _, created := gitwork.RevParse(repoCtx, workspace, "refs/heads/"+repository.WorkBranch); !created {
-					if err := gitwork.RequireNewRemoteWorkBranch(repoCtx, workspace, repository.WorkBranch); err != nil {
+					if _, err := gitwork.EnsureNewOrEstablishedWorkBranch(repoCtx, workspace, repository.WorkBranch, repository.WorkBranchEstablished, repository.WorkBranchHead); err != nil {
 						return err
 					}
 				}
 			}
-			return gitwork.ContinueSOPCheckout(ctx, workspace, repository.WorkBranch)
+			if err := gitwork.ContinueSOPCheckout(ctx, workspace, repository.WorkBranch); err != nil {
+				return err
+			}
+			if repository.CreateNewWorkBranch {
+				repository.WorkBranchEstablished = true
+			}
+			return nil
 		}
 	}
 	info, err := os.Lstat(filepath.Join(workspace, ".git"))

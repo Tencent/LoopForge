@@ -996,7 +996,7 @@ func (d *Daemon) taskWorkspaceBase(task domain.RunnerTask) string {
 // executeTerminal runs a command task (`sh -lc <command>`) in the task
 // workspace. This is the remote-terminal capability used by workflow scripts
 // and verification gates.
-func (d *Daemon) executeTerminal(ctx context.Context, task domain.RunnerTask) execResult {
+func (d *Daemon) executeTerminal(ctx context.Context, task domain.RunnerTask) (result execResult) {
 	workspace := d.taskWorkspace(task)
 	if err := os.MkdirAll(workspace, 0o755); err != nil {
 		return execResult{status: domain.RunnerTaskFailed, errMsg: fmt.Sprintf("workspace %s: %v", workspace, err)}
@@ -1006,8 +1006,17 @@ func (d *Daemon) executeTerminal(ctx context.Context, task domain.RunnerTask) ex
 		return execResult{status: domain.RunnerTaskFailed, errMsg: fmt.Sprintf("create runner sandbox: %v", err)}
 	}
 	defer release()
+	var initialHeads []string
+	var workBranchesAttempted bool
+	defer func() {
+		if workBranchesAttempted && task.Invocation != nil {
+			result.outputs = applyWorkBranchOutputs(workspace, task.Invocation, initialHeads, result.outputs)
+		}
+	}()
 	if task.Invocation != nil {
 		checkoutCtx := taskRepositoryContext(ctx, task, sandbox, task.Invocation)
+		initialHeads = snapshotWorkBranchHeads(task.Invocation)
+		workBranchesAttempted = true
 		if err := checkoutInvocationRepositories(checkoutCtx, workspace, task.Invocation); err != nil {
 			return execResult{status: domain.RunnerTaskFailed, errMsg: fmt.Sprintf("repository checkout: %v", err), recoveryState: runnerErrorRecoveryState(err)}
 		}
@@ -1053,7 +1062,6 @@ func (d *Daemon) executeTerminal(ctx context.Context, task domain.RunnerTask) ex
 			return execResult{status: domain.RunnerTaskFailed, errMsg: fmt.Sprintf("check prior outputs: %v", err)}
 		}
 	}
-	var result execResult
 	if sandbox != nil {
 		result = d.executeSandboxProcess(ctx, task, sandbox, command)
 	} else {
@@ -1091,9 +1099,21 @@ func (d *Daemon) executeInvocation(ctx context.Context, task domain.RunnerTask) 
 		return execResult{status: domain.RunnerTaskFailed, errMsg: fmt.Sprintf("create runner sandbox: %v", err)}, nil
 	}
 	defer release()
+	return d.executeInvocationInWorkspace(ctx, task, inv, workspace, sandbox)
+}
+
+func (d *Daemon) executeInvocationInWorkspace(ctx context.Context, task domain.RunnerTask, inv *domain.RunnerInvocation, workspace string, sandbox runtime.Sandbox) (execRes execResult, artifacts map[string]string) {
+	initialHeads := snapshotWorkBranchHeads(inv)
+	var workBranchesAttempted bool
+	defer func() {
+		if workBranchesAttempted && inv != nil {
+			execRes.outputs = applyWorkBranchOutputs(workspace, inv, initialHeads, execRes.outputs)
+		}
+	}()
 	checkoutCtx := taskRepositoryContext(ctx, task, sandbox, inv)
+	workBranchesAttempted = true
 	checkoutErr := checkoutInvocationRepositories(checkoutCtx, workspace, inv)
-	repositoryFallback := checkoutErr != nil && !errors.Is(checkoutErr, gitwork.ErrWorkBranchExists) && inv.RepositoryPreparationFallback && ctx.Err() == nil
+	repositoryFallback := checkoutErr != nil && !errors.Is(checkoutErr, gitwork.ErrWorkBranchExists) && !errors.Is(checkoutErr, gitwork.ErrWorkBranchDiverged) && inv.RepositoryPreparationFallback && ctx.Err() == nil
 	if checkoutErr != nil {
 		if !repositoryFallback {
 			return execResult{status: domain.RunnerTaskFailed, errMsg: fmt.Sprintf("repository checkout: %v", checkoutErr), recoveryState: runnerErrorRecoveryState(checkoutErr)}, nil
@@ -1108,6 +1128,7 @@ func (d *Daemon) executeInvocation(ctx context.Context, task domain.RunnerTask) 
 	}
 	var previewBuild *preview.RepositoryBuild
 	if inv.RepositoryPreview != nil && !repositoryFallback {
+		var err error
 		previewBuild, err = preview.InspectRepositoryBuild(workspace, inv.RepositoryPreview)
 		if errors.Is(err, preview.ErrNoFrontendRepositories) {
 			if err := d.client.StartTask(ctx, task.ID); err != nil {
@@ -1388,6 +1409,8 @@ func invocationRepositoryContexts(inv *domain.RunnerInvocation) []domain.Reposit
 			WorkBranch:                repository.WorkBranch,
 			RequireExistingWorkBranch: repository.RequireExistingWorkBranch,
 			CreateNewWorkBranch:       repository.CreateNewWorkBranch,
+			WorkBranchEstablished:     repository.WorkBranchEstablished,
+			WorkBranchHead:            repository.WorkBranchHead,
 		})
 	}
 	return out
@@ -1515,6 +1538,10 @@ func checkoutRepositoryGroup(ctx context.Context, workspace string, inv *domain.
 		}
 		if err := prepareInvocationRepository(ctx, target, &repo, refresh, inv.GitUserName, inv.GitUserEmail); err != nil {
 			return err
+		}
+		repos[i] = repo
+		if len(inv.Repositories) == 0 && inv.Repository != nil {
+			*inv.Repository = repo
 		}
 	}
 	return nil
@@ -1688,17 +1715,22 @@ func checkoutExistingRepositoryBranch(ctx context.Context, workspace string, rep
 	return nil
 }
 
-// createNewRepositoryBranch creates the caller-named branch on a fresh clone.
-// The name must not exist remotely: the caller asked for a new branch, so a
-// same-named head belongs to other work and must not be resumed silently.
+// createNewRepositoryBranch creates the caller-named branch on a fresh clone,
+// or resumes it when this run already established and pushed the exact remote
+// commit. Unestablished or diverged remote heads fail closed.
 func createNewRepositoryBranch(ctx context.Context, workspace string, repo *domain.RunnerRepository) error {
 	branch := strings.TrimSpace(repo.WorkBranch)
 	if branch == "" {
 		return fmt.Errorf("新建分支时必须指定工作分支")
 	}
 	repoCtx := repositoryGitContext(ctx, *repo)
-	if err := gitwork.RequireNewRemoteWorkBranch(repoCtx, workspace, branch); err != nil {
+	resumed, err := gitwork.EnsureNewOrEstablishedWorkBranch(repoCtx, workspace, branch, repo.WorkBranchEstablished, repo.WorkBranchHead)
+	if err != nil {
 		return err
+	}
+	if resumed {
+		repo.WorkBranchEstablished = true
+		return nil
 	}
 	if err := gitwork.TrackRemoteBranches(repoCtx, workspace); err != nil {
 		return err
@@ -1706,11 +1738,13 @@ func createNewRepositoryBranch(ctx context.Context, workspace string, repo *doma
 	if _, err := gitwork.C(ctx, workspace, "checkout", "--quiet", "-b", branch); err != nil {
 		return fmt.Errorf("git create work branch %s: %w", branch, err)
 	}
+	repo.WorkBranchEstablished = true
 	return nil
 }
 
 // checkoutCreatedRepositoryBranch reuses a checkout that already created its
-// named branch: only the local ref matters, because the remote copy is ours.
+// named branch, or resumes a remote branch that this run previously
+// established and pushed at the recorded commit.
 func checkoutCreatedRepositoryBranch(ctx context.Context, workspace string, repo *domain.RunnerRepository) error {
 	branch := strings.TrimSpace(repo.WorkBranch)
 	if branch == "" {
@@ -1718,16 +1752,23 @@ func checkoutCreatedRepositoryBranch(ctx context.Context, workspace string, repo
 	}
 	repoCtx := repositoryGitContext(ctx, *repo)
 	if current, _ := gitwork.C(repoCtx, workspace, "branch", "--show-current"); strings.TrimSpace(current) == branch {
+		repo.WorkBranchEstablished = true
 		return nil
 	}
 	if _, ok := gitwork.RevParse(repoCtx, workspace, "refs/heads/"+branch); ok {
 		if _, err := gitwork.C(repoCtx, workspace, "checkout", "--quiet", branch); err != nil {
 			return fmt.Errorf("检出工作分支 %s: %w", branch, err)
 		}
+		repo.WorkBranchEstablished = true
 		return nil
 	}
-	if err := gitwork.RequireNewRemoteWorkBranch(repoCtx, workspace, branch); err != nil {
+	resumed, err := gitwork.EnsureNewOrEstablishedWorkBranch(repoCtx, workspace, branch, repo.WorkBranchEstablished, repo.WorkBranchHead)
+	if err != nil {
 		return err
+	}
+	if resumed {
+		repo.WorkBranchEstablished = true
+		return nil
 	}
 	if err := gitwork.TrackRemoteBranches(repoCtx, workspace); err != nil {
 		return err
@@ -1746,6 +1787,7 @@ func checkoutCreatedRepositoryBranch(ctx context.Context, workspace string, repo
 	if _, err := gitwork.C(ctx, workspace, "checkout", "--quiet", "-b", branch, base); err != nil {
 		return fmt.Errorf("git create work branch %s: %w", branch, err)
 	}
+	repo.WorkBranchEstablished = true
 	return nil
 }
 

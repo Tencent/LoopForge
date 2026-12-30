@@ -30,9 +30,29 @@ func TestValidateRunnerTaskOutputsRejectsEscapingPaths(t *testing.T) {
 	if msg := validateRunnerTaskOutputs(&domain.RunnerTaskOutputs{Files: map[string]string{"a.md": big}}); msg == "" {
 		t.Fatal("oversized file accepted")
 	}
-	ok := &domain.RunnerTaskOutputs{Files: map[string]string{"svc/notes.md": "x"}, Patches: map[string]string{"": "p", "svc": "p"}}
+	ok := &domain.RunnerTaskOutputs{
+		Files:   map[string]string{"svc/notes.md": "x"},
+		Patches: map[string]string{"": "p", "svc": "p"},
+		WorkBranches: []domain.RunnerWorkBranchState{
+			{RepositoryID: "repo-a", Dir: "svc", WorkBranch: "feature/a", WorkBranchEstablished: true, WorkBranchHead: strings.Repeat("a", 40)},
+			{RepositoryID: "repo-b", Dir: "", WorkBranch: "feature/b", WorkBranchEstablished: true, WorkBranchHead: strings.Repeat("B", 64)},
+		},
+	}
 	if msg := validateRunnerTaskOutputs(ok); msg != "" {
 		t.Fatalf("valid outputs rejected: %s", msg)
+	}
+	if msg := validateRunnerTaskOutputs(&domain.RunnerTaskOutputs{WorkBranches: []domain.RunnerWorkBranchState{{Dir: "../bad"}}}); msg == "" {
+		t.Fatal("work branch dir escaping the workspace accepted")
+	}
+	if msg := validateRunnerTaskOutputs(&domain.RunnerTaskOutputs{WorkBranches: []domain.RunnerWorkBranchState{{WorkBranchHead: "not-a-sha"}}}); msg == "" {
+		t.Fatal("invalid work branch commit SHA accepted")
+	}
+	if msg := validateRunnerTaskOutputs(&domain.RunnerTaskOutputs{WorkBranches: []domain.RunnerWorkBranchState{{WorkBranch: strings.Repeat("x", 257)}}}); msg == "" {
+		t.Fatal("oversized work branch name accepted")
+	}
+	tooMany := make([]domain.RunnerWorkBranchState, 65)
+	if msg := validateRunnerTaskOutputs(&domain.RunnerTaskOutputs{WorkBranches: tooMany}); msg == "" {
+		t.Fatal("too many work branch states accepted")
 	}
 }
 

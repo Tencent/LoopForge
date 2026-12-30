@@ -232,6 +232,13 @@ type RepositoryContext struct {
 	// same-named remote branch: the caller asked for a new branch, so an
 	// existing one belongs to other work and must not be resumed silently.
 	CreateNewWorkBranch bool `json:"createNewWorkBranch,omitempty"`
+	// WorkBranchEstablished records that this run validated, created, or pushed
+	// WorkBranch while CreateNewWorkBranch is enabled.
+	WorkBranchEstablished bool `json:"workBranchEstablished,omitempty"`
+	// WorkBranchHead is the exact commit SHA last observed for WorkBranch on
+	// origin (or returned by a push) during this run. Provenance-aware checkout
+	// only attaches a missing local branch when the remote ref matches this SHA.
+	WorkBranchHead string `json:"workBranchHead,omitempty"`
 	// ReadOnly checks BaseBranch out without a work branch: the repository can
 	// be read, built and tested, but is never committed or pushed. It is the
 	// only way to sit on a shared branch such as preview.

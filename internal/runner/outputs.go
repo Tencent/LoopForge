@@ -98,13 +98,21 @@ func lockInvocationWorkspace(workspace string) func() {
 }
 
 // collectTaskOutputs reports the requested output files, the
-// repository-patch inventory of every checkout, and workspace facts. It runs
-// after success and failure alike so a failed node keeps its diagnostics.
+// repository-patch inventory of every checkout, workspace facts, and
+// established work-branch provenance. It runs after success and failure alike
+// so a failed node keeps its diagnostics and pushed-branch provenance.
 func collectTaskOutputs(workspace string, inv *domain.RunnerInvocation, baselines ...runtime.ArtifactOutputBaseline) *domain.RunnerTaskOutputs {
-	if inv == nil || !inv.ReportOutputs {
+	if inv == nil {
 		return nil
 	}
-	out := &domain.RunnerTaskOutputs{}
+	workBranches := collectWorkBranchStates(workspace, inv, nil)
+	if !inv.ReportOutputs {
+		if len(workBranches) == 0 {
+			return nil
+		}
+		return &domain.RunnerTaskOutputs{WorkBranches: workBranches}
+	}
+	out := &domain.RunnerTaskOutputs{WorkBranches: workBranches}
 	if inv.RecoverOutputs {
 		limit := int64(maxArtifactUploadBytes)
 		if inv.ArtifactTransfer {
@@ -127,6 +135,73 @@ func collectTaskOutputs(workspace string, inv *domain.RunnerInvocation, baseline
 	out.Patches = collectPatchInventories(workspace, patchInventoryTargets(inv))
 	frontend, evidence := domain.DetectFrontendProject(workspace)
 	out.Facts = &domain.RunnerWorkspaceFacts{Frontend: frontend, FrontendEvidence: evidence}
+	return out
+}
+
+func snapshotWorkBranchHeads(inv *domain.RunnerInvocation) []string {
+	repos := invocationRepositories(inv)
+	if len(repos) == 0 {
+		return nil
+	}
+	heads := make([]string, len(repos))
+	for i, repo := range repos {
+		heads[i] = strings.TrimSpace(repo.WorkBranchHead)
+	}
+	return heads
+}
+
+// collectWorkBranchStates reads the local remote-tracking ref (no network)
+// for every CreateNewWorkBranch repository whose branch this run established.
+// When initialHeads is provided, unchanged heads are omitted so concurrent
+// sibling nodes cannot overwrite a newer commit already persisted for the run.
+func collectWorkBranchStates(workspace string, inv *domain.RunnerInvocation, initialHeads []string) []domain.RunnerWorkBranchState {
+	repos := invocationRepositories(inv)
+	if len(repos) == 0 {
+		return nil
+	}
+	ctx := gitwork.WithWorkspaceCheckoutRoot(context.Background(), workspace)
+	var states []domain.RunnerWorkBranchState
+	for i, repo := range repos {
+		branch := strings.TrimSpace(repo.WorkBranch)
+		if !repo.CreateNewWorkBranch || branch == "" || !repo.WorkBranchEstablished {
+			continue
+		}
+		dir := safeRunnerRepoDir(repo.Dir)
+		state := domain.RunnerWorkBranchState{
+			RepositoryID:          repo.RepositoryID,
+			Dir:                   filepath.ToSlash(dir),
+			WorkBranch:            branch,
+			WorkBranchEstablished: true,
+		}
+		checkoutDir := workspace
+		if dir != "" {
+			checkoutDir = filepath.Join(workspace, dir)
+		}
+		initialHead := ""
+		if i < len(initialHeads) {
+			initialHead = strings.TrimSpace(initialHeads[i])
+		}
+		if observed, ok := gitwork.RevParse(ctx, checkoutDir, "refs/remotes/origin/"+branch); ok && observed != "" {
+			if initialHead == "" || observed != initialHead {
+				state.WorkBranchHead = observed
+			}
+		} else if len(initialHeads) == 0 {
+			state.WorkBranchHead = strings.TrimSpace(repo.WorkBranchHead)
+		}
+		states = append(states, state)
+	}
+	return states
+}
+
+func applyWorkBranchOutputs(workspace string, inv *domain.RunnerInvocation, initialHeads []string, out *domain.RunnerTaskOutputs) *domain.RunnerTaskOutputs {
+	states := collectWorkBranchStates(workspace, inv, initialHeads)
+	if len(states) == 0 {
+		return out
+	}
+	if out == nil {
+		out = &domain.RunnerTaskOutputs{}
+	}
+	out.WorkBranches = states
 	return out
 }
 

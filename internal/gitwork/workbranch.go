@@ -38,7 +38,10 @@ func CheckRemoteBaseBranch(ctx context.Context, remote, branch string) error {
 	return ErrBaseBranchMissing
 }
 
-var ErrWorkBranchExists = errors.New("远端已存在分支")
+var (
+	ErrWorkBranchExists   = errors.New("远端已存在分支")
+	ErrWorkBranchDiverged = errors.New("远端工作分支已偏离本轮记录的提交")
+)
 
 // CheckoutRemoteBase resumes an interrupted checkout from the exact remote head.
 func CheckoutRemoteBase(ctx context.Context, workspace, branch string) error {
@@ -123,16 +126,90 @@ func DeleteRemoteWorkBranch(ctx context.Context, remote, branch string) (bool, e
 	return true, nil
 }
 
+// RemoteWorkBranchHead queries origin for refs/heads/<branch> and returns its
+// commit SHA and whether the branch exists remotely.
+func RemoteWorkBranchHead(ctx context.Context, workspace, branch string) (string, bool, error) {
+	branch = strings.TrimSpace(branch)
+	out, err := C(ctx, workspace, "ls-remote", "--heads", "origin", "refs/heads/"+branch)
+	if err != nil {
+		return "", false, fmt.Errorf("无法确认远端分支 %s 是否存在：%w", branch, err)
+	}
+	sha, exists := parseRemoteBranchHead(branch, out)
+	return sha, exists, nil
+}
+
+// EnsureNewOrEstablishedWorkBranch checks whether a CreateNewWorkBranch target
+// may be created or resumed when local refs/heads/<branch> is absent.
+//
+// When the branch does not exist remotely, it returns (false, nil) so the
+// caller proceeds to create a new branch from its base.
+//
+// When the branch exists remotely:
+//   - If !established, it fails closed with ErrWorkBranchExists.
+//   - If established but expectedHead is empty (for example from a legacy
+//     runner), it fails closed with ErrWorkBranchExists.
+//   - If established and the remote SHA differs from expectedHead, it fails
+//     closed with ErrWorkBranchDiverged without resetting or attaching.
+//   - If established and the remote SHA matches expectedHead, it fetches
+//     branch history, re-verifies the remote SHA, enables branch tracking,
+//     checks out -b <branch> --track refs/remotes/origin/<branch>, and returns
+//     (true, nil).
+func EnsureNewOrEstablishedWorkBranch(ctx context.Context, workspace, branch string, established bool, expectedHead string) (bool, error) {
+	branch = strings.TrimSpace(branch)
+	if branch == "" {
+		return false, fmt.Errorf("creating a work branch requires its name")
+	}
+	expectedHead = strings.TrimSpace(expectedHead)
+	remoteSHA, exists, err := RemoteWorkBranchHead(ctx, workspace, branch)
+	if err != nil {
+		return false, err
+	}
+	if !exists {
+		return false, nil
+	}
+	if !established {
+		return false, fmt.Errorf("%w %s，请选择继续已有分支或调整命名设置", ErrWorkBranchExists, branch)
+	}
+	if expectedHead == "" {
+		return false, fmt.Errorf("%w %s，缺少本轮已记录的远端提交信息，不能安全续接；请确认分支归属后调整命名或改为继续已有分支", ErrWorkBranchExists, branch)
+	}
+	if remoteSHA != expectedHead {
+		return false, fmt.Errorf("%w %s（远端=%s，本轮记录=%s），已拒绝自动续接；请确认是否有外部推送，或调整命名/改为继续已有分支", ErrWorkBranchDiverged, branch, remoteSHA, expectedHead)
+	}
+	if err := FetchBranchHistory(ctx, workspace, branch, "--no-tags"); err != nil {
+		return false, fmt.Errorf("无法读取本轮已推送的远端分支 %s：%w", branch, err)
+	}
+	trackingRef := "refs/remotes/origin/" + branch
+	fetchedSHA, ok := RevParse(ctx, workspace, trackingRef)
+	if !ok || fetchedSHA != expectedHead {
+		return false, fmt.Errorf("%w %s（拉取后=%s，本轮记录=%s），已拒绝自动续接", ErrWorkBranchDiverged, branch, fetchedSHA, expectedHead)
+	}
+	if err := TrackRemoteBranches(ctx, workspace); err != nil {
+		return false, err
+	}
+	if _, err := C(ctx, workspace, "checkout", "--quiet", "-b", branch, "--track", trackingRef); err != nil {
+		return false, fmt.Errorf("无法检出本轮已推送的工作分支 %s：%w", branch, err)
+	}
+	return true, nil
+}
+
+func parseRemoteBranchHead(branch, out string) (string, bool) {
+	ref := "refs/heads/" + branch
+	for _, line := range strings.Split(out, "\n") {
+		head, name, ok := strings.Cut(strings.TrimSpace(line), "\t")
+		if ok && name == ref {
+			return strings.TrimSpace(head), true
+		}
+	}
+	return "", false
+}
+
 func verifyNewRemoteWorkBranch(branch, out string, err error) error {
 	if err != nil {
 		return fmt.Errorf("无法确认远端分支 %s 是否存在：%w", branch, err)
 	}
-	ref := "refs/heads/" + branch
-	for _, line := range strings.Split(out, "\n") {
-		_, name, ok := strings.Cut(strings.TrimSpace(line), "\t")
-		if ok && name == ref {
-			return fmt.Errorf("%w %s，请选择继续已有分支或调整命名设置", ErrWorkBranchExists, branch)
-		}
+	if _, exists := parseRemoteBranchHead(branch, out); exists {
+		return fmt.Errorf("%w %s，请选择继续已有分支或调整命名设置", ErrWorkBranchExists, branch)
 	}
 	return nil
 }
