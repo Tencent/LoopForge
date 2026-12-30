@@ -2,6 +2,17 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { loadApp, settle } from '../lib/load-app.mjs';
 
+test('run decisions respect machine grants even for platform admins', async (t) => {
+  const app = await loadApp();
+  t.after(app.close);
+  assert.equal(app.evaluate(`(() => {
+    state.authRequired=true;
+    state.currentUser={id:42,isPlatformAdmin:true};
+    const run={runnerControlDenied:true};
+    return !canDecideRun(run) && nodeDecisionBlock(run,'gate')==='runner' && canDecideRun({});
+  })()`),true);
+});
+
 test('approval helpers explain gates, failures, pauses, and contextual payloads', async (t) => {
   const app = await loadApp();
   t.after(app.close);

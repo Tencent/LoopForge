@@ -2450,6 +2450,11 @@ html[data-theme="dark"] #runnersView .runner-runtime-icon:is(.codex,.claude-code
 .runner-share-projects label{display:flex;align-items:center;gap:8px;margin:0;padding:7px 8px;border-radius:7px;color:var(--hui-text);font-size:13px;cursor:pointer}
 .runner-share-projects label:hover{background:var(--hui-soft)}
 .runner-share-projects label span{overflow-wrap:anywhere}
+.runner-grant{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 8px;align-items:center}
+.runner-grant select{max-width:150px;font-size:13px}
+.runner-grant-members{grid-column:1/-1;padding:2px 8px 6px 22px;color:var(--hui-muted);font-size:13px}
+.runner-grant [hidden]{display:none!important}
+.runner-grant-members:not([hidden]){display:grid;grid-template-columns:repeat(auto-fit,minmax(min(150px,100%),1fr))}
 #runnersView .runner-run-limit{display:inline-flex;align-items:center;gap:6px;margin:0;padding:0;border-radius:0;background:none}
 #runnersView .runner-run-limit label{display:inline-flex;flex-direction:row;align-items:center;gap:6px;margin:0;color:var(--rv-muted);font-size:12px;font-weight:400}
 #runnersView .runner-run-limit input{box-sizing:border-box;width:56px;height:28px;min-height:28px;padding:0 8px;border:1px solid var(--hui-border-strong);border-radius:7px;background:var(--rv-surface);color:var(--rv-text);font-size:12.5px;font-weight:500;font-variant-numeric:tabular-nums;text-align:center;box-shadow:none;appearance:textfield;-moz-appearance:textfield;transition:border-color .15s ease,box-shadow .15s ease}

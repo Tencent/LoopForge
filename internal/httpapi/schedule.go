@@ -172,6 +172,10 @@ func (h *scheduleHandlers) scheduleJobs(c *gin.Context) {
 		} else if job.SharedTaskID == "" {
 			job.OwnerUserID = existingJob.OwnerUserID
 		}
+		job.RunnerAuthorizedBy = 0
+		if !job.SkipDispatch {
+			job.RunnerAuthorizedBy = h.requestRunnerActor(c)
+		}
 		if !h.bindScheduleRunAs(c, &job, existingJob, requestedModel) {
 			return
 		}
@@ -460,7 +464,7 @@ func (h *scheduleHandlers) scheduleJobRun(c *gin.Context) {
 	if job, ok := h.repo.ScheduleJob(c.Param("id")); ok && !h.requireScheduleJob(c, job, true) {
 		return
 	}
-	job, err := h.schedule.StartNow(c.Param("id"))
+	job, err := h.schedule.StartNowAs(c.Param("id"), h.requestRunnerActor(c))
 	if errors.Is(err, schedule.ErrAlreadyRunning) {
 		c.JSON(http.StatusConflict, map[string]string{"error": err.Error()})
 		return
@@ -552,7 +556,11 @@ func (h *scheduleHandlers) scheduleJobPreflight(c *gin.Context) {
 }
 
 func scheduledDispatchRequest(job domain.ScheduleJob, issue domain.Issue, triggerOrigin string) dispatchRequest {
-	return dispatchRequest{IssueID: issue.ID, WorkflowID: job.ResolveWorkflow(issue), ScheduleJobID: job.ID, TriggerOrigin: triggerOrigin, Language: job.Language}
+	actor := job.RunnerAuthorizedBy
+	if triggerOrigin == "manual_run" {
+		actor = job.RunnerTriggeredBy
+	}
+	return dispatchRequest{runnerTriggerUserID: actor, IssueID: issue.ID, WorkflowID: job.ResolveWorkflow(issue), ScheduleJobID: job.ID, TriggerOrigin: triggerOrigin, Language: job.Language}
 }
 
 func (h *scheduleHandlers) dispatchScheduled(job domain.ScheduleJob, issue domain.Issue, triggerOrigin string) error {

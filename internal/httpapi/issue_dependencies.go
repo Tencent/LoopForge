@@ -75,7 +75,7 @@ func (h issuesHandlers) dispatchReadyDependents(reported map[string]string) []do
 			if !autoDispatchReady(issue, issues) || h.repo.IssueHasTask(issue.ID) {
 				continue
 			}
-			task, err := dispatchIssue(h.deps, dispatchRequest{IssueID: issue.ID, TriggerOrigin: issueDependencyTriggerOrigin})
+			task, err := dispatchIssue(h.deps, dispatchRequest{IssueID: issue.ID, runnerTriggerUserID: issue.AutoDispatchUserID, TriggerOrigin: issueDependencyTriggerOrigin})
 			if err != nil {
 				if h.startedElsewhere(issue.ID) || reported[issue.ID] == err.Error() {
 					continue

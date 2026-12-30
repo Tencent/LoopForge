@@ -707,6 +707,13 @@ func TestRunnerTaskListStatusView(t *testing.T) {
 
 func TestRunnerTaskListBoundsLargePayloadsAndPreservesClaims(t *testing.T) {
 	f := cvBNewHTTPFixture(t)
+	// The claim also verifies the machine owner's access to this run.
+	if err := f.s.PutRunner(domain.Runner{ID: "runner", OwnerUserID: 1, Status: domain.RunnerStatusOnline}); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.s.PutRun(domain.Run{ID: "run", ExecutionContext: domain.TelemetryContext{ExecutionRunnerID: "runner", ResponsibleUserID: 1}}); err != nil {
+		t.Fatal(err)
+	}
 	started := time.Now().UTC().Truncate(time.Second)
 	exit := 0
 	body := strings.Repeat("fixture", 12000)

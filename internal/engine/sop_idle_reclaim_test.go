@@ -571,7 +571,7 @@ func TestSOPIdleReclaimPromotedRunnerRestoresBeforeDispatch(t *testing.T) {
 			if err := s.SetRunnerRunLimit(runner.ID, 1); err != nil {
 				t.Fatal(err)
 			}
-			ec := domain.TelemetryContext{ExecutionMode: domain.ExecutionModeRunner, ExecutionRunnerID: runner.ID, RunnerWorkspaceLayout: domain.RunnerWorkspaceLayoutShared}
+			ec := domain.TelemetryContext{ResponsibleUserID: runner.OwnerUserID, ExecutionMode: domain.ExecutionModeRunner, ExecutionRunnerID: runner.ID, RunnerWorkspaceLayout: domain.RunnerWorkspaceLayoutShared}
 			run := stoppedSOPForReclaim(t, s, ec, tc.status, tc.paused)
 			root := filepath.Join(t.TempDir(), "runner-workspace")
 			writeSOPIdleFile(t, root)

@@ -360,6 +360,12 @@ func runnerFromRow(row runnerRow) domain.Runner {
 	if len(row.SharedProjectIDs) > 0 {
 		_ = json.Unmarshal(row.SharedProjectIDs, &v.SharedProjectIDs)
 	}
+	if len(row.SharedProjectMembers) > 0 {
+		var grants map[string][]int64
+		if json.Unmarshal(row.SharedProjectMembers, &grants) == nil {
+			v.ProjectMemberGrants = grants
+		}
+	}
 	if len(row.LoginModels) > 0 {
 		_ = json.Unmarshal(row.LoginModels, &v.LoginModels)
 	}
@@ -788,7 +794,11 @@ func (r *RunnersRepo) ClaimRunnerTask(runnerID string, providers []string, now t
 		if !ok {
 			return fmt.Errorf("claimed task %s disappeared", taskID)
 		}
-		claimed = runnerTaskFromRow(row)
+		task := runnerTaskFromRow(row)
+		if denied, err := r.rejectRevokedTask(tx, task, runnerID, now); err != nil || denied {
+			return err
+		}
+		claimed = task
 		found = true
 		return nil
 	}
@@ -813,7 +823,9 @@ func (r *RunnersRepo) runnerTaskWrite(write func(*gorm.DB) error) error {
 
 // StartRunnerTask moves a leased task into running.
 func (r *RunnersRepo) StartRunnerTask(id, runnerID string, now time.Time) error {
-	return r.runnerTaskWrite(func(tx *gorm.DB) error {
+	var denied bool
+	err := r.runnerTaskWrite(func(tx *gorm.DB) error {
+		denied = false // A rolled-back attempt must not affect the next lease check.
 		row, err := r.takeRunnerTaskForLease(tx, id, runnerID)
 		if err != nil {
 			return err
@@ -824,6 +836,12 @@ func (r *RunnersRepo) StartRunnerTask(id, runnerID string, now time.Time) error 
 			return ErrRunnerTaskLeaseLost
 		}
 		task := runnerTaskFromRow(row)
+		if task.Status == domain.RunnerTaskLeased {
+			denied, err = r.rejectRevokedTask(tx, task, runnerID, now)
+			if denied || err != nil {
+				return err
+			}
+		}
 		task.Status = domain.RunnerTaskRunning
 		if task.StartedAt == nil {
 			started := now
@@ -834,6 +852,10 @@ func (r *RunnersRepo) StartRunnerTask(id, runnerID string, now time.Time) error 
 			"status": task.Status, "payload": runnerTaskPayloadBytes(task), "updated_at": now,
 		}).Error
 	})
+	if err == nil && denied {
+		return ErrRunnerTaskLeaseLost
+	}
+	return err
 }
 
 // A failed locking read is not evidence of a lost lease. A 409 response

@@ -31,6 +31,8 @@ var assistantDraftScope = map[string]string{
 	"workflows_clone":           "project",
 	"schedule_jobs_save":        "project",
 	"assistant_tasks_save":      "none",
+	"runner_default_save":       "none",
+	"runner_sharing_save":       "none",
 }
 
 func TestAssistantDraftScopeCoversEveryWriteTool(t *testing.T) {

@@ -77,6 +77,7 @@ func (h issuesHandlers) issueRuns(c *gin.Context, issue domain.Issue) {
 			issueRuns = append(issueRuns, r)
 		}
 	}
+	h.markRunnerControls(c, issueRuns)
 	c.JSON(200, runSummaries(issueRuns, locale.Request(c.Request)))
 }
 

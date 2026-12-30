@@ -256,7 +256,7 @@ test('runner sharing saves multiple projects and offers project defaults for eli
   assert.equal(app.document.querySelector('[data-set-project-default="mine"]').disabled, true);
   await app.evaluate('refreshRunners()');
   app.document.querySelector('[data-runner-share="mine"]').click();
-  const projects = [...app.document.querySelectorAll('.runner-share-projects input')];
+  const projects = [...app.document.querySelectorAll('.runner-share-projects [data-share-project]')];
   assert.deepEqual(projects.map(box => box.value), ['one', 'two']);
   projects.forEach(box => box.click());
   app.document.querySelector('#confirmOkBtn').click();

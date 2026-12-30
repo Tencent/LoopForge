@@ -26,13 +26,21 @@ type TelemetrySource struct {
 // TelemetryContext correlates all three platform layers plus product context.
 type TelemetryContext struct {
 	// Language is pinned when the run starts so retries and child runs use the same language.
-	Language        string `json:"language,omitempty"`
-	ExecutionPinned bool   `json:"executionPinned,omitempty"`
-	ProjectID       string `json:"projectId,omitempty"`
-	IssueID         string `json:"issueId,omitempty"`
+	Language string `json:"language,omitempty"`
+	// PrivateRunnerOwnerID freezes who may restart an owner-only run.
+	PrivateRunnerOwnerID int64  `json:"privateRunnerOwnerId,omitempty"`
+	ExecutionPinned      bool   `json:"executionPinned,omitempty"`
+	ProjectID            string `json:"projectId,omitempty"`
+	IssueID              string `json:"issueId,omitempty"`
 	// TAPDID is the external requirement key; local IssueID may differ across imports.
 	TAPDID            string `json:"tapdId,omitempty"`
 	ResponsibleUserID int64  `json:"responsibleUserId,omitempty"`
+	// DelegatedByUserID records the authenticated dispatcher when a LOOP
+	// binding selected a different responsible user.
+	DelegatedByUserID int64 `json:"delegatedByUserId,omitempty"`
+	// RunnerTriggerUserID is the verified initiator of an automated dispatch.
+	RunnerTriggerUserID  int64 `json:"runnerTriggerUserId,omitempty"`
+	UnattributedDispatch bool  `json:"unattributedDispatch,omitempty"`
 	// ClarificationInput records which conclusion was included when dispatch froze the run input.
 	ClarificationInput *ClarificationInput `json:"clarificationInput,omitempty"`
 	// KnowledgeRefs optionally pins the running user's connector bindings for
