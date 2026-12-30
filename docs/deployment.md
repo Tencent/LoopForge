@@ -163,9 +163,9 @@ Before retiring a Runner or reverting the platform, set its limit to 0, restart 
 
 Uninstall checks both the installation tree and the configured custom workspace. If the platform cannot confirm deregistration, the script keeps the Runner identity, binaries and configuration. Verify the canonical platform address and connectivity, restart the service if needed and retry. The script does not forward the session token through redirects.
 
-On a shared host, use a separate workspace root and installation directory for each Runner. Uninstall checks the executable and state path before stopping a foreground Runner. It keeps executables in use by another detected Runner. If you installed with a custom `--bin-dir`, pass the same path when uninstalling an older installation that cannot identify its binary directory.
+On a shared host, use a separate workspace root and installation directory for each Runner. Uninstall checks the executable and state path before stopping a foreground Runner. It keeps executables in use by another detected Runner. Upgrade and uninstall use the saved helper path to find a custom install directory. If an older installation cannot identify its directory, pass the original `--bin-dir` explicitly.
 
-Docker cleanup checks the container’s `/workspace` bind against the installation’s task directories and saved checkout bindings. It only attempts to remove temporary images associated with matched containers. Review leftover images or containers with unverified ownership separately.
+Uninstall removes this installation’s identity, configuration and checkout bindings. It leaves nonempty workspaces and other files in place, including another Runner’s state under the same home directory. Docker cleanup requires a matching `/workspace` mount and a saved binding for that checkout. An empty binding identifies the startup directory only if the Runner has no saved root changes. Uninstall removes temporary images only for matched containers. Before reclaiming remaining disk space, verify ownership of the retained files, legacy containers and images and back up any work you still need.
 
 ### Reusing checkout and image preparation
 

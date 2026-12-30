@@ -133,7 +133,8 @@ exit 0
 	if err := os.WriteFile(filepath.Join(home, ".agentflow-runner", "state.json"), []byte("{}"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	upgrade := exec.Command("/bin/bash", "bind-cli.sh", "--upgrade", "--from", runner, "--bin-dir", binDir)
+	// Upgrade must recover the custom bin directory from the installed env.
+	upgrade := exec.Command("/bin/bash", "bind-cli.sh", "--upgrade", "--from", runner)
 	upgrade.Env = env
 	if out, err := upgrade.CombinedOutput(); err != nil {
 		t.Fatalf("upgrade: %s %v", out, err)
