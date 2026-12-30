@@ -1,5 +1,11 @@
 // ================= 待办验收 =================
-function waitingNodeId(run){return run.status==='queued'?undefined:Object.keys(run.nodes||{}).find(id=>run.nodes[id]?.status==='waiting_approval')}
+function waitingNodeId(run){
+  if(run.status==='queued')return;
+  const ids=Object.keys(run.nodes||{}).filter(id=>run.nodes[id]?.status==='waiting_approval');
+  // Parallel gates can have different approvers. Keep a read-only fallback for run details.
+  if(ids.length<2)return ids[0];
+  return ids.find(id=>!nodeDecisionBlock(run,id))??ids[0];
+}
 function turnsExhausted(nr){
   if(nr?.recoveryState)return nr.recoveryState==='retry_decision_required';
   return /max turns|轮次用尽|是否重试/i.test(`${nr?.error||''} ${nr?.activity||''}`);
@@ -761,19 +767,26 @@ function approvalItems(){
     // 基线对齐不再等人确认：不进「待我确认」，由引擎自动合入。
     return r.workflowId!=='scheduled-baseline-align'&&r.workflowSnapshot?.id!=='scheduled-baseline-align';
   }));
-  const uid=state.currentUser&&!state.currentUser.isGuest?Number(state.currentUser.id):0;
-  // 登录用户只看分派给自己的流程；responsibleUserId 为 0 的历史/无主流程对所有人可见，
-  // 避免升级后旧数据被藏没（可用新增的「取消流程」清理）。
-  if(!uid)return waiting;
-  // 指定了确认人的人工门禁只进被指定人的「待我确认」，不再按运行责任人分派。
-  return waiting.filter(r=>{
-    const approvers=Object.values(r.nodes||{}).find(n=>n?.status==='waiting_approval')?.approvers;
-    if(approvers?.userIds?.length||approvers?.roles?.length)return approversAllow(approvers,r,uid);
-    const rid=Number(r.executionContext?.responsibleUserId||0);return rid===0||rid===uid;
-  });
+  // 列表和角标沿用详情页的表决权限，包括项目写权限和节点的指定确认人。
+  return waiting.filter(r=>!nodeDecisionBlock(r,waitingNodeId(r)));
 }
 // /api/bootstrap 不带 runs，首屏单独拉一次，否则徽标要等进了「待我确认」才出现。
-async function preloadApprovalBadge(){try{const runs=await api('/api/runs',{silent:true});if(Array.isArray(runs)){state.data.runs=runs;updateApprovalBadge()}}catch{}}
+async function preloadApprovalBadge(){
+  const {runs:previous,issues}=state.data;
+  try{
+    const runs=await api('/api/runs',{silent:true});
+    if(!Array.isArray(runs)||state.data.runs!==previous)return;
+    // 旧运行可能只记录了需求 ID，需要关联需求才能确定项目。
+    if(!state.issueSnapshotReady&&runs.some(r=>r.status==='waiting'&&r.executionContext?.issueId&&!runWriteProjectId(r))){
+      const linked=await api('/api/issues',{silent:true});
+      // 打开列表后的新快照优先于首屏预加载。
+      if(state.data.runs!==previous)return;
+      if(state.data.issues===issues&&Array.isArray(linked))state.data.issues=linked;
+    }
+    state.data.runs=runs;
+    updateApprovalBadge();
+  }catch{}
+}
 async function cancelRunFlow(runId){
   if(!await afConfirm({title:'取消流程确认',message:'确定取消该流程？取消后将不再出现在待我确认列表，对应需求可重新派发。',confirmText:'确认取消',isDanger:true}))return;
   try{await api(`/api/runs/${encodeURIComponent(runId)}/cancel`,{method:'POST'});toast('流程已取消','ok');await renderApprovals()}catch(e){toast(e.message,'err')}
@@ -966,7 +979,7 @@ async function renderApprovals(background=false){
       }
     }catch(e){}
     return summary;
-  }))).filter(r=>r.status==='waiting');
+  }))).filter(r=>r.status==='waiting'&&!nodeDecisionBlock(r,waitingNodeId(r)));
   $('#approvalLiveState').classList.toggle('active',items.length>0);
   const updated=$('#approvalLiveState [data-updated]');if(updated)updated.textContent=`更新于 ${new Date().toLocaleTimeString('zh-CN',{hour:'2-digit',minute:'2-digit'})}`;
   updateApprovalBadge();

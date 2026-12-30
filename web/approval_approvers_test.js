@@ -76,12 +76,24 @@ assert.equal(owner.approversText({roles: ['responsible']}), '运行负责人', '
 assert.equal(owner.approversDesignated({roles: ['viewer']}), false, 'unknown roles designate nobody');
 
 const runs = [assigned, run('mine-open'), run('assigned-to-dev', [3]), run('other-open', null, 3), run('maintainers', {roles: ['maintainer']}),
-  run('run-owner', {roles: ['responsible']}, 2)];
-for (const [user, ids] of [[1, ['mine-open']], [2, ['assigned', 'run-owner']], [3, ['assigned-to-dev', 'other-open', 'maintainers']]]) {
-  const ctx = context({id: user});
+  run('run-owner', {roles: ['responsible']}, 2), run('unowned', null, 0), snapshot,
+  run('mixed', {roles: ['maintainer'], userIds: [2, 4, 5]}), run('viewer-started', {roles: ['responsible']}, 4)];
+for (const [user, ids] of [
+  [{id: 1}, ['mine-open', 'other-open', 'unowned']],
+  [{id: 2}, ['assigned', 'mine-open', 'other-open', 'run-owner', 'unowned', 'mixed']],
+  [{id: 3}, ['mine-open', 'assigned-to-dev', 'other-open', 'maintainers', 'unowned', 'snapshot', 'mixed']],
+  [{id: 4}, []], [{id: 5}, []], [{id: 0, isGuest: true}, []],
+  [{id: 6, isPlatformAdmin: true}, runs.map(r => r.id)],
+]) {
+  const ctx = context(user);
   ctx.state.data.runs = runs;
-  assert.deepEqual(ctx.approvalItems().map(r => r.id), ids, `approval items for user ${user}`);
+  assert.deepEqual(ctx.approvalItems().map(r => r.id), ids, `approval items for user ${user.id}`);
+  assert.deepEqual(runs.filter(r => !ctx.nodeDecisionBlock(r, 'gate')).map(r => r.id), ids, `decisions for user ${user.id}`);
 }
+const noAuth = context(null);
+noAuth.state.data.runs = [run('open'), assigned, snapshot];
+noAuth.state.authRequired = false;
+assert.deepEqual(noAuth.approvalItems(), noAuth.state.data.runs, 'auth-disabled deployments keep all gates');
 
 assert.deepEqual(owner.flowApproverCandidates().map(u => u.id), [1, 2, 3], 'read-only members are not offered as approvers');
 owner.state.data.projects = [{id: 'p'}];

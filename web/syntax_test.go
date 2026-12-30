@@ -970,8 +970,10 @@ const assert = require('node:assert/strict');
 const code = require('node:fs').readFileSync('` + appBundlePath(t) + `', 'utf8');
 global.state = {
   currentUser: {id: 7},
+  authRequired: true,
   projectFilter: 'gslb',
   data: {
+    projects: [{id:'gslb',ownerId:7},{id:'platform',ownerId:7}],
     issues: [{id:'iss-afp', projectId:'platform'}],
     tasks: [{runId:'run-afp', issueId:'iss-afp'}],
     repositories: [{id:'repo-platform', projectId:'platform'}],
@@ -985,8 +987,11 @@ global.state = {
 };
 eval(code.slice(code.indexOf('function runContext(r){'), code.indexOf('function taskTriggerInfo(')));
 eval(code.slice(code.indexOf('function runProjectId(r){'), code.indexOf('function preferredWorkflow(')));
+const lfT = zh => zh;
+eval(code.slice(code.indexOf('function waitingNodeId('), code.indexOf('function turnsExhausted(')));
+eval(code.slice(code.indexOf('function runWriteProjectId('), code.indexOf('function nodeApproversHTML(')));
 eval(code.slice(code.indexOf('function approvalItems(){'), code.indexOf('async function cancelRunFlow(')));
-assert.deepEqual(approvalItems().map(r => r.id), ['run-gslb']);
+assert.deepEqual(approvalItems().map(r => r.id), ['run-gslb','run-other-user']);
 state.projectFilter = 'platform';
 assert.deepEqual(approvalItems().map(r => r.id), ['run-afp']);
 state.data.runs[1].executionContext = {responsibleUserId:7};
@@ -2808,7 +2813,7 @@ func TestApprovalBadgeRefreshesOutsideApprovals(t *testing.T) {
 	if !strings.Contains(read("app.js"), "switchView(view);\n  settleBootLoader();\n  if(!['approvals','issues','runs','sops'].includes(state.currentView))preloadApprovalBadge();") {
 		t.Fatal("boot must preload the approval badge when the first view does not fetch runs")
 	}
-	if !strings.Contains(read("app/approvals.js"), "async function preloadApprovalBadge(){try{const runs=await api('/api/runs',{silent:true});") {
+	if !strings.Contains(read("app/approvals.js"), "const runs=await api('/api/runs',{silent:true});") {
 		t.Fatal("preloadApprovalBadge must fetch /api/runs silently")
 	}
 	issues := strings.Join(strings.Fields(read("app/issues.js")), "")

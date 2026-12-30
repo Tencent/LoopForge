@@ -184,6 +184,35 @@ test('approval list sends context and removes the approved run after refreshing'
   assert.ok(app.router.calls.some(c => c.method === 'POST' && c.path === '/api/runs/approval-run/pause'));
 });
 
+test('the badge and card follow the writable parallel gate when the run only links an issue', async t => {
+  const app = await loadApp();
+  t.after(app.close);
+  const first = {status: 'waiting_approval', approvers: {userIds: [8]}};
+  const second = {status: 'waiting_approval', approvers: {roles: ['member']}};
+  const run = {id: 'parallel', status: 'waiting', nodes: {first, second}, executionContext: {issueId: 'req', responsibleUserId: 1}};
+  app.router.get('/api/runs', [run]);
+  app.router.get('/api/issues', [{id: 'req', projectId: 'project-1', assigneeUserId: 7}]);
+  app.router.get('/api/runs/parallel', run);
+  await app.evaluate(`
+    state.authRequired=true;
+    state.currentUser={id:7};
+    state.projectFilter='project-1';
+    state.data.projects=[{id:'project-1',ownerId:1,members:[{userId:7,role:'member'},{userId:8,role:'member'}]}];
+    state.issueSnapshotReady=false;
+    preloadApprovalBadge();
+  `);
+  const badge = app.document.querySelector('#approvalNavBadge');
+  assert.equal(badge.textContent, '1');
+  await app.evaluate('renderApprovals(true)');
+  assert.equal(app.document.querySelector('#approvalList [data-approve]').dataset.node, 'second');
+
+  // Only the gate assigned to the other user is still waiting when details arrive.
+  app.router.get('/api/runs/parallel', {...run, nodes: {first, second: {status: 'succeeded'}}});
+  await app.evaluate('renderApprovals(true)');
+  assert.equal(app.document.querySelector('#approvalList .ap-card'), null);
+  assert.equal(badge.hidden, true);
+});
+
 test('skip reasons keep route labels verbatim while naming upstream nodes', async (t) => {
   const app = await loadApp();
   t.after(app.close);
