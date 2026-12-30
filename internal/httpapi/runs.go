@@ -168,12 +168,13 @@ func (h *runsHandlers) runs(c *gin.Context) {
 	}
 	if r.Method == http.MethodPost {
 		var req struct {
-			WorkflowID    string                     `json:"workflowId"`
-			Input         string                     `json:"input"`
-			ProjectID     string                     `json:"projectId"`
-			RepositoryID  *string                    `json:"repositoryId,omitempty"`
-			KnowledgeRefs *[]domain.KnowledgeRef     `json:"knowledgeRefs,omitempty"`
-			Draft         *domain.WorkflowDefinition `json:"draft,omitempty"`
+			WorkflowID        string                     `json:"workflowId"`
+			ExecutionRunnerID *string                    `json:"executionRunnerId,omitempty"`
+			Input             string                     `json:"input"`
+			ProjectID         string                     `json:"projectId"`
+			RepositoryID      *string                    `json:"repositoryId,omitempty"`
+			KnowledgeRefs     *[]domain.KnowledgeRef     `json:"knowledgeRefs,omitempty"`
+			Draft             *domain.WorkflowDefinition `json:"draft,omitempty"`
 		}
 		if !decode(c, &req) {
 			return
@@ -212,7 +213,20 @@ func (h *runsHandlers) runs(c *gin.Context) {
 			return
 		}
 		executionContext := domain.TelemetryContext{ProjectID: req.ProjectID, ResponsibleUserID: project.OwnerID}
-		if current, ok := h.requestUser(r, true); ok {
+		current, identified := h.requestUser(r, true)
+		if req.ExecutionRunnerID != nil {
+			executionContext.RequestedRunnerID = strings.TrimSpace(*req.ExecutionRunnerID)
+			if req.ProjectID == "" || executionContext.RequestedRunnerID == "" {
+				c.JSON(http.StatusBadRequest, gin.H{"error": locale.Request(r).Text("指定执行机器时请提供项目和机器编号", "Selecting a runner requires a project ID and a runner ID.")})
+				return
+			}
+			// A service credential without a user must not select a runner on behalf of the owner.
+			if !identified {
+				c.JSON(http.StatusForbidden, gin.H{"error": locale.Request(r).Text("指定执行机器需要用户身份", "Selecting a runner requires a user identity.")})
+				return
+			}
+		}
+		if identified {
 			executionContext.ResponsibleUserID = current.ID
 			executionContext.WorkspaceRunID = dispatchConversationWorkspace(h.deps, r, current.ID, req.ProjectID)
 		}

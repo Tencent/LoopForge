@@ -97,7 +97,15 @@ run 状态通常为 `running|waiting|succeeded|failed|cancelled`。响应中的 
 {"workflowId":"wf-dev","input":"实现审计日志","projectId":"platform"}
 ```
 
-`projectId` 可选，但给出时必须存在。成功 `201` 返回新 run；执行被禁用 `403`；工作流/参数/引擎错误通常 `400`。
+默认按现有策略选机。要让本次运行使用指定机器，在 `POST /api/runs/preflight` 和 `POST /api/runs` 中传相同的 `projectId` 和 `executionRunnerId`。MCP 的 `runs_start` 在 `body` 中接受相同字段。例如：
+
+```json
+{"workflowId":"wf-dev","projectId":"platform","executionRunnerId":"runner-a"}
+```
+
+指定机器需要可识别的用户身份和该项目下的机器使用权限。预检返回目标机器或 `blocker`，不占用名额。启动时重新检查授权与在线状态，和步骤、角色或现有工作区绑定冲突时拒绝启动。运行沿用固定机器的容量和排队规则，不切换到其他机器，不更改项目及个人偏好。
+
+未指定机器时 `projectId` 可选，但给出时必须存在。成功 `201` 返回新 run；执行被禁用 `403`；工作流/参数/引擎错误通常 `400`。
 
 ```bash
 curl -u "$AGENTFLOW_USER:$AGENTFLOW_PASS" -X POST \

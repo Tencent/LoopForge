@@ -43,7 +43,10 @@ type TelemetryContext struct {
 	// user's later default-runner changes.
 	ExecutionMode     string `json:"executionMode,omitempty"` // cloud, runner
 	ExecutionRunnerID string `json:"executionRunnerId,omitempty"`
-	// WorkflowRunnerPinned means a requirement, step or role binding chose
+	// RequestedRunnerID is only used while planning a direct start. The
+	// resolved target is persisted in ExecutionRunnerID, not this request.
+	RequestedRunnerID string `json:"-"`
+	// WorkflowRunnerPinned means an explicit run, requirement, step or role binding chose
 	// ExecutionRunnerID instead of the project or personal default.
 	WorkflowRunnerPinned bool `json:"workflowRunnerPinned,omitempty"`
 	// IssueRunnerID is the machine the requirement asked for at dispatch.
