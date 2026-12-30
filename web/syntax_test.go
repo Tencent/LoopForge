@@ -2531,6 +2531,7 @@ eval(code.slice(code.indexOf('function workflowDisplayName('), code.indexOf('fun
 eval(code.slice(code.indexOf('function waitingNodeId('), code.indexOf('function failedNodeId(')));
 eval(code.slice(code.indexOf('function runAcceptsApproval('), code.indexOf('function runRecoveryGuidance(')));
 eval(code.slice(code.indexOf('function restoredSOPResumeNode('), code.indexOf('function approvalCalloutHTML(')));
+eval(code.slice(code.indexOf('function approvalIssueId('), code.indexOf('// Keep one effective attempt')));
 eval(code.slice(code.indexOf('function approvalStatusBadgeHTML('), code.indexOf('function closeApprovalMoreMenus(')));
 eval(code.slice(code.indexOf('function issueKeyFor('), code.indexOf('function issueMatchesQuery(')));
 const between = (html, from, to) => html.slice(html.indexOf(from), html.indexOf(to, html.indexOf(from)));

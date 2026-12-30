@@ -758,7 +758,7 @@ function approvalRunTimestamp(run){
   const values=[run?.updatedAt,run?.createdAt,run?.startedAt].map(v=>Date.parse(v||'')).filter(Number.isFinite);
   return values.length?Math.max(...values):0;
 }
-function approvalIssueId(run){return issueIdForRun(run?.id)||null}
+function approvalIssueId(run){return run?.executionContext?.issueId||issueIdForRun(run?.id)||null}
 // Keep one effective attempt per run/node and mark older waiting runs when a newer
 // run for the same issue is present. Missing timestamps are left current to avoid
 // falsely disabling an otherwise valid approval.
@@ -806,7 +806,7 @@ function approvalItems(){
   });
 }
 // /api/bootstrap 不带 runs，首屏单独拉一次，否则徽标要等进了「待我确认」才出现。
-async function preloadApprovalBadge(){try{const runs=await api('/api/runs',{silent:true});if(Array.isArray(runs)){state.data.runs=runs;updateApprovalBadge()}}catch{}}
+async function preloadApprovalBadge(){try{const runs=await api('/api/runs',{silent:true});if(Array.isArray(runs)){state.data.runs=mergeRunList(runs);updateApprovalBadge();if(state.currentView==='approvals')await renderApprovals(true)}}catch{}}
 async function cancelRunFlow(runId){
   if(!await afConfirm({title:'取消流程确认',message:'确定取消该流程？取消后将不再出现在待我确认列表，对应需求可重新派发。',confirmText:'确认取消',isDanger:true}))return;
   try{await api(`/api/runs/${encodeURIComponent(runId)}/cancel`,{method:'POST'});toast('流程已取消','ok');await renderApprovals()}catch(e){toast(e.message,'err')}
@@ -934,7 +934,7 @@ function bindApprovalBatch(){
 // only the card shell changes here; #approvalsView CSS reorders their buttons.
 function approvalCardHTML(r){
   const nodeId=waitingNodeId(r),node=r.workflowSnapshot?.nodes?.find(n=>n.id===nodeId);
-  const issue=(state.data.issues||[]).find(i=>i.id===issueIdForRun(r.id));
+  const issue=(state.data.issues||[]).find(i=>i.id===approvalIssueId(r));
   const alignRun=r.workflowId==='scheduled-baseline-align'||r.workflowSnapshot?.id==='scheduled-baseline-align';
   const repoName=r.repository?.name;
   const title=alignRun
@@ -983,7 +983,9 @@ function bindApprovalMoreMenus(host){
   });
   document.addEventListener('scroll',e=>{if(!(e.target instanceof Element&&e.target.closest('.ap-more-menu')))closeApprovalMoreMenus()},true);
 }
+let approvalRenderTicket=0;
 async function renderApprovals(background=false){
+  const renderTicket=++approvalRenderTicket;
   if(!background){try{const ticket=issueSnapshotTicket(),[runs,tasks,issues]=await Promise.all([api('/api/runs'),api('/api/tasks'),api('/api/issues')]);applyIssueSnapshot(ticket,{runs,tasks,issues})}catch(e){toast(e.message,'err')}}
   const items=(await Promise.all(approvalItems().map(async summary=>{
     const cached=cachedRun(summary.id);
@@ -995,12 +997,13 @@ async function renderApprovals(background=false){
       const full=await api(`/api/runs/${encodeURIComponent(summary.id)}`,{silent:true});
       if(full?.id){
         const index=(state.data.runs||[]).findIndex(r=>r.id===full.id);
-        if(index>=0)state.data.runs[index]=full;
+        if(renderTicket===approvalRenderTicket&&index>=0)state.data.runs[index]={...state.data.runs[index],...full};
         return full;
       }
     }catch(e){}
     return summary;
   }))).filter(r=>r.status==='waiting');
+  if(renderTicket!==approvalRenderTicket)return;
   const classified=classifyApprovalRuns(items); classified.sort((a,b)=>(a._approvalIssueId||'').localeCompare(b._approvalIssueId||'')||approvalRunTimestamp(b)-approvalRunTimestamp(a));
   items.splice(0,items.length,...classified);
   $('#approvalLiveState').classList.toggle('active',items.length>0);
