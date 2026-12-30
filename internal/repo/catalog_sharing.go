@@ -123,7 +123,7 @@ func (r *CatalogRepo) ValidateWorkflowSharing(v domain.WorkflowDefinition) error
 	if !ok {
 		return fmt.Errorf("sandbox profile not found")
 	}
-	if v.ProjectID != "" && profile.ProjectID != "" && profile.ProjectID != v.ProjectID && !profile.Shared {
+	if !domain.CatalogVisible(profile.ProjectID, profile.Shared, v.ProjectID) {
 		return fmt.Errorf("沙箱不属于当前项目且尚未共享")
 	}
 	if v.Shared && !profile.Shared {

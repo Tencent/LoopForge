@@ -1268,7 +1268,7 @@ function bind(){
   $('#workflowSelect').onchange=e=>switchFlowWorkflow(e.target.value);
   $('#workflowName').oninput=e=>{if(!state.workflow)return;state.workflow.name=e.target.value;dirty()};
   $('#workflowOwner').oninput=e=>{if(!state.workflow)return;state.workflow.owner=e.target.value;dirty()};
-  $('#workflowSandbox').onchange=e=>{if(!state.workflow)return;setSOPSandboxChoice(state.workflow,e.target.value);dirty()};
+  $('#workflowSandbox').onchange=e=>{if(!state.workflow)return;setSOPSandboxChoice(state.workflow,e.target.value);if(typeof syncWorkflowSandboxHint==='function')syncWorkflowSandboxHint();dirty()};
   $('#workflowBrowserVerification').onchange=e=>{
     if(flowReadOnly())return;
     state.workflow.browserVerification=e.target.checked;

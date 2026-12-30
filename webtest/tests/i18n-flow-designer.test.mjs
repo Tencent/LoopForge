@@ -141,8 +141,9 @@ test('the LOOP wizard localizes built-in sandbox labels and keeps project copy i
   assert.equal(card('project-template').querySelector('p').textContent, description);
   assert.equal(card('project-template').querySelector('small').textContent, 'Recommended · 1 step');
   const option = (id) => window.document.querySelector(`#sopCreateSandbox option[value="${id}"]`).textContent;
-  assert.equal(option('generic-docker'), 'Docker sandbox · Shared');
-  assert.equal(option('project-sandbox'), 'Docker 验证');
+  // FR-002 R1.8: options show name + driver label (+ Shared badge for foreign projects).
+  assert.equal(option('generic-docker'), 'Docker sandbox · Docker · Shared');
+  assert.equal(option('project-sandbox'), 'Docker 验证 · Docker');
 
   app.evaluate(`document.querySelector('#sopTemplateChoices input[value="project-template"]').click(); setSOPWizardStep(3)`);
   const summary = window.document.querySelector('#sopCreateSummary');
@@ -151,6 +152,14 @@ test('the LOOP wizard localizes built-in sandbox labels and keeps project copy i
   const [loopName, , source, sandbox] = summary.querySelectorAll('b');
   assert.equal(loopName.textContent, '交付 · AI 验证');
   assert.equal(source.textContent, `Based on “${name}”`);
-  assert.equal(sandbox.textContent, 'Docker sandbox');
+  // FR-002 R4: default wizard summary reflects Agent-selected; picking generic-docker still localizes its summary label.
+  assert.equal(sandbox.textContent, 'Let Agent choose');
+  const wizSelect = app.document.querySelector('#sopCreateSandbox');
+  wizSelect.value = 'generic-docker';
+  wizSelect.dispatchEvent(new app.window.Event('change', { bubbles: true }));
+  app.evaluate('setSOPWizardStep(3)');
+  summary.innerHTML = wizard.querySelector('#sopCreateSummary').innerHTML;
+  await settle();
+  assert.equal(summary.querySelectorAll('b')[3].textContent, 'Docker sandbox');
   assert.equal(summary.lastElementChild.querySelector('b').textContent, '1 step · 0 dependencies');
 });

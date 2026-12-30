@@ -91,7 +91,7 @@ func TestWorkflowSaveTreatsBlankSandboxProfileIDAsMissing(t *testing.T) {
 	rec := cvBRequest(t, f, http.MethodPut, "/api/workflows", domain.WorkflowDefinition{
 		ID: "blank-box-flow", Name: "Blank flow", ProjectID: "blank-box", SandboxProfileID: "   ",
 	}, true)
-	if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "workflow sandboxProfileId is required") {
+	if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), domain.SandboxReferenceUnavailableCode) {
 		t.Fatalf("blank sandboxProfileId = %d: %s", rec.Code, rec.Body.String())
 	}
 	if _, exists := f.s.Workflow("blank-box-flow"); exists {

@@ -1,3 +1,74 @@
+// --- 运行沙箱与首选沙箱共享展示/确认规则（FR-002，供 flows/repo_drawer/sops 复用）---
+function sandboxOptionLabel(sandbox){
+  const name=(typeof sopSandboxLabel==='function'?sopSandboxLabel(sandbox):'')||sandbox?.name||sandbox?.id||'';
+  return `${name} · ${sandboxDriverLabel(sandbox?.driver)}`+(catalogForeign(sandbox?.projectId)?lfT(' · 共享',' · Shared'):'');
+}
+function sandboxOptionText(sandbox,autoValue){
+  if(autoValue!==undefined&&sandbox?.id===autoValue)return lfT('由 Agent 选择','Let Agent choose');
+  return sandboxOptionLabel(sandbox);
+}
+function sandboxMicrosandboxHintText(){return lfT('仅支持已就绪的 Microsandbox 执行机器。','Only ready Microsandbox execution machines are supported.')}
+function sandboxInvalidReSelectText(){return lfT('所选沙箱已不可用，请重新选择。','The selected sandbox is unavailable. Please choose another one.')}
+function sandboxStaticHintText(sandbox,defaultHint=''){
+  if(sandbox&&String(sandbox.driver||'').trim()==='microsandbox')return sandboxMicrosandboxHintText();
+  if(!sandbox)return sandboxInvalidReSelectText();
+  return defaultHint||lfT('本次运行的所有节点共用所选沙箱。选「由 Agent 选择」后，每次运行按项目和任务决定。','All nodes in a run share the selected sandbox. Choose Agent-selected to decide per project and task.');
+}
+function sandboxOptionsWithInvalidHTML(options,currentId,labelFn){
+  const list=options||[];
+  const label=labelFn||(typeof sandboxOptionLabel==='function'?sandboxOptionLabel:(s=>s.name||s.id));
+  let html=list.map(s=>`<option value="${escapeHTML(s.id)}" data-i18n-skip>${escapeHTML(label(s))}</option>`).join('');
+  const cur=currentId==null?'':String(currentId);
+  if(cur&&!list.some(s=>String(s.id)===cur)){
+    html+=`<option value="${escapeHTML(cur)}" disabled data-i18n-skip>${escapeHTML(lfT(`已不可用 · ${cur}`,`Unavailable · ${cur}`))}</option>`;
+  }
+  return html;
+}
+function renderSandboxSelectOptions(select,options,currentId,labelFn){
+  if(!select)return;
+  const cur=currentId==null?'':String(currentId);
+  select.innerHTML=sandboxOptionsWithInvalidHTML(options,cur,labelFn);
+  select.value=cur;
+}
+function needsSandboxShareConfirm(wf,sandbox){
+  return Boolean(wf?.shared&&!wf?.autoSelectSandbox&&sandbox&&!sandbox.shared);
+}
+function confirmSandboxShareDialog(){
+  return afConfirm({
+    title:lfT('确认共享沙箱','Confirm sandbox sharing'),
+    message:lfT('其他项目将可以使用该沙箱。','Other projects will be able to use this sandbox.'),
+    confirmText:lfT('确认共享并保存','Share sandbox and save'),
+    cancelText:lfT('取消','Cancel'),
+  });
+}
+function markLocalSandboxShared(id){
+  const local=(state.data.sandboxes||[]).find(s=>s.id===id);
+  if(local)local.shared=true;
+}
+async function refreshSandboxesAfterInvalidReference(){
+  try{
+    const list=await api('/api/sandboxes',{silent:true});
+    if(Array.isArray(list))state.data.sandboxes=list;
+  }catch{}
+}
+// Validates the LOOP's current sandbox reference and asks for share confirmation
+// when needed. Returns null to abort saving (zero requests), else
+// {confirmShareSandbox, sharedSandboxId}.
+async function prepareWorkflowSandboxSave(wf){
+  const id=String(wf?.sandboxProfileId||'').trim();
+  const choices=(state.data.sandboxes||[]).filter(s=>s.id&&catalogVisible(s.projectId,s.shared));
+  if(!wf?.autoSelectSandbox&&id&&!choices.some(s=>s.id===id)){
+    toast(lfT('所选运行沙箱已不可用，请重新选择或选择由 Agent 选择。','The selected sandbox is unavailable. Choose another sandbox or Agent-selected.'));
+    return null;
+  }
+  const sandbox=id?choices.find(s=>s.id===id)||(state.data.sandboxes||[]).find(s=>s.id===id):null;
+  if(needsSandboxShareConfirm(wf,sandbox)){
+    if(!await confirmSandboxShareDialog())return null;
+    return {confirmShareSandbox:true,sharedSandboxId:sandbox.id};
+  }
+  return {confirmShareSandbox:false,sharedSandboxId:''};
+}
+
 function renderCatalogScopes(){
   const workflows=state.data?.workflows||[],agents=state.data?.agents||[];
   const owned=workflows.filter(w=>!catalogGeneric(w)&&catalogOwned(w.projectId));
@@ -41,7 +112,21 @@ async function toggleShare(kind,id,targetShared){
     })))return;
     if(kind==='agent'&&!full.shared&&(full.skills||[]).length)state.data.skills=await api('/api/skills',{silent:true});
     if(kind==='agent'&&!await confirmRoleSharing({...full,shared:!full.shared},full))return;
-    const saved=await api(kind==='workflow'?'/api/workflows':'/api/agents',{method:'PUT',body:JSON.stringify({...full,shared:!full.shared})});
+    let confirmShareSandbox=false,sharedSandboxId='';
+    if(kind==='workflow'&&!full.shared){
+      let sandbox=full.autoSelectSandbox?null:(state.data.sandboxes||[]).find(s=>s.id===full.sandboxProfileId);
+      if(!full.autoSelectSandbox&&full.sandboxProfileId&&!sandbox){
+        try{const list=await api('/api/sandboxes',{silent:true});if(Array.isArray(list)){state.data.sandboxes=list;sandbox=list.find(s=>s.id===full.sandboxProfileId)}}catch{}
+      }
+      if(needsSandboxShareConfirm({...full,shared:true},sandbox)){
+        if(!await confirmSandboxShareDialog())return;
+        confirmShareSandbox=true;sharedSandboxId=sandbox.id;
+      }
+    }
+    const payload={...full,shared:!full.shared};
+    if(confirmShareSandbox)payload.confirmShareSandbox=true;
+    const saved=await api(kind==='workflow'?'/api/workflows':'/api/agents',{method:'PUT',body:JSON.stringify(payload)});
+    if(sharedSandboxId)markLocalSandboxShared(sharedSandboxId);
     replaceCatalogItem(kind,saved);
     if(kind==='agent'&&saved.shared){(state.data.rules||[]).forEach(item=>{if((saved.rules||[]).includes(item.id)&&item.projectId===saved.projectId)item.shared=true});(state.data.skills||[]).forEach(item=>{if((saved.skills||[]).includes(item.id)&&item.projectId===saved.projectId)item.shared=true})}
     if(kind==='workflow'&&saved.shared){const roleIDs=new Set((saved.nodes||[]).filter(n=>n.type==='agent'&&n.agentId).map(n=>n.agentId));(state.data.agents||[]).forEach(agent=>{if(!roleIDs.has(agent.id)||agent.projectId!==saved.projectId)return;agent.shared=true;(state.data.rules||[]).forEach(item=>{if((agent.rules||[]).includes(item.id)&&item.projectId===agent.projectId)item.shared=true});(state.data.skills||[]).forEach(item=>{if((agent.skills||[]).includes(item.id)&&item.projectId===agent.projectId)item.shared=true})})}
@@ -313,6 +398,7 @@ async function renderWorkflowStartPreflight(host,workflow,options={}){
       save.disabled=true;
       try{
         const saved=await saveWorkflow();
+        if(!saved){if(current())save.disabled=false;return}
         if(current())options.onSaved?.(saved);
       }catch{
         if(current())save.disabled=false;

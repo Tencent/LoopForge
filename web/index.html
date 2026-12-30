@@ -539,7 +539,7 @@
             <div id="workflowSandboxField" class="flow-field-wrap">
               <label for="workflowSandbox" class="flow-field-label">运行沙箱环境</label>
               <select id="workflowSandbox" class="select flow-select"></select>
-              <div class="flow-field-hint">本次运行的所有节点共用所选沙箱。选「由 Agent 选择」后，每次运行按项目和任务决定。</div>
+              <div class="flow-field-hint" id="workflowSandboxHint">本次运行的所有节点共用所选沙箱。选「由 Agent 选择」后，每次运行按项目和任务决定。</div>
             </div>
             <div class="flow-field-wrap">
               <label for="workflowBrowserVerification" class="flow-field-label">
@@ -1152,7 +1152,7 @@
           <p class="pa-fs-hint">集成分支用于检查多个 LOOP 执行后工作分支之间是否存在合并冲突；留空则跳过（部分仓库不允许创建 agentflow/ 分支）。</p>
           <label class="pa-field"><span class="pa-field-l">首选沙箱 <i>可选</i></span>
             <select class="pa-input select" name="preferredSandboxId"></select>
-            <span class="pa-fs-hint">用于自动选择沙箱的 LOOP。一次运行的多个仓库共用一个沙箱。</span>
+            <span class="pa-fs-hint" id="repoPreferredSandboxHint">用于自动选择沙箱的 LOOP。一次运行的多个仓库共用一个沙箱。</span>
           </label>
           <label class="pa-field pa-repo-branch-naming">
             <span class="pa-field-l">工作分支命名</span>

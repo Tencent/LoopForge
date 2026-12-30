@@ -276,9 +276,10 @@ func TestSharedWorkflowRequiresSharedSandbox(t *testing.T) {
 	requestJSON[map[string]bool](t, h, http.MethodPut, "/api/sandboxes", domain.SandboxProfile{
 		ID: "alpha-process", Name: "Alpha process", ProjectID: "alpha", Driver: "bwrap",
 	}, http.StatusOK)
+	// FR-002 R2.8: unconfirmed private sandbox on a shared LOOP returns 409 and never auto-shares.
 	requestJSON[domain.WorkflowDefinition](t, h, http.MethodPut, "/api/workflows", domain.WorkflowDefinition{
 		ID: "alpha-flow", Name: "Alpha flow", ProjectID: "alpha", Shared: true, SandboxProfileID: "alpha-process",
-	}, http.StatusBadRequest)
+	}, http.StatusConflict)
 	if profile, _ := s.Sandbox("alpha-process"); profile.Shared {
 		t.Fatalf("rejected workflow unexpectedly shared its sandbox: %+v", profile)
 	}

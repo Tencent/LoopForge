@@ -121,13 +121,8 @@ func (h *catalogHandlers) repositories(c *gin.Context) {
 		v.PreferredSandboxID = strings.TrimSpace(*body.PreferredSandboxID)
 	} else if exists {
 		v.PreferredSandboxID = existing.PreferredSandboxID
-	}
-	if id := v.PreferredSandboxID; id != "" && (body.PreferredSandboxID != nil || v.ProjectID != existing.ProjectID) {
-		profile, err := h.repo.ConversationSandbox(v.ProjectID, id)
-		if err != nil || profile.Privileged {
-			c.JSON(http.StatusBadRequest, gin.H{"error": "请选择本项目或共享的非特权沙箱"})
-			return
-		}
+	} else {
+		v.PreferredSandboxID = ""
 	}
 	if v.WorkBranchNaming != nil {
 		naming, err := repo.NormalizeRepositoryWorkBranchNaming(*v.WorkBranchNaming)
@@ -344,8 +339,8 @@ func (h *catalogHandlers) saveRepository(c *gin.Context, v domain.Repository) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "project not found"})
 		return
 	}
-	if err := h.repo.PutRepository(v); err != nil {
-		respond(c, err)
+	if err := h.repo.PutRepositoryWithSandboxCheck(v); err != nil {
+		respond(c, localizeSandboxSelectionError(locale.Request(c.Request), err))
 		return
 	}
 	stored, _ := h.repo.Repository(v.ID)
@@ -1168,49 +1163,51 @@ func (h *catalogHandlers) sandboxes(c *gin.Context) {
 			c.JSON(http.StatusConflict, map[string]string{"error": lang.Text("沙箱标识已被其他项目使用", "This sandbox ID is already used by another project.")})
 			return
 		}
-		var references domain.SandboxReferences
-		if exists {
-			references, err = h.repo.SandboxReferences(v.ID)
-			if err != nil {
-				c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
-				return
-			}
-			// Q15/Q19：切换驱动前须解除全部阻塞依赖，二次确认不能绕过。
-			if domain.SandboxDriverKey(existing.Driver) != domain.SandboxDriverKey(v.Driver) && references.BlockerCount() > 0 {
-				blockers := make([]sandboxReferenceItem, 0, references.BlockerCount())
-				for _, loop := range references.Loops {
-					blockers = append(blockers, sandboxReferenceItem{Kind: "loop", ID: loop.ID, Name: loop.Name})
+		// Reference checks and the write must share one transaction on the locked
+		// sandbox row so concurrent LOOP sharing cannot interleave between the
+		// reference scan and PutSandbox (AC-12 / NFR-003).
+		err = h.repo.PutSandboxWithGuard(v, func(txRepo *repo.CatalogRepo, locked domain.SandboxProfile, lockedExists bool) error {
+			var references domain.SandboxReferences
+			if lockedExists {
+				refs, refErr := txRepo.SandboxReferences(v.ID)
+				if refErr != nil {
+					return HTTPError{Status: http.StatusInternalServerError, Message: refErr.Error()}
 				}
+				references = refs
+				// Q15/Q19：切换驱动前须解除全部阻塞依赖，二次确认不能绕过。
+				if domain.SandboxDriverKey(locked.Driver) != domain.SandboxDriverKey(v.Driver) && references.BlockerCount() > 0 {
+					blockers := make([]sandboxReferenceItem, 0, references.BlockerCount())
+					for _, loop := range references.Loops {
+						blockers = append(blockers, sandboxReferenceItem{Kind: "loop", ID: loop.ID, Name: loop.Name})
+					}
+					for _, job := range references.ScheduleJobs {
+						blockers = append(blockers, sandboxReferenceItem{Kind: "scheduleJob", ID: job.ID, Name: job.Name})
+					}
+					return apperr.Newf(apperr.Conflict, "该沙箱仍被 %d 个 LOOP 或定时任务依赖，请先解除绑定后再切换驱动", references.BlockerCount()).
+						With("code", "sandbox-driver-blocked").With("blockers", blockers)
+				}
+			}
+			if !v.Shared && (reserved || lockedExists && locked.Shared) {
+				// 内置默认沙箱沿用 dev 的取消共享保护（AC-18）。
+				if reserved || sharedWorkflowUsesSandboxIn(txRepo, v.ID) {
+					return apperr.New(apperr.Conflict, lang.Text("该沙箱正在被共享 LOOP 引用，请先解除引用或取消相关 LOOP 的共享。", "This sandbox is referenced by a shared LOOP. Remove the reference or unshare the related LOOP first."))
+				}
+				// Q6：已发布共享定时任务依赖时阻止取消共享。
 				for _, job := range references.ScheduleJobs {
-					blockers = append(blockers, sandboxReferenceItem{Kind: "scheduleJob", ID: job.ID, Name: job.Name})
-				}
-				respond(c, apperr.Newf(apperr.Conflict, "该沙箱仍被 %d 个 LOOP 或定时任务依赖，请先解除绑定后再切换驱动", references.BlockerCount()).
-					With("code", "sandbox-driver-blocked").With("blockers", blockers))
-				return
-			}
-		}
-		if !v.Shared && (reserved || exists && existing.Shared) {
-			// 内置默认沙箱沿用 dev 的取消共享保护（AC-18）。
-			if reserved || h.sharedWorkflowUsesSandbox(v.ID) {
-				c.JSON(http.StatusConflict, map[string]string{"error": lang.Text("该沙箱仍被共享 LOOP 引用，不能取消共享", "This sandbox is still referenced by a shared LOOP and cannot be unshared.")})
-				return
-			}
-			// Q6：已发布共享定时任务依赖时阻止取消共享。
-			for _, job := range references.ScheduleJobs {
-				if job.Kind == "shared" {
-					c.JSON(http.StatusConflict, map[string]string{"error": lang.Text("该沙箱仍被共享定时任务依赖，不能取消共享", "This sandbox is still referenced by a shared scheduled task and cannot be unshared.")})
-					return
+					if job.Kind == "shared" {
+						return apperr.New(apperr.Conflict, lang.Text("该沙箱仍被共享定时任务依赖，不能取消共享", "This sandbox is still referenced by a shared scheduled task and cannot be unshared."))
+					}
 				}
 			}
-		}
-		// Q21：已引用资产修改影响字段时须先确认影响范围；确认请求按当下引用
-		// 重新计算，阻塞规则不可绕过。
-		if exists && !body.AcknowledgeReferences && references.Total() > 0 && sandboxImpactFieldsChanged(existing, v) {
-			respond(c, apperr.Newf(apperr.Conflict, "该沙箱被 %d 个资产引用，修改会影响它们；请确认影响范围后再保存", references.Total()).
-				With("code", "sandbox-references-impact").With("impact", sandboxReferencesPayloadOf(references)))
-			return
-		}
-		respond(c, h.repo.PutSandbox(v))
+			// Q21：已引用资产修改影响字段时须先确认影响范围；确认请求按当下引用
+			// 重新计算，阻塞规则不可绕过。
+			if lockedExists && !body.AcknowledgeReferences && references.Total() > 0 && sandboxImpactFieldsChanged(locked, v) {
+				return apperr.Newf(apperr.Conflict, "该沙箱被 %d 个资产引用，修改会影响它们；请确认影响范围后再保存", references.Total()).
+					With("code", "sandbox-references-impact").With("impact", sandboxReferencesPayloadOf(references))
+			}
+			return nil
+		})
+		respond(c, err)
 	}
 }
 
@@ -1247,13 +1244,21 @@ func (h *catalogHandlers) validateEnvironmentAsset(id, name, projectID, kind str
 	return nil
 }
 
-func (h *catalogHandlers) sharedWorkflowUsesSandbox(id string) bool {
+// sandboxReferenceReader lets the shared-LOOP reference scan run either on the
+// catalog store or on a transaction-scoped CatalogRepo copy holding the sandbox
+// row lock.
+type sandboxReferenceReader interface {
+	Workflows() []domain.WorkflowDefinition
+	Sandbox(string) (domain.SandboxProfile, bool)
+}
+
+func sharedWorkflowUsesSandboxIn(r sandboxReferenceReader, id string) bool {
 	id = strings.TrimSpace(id)
 	canonicalID := id
-	if profile, ok := h.repo.Sandbox(id); ok && strings.TrimSpace(profile.ID) != "" {
+	if profile, ok := r.Sandbox(id); ok && strings.TrimSpace(profile.ID) != "" {
 		canonicalID = strings.TrimSpace(profile.ID)
 	}
-	for _, workflow := range h.repo.Workflows() {
+	for _, workflow := range r.Workflows() {
 		if !workflow.Shared || workflow.AutoSelectSandbox {
 			continue
 		}
@@ -1392,8 +1397,23 @@ func (h *catalogHandlers) workflows(c *gin.Context) {
 		return
 	}
 	if c.Request.Method == http.MethodPut {
+		var raw json.RawMessage
+		if !decode(c, &raw) {
+			return
+		}
 		var v domain.WorkflowDefinition
-		if decode(c, &v) && v.ID != "" {
+		var opts struct {
+			ConfirmShareSandbox bool `json:"confirmShareSandbox"`
+		}
+		if err := json.Unmarshal(raw, &v); err != nil {
+			c.JSON(http.StatusBadRequest, map[string]string{"error": err.Error()})
+			return
+		}
+		if err := json.Unmarshal(raw, &opts); err != nil {
+			c.JSON(http.StatusBadRequest, map[string]string{"error": err.Error()})
+			return
+		}
+		if v.ID != "" {
 			v.Sharing = nil
 			needsNotificationAccess := len(v.Notifications) > 0
 			for _, node := range v.Nodes {
@@ -1514,10 +1534,6 @@ func (h *catalogHandlers) workflows(c *gin.Context) {
 				c.JSON(http.StatusBadRequest, map[string]string{"error": err.Error()})
 				return
 			}
-			if err := h.repo.ValidateWorkflowSharing(v); err != nil {
-				c.JSON(http.StatusBadRequest, map[string]string{"error": err.Error()})
-				return
-			}
 			if v.Version == 0 {
 				v.Version = 1
 			}
@@ -1544,14 +1560,58 @@ func (h *catalogHandlers) workflows(c *gin.Context) {
 					v.Sharing = &domain.WorkflowSharing{By: name}
 				}
 			}
-			if err := h.repo.PutWorkflow(v); err != nil {
-				respondWorkflowSaveError(c, err)
+			// Resolve user and project-write permissions before entering the
+			// repository transaction so the closure performs no out-of-tx DB reads.
+			preAuth := authRequired()
+			preUser, preHasUser := h.requestUser(c.Request, true)
+			preAdmin := h.isPlatformAdmin(c.Request)
+			preProjectWrite := true
+			if preAuth && preHasUser {
+				preProjectWrite = preAdmin || h.projectWriterAllowed(c, projectID, preUser.ID)
+			}
+			canShareSandbox := func(profile domain.SandboxProfile) bool {
+				if strings.EqualFold(strings.TrimSpace(profile.ID), repo.DefaultSandboxProfileID) || strings.TrimSpace(profile.ProjectID) == "" {
+					return !preAuth || !preHasUser || preAdmin
+				}
+				return preProjectWrite
+			}
+			if err := h.repo.PutWorkflowWithSandboxSharing(v, opts.ConfirmShareSandbox, canShareSandbox); err != nil {
+				if strings.Contains(err.Error(), "revision conflict") {
+					respondWorkflowSaveError(c, err)
+				} else {
+					respond(c, localizeSandboxSelectionError(locale.Request(c.Request), err))
+				}
 				return
 			}
 			stored, _ := h.repo.Workflow(v.ID)
 			c.JSON(200, stored)
 		}
 	}
+}
+
+func localizeSandboxSelectionError(lang locale.Language, err error) error {
+	ae, ok := apperr.As(err)
+	if !ok {
+		return err
+	}
+	var en string
+	switch ae.Message {
+	case repo.SandboxUnavailableWorkflowMessage:
+		en = "The selected sandbox is unavailable. Choose another sandbox or Agent-selected sandbox."
+	case repo.SandboxUnavailableRepoMessage:
+		en = "The preferred sandbox is unavailable. Choose another sandbox or Follow LOOP settings."
+	case repo.SandboxShareConfirmMessage:
+		en = "A shared LOOP bound to a private sandbox requires confirmation to share the sandbox too."
+	case repo.SandboxShareDeniedMessage:
+		en = "You do not have permission to share this sandbox. Contact the sandbox maintainer or choose another shared sandbox."
+	default:
+		return err
+	}
+	out := apperr.New(ae.Kind, lang.Text(ae.Message, en))
+	for k, v := range ae.Fields {
+		out = out.With(k, v)
+	}
+	return out
 }
 
 // requireWorkflowSandbox 校验固定沙箱：标识必填且档案必须存在。
