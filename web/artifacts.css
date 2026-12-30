@@ -79,6 +79,8 @@
 .markdown-body del{text-decoration:line-through;color:var(--muted-2)}
 .markdown-body a{color:var(--blue);text-decoration:none;border-bottom:1px solid transparent;transition:border-color .15s}
 .markdown-body a:hover{border-color:var(--blue)}
+.markdown-body .md-anchor-return{display:inline-flex;align-items:center;gap:4px;margin:0 0 12px;padding:4px 10px;border:1px solid var(--line);border-radius:999px;background:var(--panel-2);color:var(--blue);font:inherit;font-size:12px;line-height:1.4;cursor:pointer}
+.markdown-body .md-anchor-return:hover{border-color:var(--blue);background:rgba(91,140,255,.08)}
 .markdown-body hr{border:none;border-top:1px solid var(--line);margin:24px 0}
 
 .markdown-body ul,.markdown-body ol{margin:0 0 14px;padding-left:22px}
