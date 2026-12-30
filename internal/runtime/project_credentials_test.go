@@ -362,3 +362,25 @@ func assertProjectCredentialProcess(t *testing.T, ctx context.Context, sandbox S
 		t.Fatalf("an unbound command inherited project credentials: %v", err)
 	}
 }
+
+func TestSandboxGitPushUsesValidatedNetworkSettings(t *testing.T) {
+	workspace := t.TempDir()
+	if err := os.WriteFile(filepath.Join(workspace, "git"), []byte("#!/bin/sh\nprintf '%s\\n' \"$@\"\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", workspace+string(os.PathListSeparator)+os.Getenv("PATH"))
+	t.Setenv(gitwork.GitNetworkTimeoutEnv, "7s")
+	t.Setenv(gitwork.GitLowSpeedLimitEnv, "0")
+	t.Setenv(gitwork.GitLowSpeedTimeEnv, "invalid")
+	sandbox := &localSandbox{id: "push-network", workspace: workspace}
+	ctx := WithSandboxGit(t.Context(), sandbox, RunCredentials{})
+	out, err := gitwork.Run(ctx, workspace, "push", "origin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, expected := range []string{"http.lowSpeedLimit=1024", "http.lowSpeedTime=7"} {
+		if !strings.Contains(out, expected) {
+			t.Fatalf("missing %q in %q", expected, out)
+		}
+	}
+}

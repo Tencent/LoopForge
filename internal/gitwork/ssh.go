@@ -223,6 +223,8 @@ func startSSHSession(ctx context.Context, environment map[string]string, binding
   ClearAllForwardings yes
   ControlMaster no
   ConnectTimeout 15
+  ServerAliveInterval 10
+  ServerAliveCountMax 3
 `)
 	dir, err := os.MkdirTemp(opts.Root, "lf-ssh-")
 	if err != nil {
