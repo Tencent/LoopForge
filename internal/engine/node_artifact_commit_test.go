@@ -404,3 +404,48 @@ func TestNodeFailureWriteErrorKeepsAutoReject(t *testing.T) {
 		})
 	}
 }
+
+// A transient MySQL 1213 deadlock when an approval gate persists waiting_approval
+// must be retried by PutRun instead of leaving the node running until the orphan
+// detector fails it.
+func TestApprovalGateSurvivesTransientDeadlock(t *testing.T) {
+	t.Parallel()
+	s, err := repo.OpenTest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(s.Close)
+
+	var injected atomic.Int32
+	if err := s.DB.Callback().Create().Before("gorm:create").Register("test:approval-deadlock", func(tx *gorm.DB) {
+		values, ok := tx.Statement.Dest.(map[string]any)
+		if tx.Statement.Table == "run_nodes" && ok && values["node_id"] == "gate" && values["status"] == "waiting_approval" {
+			if injected.Add(1) <= 2 {
+				tx.AddError(&mysql.MySQLError{Number: 1213, Message: "Deadlock found when trying to get lock"})
+			}
+		}
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	wf := domain.WorkflowDefinition{
+		ID: "approval-deadlock-wf", Name: "approval deadlock", SandboxProfileID: "test-native",
+		Nodes: []domain.WorkflowNode{{ID: "gate", Name: "gate", Type: "approval"}},
+	}
+	if err := s.PutWorkflow(wf); err != nil {
+		t.Fatal(err)
+	}
+	e := New(s, runtime.NewManager(filepath.Join(t.TempDir(), "workspaces")))
+	run, err := e.Start(wf.ID, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, s, run.ID, "waiting")
+	got, _ := s.Run(run.ID)
+	if got.Nodes["gate"].Status != "waiting_approval" {
+		t.Fatalf("gate status = %q, err = %q, want waiting_approval", got.Nodes["gate"].Status, got.Nodes["gate"].Error)
+	}
+	if injected.Load() != 3 {
+		t.Fatalf("approval write attempts = %d, want 3 (2 deadlocks + 1 success)", injected.Load())
+	}
+}
