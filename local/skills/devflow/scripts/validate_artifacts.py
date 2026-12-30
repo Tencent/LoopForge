@@ -85,6 +85,47 @@ def is_placeholder(body: str) -> bool:
     return bool(meaningful) and all(PLACEHOLDER_PATTERN.fullmatch(line) for line in meaningful)
 
 
+def review_passed(verdict: str) -> bool:
+    # Markdown emphasis must not separate a negation from its verdict.
+    body = " ".join(re.sub(r"[*`]|__", "", verdict.lower()).split())
+    if not re.search(
+        r"\b(?:pass(?:ed|ing)?|approved?|lgtm|(?:no|zero|0) blockers?|(?:no|zero|0) blocking (?:issues?|findings?))\b"
+        r"|通过|批准|合入|合并|无阻断|没有阻断|不存在阻断",
+        body,
+    ):
+        return False
+    # Strip only known negated findings: they describe what is absent and must
+    # not trigger the failure keywords below. A separate negated approval,
+    # rejection or remaining failure still rejects.
+    remaining = re.sub(
+        r"(?:无|没有|不存在|未发现)\s*(?:阻断|阻塞|失败)(?:性|的)?(?:问题|项|测试|用例)?"
+        r"|\b(?:no|zero|0|without)\s+(?:any\s+)?(?:remaining\s+)?"
+        r"(?:failed tests?|tests? failed|failing tests?|tests? failing|(?:test )?failures?"
+        r"|failed checks?|blockers?|blocking (?:issues?|findings?|problems?)|pending (?:changes|rework))\b",
+        " ",
+        body,
+    )
+    return not re.search(
+        # Chinese negated approvals/verdicts and blocking failures.
+        r"(?:无法|没能|没有|没|未|不|暂(?:时)?(?:不|未|缓)|拒绝|禁止|严禁)"
+        r"(?:能|曾|可|以|予|予以|获得?|获|有|应|建议|同意|允许|准|得|够|宜|合适|适合)?\s*"
+        r"(?:通过|批准|合入|合并)"
+        r"|(?:未|不|没有|没能)(?:达到|满足|符合)\s*[^\s，。；;,.!?！？]{0,8}?(?:标准|条件|要求)"
+        r"|(?:修改|返工|整改)\s*(?:后|再)(?:重新|再)?\s*(?:审查|复审|评审|提交|合入|合并|通过)"
+        r"|打回|驳回|否决|退回修改"
+        r"|(?:仍)?(?:有|存在)阻断"
+        # English negated verdicts, failures and blocking findings.
+        r"|\b(?:fail(?:s|ed|ing|ures?)?|reject(?:ed|s)?|unapproved"
+        r"|changes requested|request(?:ed|ing|s)? changes|needs? (?:more )?(?:work|rework|changes)|pending (?:changes|rework))\b"
+        r"|\b(?:not|never|cannot|can['’]t|\w+n['’]t)\s+"
+        r"(?:(?:yet|been|be|a|an|ready|to|fully|completely|currently)\s+){0,3}"
+        r"(?:approved?|pass(?:ed|ing)?|lgtm|merge[ds]?)\b"
+        r"|\b(?:approval|merge)\s+(?:was\s+|is\s+|has\s+)?not\s+(?:been\s+)?(?:granted|given|approved?)\b"
+        r"|\b(?:blockers?|blocking (?:issues?|findings?))\s+(?:remains?|remain|found|present|exist)\b",
+        remaining,
+    )
+
+
 def validate_file(path: Path, relative: str) -> List[str]:
     errors = []
     if not path.is_file():
@@ -111,15 +152,8 @@ def validate_file(path: Path, relative: str) -> List[str]:
         verdict = find_section(items, ["verdict", "审查结论"])
         if verdict is None:
             errors.append(f"{relative}: review verdict is required")
-        elif not is_placeholder(verdict[1]):
-            body = re.sub(r"\s+", " ", verdict[1].lower())
-            negative = re.search(
-                r"(?<!\bno )(?<!\bwithout )(?<!\bzero )\b(?:fail(?:ed|ure)?)\b|\b(?:changes requested|not approved)\b|不通过|未批准|(?<!没)有阻断",
-                body,
-            )
-            positive = re.search(r"\b(?:pass(?:ed)?|approve(?:d)?|no blockers?|no blocking findings)\b|(?<!不)通过|已批准|无阻断|没有阻断", body)
-            if negative or not positive:
-                errors.append(f"{relative}: 审查结论必须明确表示通过")
+        elif not is_placeholder(verdict[1]) and not review_passed(verdict[1]):
+            errors.append(f"{relative}: 审查结论必须明确表示通过")
     if relative in {"01-solo/solo-report.md", "03-code/change-report.md"}:
         api_docs = find_section(items, ["API 接口文档", "api documentation"])
         if api_docs is not None and not is_placeholder(api_docs[1]):

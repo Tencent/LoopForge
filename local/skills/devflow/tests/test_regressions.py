@@ -105,6 +105,107 @@ python3 -m unittest
                 errors,
             )
 
+    def test_review_negated_findings_and_verdicts(self):
+        accepted = (
+            "通过，无阻断问题。",
+            "建议通过。",
+            "同意通过。",
+            "建议合入。",
+            "同意合入，无阻断问题。",
+            "没有发现问题，已批准。",
+            "未能复现问题，审查通过。",
+            "**通过**。未发现阻断问题。",
+            "没有阻断问题，审查通过。",
+            "通过，没有阻断问题。",
+            "通过，不存在阻断问题。",
+            "**Approved**. No tests failed.",
+            "Review approved. The problem doesn't recur.",
+            "No blocking issues. Review passed.",
+            "No tests failed and the review passed.",
+            "Review approved. No blockers remain.",
+            "Review passed. Zero test failures.",
+            "Review passed. 0 failed tests.",
+            "Review passed. 0 failures, 0 blockers.",
+            "Review passed, 0 blockers remain.",
+            "Approved. Tests: 0 failures.",
+            "Review passed. No tests failing.",
+            "Review passed. No pending changes.",
+            "Review approved. No failed tests and no blocking findings.",
+            "Review passed. No\nfailed tests.",
+            "LGTM. No blocking issues.",
+        )
+        rejected = (
+            "无法通过",
+            "未能通过",
+            "没能通过",
+            "没通过，但没有阻断问题",
+            "不建议通过",
+            "暂不能通过",
+            "暂不通过",
+            "暂未通过",
+            "暂缓通过",
+            "暂缓合入，无阻断问题",
+            "不予以批准",
+            "未予以通过",
+            "未获得批准，无阻断问题",
+            "尚未通过",
+            "不同意通过",
+            "没有发现问题但不予批准",
+            "没有发现问题但不予批准，无阻断。",
+            "暂时无法 **通过**。",
+            "没有阻断问题，但审查未通过。",
+            "不通过，有阻断问题。",
+            "通过，没有阻断问题，但仍有阻断问题。",
+            "未达到合入标准，无阻断问题。",
+            "建议修改后再合入。",
+            "需修改后复审，无阻断问题。",
+            "已打回，需修改。",
+            "驳回，无阻断问题但未达到合入标准。",
+            "Review doesn't pass",
+            "Review doesn’t pass. No blockers.",
+            "not a pass",
+            "not ready to approve",
+            "Review cannot be approved.",
+            "Review does not **pass**.",
+            "No tests failed but the review did not pass",
+            "Review did not pass. No failed tests.",
+            "Review not approved. No blocking findings.",
+            "Review rejected. No failed tests and no blocking findings.",
+            "Review not yet approved. No failed tests.",
+            "Review hasn't been approved. No failed tests.",
+            "Review has not yet been approved. No blockers.",
+            "Review passed. Tests failing.",
+            "Review passed. 1 failing test.",
+            "Review passed. Must not merge.",
+            "Review passed. Should not be merged.",
+            "Review passed. Requests changes.",
+            "Review approved. Needs changes.",
+            "Review passed. Still needs more work.",
+            "Review approved. Pending changes.",
+            "Review passed. Approval not granted.",
+            "Review approved. No failed tests. Changes requested.",
+            "Review approved. No failed tests. Blocking findings remain.",
+            "Review approved. No failed tests. Deployment failed.",
+            "No blocking issues. Needs rework.",
+            "No failed tests. Do not merge.",
+            "No failed tests.",
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            report = Path(directory) / "review-report.md"
+            for verdict in accepted + rejected:
+                with self.subTest(verdict=verdict):
+                    report.write_text(
+                        f"# 代码审查报告\n## 审查结论\n{verdict}\n"
+                        "## 问题清单\n已逐项检查修改文件与验收用例。\n"
+                        "## 严重级别\n按影响范围分级。\n## 证据\n本地测试结果。\n",
+                        encoding="utf-8",
+                    )
+                    errors = validate_file(report, "03-code/review-report.md")
+                    if verdict in accepted:
+                        self.assertEqual([], errors)
+                    else:
+                        self.assertIn("03-code/review-report.md: 审查结论必须明确表示通过", errors)
+
     def test_project_without_e2e_can_use_existing_test_layers(self):
         with tempfile.TemporaryDirectory() as directory:
             report = Path(directory) / "test-report.md"
