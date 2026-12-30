@@ -116,6 +116,19 @@ func (s *Service) QueueNotificationCard(ctx context.Context, bot domain.Notifica
 	if !ok {
 		return ErrCardExpired
 	}
+	if notificationCardIssue(content) == "未关联需求" {
+		if issueID := func() string {
+			runs := map[string]domain.Run{}
+			for _, candidate := range s.Store.Runs() {
+				runs[candidate.ID] = candidate
+			}
+			return repo.ResolveIssueIDForRun(runs, s.Store.Tasks(), run.ID)
+		}(); issueID != "" {
+			if issue, found := s.Store.Issue(issueID); found {
+				content = "需求：" + issue.Title + "\n" + content
+			}
+		}
+	}
 	card := notificationCard(run, item, actions, content)
 	if detail := notificationCardDetails(run, item, content, detailsURL...); detail != "" {
 		_, err := s.Store.EnqueueBotInteraction(domain.BotInteraction{ID: notificationInteractionID(bot.ID, "notification_details", item), BotID: bot.ID, Action: "notification_details", DeliveryID: item.ID, Content: detail}, item.TargetType, item.TargetID)

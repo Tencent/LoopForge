@@ -597,10 +597,16 @@ function issueRow(i){
 // shown is dropped instead of bringing back an older (often empty) list.
 let issueSnapshotIssued=0,issueSnapshotApplied=0;
 function issueSnapshotTicket(){return ++issueSnapshotIssued}
+// List responses omit detail-only fields. Keep them by id while allowing explicit
+// values (including null) and current list membership/status to remain authoritative.
+function mergeRunList(runs){
+  const previous=new Map((state.data.runs||[]).map(run=>[run.id,run]));
+  return (runs||[]).map(run=>({...previous.get(run.id),...run}));
+}
 function applyIssueSnapshot(ticket,data){
   if(ticket<issueSnapshotApplied)return false;
   issueSnapshotApplied=ticket;
-  for(const [key,value] of Object.entries(data))state.data[key]=value??[];
+  for(const [key,value] of Object.entries(data))state.data[key]=key==='runs'?mergeRunList(value):value??[];
   state.issueSnapshotReady=true;
   state.issueSnapshotError='';
   state.issueSnapshotAt=Date.now();
