@@ -49,12 +49,13 @@ func (d *Daemon) acquireExecutionTaskSandbox(ctx context.Context, task domain.Ru
 }
 
 func taskRepositoryContext(ctx context.Context, task domain.RunnerTask, sandbox runtime.Sandbox, inv *domain.RunnerInvocation) context.Context {
+	cacheCtx := runtime.WithRepositoryCacheFor(ctx, runnerTaskSandboxDriver(task))
 	if preparesBorrowedCheckout(inv) {
 		credentials := invocationGitCredentials(inv)
 		credentials.GitSSHKeys = inv.GitSSHKeys
-		return runtime.WithSandboxGit(ctx, sandbox, credentials)
+		return runtime.WithSandboxGit(cacheCtx, sandbox, credentials)
 	}
-	return runtime.WithRepositoryCacheFor(ctx, runnerTaskSandboxDriver(task))
+	return cacheCtx
 }
 
 // acquireTaskSandbox returns the sandbox a task executes in and the function

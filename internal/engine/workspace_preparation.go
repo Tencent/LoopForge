@@ -98,6 +98,33 @@ func (e *Engine) withPreparationProgress(ctx context.Context, runID string) cont
 	})
 }
 
+// withNodePreparationProgress records repository checkout progress on both run
+// events and node telemetry/logs so long clones remain observable on SOP runs.
+func (e *Engine) withNodePreparationProgress(ctx context.Context, runID, nodeID string) context.Context {
+	return procwatch.WithObserver(ctx, func(event procwatch.Event) {
+		name := "workspace." + event.Stage + "." + string(event.Kind)
+		e.AppendRunEvent(runID, name, event.Message)
+		phase := "progress"
+		level := ""
+		switch event.Kind {
+		case procwatch.Started:
+			phase = "start"
+		case procwatch.Completed:
+			phase = "finish"
+		case procwatch.Failed:
+			phase = "finish"
+			level = "error"
+		}
+		e.observe(runID, nodeID, domain.TelemetryEvent{
+			Category: "sandbox",
+			Name:     name,
+			Phase:    phase,
+			Level:    level,
+			Message:  event.Message,
+		})
+	})
+}
+
 func (e *Engine) prepareLocalEnvironment(ctx context.Context, run domain.Run, env *runEnvironment) (runtime.WorkspacePreparationStatus, error) {
 	// The first sandbox call below builds the Docker image when it is missing.
 	ctx = e.withPreparationProgress(ctx, run.ID)
