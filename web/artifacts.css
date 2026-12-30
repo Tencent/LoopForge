@@ -115,3 +115,5 @@
 .md-code-copy:hover{background:rgba(255,255,255,.1);color:#fff}
 .md-code-block pre{margin:0;padding:14px;overflow-x:auto;font:12px/1.65 var(--mono);color:#e6edf3;background:transparent;white-space:pre-wrap;overflow-wrap:anywhere;word-break:break-word}
 .md-code-block code{color:inherit;background:transparent}
+.markdown-body .artifact-mermaid{margin:16px 0;padding:12px;overflow:auto;border:1px solid var(--line);border-radius:8px}
+.markdown-body .artifact-mermaid img{display:block;margin:auto}

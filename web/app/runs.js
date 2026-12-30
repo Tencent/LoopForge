@@ -959,9 +959,9 @@ function formatRunTextForCopy(text,summary,hasReads){
   });
   return `${formatted}\n\n${tr('参考来源','References')}:\n${lines.join('\n')}`;
 }
-function renderMarkdownWithKnowledgeCitations(content,summary,hasReads){
+function renderMarkdownWithKnowledgeCitations(content,summary,hasReads,options={}){
   const raw=hasReads?collapseRunAdjacentDuplicateCitations(content,summary):String(content||'');
-  if(!hasReads||!raw.includes('[[knowledge:'))return renderMarkdown(raw);
+  if(!hasReads||!raw.includes('[[knowledge:'))return renderMarkdown(raw,options);
   let prefix='LFKBCITETOKEN';
   while(raw.includes(prefix))prefix+='X';
   const tokens=[];
@@ -970,7 +970,7 @@ function renderMarkdownWithKnowledgeCitations(content,summary,hasReads){
     tokens.push({full,id});
     return `${prefix}${idx}END`;
   });
-  const html=renderMarkdown(masked);
+  const html=renderMarkdown(masked,options);
   const skipRe=/(<pre\b[^>]*>[\s\S]*?<\/pre>|<code\b[^>]*>[\s\S]*?<\/code>|<a\b[^>]*>[\s\S]*?<\/a>|<[^>]+>)/gi;
   const tokRe=new RegExp(`${prefix}(\\d+)END`,'g');
   let out='',last=0,seg;
@@ -4186,7 +4186,7 @@ async function previewArtifact(run,artifactId,opener){
     let viewport='desktop';
 
     function renderModal(){
-      const previewHTML=isMd?(artReads.length?renderMarkdownWithKnowledgeCitations(content,artSummary,true):renderMarkdown(content)):'';
+      const previewHTML=isMd?(artReads.length?renderMarkdownWithKnowledgeCitations(content,artSummary,true,{diagrams:true}):renderMarkdown(content,{diagrams:true})):'';
       const footerHTML=isMd&&artReads.length?artifactKnowledgeFooterHTML(artReads,artSummary):'';
       const modeSwitchHTML=canPreview?`
         <div class="artifact-view-mode">
@@ -4246,6 +4246,7 @@ async function previewArtifact(run,artifactId,opener){
         });
       }else if(isMd&&viewMode==='preview'){
         bindKnowledgeCiteInteractions(host);
+        void hydrateDiagramFigures(host);
         if(typeof enhanceMarkdownHtmlBlocks==='function')enhanceMarkdownHtmlBlocks(host);
       }
 
