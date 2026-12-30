@@ -3,6 +3,7 @@ package httpapi
 import (
 	"net/http"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"agentflow/internal/domain"
@@ -25,18 +26,20 @@ func TestWorkflowSaveRequiresExistingSandboxProfile(t *testing.T) {
 	}
 	h := New(s, engine.New(s, runtime.NewManager(filepath.Join(t.TempDir(), "workspaces"))), tracker.NewService(), "", "")
 
+	// FR-002 R3: missing/blank sandboxProfileId never falls back to the default
+	// sandbox and shares one non-leaking message/code with unknown IDs.
 	missingID := requestJSON[map[string]string](t, h, http.MethodPut, "/api/workflows", domain.WorkflowDefinition{
 		ID: "alpha-flow", Name: "Alpha flow", ProjectID: "alpha",
 	}, http.StatusBadRequest)
-	if missingID["error"] != "workflow sandboxProfileId is required" {
-		t.Fatalf("missing sandboxProfileId error = %q", missingID["error"])
+	if missingID["code"] != domain.SandboxReferenceUnavailableCode || strings.TrimSpace(missingID["error"]) == "" {
+		t.Fatalf("missing sandboxProfileId response = %v", missingID)
 	}
 
 	unknownID := requestJSON[map[string]string](t, h, http.MethodPut, "/api/workflows", domain.WorkflowDefinition{
 		ID: "alpha-flow", Name: "Alpha flow", ProjectID: "alpha", SandboxProfileID: "ghost-sandbox",
 	}, http.StatusBadRequest)
-	if unknownID["error"] != "sandbox profile not found" {
-		t.Fatalf("unknown sandboxProfileId error = %q", unknownID["error"])
+	if unknownID["code"] != domain.SandboxReferenceUnavailableCode || unknownID["error"] != missingID["error"] {
+		t.Fatalf("unknown sandboxProfileId response = %v, want same non-leaking error %v", unknownID, missingID)
 	}
 
 	if _, exists := s.Workflow("alpha-flow"); exists {

@@ -109,6 +109,33 @@ function repoBranchNamingPayload(form){
   const prefix=fields.workBranchPrefix.value;
   return {mode:'prefix',prefix:prefix==='custom'?fields.workBranchCustomPrefix.value.trim():prefix};
 }
+function repoSandboxChoices(projectId){
+  return (state.data.sandboxes||[]).filter(profile=>profile.id&&(profile.shared||profile.projectId===projectId)&&!profile.privileged&&['docker','native','seatbelt','bwrap','microsandbox'].includes(profile.driver));
+}
+function repoPreferredFollowText(){return lfT('跟随 LOOP 的设置','Use the LOOP setting')}
+function repoPreferredDefaultHint(){return lfT('用于自动选择沙箱的 LOOP。一次运行的多个仓库共用一个沙箱。','Used by LOOPs with automatic sandbox selection. All repositories in one run share one sandbox.')}
+function renderRepoPreferredOptions(select,currentId){
+  if(!select)return;
+  const cur=currentId==null?'':String(currentId);
+  const defaultHTML=`<option value="">${escapeHTML(repoPreferredFollowText())}</option>`;
+  select.innerHTML=defaultHTML+sandboxOptionsWithInvalidHTML(repoSandboxChoices(repoDrawerState.projectId),cur,sandboxOptionLabel);
+  select.value=cur;
+}
+function syncRepoPreferredSandboxHint(){
+  const hint=$('#repoPreferredSandboxHint'),select=$('#repoDrawerForm')?.elements?.preferredSandboxId;
+  if(!hint)return;
+  const value=select?.value||'';
+  if(!value){hint.textContent=repoPreferredDefaultHint();return}
+  const selectedSandbox=repoSandboxChoices(repoDrawerState.projectId).find(s=>s.id===value);
+  if(!selectedSandbox){hint.textContent=sandboxInvalidReSelectText();return}
+  hint.textContent=sandboxStaticHintText(selectedSandbox,repoPreferredDefaultHint());
+}
+async function refreshRepoPreferredSandboxOptions(){
+  if(typeof refreshSandboxesAfterInvalidReference==='function')await refreshSandboxesAfterInvalidReference();
+  const select=$('#repoDrawerForm')?.elements?.preferredSandboxId;
+  renderRepoPreferredOptions(select,select?.value||'');
+  syncRepoPreferredSandboxHint();
+}
 function openRepoDrawer(repoId=''){
   const projectId=state.projectAdminDetailId;
   const project=(state.data.projects||[]).find(p=>p.id===projectId);
@@ -127,11 +154,9 @@ function openRepoDrawer(repoId=''){
   f.elements.defaultBranch.value=repo?.defaultBranch||'main';
   f.elements.integrateBranch.value=repo?.integrateBranch||'';
   const sandbox=f.elements.preferredSandboxId;
-  const available=(state.data.sandboxes||[]).filter(profile=>(profile.shared||profile.projectId===projectId)&&!profile.privileged&&['docker','native','seatbelt','bwrap'].includes(profile.driver));
   const preferred=repo?.preferredSandboxId||'';
-  sandbox.innerHTML=`<option value="">${lfT('跟随 LOOP 的设置','Use the LOOP setting')}</option>`+available.map(profile=>`<option value="${escapeHTML(profile.id)}" data-i18n-skip>${escapeHTML(typeof sopSandboxLabel==='function'?sopSandboxLabel(profile):(profile.name||profile.id))}</option>`).join('');
-  if(preferred&&!available.some(profile=>profile.id===preferred))sandbox.insertAdjacentHTML('beforeend',`<option value="${escapeHTML(preferred)}">${escapeHTML(lfT(`已不可用 · ${preferred}`,`Unavailable · ${preferred}`))}</option>`);
-  sandbox.value=preferred;
+  renderRepoPreferredOptions(sandbox,preferred);
+  syncRepoPreferredSandboxHint();
   fillRepoBranchNaming(f,repo?.workBranchNaming);
   f.elements.localPath.value=repo?.localPath||'';
   $('#repoDrawerAdvanced').open=!!repo?.localPath;
@@ -162,9 +187,7 @@ function closeRepoDrawer(opt){
 function repoDrawerPayload(f,info){
   const existing=(state.data.repositories||[]).find(r=>r.id===repoDrawerState.repoId)||{};
   const payload={...existing,id:existing.id||undefined,projectId:repoDrawerState.projectId,provider:info.provider||'gongfeng',name:f.elements.name.value.trim()||info.name,gongfengProjectId:info.project,webUrl:info.webUrl,cloneUrl:info.cloneUrl,defaultBranch:f.elements.defaultBranch.value.trim()||'main',integrateBranch:f.elements.integrateBranch.value.trim(),localPath:f.elements.localPath.value.trim(),repoUrl:f.elements.repoUrl.value.trim()};
-  const preferred=f.elements.preferredSandboxId?.value;
-  if(preferred!=null&&preferred!==(existing.preferredSandboxId||''))payload.preferredSandboxId=preferred;
-  else delete payload.preferredSandboxId;
+  payload.preferredSandboxId=f.elements.preferredSandboxId?.value??'';
   payload.workBranchNaming=repoBranchNamingPayload(f);
   if(['ssh','http','https'].includes(info.provider)){payload.gongfengProjectId='';payload.webUrl=f.elements.webUrl.value.trim()}
   delete payload.gitToken;if(!payload.id)delete payload.id;
@@ -194,6 +217,11 @@ async function saveRepoDrawer(e){
   if(payload.workBranchNaming.mode==='ai'&&(!payload.workBranchNaming.executorId||!payload.workBranchNaming.model)){
     return toast(lfT('请选择 AI 分支命名的 CLI 和模型','Choose the CLI and model for AI branch naming'),'warn');
   }
+  const preferredValue=f.elements.preferredSandboxId?.value||'';
+  if(preferredValue&&!repoSandboxChoices(projectId).some(profile=>profile.id===preferredValue)){
+    syncRepoPreferredSandboxHint();
+    return toast(lfT('首选沙箱已不可用，请重新选择或选择「跟随 LOOP 的设置」。','The preferred sandbox is unavailable. Choose another sandbox or Use the LOOP setting.'),'warn');
+  }
   const branchExecutor=payload.workBranchNaming.executorId;
   if(payload.workBranchNaming.mode==='ai'&&branchExecutor!==repoDrawerState.branchExecutorId&&!executorConfigured(branchExecutor)){
     f.elements.workBranchExecutorId.focus();
@@ -215,7 +243,7 @@ async function saveRepoDrawer(e){
     renderAll();
     refreshProjectAdminRepos(repo.id);
     toast(defaultError||(editing?'仓库已保存':`仓库已添加${makeDefault&&!wasDefault?'，并设为默认':''}`),defaultError?'err':'ok');
-  }catch(err){toast(err.message,'err')}
+  }catch(err){toast(err.message,'err');if(err?.code==='sandbox-reference-unavailable')await refreshRepoPreferredSandboxOptions()}
   finally{repoDrawerState.saving=false;const btn=$('#repoDrawerSave');if(btn)btn.disabled=false}
 }
 function bindRepoDrawer(){
@@ -223,6 +251,7 @@ function bindRepoDrawer(){
   f.onsubmit=saveRepoDrawer;
   f.elements.repoUrl.addEventListener('input',syncRepoDrawerDetect);
   f.elements.name.addEventListener('input',()=>{repoDrawerState.nameTouched=!!f.elements.name.value.trim();syncRepoDrawerDetect()});
+  f.elements.preferredSandboxId?.addEventListener('change',syncRepoPreferredSandboxHint);
   f.elements.workBranchNamingMode.addEventListener('change',()=>syncRepoBranchNaming(f));
   f.elements.workBranchPrefix.addEventListener('change',()=>syncRepoBranchNaming(f));
   f.elements.workBranchExecutorId.addEventListener('change',()=>fillRepoBranchModels(f));

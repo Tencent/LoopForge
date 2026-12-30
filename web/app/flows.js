@@ -288,9 +288,8 @@ function renderWorkflowMeta(){
   $('#workflowOwner').value=wf.owner||'';$('#workflowStatus').value=wf.status||'draft';$('#workflowTags').value=(wf.tags||[]).join(', ');$('#workflowMetricCategory').value=wf.metricCategory||'';$('#workflowSOPLane').value=wf.sopLane||'';
   const previewOn=!!wf.preview?.enabled, hasPreviewNode=(wf.nodes||[]).some(n=>isPreviewBuildNode(n.id));
   if(previewOn!==hasPreviewNode)syncPreviewBuildGraph();
-  const sandboxSelect=$('#workflowSandbox');
-  sandboxSelect.innerHTML=sopSandboxOptionsHTML(sopSandboxOptions());
-  sandboxSelect.value=sopSandboxValue(wf);
+  renderWorkflowSandboxOptions(sopSandboxValue(wf));
+  syncWorkflowSandboxHint();
   const pill=$('#flowSettingsPill');if(pill)pill.textContent=flowStatusPill(wf).label;
   renderFlowHeader();
   if(typeof flowPalette!=='undefined')flowPalette.render();
@@ -1685,40 +1684,70 @@ async function saveWorkflow(){
       workflow.preview.model=model;
     }
   }
+  let sandboxShare={confirmShareSandbox:false,sharedSandboxId:''};
+  if(typeof prepareWorkflowSandboxSave==='function'){
+    const plan=await prepareWorkflowSandboxSave(state.workflow);
+    if(!plan)return;
+    sandboxShare=plan;
+  }
   const arranged=typeof arrangeBeforeCommit==='function'&&arrangeBeforeCommit();
-  try{const saved=await api('/api/workflows',{method:'PUT',body:JSON.stringify(state.workflow)});state.workflow=clone(saved);const i=state.data.workflows.findIndex(w=>w.id===saved.id);if(i>=0)state.data.workflows[i]=clone(saved);else state.data.workflows.unshift(clone(saved));markWorkflowClean();renderWorkflowMeta();renderSOPCatalog();renderCanvas();renderProperties();toast('LOOP 草稿已保存');return saved}catch(e){if(arranged&&typeof dirty==='function')dirty();if(e.message.includes('revision conflict')){if(state.workflow?.id)void syncWorkflowFromServer(state.workflow.id,{applyIfClean:false});toast('保存冲突：其他人已更新该 LOOP，请重新选择后合并')}else toast(e.message);throw e}}
+  const body=sandboxShare.confirmShareSandbox?{...state.workflow,confirmShareSandbox:true}:state.workflow;
+  try{const saved=await api('/api/workflows',{method:'PUT',body:JSON.stringify(body)});if(sandboxShare.sharedSandboxId&&typeof markLocalSandboxShared==='function'){markLocalSandboxShared(sandboxShare.sharedSandboxId)}state.workflow=clone(saved);const i=state.data.workflows.findIndex(w=>w.id===saved.id);if(i>=0)state.data.workflows[i]=clone(saved);else state.data.workflows.unshift(clone(saved));markWorkflowClean();renderWorkflowMeta();renderSOPCatalog();renderCanvas();renderProperties();toast('LOOP 草稿已保存');return saved}catch(e){if(arranged&&typeof dirty==='function')dirty();if(e.message.includes('revision conflict')){if(state.workflow?.id)void syncWorkflowFromServer(state.workflow.id,{applyIfClean:false});toast('保存冲突：其他人已更新该 LOOP，请重新选择后合并')}else{toast(e.message);if(e?.code==='sandbox-reference-unavailable'&&typeof handleWorkflowSandboxUnavailable==='function')await handleWorkflowSandboxUnavailable()}throw e}}
 function sopSandboxChoices(){
   return (state.data.sandboxes||[]).filter(s=>s.id&&catalogVisible(s.projectId,s.shared));
 }
 function sopSandboxOptions(choices=sopSandboxChoices()){
   return [{id:SOP_AUTO_SANDBOX,name:sopAutoSandboxLabel()},...choices];
 }
+function sopSandboxOptionText(s){return sandboxOptionText(s,SOP_AUTO_SANDBOX)}
 function sopSandboxOptionsHTML(options){
-  return options.map(s=>`<option value="${escapeHTML(s.id)}" data-i18n-skip>${escapeHTML(sopSandboxLabel(s))}${catalogForeign(s.projectId)?lfT(' · 共享',' · Shared'):''}</option>`).join('');
+  return (options||[]).map(s=>`<option value="${escapeHTML(s.id)}" data-i18n-skip>${escapeHTML(sopSandboxOptionText(s))}</option>`).join('');
 }
+function renderWorkflowSandboxOptions(currentValue){
+  renderSandboxSelectOptions($('#workflowSandbox'),sopSandboxOptions(),currentValue,sopSandboxOptionText);
+}
+function syncWorkflowSandboxHint(){
+  const hint=$('#workflowSandboxHint');if(!hint)return;
+  const wf=state.workflow||{},value=sopSandboxValue(wf);
+  const selected=value===SOP_AUTO_SANDBOX?{id:SOP_AUTO_SANDBOX,name:sopAutoSandboxLabel()}:sopSandboxChoices().find(s=>s.id===value);
+  const defaultHint=value===SOP_AUTO_SANDBOX?lfT('每次运行时按项目和任务选择沙箱。','Choose a sandbox for the project and task at run time.'):'';
+  hint.textContent=sandboxStaticHintText(selected,defaultHint);
+}
+async function handleWorkflowSandboxUnavailable(){
+  await refreshSandboxesAfterInvalidReference();
+  const select=$('#workflowSandbox'),current=select?select.value:sopSandboxValue(state.workflow);
+  renderWorkflowSandboxOptions(current);
+  syncWorkflowSandboxHint();
+  toast(sandboxInvalidReSelectText());
+}
+// Kept for AI orchestration (orchestrate.js shellForAIWorkflow); FR-002 pickers default to Auto.
 function defaultSOPSandbox(choices=sopSandboxChoices(),preferredId){
   return choices.find(s=>s.id===preferredId)||choices.find(s=>catalogOwned(s.projectId))||choices[0];
 }
+function syncSOPCreateSandboxHint(){
+  const hint=$('#sopSandboxHint');if(!hint)return;
+  const value=$('#sopCreateSandbox')?.value||SOP_AUTO_SANDBOX;
+  if(value===SOP_AUTO_SANDBOX){hint.textContent=lfT('每次运行时按项目和任务选择沙箱。','Choose a sandbox for the project and task at run time.');return}
+  const selected=sopSandboxChoices().find(s=>s.id===value);
+  hint.textContent=sandboxStaticHintText(selected,lfT('选择此 LOOP 使用的运行环境，创建后仍可在流程设置中修改。','Choose the execution environment for this LOOP. You can change it in LOOP settings later.'));
+}
+function rebuildSOPSandboxOptionsPreserve(value){
+  const select=$('#sopCreateSandbox');if(!select)return;
+  renderSandboxSelectOptions(select,sopSandboxOptions(),value,sopSandboxOptionText);
+}
 function syncSOPSandboxSelection(){
-  const select=$('#sopCreateSandbox'),template=(state.data.workflows||[]).find(w=>w.id===state.sopTemplate);
+  const select=$('#sopCreateSandbox');
   const choices=sopSandboxChoices(),sameSource=select.dataset.source===state.sopTemplate&&select.dataset.project===state.projectFilter;
-  const options=choices.length?sopSandboxOptions(choices):[];
-  const missingTemplateSandbox=!template?.autoSelectSandbox&&template?.sandboxProfileId&&!catalogGeneric(template)&&!choices.some(s=>s.id===template.sandboxProfileId);
-  let selected;
-  if(sameSource||template?.autoSelectSandbox)selected=options.find(s=>s.id===(sameSource?select.value:SOP_AUTO_SANDBOX));
-  else if(!missingTemplateSandbox)selected=defaultSOPSandbox(choices,template?.sandboxProfileId);
-  select.innerHTML=`<option value="">${escapeHTML(lfT('请选择运行沙箱','Select a sandbox'))}</option>`+sopSandboxOptionsHTML(options);
-  select.value=selected?.id||'';
+  const options=sopSandboxOptions(choices);
+  const preferred=sameSource?select.value:SOP_AUTO_SANDBOX;
+  const selected=options.find(s=>s.id===preferred)||options[0];
+  select.innerHTML=sopSandboxOptionsHTML(options);
+  select.value=selected.id;
   select.dataset.source=state.sopTemplate;select.dataset.project=state.projectFilter;
-  select.disabled=!choices.length;
+  select.disabled=false;
   select.onchange=()=>syncSOPSandboxSelection();
-  $('#sopFinish').disabled=!selected;
-  $('#sopSandboxHint').textContent=!choices.length
-    ?lfT('当前项目没有可用的运行沙箱，请先配置或请管理员共享一个沙箱，再点击「刷新沙箱」。','No sandbox is available for this project. Configure one or ask an administrator to share one, then refresh sandboxes.')
-    :!selected&&missingTemplateSandbox?lfT('模板原有沙箱不可用，请重新选择运行沙箱。','The template sandbox is unavailable. Select a replacement sandbox.')
-    :!selected?lfT('请选择运行沙箱。','Select a sandbox.')
-    :selected.id===SOP_AUTO_SANDBOX?lfT('每次运行时按项目和任务选择沙箱。','Choose a sandbox for the project and task at run time.')
-    :lfT('选择此 LOOP 使用的运行环境，创建后仍可在流程设置中修改。','Choose the execution environment for this LOOP. You can change it in LOOP settings later.');
+  $('#sopFinish').disabled=false;
+  syncSOPCreateSandboxHint();
 }
 async function refreshSOPSandboxes(){
   const button=$('#sopRefreshSandboxes');button.disabled=true;
@@ -1731,9 +1760,7 @@ async function refreshSOPSandboxes(){
   }catch(err){toast(err.message)}finally{button.disabled=false}
 }
 function newWorkflow(){
-  const sandbox=defaultSOPSandbox();
-  if(!sandbox)return openSOPWizard();
-  state.workflow={id:uid('sop'),name:'未命名 LOOP',version:1,revision:0,status:'draft',projectId:state.projectFilter||'',shared:false,owner:'',tags:[],description:'',sandboxProfileId:sandbox.id,nodes:[],edges:[]};state.selectedNode=null;rememberOpenWorkflow();renderAll();dirty();
+  state.workflow={id:uid('sop'),name:'未命名 LOOP',version:1,revision:0,status:'draft',projectId:state.projectFilter||'',shared:false,owner:'',tags:[],description:'',autoSelectSandbox:true,sandboxProfileId:'',nodes:[],edges:[]};state.selectedNode=null;rememberOpenWorkflow();renderAll();dirty();
 }
 function openSOPWizard(){
   if(!issueProjectWritable(state.projectFilter))return toast(lfT('此项目仅可查看','Read-only access to this project'));
@@ -1800,9 +1827,10 @@ async function createSOPFromWizard(e){
   const f=e.currentTarget,template=(state.data.workflows||[]).find(w=>w.id===state.sopTemplate);
   const name=f.elements.name.value.trim(),description=f.elements.description.value.trim(),owner=f.elements.owner.value.trim(),tags=f.elements.tags.value.split(',').map(x=>x.trim()).filter(Boolean);
   const sandboxId=f.elements.sandboxProfileId.value;
-  if(!sopSandboxOptions().some(s=>s.id===sandboxId)){
-    syncSOPSandboxSelection();
-    return toast($('#sopSandboxHint').textContent);
+  if(sandboxId!==SOP_AUTO_SANDBOX&&!sopSandboxChoices().some(s=>s.id===sandboxId)){
+    rebuildSOPSandboxOptionsPreserve(sandboxId);
+    syncSOPCreateSandboxHint();
+    return toast(lfT('所选运行沙箱已不可用，请重新选择或选择由 Agent 选择。','The selected sandbox is unavailable. Choose another sandbox or Agent-selected.'));
   }
   try{
     let saved;
@@ -1835,6 +1863,12 @@ async function createSOPFromWizard(e){
     toast(/sandbox profile.*not found/i.test(err.message)
       ?lfT('所选运行沙箱已不可用，请点击「刷新沙箱」后重新选择。','The selected sandbox is no longer available. Refresh sandboxes and select another one.')
       :err.message);
+    if(err?.code==='sandbox-reference-unavailable'||/sandbox profile.*not found/i.test(err.message)){
+      const cur=$('#sopCreateSandbox')?.value||sandboxId;
+      await refreshSandboxesAfterInvalidReference();
+      rebuildSOPSandboxOptionsPreserve(cur);
+      const hint=$('#sopSandboxHint');if(hint)hint.textContent=sandboxInvalidReSelectText();
+    }
   }}
 async function cloneWorkflow(id){
   const src=id?(state.data.workflows||[]).find(w=>w.id===id):state.workflow;
@@ -1881,7 +1915,7 @@ async function publishWorkflow(){
   const id=state.workflow.id;
   try{
     arranged=typeof arrangeBeforeCommit==='function'&&arrangeBeforeCommit();
-    if(state.workflowDirty||!state.workflow.revision||arranged)await saveWorkflow();
+    if(state.workflowDirty||!state.workflow.revision||arranged){const saved=await saveWorkflow();if(!saved)return;}
     const published=await api(`/api/workflows/${encodeURIComponent(id)}/publish`,{method:'POST',body:'{}'});
     const i=state.data.workflows.findIndex(w=>w.id===published.id);if(i>=0)state.data.workflows[i]=clone(published);
     if(state.workflow?.id===id){state.workflow=clone(published);markWorkflowClean();renderWorkflowMeta();renderCanvas()}

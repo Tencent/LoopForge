@@ -297,7 +297,7 @@ func TestCatalogDirectEnvironmentBranches(t *testing.T) {
 	if err := f.s.PutWorkflow(domain.WorkflowDefinition{ID: "cvb-shared-wf", Name: "Shared workflow", Shared: true, SandboxProfileID: box.ID}); err != nil {
 		t.Fatal(err)
 	}
-	if !h.sharedWorkflowUsesSandbox(box.ID) || h.sharedWorkflowUsesSandbox("missing") {
+	if !sharedWorkflowUsesSandboxIn(h.repo, box.ID) || sharedWorkflowUsesSandboxIn(h.repo, "missing") {
 		t.Fatal("shared workflow sandbox reference lookup is wrong")
 	}
 }
@@ -524,8 +524,9 @@ func TestCatalogRevisionRestoreAndValidation(t *testing.T) {
 	}{
 		{http.MethodPut, "/api/workflows", map[string]any{"id": "cvb-r2-bad-stage", "name": "Bad", "projectId": project.ID, "sandboxProfileId": "cvb-r2-box",
 			"nodes": []any{map[string]any{"id": "n", "type": "script", "metricStage": "invalid"}}}, 400},
+		// FR-002 R2.8: unconfirmed private sandbox on a shared LOOP is 409 confirmation-required.
 		{http.MethodPut, "/api/workflows", map[string]any{"id": "cvb-r2-shared-private", "name": "Bad", "projectId": other.ID,
-			"sandboxProfileId": "cvb-r2-private-box", "shared": true}, 400},
+			"sandboxProfileId": "cvb-r2-private-box", "shared": true}, 409},
 		{http.MethodPut, "/api/workflows", map[string]any{"id": "cvb-r2-foreign-box", "name": "Bad", "projectId": project.ID,
 			"sandboxProfileId": "cvb-r2-private-box"}, 400},
 		{http.MethodGet, "/api/workflows?q=workflow&projectId=" + project.ID, nil, 200},
