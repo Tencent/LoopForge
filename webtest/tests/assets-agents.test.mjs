@@ -532,3 +532,51 @@ test('platform roles are read-only for project members and can be copied', async
   await settle();
   assert.equal(app.document.querySelector('#agentSave').hidden, false);
 });
+
+test('saving and reopening a Python gate keeps its language and indented script', async t => {
+  const app = await loadApp();
+  t.after(app.close);
+  app.evaluate(`selectAgent({...clone(state.data.agents[0]),verification:[]}); renderAgentGovernance(state.agentDraft)`);
+  const find = selector => app.document.querySelector(selector);
+  find('#agentAddGate').click();
+  const open = () => find('button[data-editor-agent-gate="0"]').click();
+  open();
+  assert.equal(find('#codeEditorLang').value, 'shell');
+  const script = "if True:\n    print('ok')\n\n    assert 1\n";
+  find('#codeEditorLang').value = 'python';
+  find('#codeEditorTextarea').value = script;
+  find('#codeEditorSave').click();
+  app.evaluate(`state.agentDraft.verification=JSON.parse(JSON.stringify(agentGatesForSave(state.agentDraft.verification)));renderAgentGateEditors(state.agentDraft)`);
+  open();
+  assert.equal(find('#codeEditorLang').value, 'python');
+  assert.equal(find('#codeEditorTextarea').value, script);
+  find('#codeEditorLang').value = 'shell';
+  find('#codeEditorTextarea').value = 'echo ok';
+  find('#codeEditorSave').click();
+  const gate = app.evaluate('agentGatesForSave(state.agentDraft.verification)[0]');
+  assert.equal(gate.scriptLanguage, undefined);
+  assert.deepEqual([...gate.commands], ['echo ok']);
+});
+
+test('role editor preserves literal shell content and existing command boundaries', async t => {
+  const app = await loadApp();
+  t.after(app.close);
+  app.evaluate("selectAgent({...clone(state.data.agents[0]), verification:[]}); renderAgentGovernance(state.agentDraft)");
+  const get = selector => app.document.querySelector(selector);
+  const save = () => {
+    get('#codeEditorSave').click();
+    return [...app.evaluate('agentGatesForSave(state.agentDraft.verification)[0].commands')];
+  };
+  const script = "cat <<'TXT'\n  keep\n\n  grep PASS  \nTXT\n";
+  get('#agentAddGate').click();
+  const open = () => get('button[data-editor-agent-gate="0"]').click();
+  for (const existing of [['grep -q PASS','test yes = yes'], [script], script.split('\n')]) {
+    app.evaluate("state.agentDraft.verification[0].commands=" + JSON.stringify(existing) + ";renderAgentGateEditors(state.agentDraft)");
+    open();
+    assert.deepEqual(save(), existing);
+    await settle(3);
+  }
+  open();
+  get('#codeEditorTextarea').value = script + 'echo done\n';
+  assert.equal(save().join('\n'), script + 'echo done\n');
+});

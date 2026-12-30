@@ -121,10 +121,12 @@ func TestNextRunAtUsesTheLaterAnchor(t *testing.T) {
 		t.Fatalf("switch-on wins over an older run: %s %v", next, ok)
 	}
 	job.LastRunAt = enabled.Add(2 * time.Hour)
+	job.LastFinishedAt = job.LastRunAt.Add(90 * time.Minute)
 	if next, ok := NextRunAt(job); !ok || !next.Equal(job.LastRunAt.Add(time.Hour)) {
 		t.Fatalf("a later run wins: %s %v", next, ok)
 	}
 	job.LastRunAt = last
+	job.LastFinishedAt = last.Add(time.Hour)
 	job.Cron = "0 * * * *"
 	next, ok := NextRunAt(job)
 	if !ok || !next.After(enabled) || next.Sub(enabled) > time.Hour {
