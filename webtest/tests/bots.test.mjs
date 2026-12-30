@@ -32,7 +32,7 @@ test('bot model picker preserves an unavailable saved executor as a disabled opt
   assert.equal(executor.querySelector('[value=codebuddy]').disabled, true);
 });
 
-test('bot editor validates, creates, selects a target, sends a test, and renders records', async (t) => {
+test('bot editor creates a WeCom bot, verifies and unlinks groups, and tests the default chat', async (t) => {
   const app = await loadApp();
   t.after(app.close);
   const bot = {
@@ -41,17 +41,28 @@ test('bot editor validates, creates, selects a target, sends a test, and renders
     secretConfigured: true, health: 'ready', target: null,
   };
   app.router.post('/api/notification-bots', (call) => ({ ...bot, ...call.body }));
-  app.router.get('/api/notification-bots/bot-new/sessions', {
-    sessions: [
-      { id: 'chat-1', name: '研发群', type: 'group', lastMessageTime: 'today' },
-      { id: 'chat-2', name: 'Alice', type: 'single', lastMessageTime: 'yesterday' },
-    ],
-    total: 2,
+  const groups = [
+    { id: 'chat-1', name: '研发群', type: 'group', lastMessageTime: 'today' },
+    { id: 'chat-3', name: '发布群', type: 'group', lastMessageTime: 'today' },
+  ];
+  const direct = { id: 'chat-2', name: 'Alice', type: 'single', lastMessageTime: 'yesterday' };
+  const verifiedGroups = new Map();
+  app.router.get('/api/notification-bots/bot-new/sessions', { sessions: [...groups, direct], total: 3 });
+  app.router.post('/api/notification-bots/bot-new/targets/verify', (call) => {
+    const group = groups.find(item => item.id === call.body.targetId);
+    assert.ok(group);
+    verifiedGroups.set(group.id, { ...group, verifiedAt: '2026-12-30T00:00:00Z' });
+    return { ...bot, groupTargets: [...verifiedGroups.values()] };
+  });
+  app.router.delete('/api/notification-bots/bot-new/targets', () => {
+    verifiedGroups.delete('chat-1');
+    return { ...bot, groupTargets: [...verifiedGroups.values()] };
   });
   app.router.put('/api/notification-bots/bot-new', (call) => ({
-    ...bot, ...call.body, target: call.body.targetId ? { id: call.body.targetId, name: '研发群', type: 'group' } : null,
+    ...bot, ...call.body, groupTargets: [...verifiedGroups.values()],
+    target: call.body.targetId === direct.id ? direct : null,
   }));
-  app.router.post('/api/notification-bots/bot-new/test', { targetName: '研发群' });
+  app.router.post('/api/notification-bots/bot-new/test', { targetName: 'Alice' });
   app.router.post('/api/notification-deliveries/delivery-1/retry', { ok: true });
   app.router.delete('/api/notification-bots/bot-new', { ok: true });
   app.router.get('/api/notification-bots/bot-new/interactions', {
@@ -74,16 +85,32 @@ test('bot editor validates, creates, selects a target, sends a test, and renders
   host().querySelector('#botRefreshSessions').click();
   await settle(8);
   assert.match(host().textContent, /研发群/);
-  const target = host().querySelector('input[value="chat-1"]');
+  const verifyGroup = async id => {
+    host().querySelector(`[data-wecom-group-verify="${id}"]`).click();
+    await settle(8);
+    assert.ok(host().querySelector(`[data-wecom-group-remove="${id}"]`));
+  };
+  await verifyGroup('chat-1');
+  await verifyGroup('chat-3');
+  assert.deepEqual(app.router.calls.filter(c => c.path.endsWith('/targets/verify')).map(c => c.body.targetId), ['chat-1', 'chat-3']);
+  assert.equal(app.evaluate('botUI.selected.target'), null, 'linking groups preserves the default chat');
+  app.evaluate('afConfirm=()=>Promise.resolve(true)');
+  host().querySelector('[data-wecom-group-remove="chat-1"]').click();
+  await settle(8);
+  assert.equal(host().querySelector('[data-wecom-group-remove="chat-1"]'), null);
+  assert.ok(host().querySelector('[data-wecom-group-remove="chat-3"]'));
+  assert.ok(app.router.calls.some(c => c.method === 'DELETE' && c.path.endsWith('/targets')));
+
+  const target = host().querySelector('input[value="chat-2"]');
   target.checked = true;
   target.dispatchEvent(new app.window.Event('change', { bubbles: true }));
   host().querySelector('#botSaveTarget').click();
   await settle(8);
   assert.equal(app.evaluate(`botUI.step`), 3);
-  assert.equal(app.router.calls.find(c => c.method === 'PUT' && c.path.endsWith('/bot-new')).body.targetId, 'chat-1');
+  assert.equal(app.router.calls.find(c => c.method === 'PUT' && c.path.endsWith('/bot-new')).body.targetId, 'chat-2');
   host().querySelector('#botSendTest').click();
   await settle(8);
-  assert.match(host().textContent, /测试通知已发送到 研发群/);
+  assert.match(host().textContent, /测试通知已发送到 Alice/);
 
   app.evaluate(`
     botUI.tab='records';
