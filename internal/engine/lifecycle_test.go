@@ -247,6 +247,46 @@ func TestResumePausedResumesAgentSessionAndRestartsScriptWithoutContext(t *testi
 	}
 }
 
+func TestResumePausedKeepsPauseOnRejectedReadmission(t *testing.T) {
+	for _, status := range []string{"succeeded", "waiting_approval"} {
+		t.Run(status, func(t *testing.T) {
+			e, s := newRecoveryEngine(t)
+			e.ConfigureExecution("control", "control", time.Minute, false)
+			if err := s.PutRun(domain.Run{ID: "parent", WorkflowID: "parent", Status: "succeeded"}); err != nil {
+				t.Fatal(err)
+			}
+			wf := domain.WorkflowDefinition{ID: "child", Nodes: []domain.WorkflowNode{{ID: "step", Type: "script"}}}
+			child := domain.Run{
+				ID: "child", WorkflowID: wf.ID, WorkflowSnapshot: wf, Status: "waiting", PauseRequested: true,
+				ExecutionContext: domain.TelemetryContext{ParentRunID: "parent", IssueID: "issue", TaskID: "task"},
+				Nodes:            map[string]*domain.NodeRun{"step": {NodeID: "step", Status: status, Activity: "paused by user"}},
+			}
+			if err := s.PutIssue(domain.Issue{ID: "issue", Title: "Waiting for review", Status: "open"}); err != nil {
+				t.Fatal(err)
+			}
+			if err := s.PutTask(domain.Task{ID: "task", RunID: child.ID, IssueID: "issue", Status: "waiting"}); err != nil {
+				t.Fatal(err)
+			}
+			if err := s.PutRun(child); err != nil {
+				t.Fatal(err)
+			}
+			if err := e.ResumePaused(child.ID, ""); err == nil || !strings.Contains(err.Error(), "父流程") {
+				t.Fatalf("expected parent admission rejection, got %v", err)
+			}
+			got, ok := s.RunState(child.ID)
+			if !ok || got.Status != "waiting" || !got.PauseRequested || got.Nodes["step"] == nil || got.Nodes["step"].Status != status {
+				t.Errorf("failed resume lost its checkpoint: status=%s pause=%v", got.Status, got.PauseRequested)
+			}
+			if issue, found := s.Issue("issue"); !found || issue.Status != "open" {
+				t.Errorf("failed resume changed issue to %q", issue.Status)
+			}
+			if task, found := s.Task("task"); !found || task.Status != "waiting" {
+				t.Errorf("failed resume changed task to %q", task.Status)
+			}
+		})
+	}
+}
+
 func TestResumePausedScriptIgnoresSubmittedContext(t *testing.T) {
 	t.Parallel()
 	e, s := newRecoveryEngine(t)

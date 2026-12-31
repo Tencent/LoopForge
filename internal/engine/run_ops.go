@@ -34,6 +34,23 @@ func (e *Engine) persistControlDecision(runID string, r domain.Run, guardRevisio
 	if err != nil {
 		return err
 	}
+	return e.afterControlDecision(runID, r)
+}
+
+// Resuming must clear the pause flag in the same transaction as readmission,
+// even when the client omits a node expectation. Otherwise a rejected write
+// leaves a waiting run that the user cannot resume.
+func (e *Engine) persistResumeDecision(r domain.Run) error {
+	if err := e.repo.PutRunAtRevision(r, r.Revision); err != nil {
+		return err
+	}
+	if r.Status == "running" {
+		markRunRelationsRunning(e.repo, r)
+	}
+	return e.afterControlDecision(r.ID, r)
+}
+
+func (e *Engine) afterControlDecision(runID string, r domain.Run) error {
 	e.publish(runID)
 	if current, ok := e.repo.RunState(runID); ok && current.Status == "queued" {
 		e.PromoteQueuedRunsAsync()
@@ -966,10 +983,7 @@ func (e *Engine) resumePaused(runID, humanContext string, expected ...NodeExpect
 		}
 		e.event(&r, "", "run.resumed", message)
 		appendControlTelemetry(&r, "", "run.resumed", message)
-		if r.Status == "running" {
-			markRunRelationsRunning(e.repo, r)
-		}
-		return e.persistControlDecision(runID, r, len(expected) > 0)
+		return e.persistResumeDecision(r)
 	}
 	if e.executes() {
 		var err error
@@ -1023,8 +1037,7 @@ func (e *Engine) resumePaused(runID, humanContext string, expected ...NodeExpect
 	}
 	e.event(&r, paused[0], "run.resumed", message)
 	appendControlTelemetry(&r, paused[0], "run.resumed", message)
-	markRunRelationsRunning(e.repo, r)
-	return e.persistControlDecision(runID, r, len(expected) > 0)
+	return e.persistResumeDecision(r)
 }
 
 // RefreshRunSOP replaces a stopped Run's frozen graph with the latest
