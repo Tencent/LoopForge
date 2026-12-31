@@ -155,6 +155,18 @@ func (e *Engine) Approve(runID, nodeID, humanContext string, expected ...NodeExp
 	return e.ApproveBy(0, runID, nodeID, humanContext, expected...)
 }
 
+func pendingApprovalNode(r domain.Run, nodeID string) (*domain.NodeRun, error) {
+	n := r.Nodes[nodeID]
+	if n == nil || n.Status != "waiting_approval" || (!r.AcceptsApproval() && !stalePauseAtGate(r, n)) {
+		return nil, fmt.Errorf("node is not waiting for approval")
+	}
+	if n.RecoveryKind() != "" || n.AwaitingRetryDecision() {
+		lang := locale.Language(r.ExecutionContext.Language)
+		return nil, fmt.Errorf("%s", lang.Text("节点执行失败，请先恢复执行", "This step failed; recover the run before approving."))
+	}
+	return n, nil
+}
+
 // ApproveBy accepts an actor from the caller's identity, never the submitted form.
 func (e *Engine) ApproveBy(actorUserID int64, runID, nodeID, humanContext string, expected ...NodeExpectation) error {
 	// An approval updates only this run. Keep the same lock order as
@@ -169,6 +181,14 @@ func (e *Engine) ApproveBy(actorUserID int64, runID, nodeID, humanContext string
 		return fmt.Errorf(lang.Text("run %s 的工作区绑定在 %s:%s，请在绑定实例上审批（或清理该 run 的 workspace 绑定后重试）", "Run %s has its workspace bound to %s:%s. Approve it on that instance, or clear its workspace binding and retry."), runID, r.WorkspaceHost, r.WorkspaceRoot)
 	}
 	if e.executes() {
+		// Reject stale requests before they can reserve a lease. Recheck the
+		// snapshot returned by acquireLease in case another worker acted.
+		if err := checkNodeExpectation(r, expected); err != nil {
+			return err
+		}
+		if _, err := pendingApprovalNode(r, nodeID); err != nil {
+			return err
+		}
 		var err error
 		r, err = e.acquireLease(r)
 		if err != nil {
@@ -181,12 +201,9 @@ func (e *Engine) ApproveBy(actorUserID int64, runID, nodeID, humanContext string
 	if err := forbidClosedGongfengIssue(e.repo, r); err != nil {
 		return err
 	}
-	n := r.Nodes[nodeID]
-	if n == nil || n.Status != "waiting_approval" || (!r.AcceptsApproval() && !stalePauseAtGate(r, n)) {
-		return fmt.Errorf("node is not waiting for approval")
-	}
-	if n.RecoveryKind() != "" || n.AwaitingRetryDecision() {
-		return fmt.Errorf("%s", lang.Text("节点执行失败，请先恢复执行", "This step failed; recover the run before approving."))
+	n, err := pendingApprovalNode(r, nodeID)
+	if err != nil {
+		return err
 	}
 	wf := workflowForRun(e.repo, r)
 	var routeDecision *domain.RouteDecision

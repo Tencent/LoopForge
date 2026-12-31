@@ -376,3 +376,54 @@ func TestGatePauseSettlementPreservesConcurrentDecision(t *testing.T) {
 		})
 	}
 }
+
+// An invalid approval must not reserve the gate or block a retry on another worker.
+func TestInvalidApprovalPreservesRunLease(t *testing.T) {
+	e, s := newRecoveryEngine(t)
+	for _, tc := range []struct {
+		name, status string
+		cancel, live bool
+	}{
+		{"stale attempt", "waiting", false, false},
+		{"stale attempt with live lease", "running", false, true},
+		{"cancellation requested", "waiting", true, false},
+		{"already cancelled", "cancelled", false, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			run := gateRaceRun("gate-"+strings.ReplaceAll(tc.name, " ", "-"), tc.status, false)
+			if tc.status == "cancelled" {
+				run.Nodes["accept"].Status = "cancelled"
+			}
+			if err := s.PutRun(run); err != nil {
+				t.Fatal(err)
+			}
+			if tc.cancel {
+				if _, err := s.RequestRunCancel(run.ID); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if tc.live {
+				if err := s.TryAcquireRunLease(run.ID, e.instanceID, run.Generation, time.Minute); err != nil {
+					t.Fatal(err)
+				}
+			}
+			var expected []NodeExpectation
+			if !tc.cancel && tc.status != "cancelled" {
+				expected = []NodeExpectation{{NodeID: "accept", Status: "waiting_approval", Attempt: 2}}
+			}
+			before, ok := s.RunState(run.ID)
+			if !ok {
+				t.Fatal("missing test run")
+			}
+			if err := e.Approve(run.ID, "accept", "", expected...); err == nil {
+				t.Fatal("invalid approval accepted")
+			}
+			after, ok := s.RunState(run.ID)
+			if !ok || after.Generation != before.Generation || after.Revision != before.Revision ||
+				after.OwnerInstanceID != before.OwnerInstanceID || !after.LeaseUntil.Equal(before.LeaseUntil) {
+				t.Fatalf("rejected approval changed lease or revision: generation %d -> %d, expiry %v -> %v, revision %d -> %d",
+					before.Generation, after.Generation, before.LeaseUntil, after.LeaseUntil, before.Revision, after.Revision)
+			}
+		})
+	}
+}
