@@ -1049,38 +1049,10 @@ func recentDeckPathsIn(root string, since, until time.Time) []string {
 	var out []string
 	out = append(out, deckFilesUnder(filepath.Join(root, "ws"), 0)...)
 	out = append(out, deckFilesUnder(filepath.Join(root, "home", "tmp"), 0)...)
-	tmp, err := tempDirDeckFiles()
-	if err != nil {
-		return uniquePaths(out)
-	}
-	out = append(out, tmp...)
+	// This runs for every reply, including plain text. Only the CLI's
+	// workspace and private temp directory belong to this conversation.
+	// Walking host temp trees makes completion depend on unrelated jobs.
 	return filterRecentRegularFiles(uniquePaths(out), since, until)
-}
-
-// tempDirDeckFiles collects pptx files directly under the system temp dir and
-// inside temp subdirectories whose names look deck-related.
-func tempDirDeckFiles() ([]string, error) {
-	entries, err := os.ReadDir(os.TempDir())
-	if err != nil {
-		return nil, err
-	}
-	var out []string
-	for _, entry := range entries {
-		name := entry.Name()
-		path := filepath.Join(os.TempDir(), name)
-		if !entry.IsDir() {
-			if strings.EqualFold(filepath.Ext(name), ".pptx") {
-				out = append(out, path)
-			}
-			continue
-		}
-		lower := strings.ToLower(name)
-		if !strings.Contains(lower, "ppt") && !strings.Contains(lower, "slide") && !strings.Contains(lower, "loopforge") {
-			continue
-		}
-		out = append(out, deckFilesUnder(path, 0)...)
-	}
-	return out, nil
 }
 
 // filterRecentRegularFiles keeps regular files modified within
@@ -1120,17 +1092,14 @@ func deckFilesUnder(root string, depth int) []string {
 		if name == "" || strings.HasPrefix(name, ".") {
 			continue
 		}
-		path := filepath.Join(root, name)
-		info, err := entry.Info()
-		if err != nil || info.Mode()&os.ModeSymlink != 0 {
+		if entry.Type()&os.ModeSymlink != 0 {
 			continue
 		}
 		if entry.IsDir() {
-			out = append(out, deckFilesUnder(path, depth+1)...)
-			continue
-		}
-		if strings.EqualFold(filepath.Ext(name), ".pptx") {
-			out = append(out, path)
+			out = append(out, deckFilesUnder(filepath.Join(root, name), depth+1)...)
+		} else if strings.EqualFold(filepath.Ext(name), ".pptx") {
+			// filterRecentRegularFiles validates candidates with Lstat.
+			out = append(out, filepath.Join(root, name))
 		}
 	}
 	return out
