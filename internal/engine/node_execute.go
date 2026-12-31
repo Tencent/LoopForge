@@ -743,7 +743,7 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 		if err != nil {
 			return "", err
 		}
-		return sb.Exec(ctx, spec, gateSink)
+		return runtime.ExecSOPCommand(ctx, sb, spec, gateSink)
 	}
 	current, _ = e.repo.RunProgress(runID)
 	runnerID := e.defaultExecutionRunner(current)
@@ -1006,7 +1006,7 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 				if err != nil {
 					return "", err
 				}
-				return sb.Exec(ctx, scriptSpec, targetSink)
+				return runtime.ExecSOPCommand(ctx, sb, scriptSpec, targetSink)
 			})
 			if execMachine := e.defaultExecutionRunner(current); execMachine != "" {
 				workspace := runnerWorkspaceRel(current, node.ID)

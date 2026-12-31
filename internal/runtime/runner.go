@@ -22,17 +22,14 @@ var defaultSOPNodeStallTimeout = 30 * time.Minute
 // silent (no stdout, stderr, or telemetry events) before being terminated as
 // stalled. Set AGENTFLOW_SOP_NODE_STALL_TIMEOUT=0 to disable.
 func SOPNodeStallTimeout() time.Duration {
-	raw := strings.TrimSpace(os.Getenv("AGENTFLOW_SOP_NODE_STALL_TIMEOUT"))
-	if raw == "" {
-		return defaultSOPNodeStallTimeout
-	}
-	if raw == "0" {
-		return 0
-	}
-	if d, err := time.ParseDuration(raw); err == nil && d >= 0 {
+	return configuredProcessTimeout("AGENTFLOW_SOP_NODE_STALL_TIMEOUT", defaultSOPNodeStallTimeout)
+}
+
+func configuredProcessTimeout(name string, fallback time.Duration) time.Duration {
+	if d, err := time.ParseDuration(strings.TrimSpace(os.Getenv(name))); err == nil && d >= 0 {
 		return d
 	}
-	return defaultSOPNodeStallTimeout
+	return fallback
 }
 
 type ExecutorRunner struct{}
@@ -136,9 +133,8 @@ func (r *ExecutorRunner) Run(ctx context.Context, sb Sandbox, invocationID strin
 	stopHookObservation := startHookObservation(execCtx, compiled, sink)
 	defer stopHookObservation()
 	var stoppedAfterDrain atomic.Bool
-	var stalledOut atomic.Bool
-	var lastActivity atomic.Int64
-	lastActivity.Store(time.Now().UnixNano())
+	var inactivity sopInactivity
+	inactivity.touch()
 	go func() {
 		if waitForProcessTerminalDrain(execCtx, adapter.Completed(), nil) {
 			stoppedAfterDrain.Store(true)
@@ -146,30 +142,10 @@ func (r *ExecutorRunner) Run(ctx context.Context, sb Sandbox, invocationID strin
 		}
 	}()
 	stallTimeout := SOPNodeStallTimeout()
-	if stallTimeout > 0 {
-		go func() {
-			checkInterval := min(stallTimeout/4, 30*time.Second)
-			if checkInterval < 50*time.Millisecond {
-				checkInterval = 50 * time.Millisecond
-			}
-			ticker := time.NewTicker(checkInterval)
-			defer ticker.Stop()
-			for {
-				select {
-				case <-execCtx.Done():
-					return
-				case now := <-ticker.C:
-					if time.Duration(now.UnixNano()-lastActivity.Load()) >= stallTimeout {
-						stalledOut.Store(true)
-						cancel()
-						return
-					}
-				}
-			}
-		}()
-	}
+	inactivity.watch(execCtx, cancel, stallTimeout)
+	command = WithCommandActivity(command, inactivity.touch)
 	handleEvent := func(event domain.TelemetryEvent) {
-		lastActivity.Store(time.Now().UnixNano())
+		inactivity.touch()
 		adapter.Handle(event)
 	}
 	var gateResult chan *AgentStop
@@ -217,7 +193,7 @@ func (r *ExecutorRunner) Run(ctx context.Context, sb Sandbox, invocationID strin
 		}
 		stoppedAfterDrain.Store(true)
 	}
-	if stalledOut.Load() && ctx.Err() == nil {
+	if inactivity.stalled.Load() && ctx.Err() == nil {
 		return clipExecutorOutput(strings.TrimSpace(adapter.VisibleOutput())), fmt.Errorf("executor produced no output for %s (stall timeout)", stallTimeout)
 	}
 	if stoppedAfterDrain.Load() && ctx.Err() == nil {
