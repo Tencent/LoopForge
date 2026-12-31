@@ -133,6 +133,11 @@ python3 -m unittest
         )
         rejected = (
             "Not LGTM.",
+            "No LGTM.",
+            "LGTM?",
+            "LGTM but changes required.",
+            "没有建议合入。",
+            "修改后建议合入。",
             "不建议合入。",
             "没能通过",
             "没通过，但没有阻断问题",

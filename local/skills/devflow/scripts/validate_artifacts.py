@@ -88,10 +88,6 @@ def is_placeholder(body: str) -> bool:
 def review_passed(verdict: str) -> bool:
     # Markdown emphasis must not separate a negation from its verdict.
     body = " ".join(re.sub(r"[*`]|__", "", verdict.lower()).split())
-    if not re.search(
-        r"\b(?:pass(?:ed)?|approved?|lgtm|no blockers?|no blocking findings)\b|通过|已批准|建议合入|无阻断", body
-    ):
-        return False
     # Remove only negated findings. A separate failed check or rejection still wins.
     remaining = re.sub(
         r"没有阻断|不存在阻断|\b(?:no|zero|without|(?<![.,])0) "
@@ -100,6 +96,14 @@ def review_passed(verdict: str) -> bool:
         " ",
         body,
     )
+    # Short approvals must stand alone after removing negated findings.
+    # A question, condition or quoted suggestion is not an approval.
+    if re.fullmatch(r"(?:lgtm|建议合入)[\s.!。！]*", remaining):
+        return True
+    if not re.search(
+        r"\b(?:pass(?:ed)?|approved?|no blockers?|no blocking findings)\b|通过|已批准|无阻断", body
+    ):
+        return False
     return not re.search(
         r"(?:无法|禁止|没有|没能?|暂缓|未(?:能|予以?|获得?|建议)?|不(?:予|能|应|建议|同意)?) *(?:通过|批准|合入|合并)|"
         r"(?:未|不)(?:达到|满足|符合)(?:合入|合并)标准|修改后复审|驳回|有阻断|存在阻断|"
