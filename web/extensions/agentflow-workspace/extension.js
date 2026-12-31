@@ -206,6 +206,13 @@ class AgentFlowFS {
     if (!path) throw vscode.FileSystemError.FileIsADirectory(uri);
     const ref = uriQuery(uri).get('ref');
     if (ref === 'empty') return new TextEncoder().encode('');
+    if (!ref && /\.(png|jpe?g|jpe|gif|webp|bmp|ico|avif|mp4|webm)$/i.test(path)) {
+      const url = `${origin()}/api/runs/${encodeURIComponent(this.runId)}/workspace/file?media=1&path=${encodeURIComponent(path)}`;
+      const res = await fetch(url, { signal: globalThis.AbortSignal?.timeout?.(18000) });
+      if (res.status === 404) throw vscode.FileSystemError.FileNotFound(uri);
+      if (!res.ok || !/^(image|video)\//i.test(res.headers.get('Content-Type'))) throw vscode.FileSystemError.Unavailable(uri);
+      return new Uint8Array(await res.arrayBuffer());
+    }
     const q = ref ? `&ref=${encodeURIComponent(ref)}` : '';
     const file = await this._api(`/api/runs/${encodeURIComponent(this.runId)}/workspace/file?path=${encodeURIComponent(path)}${q}`);
     if(!ref && file.sha256)this._versions.set(path,file.sha256);

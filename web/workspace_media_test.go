@@ -38,16 +38,34 @@ function open(path,viewType,query='') {
 }
 open('/dir/a?#.PNG','imagePreview.previewEditor');
 assert.equal(lastMedia.src, workspaceURL+'/file?media=1&path=dir%2Fa%3F%23.PNG');
+const media = new Map([[lastMedia.src, 'image/png']]);
 lastMedia.onload();
 assert.equal(editor.querySelector('.vscode-media img'),lastMedia);
 open('/movie.webm','vscode.videoPreview');
+media.set(lastMedia.src, 'video/webm');
 assert.equal(lastMedia.controls,true);
 lastMedia.onloadedmetadata();
 assert.equal(editor.querySelector('.vscode-media video'),lastMedia);
+open('/movie.MP4','vscode.videoPreview');
+media.set(lastMedia.src, 'video/mp4');
 open('/file.txt');
 assert.equal(editor.querySelector('.vscode-media'),null);
 open('/a.png','imagePreview.previewEditor','ref=HEAD');
 assert.equal(editor.querySelector('.vscode-media'),null);
+
+const bytes = Uint8Array.of(0x89, 0, 0xff);
+const load = new Function('require', 'exports', 'fetch', ext + '\nreturn AgentFlowFS;');
+const AgentFlowFS = load(() => ({EventEmitter: class {}}), {}, async url => {
+  if (media.has(url)) return new Response(bytes, {headers: {'Content-Type':media.get(url)}});
+  return Response.json({content:'text'});
+});
+const provider = new AgentFlowFS('run');
+(async () => {
+  for (const path of ['/dir/a?#.PNG','/movie.webm','/movie.MP4']) {
+    assert.deepEqual(await provider.readFile({path}), bytes, path);
+  }
+  assert.equal(new TextDecoder().decode(await provider.readFile({path:'/note.txt'})), 'text');
+})().catch(err => { console.error(err); process.exitCode = 1; });
 `
 	if output, err := exec.Command(node, "-e", script).CombinedOutput(); err != nil {
 		t.Fatalf("media preview UI: %v\n%s", err, output)
