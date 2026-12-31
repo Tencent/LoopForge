@@ -36,14 +36,22 @@ func (r *ProjectsRepo) lockProjectInTx(tx *gorm.DB, id string) error {
 // Projects lists live projects; deleted (archived) ones are left out. Project
 // still returns an archived project so its history and restore keep working.
 func (r *ProjectsRepo) Projects() []domain.Project {
+	projects, _ := r.ProjectsWithMemberships()
+	return projects
+}
+
+// ProjectsWithMemberships surfaces failures from either directory read.
+// Authorization must never treat a failed membership query as an open project.
+func (r *ProjectsRepo) ProjectsWithMemberships() ([]domain.Project, error) {
 	var rows []projectRow
 	if err := r.DB.Find(&rows).Error; err != nil {
-		return []domain.Project{}
+		return []domain.Project{}, err
 	}
+	var rosterErr error
 	var memberRows []projectMemberRow
 	members := map[string][]domain.ProjectMember{}
 	if len(rows) > 0 {
-		_ = r.DB.Order("user_id").Find(&memberRows).Error
+		rosterErr = r.DB.Order("user_id").Find(&memberRows).Error
 		for _, member := range memberRows {
 			members[member.ProjectID] = append(members[member.ProjectID], domain.ProjectMember{UserID: member.UserID, Role: member.Role})
 		}
@@ -71,7 +79,7 @@ func (r *ProjectsRepo) Projects() []domain.Project {
 		out = append(out, project)
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
-	return out
+	return out, rosterErr
 }
 
 func (r *ProjectsRepo) Project(id string) (domain.Project, bool) {

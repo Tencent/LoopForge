@@ -3,11 +3,13 @@ package httpapi
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"reflect"
 	"testing"
 
 	"agentflow/internal/domain"
+	"gorm.io/gorm"
 )
 
 func TestSortAssistantReferencesOrdersByNameTypeID(t *testing.T) {
@@ -205,5 +207,55 @@ func TestWorkbenchReferencesTypedLookupNamesOneObject(t *testing.T) {
 	}
 	if got := lookup("agent", "sop-lookup-1"); len(got) != 1 || got[0].Type != "agent" {
 		t.Fatalf("agent lookup = %+v", got)
+	}
+}
+
+func TestReferencePickerMembershipReads(t *testing.T) {
+	h, u := workbenchFixture(t)
+	measure := func(query string) int {
+		t.Helper()
+		log := &sessionListQueryLog{Interface: h.repo.DB.Logger}
+		h.repo.DB.Logger = log
+		defer func() { h.repo.DB.Logger = log.Interface }()
+		c, w := workbenchContext(u, "GET", "/api/assistant/references?type=sop&"+query, bytes.NewBuffer(nil))
+		h.workbenchReferences(c)
+		if w.Code != 200 || bytes.Contains(w.Body.Bytes(), []byte("hidden-sop")) {
+			t.Fatalf("unexpected reference response %d", w.Code)
+		}
+		return len(log.queries)
+	}
+	one := []int{measure("projectId=workbench"), measure("scope=all")}
+	for i := 1; i <= 24; i++ {
+		id := fmt.Sprintf("workspace-%d", i)
+		if err := h.repo.PutProject(domain.Project{ID: id, Name: id, OwnerID: u.ID + 1}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := h.repo.PutWorkflow(domain.WorkflowDefinition{ID: "hidden-sop", Name: "hidden-sop", ProjectID: "workspace-1"}); err != nil {
+		t.Fatal(err)
+	}
+	many := []int{measure("projectId=workbench"), measure("scope=all")}
+	t.Logf("picker queries [scoped, global], 1 to 25 projects: %v -> %v", one, many)
+	if !reflect.DeepEqual(many, one) {
+		t.Fatal("picker reread memberships per project")
+	}
+}
+
+func TestReferencePickerRefusesIncompleteRoster(t *testing.T) {
+	h, u := workbenchFixture(t)
+	const name = "picker-membership-failure"
+	queries := h.repo.DB.Callback().Query()
+	if err := queries.Before("gorm:query").Register(name, func(tx *gorm.DB) {
+		if tx.Statement.Table == "project_members" {
+			tx.AddError(errors.New("unavailable"))
+		}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { queries.Remove(name) })
+	c, w := workbenchContext(u, "GET", "/api/assistant/references?scope=all&type=sop", bytes.NewBuffer(nil))
+	h.workbenchReferences(c)
+	if w.Code != 503 {
+		t.Fatalf("expected an unavailable directory, got %d", w.Code)
 	}
 }

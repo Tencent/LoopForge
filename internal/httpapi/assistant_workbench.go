@@ -748,8 +748,18 @@ func (h *assistantHandlers) workbenchReferences(c *gin.Context) {
 	kindFilter := c.Query("type")
 	allowedProjects := map[string]bool{}
 	projectNames := map[string]string{}
-	for _, p := range h.repo.Projects() {
-		allowedProjects[p.ID] = h.workbenchProjectAllowed(c, p.ID, u.ID)
+	projects, err := h.repo.ProjectsWithMemberships()
+	if err != nil {
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": locale.Request(c.Request).Text("暂时无法读取项目成员，请稍后重试", "Could not load project members. Try again later.")})
+		return
+	}
+	// The selected project was checked above. Only a global picker needs
+	// visibility decisions for the other projects in this directory.
+	admin := global && h.isPlatformAdmin(c.Request)
+	for _, p := range projects {
+		if global {
+			allowedProjects[p.ID] = workbenchProjectAllowsUser(p, u.ID, admin)
+		}
 		projectNames[p.ID] = p.Name
 	}
 	add := func(kind, id, name, objectProject string, shared bool) {

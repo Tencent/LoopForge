@@ -313,6 +313,17 @@ func (h *assistantHandlers) generation(c *gin.Context) {
 	if lang := locale.Request(c.Request); lang == locale.English {
 		g = assistantGenerationInEnglish(g)
 	}
+	// Opt in only for the first poll of an already loaded conversation.
+	// Other viewers must still refresh their access-dependent transcript.
+	if after == 0 && ownerID == user.ID && g.Status == "running" && g.MessageCount > 0 && c.Query("checkTranscript") == "1" {
+		if at, ok := h.repo.RunningSessionVersion(ownerID, g.SessionID, g.ID); ok {
+			c.JSON(http.StatusOK, struct {
+				domain.AssistantGeneration
+				SessionUpdatedAt time.Time `json:"sessionUpdatedAt"`
+			}{g, at})
+			return
+		}
+	}
 	c.JSON(200, g)
 }
 

@@ -2188,3 +2188,74 @@ describe("conversation hooks", () => {
     }
   });
 });
+
+describe("opening a conversation during generation", () => {
+  beforeEach(() => vi.clearAllMocks());
+  const path = "/api/assistant/sessions/s1";
+  const version = "2026-01-01T00:00:00Z";
+  const saved = { id: "s1", projectId: "p1", model: "m1", titleGenerated: true,
+    updatedAt: version, messages: [{ role: "user", content: "question" }] };
+
+  test.each([
+    ["matching snapshot", {}, 0],
+    ["different edit with the same message count", {sessionUpdatedAt: "2026-01-01T00:00:01Z"}, 1],
+    ["turn from another session", {sessionId: "other"}, 1],
+    ["changed project", {projectId: "other"}, 1],
+    ["new user turn", {messageCount: 3}, 1],
+    ["server without snapshot support", {sessionUpdatedAt: null}, 1],
+  ])("checks the transcript before resuming a %s", async (_, change, reads) => {
+    history.replaceState({}, "", "/?session=s1&projectId=p1");
+    const original = apiMock.getMockImplementation();
+    let full = 0;
+    apiMock.mockImplementation(async (url, options) => {
+      if (url === path + "?view=recent") return structuredClone(saved);
+      if (url === path + "?view=transcript") { full++; return structuredClone(saved); }
+      if (url.startsWith(path + "/generation")) {
+        const stamp = url.includes("checkTranscript=1") ? {sessionUpdatedAt: version} : {};
+        return {id: "active", status: "running", sessionId: "s1", projectId: "p1",
+          messageCount: 1, events: [], ...stamp, ...change};
+      }
+      return original(url, options);
+    });
+    const { result, unmount } = renderHook(useChat);
+    try {
+      await waitFor(() => expect(result.current.generation?.id).toBe("active"));
+      expect(full).toBe(reads);
+    } finally {
+      unmount();
+      apiMock.mockImplementation(original);
+      history.replaceState({}, "", "/");
+    }
+  });
+
+  test("shares a pending full read for a matching long conversation", async () => {
+    history.replaceState({}, "", "/?session=s1&projectId=p1");
+    const original = apiMock.getMockImplementation();
+    let release, full = 0;
+    const pending = new Promise(resolve => { release = resolve; });
+    const messages = [{role:"assistant",content:"earlier"}, ...saved.messages];
+    apiMock.mockImplementation(async (url, options) => {
+      if (url === path + "?view=recent") return {...saved,messagesPartial:true,messagesOffset:1};
+      if (url === path + "?view=transcript") { full++; return pending; }
+      if (url.startsWith(path + "/generation")) {
+        const stamp = url.includes("checkTranscript=1") ? {sessionUpdatedAt:version} : {};
+        return {id:"long-turn",status:"running",sessionId:"s1",projectId:"p1",messageCount:2,events:[],...stamp};
+      }
+      return original(url,options);
+    });
+    const {result,unmount} = renderHook(useChat);
+    try {
+      await waitFor(() => expect(result.current.session?.messagesPartial).toBe(true));
+      await waitFor(() => expect(apiMock.mock.calls.some(([url])=>url.startsWith(path+"/generation") && url.includes("after=0"))).toBe(true));
+      await act(async () => release({...saved, messages}));
+      await waitFor(() => expect(result.current.generation?.id).toBe("long-turn"));
+      expect(result.current.session.messages).toHaveLength(2);
+      expect(full).toBe(1);
+    } finally {
+      unmount();
+      release({...saved,messages});
+      apiMock.mockImplementation(original);
+      history.replaceState({}, "", "/");
+    }
+  });
+});
