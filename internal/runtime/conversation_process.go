@@ -164,6 +164,7 @@ type conversationProcess struct {
 	cancel          context.CancelFunc
 	input           *os.File
 	codeBuddyStream *codeBuddyBackgroundStream
+	startupExpired  atomic.Bool
 	events          []domain.TelemetryEvent
 	base            int64
 	done            bool
@@ -324,7 +325,7 @@ func (p *ConversationProcessPool) Handle(ctx context.Context, root, workspace st
 		input, workspace := proc.input, proc.workspace
 		background := proc.codeBuddyStream
 		proc.mu.Unlock()
-		if background != nil && (req.EOF || background.isDrained()) {
+		if proc.startupExpired.Load() || background != nil && (req.EOF || background.isDrained()) {
 			return ConversationProcessResult{}, nil
 		}
 		if input == nil {
@@ -344,9 +345,9 @@ func (p *ConversationProcessPool) Handle(ctx context.Context, root, workspace st
 		} else {
 			data := remapConversationStdin(req.Data, req.SourceRoot, root, workspace, proc.stdinProvider)
 			_, err = io.WriteString(input, data)
-			if err != nil && background != nil && background.isDrained() {
-				// A terminal error can race the first prompt write. The
-				// caller needs the buffered error frame to recover.
+			if err != nil && (proc.startupExpired.Load() || background != nil && background.isDrained()) {
+				// Stopping a silent process can break a blocked prompt write.
+				// Let poll report the timeout or buffered terminal frame.
 				err = nil
 			}
 		}
@@ -428,17 +429,50 @@ func conversationAssetPath(root, target string) error {
 // session journal after its protocol result, before the process is stopped.
 const ConversationTerminalResultDrain = 2500 * time.Millisecond
 
-// conversationStdoutTerminal reports a Claude-style stream-json result frame,
-// which Cursor, CodeBuddy and the other agent CLIs emit when the turn is over.
-func conversationStdoutTerminal(line string) bool {
+// Only a parent frame can finish the CodeBuddy turn. A child may complete
+// well before the parent sends its result. The background stream handles
+// CodeBuddy workspaces separately to keep stdin open for pending agents.
+func conversationStdoutTerminal(provider, line string) bool {
 	line = strings.TrimSpace(line)
 	if line == "" || line[0] != '{' {
 		return false
 	}
 	var event struct {
-		Type string `json:"type"`
+		Type   string          `json:"type"`
+		Parent json.RawMessage `json:"parent_tool_use_id"`
 	}
-	return json.Unmarshal([]byte(line), &event) == nil && event.Type == "result"
+	if json.Unmarshal([]byte(line), &event) != nil {
+		return false
+	}
+	if provider == "codebuddy" {
+		parent := string(event.Parent)
+		return (parent == "" || parent == "null" || parent == "\"\"") && (event.Type == "result" || event.Type == "error")
+	}
+	return event.Type == "result"
+}
+
+// watchFirstProcessOutput starts at process.started (not sandbox admission).
+// runCommand serializes start, raw writes and finish. Disarm permanently on
+// either stream's first byte, even without a newline. Once a turn is active
+// it can legitimately spend a long time on tools or waiting for approval.
+func watchFirstProcessOutput(cmd CommandSpec, sink EventSink, limit time.Duration, expired func()) (CommandSpec, EventSink) {
+	var timer *time.Timer
+	stop := func() {
+		if timer != nil {
+			timer.Stop()
+			timer = nil
+		}
+	}
+	return WithCommandActivity(cmd, stop), func(ev domain.TelemetryEvent) {
+		switch ev.Name {
+		case "process.started":
+			stop()
+			timer = time.AfterFunc(limit, expired)
+		case "process.stdout", "process.stderr", "process.finished":
+			stop()
+		}
+		sink(ev)
+	}
 }
 
 // IDs are generated before dispatch, so cancellation can address a start whose
@@ -829,7 +863,7 @@ func (p *ConversationProcessPool) start(ctx context.Context, root, workspace str
 		return ConversationProcessResult{}, err
 	}
 	started = true
-	go func() {
+	go func(command CommandSpec) {
 		var runErr error
 		defer func() { finish(runErr, errors.Is(runErr, errProcessNotStarted)) }()
 		watchDone := make(chan struct{})
@@ -925,7 +959,7 @@ func (p *ConversationProcessPool) start(ctx context.Context, root, workspace str
 			}
 			if background != nil {
 				background.observeStdout(ev.Message)
-			} else if conversationStdoutTerminal(ev.Message) {
+			} else if conversationStdoutTerminal(command.Provider, ev.Message) {
 				terminalOnce.Do(func() { close(terminalResult) })
 			}
 		}
@@ -942,12 +976,28 @@ func (p *ConversationProcessPool) start(ctx context.Context, root, workspace str
 				}
 			})()
 		}
+		// Polls only tell us the caller is still connected. A CodeBuddy CLI
+		// that hangs before emitting any bytes must not occupy the turn forever.
+		var limit time.Duration
+		if command.Provider == "codebuddy" && valueAfter(nativeArgv, "--output-format") == "stream-json" {
+			limit = configuredProcessTimeout("AGENTFLOW_CODEBUDDY_FIRST_OUTPUT_TIMEOUT", 5*time.Minute)
+		}
+		if limit > 0 {
+			command, sink = watchFirstProcessOutput(command, sink, limit, func() {
+				proc.startupExpired.Store(true)
+				cancel()
+			})
+		}
 		if sb != nil {
 			_, runErr = WithSandboxCredentials(sb, req.Command.Credentials).Exec(procCtx, command, sink)
 		} else {
 			_, runErr = ExecuteLocalCommand(procCtx, filepath.Join(root, "ws"), command, req.Command.Credentials, sink)
 		}
-	}()
+		if proc.startupExpired.Load() && !errors.Is(runErr, ErrAgentExitUnconfirmed) {
+			// The process did start. Do not mark it as safe to launch again.
+			runErr = fmt.Errorf("CodeBuddy first output timeout after %s", limit)
+		}
+	}(command)
 	return ConversationProcessResult{Root: root, WorkingDir: command.WorkingDir, ID: id}, nil
 }
 

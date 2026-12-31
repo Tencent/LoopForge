@@ -108,13 +108,18 @@ func discoverCodeBuddyModels(ctx context.Context, environment, apiKey string) []
 	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, bin, "--help")
+	// A helper inheriting stdout must not block the first turn after the
+	// discovery process exits or its context expires.
+	cmd.WaitDelay = time.Second
 	cmd.Dir = dir
 	cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + dir, "CODEBUDDY_CONFIG_DIR=" + dir, "CODEBUDDY_INTERNET_ENVIRONMENT=" + environment}
 	if key := strings.TrimSpace(apiKey); key != "" {
 		cmd.Env = append(cmd.Env, "CODEBUDDY_API_KEY="+key)
 	}
 	out, err := cmd.Output()
-	if err != nil {
+	// A successful --help can leave a child holding stdout open. Keep a
+	// complete model list already printed before the inherited pipe closed.
+	if err != nil && (!errors.Is(err, exec.ErrWaitDelay) || ctx.Err() != nil) {
 		return nil
 	}
 	return parseCodeBuddyModels(string(out))

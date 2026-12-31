@@ -79,6 +79,7 @@ type assistantRequest struct {
 	Canvas               json.RawMessage `json:"canvas,omitempty"`
 	ReferenceWorkflowIDs []string        `json:"referenceWorkflowIds,omitempty"`
 	workspaceToken       string
+	startTitle           func()
 	contextText          string
 	issueUnavailable     bool
 	// linkedIssueID is the issue this turn itself linked to the conversation
@@ -1859,7 +1860,7 @@ func runAssistantCLI(ctx context.Context, req assistantCLIRequest, user domain.U
 			events = assistantStreamEventsWithTasks(line, &backgroundTasks)
 		}
 		attempt.tools(line, events)
-		if failure := assistantCLIStreamFailure(line); failure != nil {
+		if failure := assistantCLIStreamFailure(engine, line); failure != nil {
 			streamError = failure
 		}
 		if onEvent != nil {
@@ -1903,7 +1904,9 @@ func runAssistantCLI(ctx context.Context, req assistantCLIRequest, user domain.U
 					claudeMessageID, claudeTextBlocks = "", nil
 				}
 			case "error":
-				missingSession = missingSession || strings.Contains(result.Error, missingText)
+				if engine != assistantEngineCodeBuddy || result.ParentToolUseID == "" {
+					missingSession = missingSession || strings.Contains(result.Error, missingText)
+				}
 			case "assistant":
 				modelStarted = true
 				// Claude can emit several complete text blocks with the same message ID.

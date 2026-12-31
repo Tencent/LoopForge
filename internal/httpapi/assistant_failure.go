@@ -27,11 +27,12 @@ func assistantCLIMaxTurns(text string) bool {
 
 // Some CLI failures are emitted as assistant text instead of type=result.
 // Keep their terminal cause even when the process itself exits successfully.
-func assistantCLIStreamFailure(line string) error {
+func assistantCLIStreamFailure(engine, line string) error {
 	var event struct {
-		Type    string          `json:"type"`
-		Error   json.RawMessage `json:"error"`
-		Message struct {
+		Type            string          `json:"type"`
+		ParentToolUseID json.RawMessage `json:"parent_tool_use_id"`
+		Error           json.RawMessage `json:"error"`
+		Message         struct {
 			Content []struct {
 				Text string `json:"text"`
 			} `json:"content"`
@@ -48,6 +49,10 @@ func assistantCLIStreamFailure(line string) error {
 		}
 	}
 	if event.Type == "error" {
+		// Keep child errors in diagnostics without replacing the parent failure.
+		if parent := string(event.ParentToolUseID); engine == assistantEngineCodeBuddy && parent != "" && parent != "null" && parent != "\"\"" {
+			return nil
+		}
 		var message string
 		if json.Unmarshal(event.Error, &message) != nil {
 			var detail struct {
@@ -230,6 +235,10 @@ func classifyAssistantFailureText(f domain.AssistantFailure, err error, text str
 		return false
 	}
 	switch {
+	case has("codebuddy first output timeout"):
+		f.Code, f.Phase = "EXECUTION_TIMEOUT", "setup"
+		f.Message = lang.Text("CodeBuddy 启动超时，未收到任何输出", "CodeBuddy timed out before producing any output.")
+		f.Suggestion = lang.Text("请检查执行机器上的 CodeBuddy、模型连接和 MCP 服务，再手动重试。", "Check CodeBuddy, the model connection and MCP services on the execution machine before retrying.")
 	case status == http.StatusPaymentRequired:
 		f.Code, f.Phase = "QUOTA_EXCEEDED", "provider"
 		f.Message = lang.Text("模型服务要求付款（HTTP 402）", "Model provider requires payment (HTTP 402).")

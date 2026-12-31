@@ -709,3 +709,128 @@ func TestConversationProcessPollReturnsCancellation(t *testing.T) {
 		})
 	}
 }
+
+func TestConversationTerminalFrames(t *testing.T) {
+	for _, tc := range []struct {
+		provider, frame string
+		want            bool
+	}{
+		{"codebuddy", `{"type":"error","parent_tool_use_id":null}`, true},
+		{"codebuddy", `{"type":"result","parent_tool_use_id":""}`, true},
+		{"codebuddy", `{"type":"result","parent_tool_use_id":"task"}`, false},
+		{"codebuddy", `{"type":"result","parent_tool_use_id":42}`, false},
+		{"claude-code", `{"type":"error"}`, false},
+		{"cursor", `{"type":"result","parent_tool_use_id":42}`, true},
+	} {
+		if got := conversationStdoutTerminal(tc.provider, tc.frame); got != tc.want {
+			t.Errorf("%s %q: terminal=%t", tc.provider, tc.frame, got)
+		}
+	}
+}
+
+func TestConversationCodeBuddyWaitsForParentAndDrainsTerminalErrors(t *testing.T) {
+	for _, tc := range []struct {
+		name, script, want string
+	}{
+		{"child result", `printf '%s\n' '{"type":"result","parent_tool_use_id":"worker","result":"child"}'
+sleep 3.5
+printf '%s\n' '{"type":"result","result":"parent"}'`, `"result":"parent"`},
+		{"child error", `printf '%s\n' '{"type":"error","parent_tool_use_id":"worker","error":"tool closed"}'
+sleep 3.5
+printf '%s\n' '{"type":"result","result":"parent"}'`, `"result":"parent"`},
+		{"terminal error", `printf '%s\n' '{"type":"error","error":"provider unavailable"}'
+exec sleep 60`, "provider unavailable"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(t.Context(), 9*time.Second)
+			defer cancel()
+			root := t.TempDir()
+			pool := &ConversationProcessPool{}
+			started, err := pool.Handle(ctx, root, "", nil, ConversationProcessRequest{
+				Operation: "start", Command: &ConversationCommand{Provider: "codebuddy", Argv: []string{"sh", "-c", tc.script}},
+			}, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got := conversationPoll(t, pool, ctx, root, started.ID)
+			if !strings.Contains(got, tc.want) {
+				t.Fatalf("missing %q in %q", tc.want, got)
+			}
+		})
+	}
+}
+
+func TestConversationCodeBuddySilentStart(t *testing.T) {
+	for _, tc := range []struct {
+		name, limit, script string
+		wantTimeout         bool
+	}{
+		{"silent", "500ms", "exec sleep 5", true},
+		{"partial stderr", "500ms", "printf . >&2; sleep 1", false},
+		{"no newline", "500ms", "printf .; sleep 1", false},
+		{"waiting for a tool", "500ms", `echo '{"type":"system","subtype":"init"}'; sleep 1`, false},
+		{"disabled", "0", "sleep 1", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("AGENTFLOW_CODEBUDDY_FIRST_OUTPUT_TIMEOUT", tc.limit)
+			ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
+			defer cancel()
+			root := t.TempDir()
+			pool := &ConversationProcessPool{}
+			cmd := &ConversationCommand{Provider: "codebuddy", Argv: []string{"sh", "-c", tc.script, "codebuddy", "--output-format", "stream-json"}}
+			started, err := pool.Handle(ctx, root, "", nil, ConversationProcessRequest{Operation: "start", Command: cmd}, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			req := ConversationProcessRequest{Operation: "poll", ID: started.ID}
+			for {
+				r, err := pool.Handle(ctx, root, "", nil, req, nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				req.After = r.Sequence
+				if r.Done {
+					if r.NotStarted || tc.wantTimeout && !strings.Contains(r.Error, "CodeBuddy") || !tc.wantTimeout && r.Error != "" {
+						t.Fatalf("not started=%t, error=%q", r.NotStarted, r.Error)
+					}
+					break
+				}
+			}
+		})
+	}
+}
+
+// The startup watchdog may fire while a CLI that has not read its prompt
+// still owns the input pipe. The relay must leave the final timeout available
+// to poll instead of failing the turn with a secondary broken pipe error.
+func TestConversationCodeBuddySilentStartWhileRelayingInput(t *testing.T) {
+	t.Setenv("AGENTFLOW_CODEBUDDY_FIRST_OUTPUT_TIMEOUT", "750ms")
+	ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
+	defer cancel()
+	pool, root := &ConversationProcessPool{}, t.TempDir()
+	cmd := &ConversationCommand{Provider: "codebuddy", Interactive: true,
+		Argv: []string{"sh", "-c", "exec sleep 6", "codebuddy", "--output-format", "stream-json"}}
+	started, err := pool.Handle(ctx, root, "", nil, ConversationProcessRequest{Operation: "start", Command: cmd}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, part := range []string{strings.Repeat("x", 512<<10), "tail"} {
+		if _, writeErr := pool.Handle(ctx, root, "", nil, ConversationProcessRequest{Operation: "write", ID: started.ID, Data: part}, nil); writeErr != nil {
+			t.Errorf("the input relay would mask the timeout: %v", writeErr)
+		}
+	}
+	req := ConversationProcessRequest{Operation: "poll", ID: started.ID}
+	for {
+		r, err := pool.Handle(ctx, root, "", nil, req, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.After = r.Sequence
+		if r.Done {
+			if r.NotStarted || !strings.Contains(r.Error, "CodeBuddy first output timeout") {
+				t.Fatalf("not started=%t error=%q", r.NotStarted, r.Error)
+			}
+			break
+		}
+	}
+}
