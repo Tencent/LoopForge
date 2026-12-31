@@ -91,8 +91,9 @@ func TestAgentToolRPCIDKey(t *testing.T) {
 }
 
 // Secret field names are matched after normalization and secret values are
-// found whatever their key; containers such as headers stay visible except for
-// their secret fields, and the card lists what it hides.
+// found whatever their key; non-secret containers stay visible except for
+// their secret fields, secret-named containers are hidden whole, and the card
+// lists what it hides.
 func TestMCPApprovalInputRedaction(t *testing.T) {
 	// Credential-shaped fixtures are assembled at run time so the repository
 	// secret scanner does not flag the test source.
@@ -113,17 +114,17 @@ func TestMCPApprovalInputRedaction(t *testing.T) {
 	})
 	out, hidden := redactNativeApprovalInputFields(raw, domain.User{})
 	text := string(out)
-	for _, leaked := range []string{"tok-123", "glpat-", "k-1", "hunter2", "example value", "abcdefghijklmnop", "ghp_", jwt} {
+	for _, leaked := range []string{"tok-123", "glpat-", "k-1", "hunter2", "alice", "example value", "abcdefghijklmnop", "ghp_", jwt} {
 		if strings.Contains(text, leaked) {
 			t.Fatalf("card leaks %q: %s", leaked, text)
 		}
 	}
-	for _, shown := range []string{"release notes", "visible payload", `"user":"alice"`, `"max_tokens":512`, `"tokenCount":3`, "deploy with"} {
+	for _, shown := range []string{"release notes", "visible payload", `"max_tokens":512`, `"tokenCount":3`, "deploy with"} {
 		if !strings.Contains(text, shown) {
 			t.Fatalf("card hides %q that will be sent: %s", shown, text)
 		}
 	}
-	want := []string{"arguments.PRIVATE-TOKEN", "arguments.apiToken", "arguments.credentials.password", "arguments.headers.x-api-key", "arguments.password"}
+	want := []string{"arguments.PRIVATE-TOKEN", "arguments.apiToken", "arguments.credentials", "arguments.headers.x-api-key", "arguments.password"}
 	if strings.Join(hidden, ",") != strings.Join(want, ",") {
 		t.Fatalf("hidden fields = %v, want %v", hidden, want)
 	}

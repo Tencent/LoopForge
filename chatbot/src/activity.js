@@ -151,11 +151,15 @@ export function mergeActivity(previous = [], events = []) {
     }
     if (event.kind === "status" && event.text) {
       closeThinking(at);
-      if (steps.at(-1)?.kind !== "status" || steps.at(-1)?.text !== event.text)
+      const last = steps.at(-1);
+      if (last?.kind === "status" && last.text === event.text) {
+        if (event.detail) last.detail = event.detail;
+      } else
         steps.push({
           id: `status-${sequence ?? steps.length}`,
           kind: "status",
           text: event.text,
+          detail: event.detail || "",
           startedAt: at,
         });
     }

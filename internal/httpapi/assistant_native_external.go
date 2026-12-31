@@ -8,7 +8,9 @@ import (
 
 // Workspace files and commands stay inside the sandbox and need no approval.
 // Commands that write to systems outside it (pushes, PRs, publishing, HTTP
-// writes) follow the conversation's approval mode. This is a guardrail
+// writes) follow the conversation's approval mode. Unrecognized interpreters
+// and scripts fail closed after the specific patterns below, so a new script
+// cannot bypass review by hiding an external write. This is a guardrail
 // against unintended external writes, not a security boundary: a script can
 // still reach the network without matching any pattern.
 var nativeExternalWrites = []struct {
@@ -27,15 +29,38 @@ var nativeExternalWrites = []struct {
 	{"集群或基础设施变更", regexp.MustCompile(`\bkubectl\s+(apply|create|delete|patch|replace|scale|rollout|set|edit|annotate|label|drain|cordon)\b|\bhelm\s+(install|upgrade|uninstall|rollback|push)\b|\bterraform\s+(apply|destroy|import)\b`)},
 }
 
+// nativeScriptCommand matches interpreter invocations and script paths at a
+// command position: start of a line or after &&, ||, ;, |, newline or '('.
+// Leading VAR=val assignments are skipped. The label is deliberately generic
+// because the command can do anything once it is interpreted.
+var nativeScriptCommand = regexp.MustCompile(`(?m)(?:^|&&|\|\||[;|&(\n\x60])[ \t]*(?:[A-Za-z_][A-Za-z0-9_]*=(?:"[^"]*"|'[^']*'|[^\s;|&()]*)[ \t]+)*(?:\.|(?:\./[^\s;|&()]*|[^\s;|&()]*\.(?:sh|py|js|ts|rb|pl)|(?:[^\s;|&()]*/)?(?i:sh|bash|zsh|python(?:\d+(?:\.\d+)?)?|node|ruby|perl|make|npm|yarn|pnpm|npx|bun|bunx|deno|tsx|ts-node|php|php\d+|lua|luajit|julia|rscript|pwsh|powershell|osascript|busybox|source|eval|go|docker|kubectl|sudo|doas|env|nohup|timeout|xargs|nice|command|exec|watch)))(?:[\s;|&)\x60]|$)`)
+
 // nativeExternalWrite reports whether a native tool call runs a command that
 // writes outside the sandbox, and names the kind of write. Any tool counts
 // when its input carries a command, so CLI-specific tool names do not matter.
 func nativeExternalWrite(input json.RawMessage) (string, bool) {
-	var value any
-	if json.Unmarshal(input, &value) != nil {
+	text := nativeExternalCommandText(input)
+	if text == "" {
 		return "", false
 	}
-	text := strings.Join(nativeCommandTexts(value, false), "\n")
+	for _, rule := range nativeExternalWrites {
+		if rule.re.MatchString(text) {
+			return rule.label, true
+		}
+	}
+	if nativeScriptCommand.MatchString(text) {
+		return "工作区命令（脚本/解释器）", true
+	}
+	return "", false
+}
+
+// nativeExplicitExternalWrite checks only the named external-write patterns
+// and skips the fail-closed interpreter heuristic. The workspace preview
+// service is a dedicated dev-server runner whose normal commands are
+// interpreters (for example `npm run dev`); its sandbox is the boundary, while
+// the pattern check still keeps obvious pushes and API writes out.
+func nativeExplicitExternalWrite(input json.RawMessage) (string, bool) {
+	text := nativeExternalCommandText(input)
 	if text == "" {
 		return "", false
 	}
@@ -45,6 +70,14 @@ func nativeExternalWrite(input json.RawMessage) (string, bool) {
 		}
 	}
 	return "", false
+}
+
+func nativeExternalCommandText(input json.RawMessage) string {
+	var value any
+	if json.Unmarshal(input, &value) != nil {
+		return ""
+	}
+	return strings.Join(nativeCommandTexts(value, false), "\n")
 }
 
 func nativeCommandTexts(value any, command bool) []string {

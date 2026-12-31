@@ -10,6 +10,7 @@ func TestMCPCallMayWriteClassifiesToolNames(t *testing.T) {
 		want bool
 	}{
 		{"empty name is not a write", "gongfeng", assistantMCPCall{Tool: "  "}, false},
+		{"tools/list is not a write", "gongfeng", assistantMCPCall{Tool: "tools/list"}, false},
 		{"clarify write name", "gongfeng", assistantMCPCall{Tool: "create_issue"}, true},
 		{"write verb segment by underscore", "gongfeng", assistantMCPCall{Tool: "comments_add"}, true},
 		{"write verb segment by dash", "gongfeng", assistantMCPCall{Tool: "mr-approve"}, true},
@@ -22,6 +23,10 @@ func TestMCPCallMayWriteClassifiesToolNames(t *testing.T) {
 		{"read word", "gongfeng", assistantMCPCall{Tool: "get_branch_list"}, false},
 		{"read word as substring", "gongfeng", assistantMCPCall{Tool: "user_todo_stories_get"}, false},
 		{"unknown name defaults to write", "gongfeng", assistantMCPCall{Tool: "frobnicate"}, true},
+		{"short put verb", "gongfeng", assistantMCPCall{Tool: "account_put"}, true},
+		{"short patch verb", "gongfeng", assistantMCPCall{Tool: "account_patch"}, true},
+		{"apply verb", "gongfeng", assistantMCPCall{Tool: "review_apply"}, true},
+		{"run verb", "gongfeng", assistantMCPCall{Tool: "run_query"}, true},
 		{"tapd inner read tool", "tapd", assistantMCPCall{Tool: "proxy_execute_tool", Arguments: map[string]any{"tool_name": "stories_get"}}, false},
 		{"tapd inner write tool", "tapd", assistantMCPCall{Tool: "proxy_execute_tool", Arguments: map[string]any{"tool_name": "comments_add"}}, true},
 	}
@@ -49,7 +54,7 @@ func TestMCPCallMayWriteWriteVerbSegmentBeatsReadWord(t *testing.T) {
 		{"dot segment beats read word", "gongfeng", assistantMCPCall{Tool: "issue.close.view"}, true},
 		{"tapd inner write segment beats read word", "tapd", assistantMCPCall{Tool: "proxy_execute_tool", Arguments: map[string]any{"tool_name": "comment_search"}}, true},
 		{"write verb inside a segment is still a read", "gongfeng", assistantMCPCall{Tool: "list_merged_requests"}, false},
-		{"write verb joined by another separator is still a read", "gongfeng", assistantMCPCall{Tool: "issue:close:view"}, false},
+		{"colon-separated write verb wins", "gongfeng", assistantMCPCall{Tool: "issue:close:view"}, true},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -78,7 +83,8 @@ func TestMCPCallMayWriteVerbListAndCase(t *testing.T) {
 		// A write verb that is only part of a segment does not count.
 		{"gongfeng", assistantMCPCall{Tool: "assignee_list"}, false},
 		{"gongfeng", assistantMCPCall{Tool: "postmortem-detail"}, false},
-		{"gongfeng", assistantMCPCall{Tool: "closed.issues.query"}, false},
+		// query is no longer a read verb; unknown last segments fail closed.
+		{"gongfeng", assistantMCPCall{Tool: "closed.issues.query"}, true},
 		// The name is lower-cased first, so an upper-case verb segment still wins.
 		{"gongfeng", assistantMCPCall{Tool: "Issue_Close_list"}, true},
 	}

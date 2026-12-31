@@ -78,3 +78,20 @@ func TestValidateMCPPathEntries(t *testing.T) {
 		t.Fatal("absolute MCP pathEntries should be rejected")
 	}
 }
+
+func TestValidateMCPServerRejectsPlatformReservedNames(t *testing.T) {
+	for _, reserved := range []string{"agentflow", " AgentFlow ", "AGENTFLOW-PLATFORM", "platform"} {
+		for _, server := range []MCPServerDefinition{
+			{ID: reserved, Name: "Custom", Transport: "stdio", Command: "zg"},
+			{ID: "custom", Name: reserved, Transport: "stdio", Command: "zg"},
+		} {
+			if err := ValidateMCPServer(server); err == nil {
+				t.Fatalf("reserved platform MCP name %q should be rejected: %+v", reserved, server)
+			}
+		}
+	}
+	valid := MCPServerDefinition{ID: "custom-platform", Name: "Custom Platform", Transport: "stdio", Command: "zg"}
+	if err := ValidateMCPServer(valid); err != nil {
+		t.Fatalf("similar non-reserved names should stay valid: %v", err)
+	}
+}

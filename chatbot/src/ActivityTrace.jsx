@@ -561,6 +561,15 @@ export default function ActivityTrace({
               <span className="execution-current-text">
                 {status ? activityFace(status, english).busy : uiText("正在处理…", "Processing…")}
               </span>
+              {status?.detail ? (
+                <span
+                  className="execution-step-target"
+                  data-i18n-skip=""
+                  title={status.detail}
+                >
+                  {status.detail}
+                </span>
+              ) : null}
             </span>
           )}
         </div>

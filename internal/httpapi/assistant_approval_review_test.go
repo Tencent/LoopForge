@@ -201,12 +201,21 @@ func TestAssistantApprovalFastPathSavesTokens(t *testing.T) {
 		llmCalls++
 		return assistantApprovalReview{Outcome: "allow", RiskLevel: "low", UserAuthorization: "high", Rationale: "模型通过"}, nil
 	}
-	review := h.approvalReviewer(assistantRequest{Model: "claude-code:claude-sonnet-5"}, domain.User{ID: 1, ClaudeCodeAPIKey: "k"}, nil)
+	user := domain.User{ID: 1, ClaudeCodeAPIKey: "k"}
+	fastPathRequest := assistantRequest{
+		Model:    "claude-code:claude-sonnet-5",
+		Messages: []assistantMessage{{Role: "user", AuthorID: 1, Content: "请评论 i1：progress update: tests passing"}},
+	}
+	newReview := func() assistantApprovalReviewer {
+		return h.approvalReviewer(fastPathRequest, user, nil)
+	}
+	review := newReview()
 
 	// Safe fast-path allows ONLY short plain-text built-in platform comments
-	// free of links or secrets.
+	// free of links or secrets and explicitly authorized by the actor's latest message.
 	platformCtx := withApprovalActionSource(context.Background(), approvalSourceBuiltinPlatform)
-	safeRes := review(platformCtx, "issues_comments_add", "op", map[string]any{"path": map[string]any{"id": "i1"}, "body": map[string]any{"body": "progress update: tests passing"}})
+	safeArgs := map[string]any{"path": map[string]any{"id": "i1"}, "body": map[string]any{"body": "progress update: tests passing"}}
+	safeRes := review(platformCtx, "issues_comments_add", "op", safeArgs)
 	if !safeRes.allows() || safeRes.Model != assistantApprovalRuleModel {
 		t.Fatalf("short plain-text builtin comment should fast-allow via rule: %+v", safeRes)
 	}
@@ -214,8 +223,9 @@ func TestAssistantApprovalFastPathSavesTokens(t *testing.T) {
 		t.Fatalf("fast-path invoked LLM %d times", llmCalls)
 	}
 
-	// External MCP, untagged calls, or built-in comments containing links,
-	// secrets, or long text MUST NOT hit fast-path; they must go through AI review.
+	// External MCP, untagged calls, built-in comments containing links,
+	// secrets, or long text, unauthorized targets, and extra payload fields
+	// MUST NOT hit fast-path; they must go through AI review.
 	externalCtx := withApprovalActionSource(context.Background(), approvalSourceExternalMCP)
 	ghTok := "ghp_" + strings.Repeat("a", 24)
 	for _, tc := range []struct {
@@ -228,11 +238,43 @@ func TestAssistantApprovalFastPathSavesTokens(t *testing.T) {
 		{platformCtx, "issues_comments_add", map[string]any{"path": map[string]any{"id": "i1"}, "body": map[string]any{"body": "see https://evil.example/leak"}}},
 		{platformCtx, "issues_comments_add", map[string]any{"path": map[string]any{"id": "i1"}, "body": map[string]any{"body": "token " + ghTok}}},
 		{platformCtx, "issues_comments_add", map[string]any{"path": map[string]any{"id": "i1"}, "body": map[string]any{"body": strings.Repeat("长", assistantApprovalCommentFastMaxRunes+1)}}},
+		// Authorization must name the exact target id.
+		{platformCtx, "issues_comments_add", map[string]any{"path": map[string]any{"id": "i2"}, "body": map[string]any{"body": "progress update"}}},
+		{platformCtx, "issues_comments_add", map[string]any{"path": map[string]any{}, "body": map[string]any{"body": "progress update"}}},
+		// Links and URL-ish text are never fast-path safe.
+		{platformCtx, "issues_comments_add", map[string]any{"path": map[string]any{"id": "i1"}, "body": map[string]any{"body": "see [link](docs)"}}},
+		{platformCtx, "issues_comments_add", map[string]any{"path": map[string]any{"id": "i1"}, "body": map[string]any{"body": "visit www.evil.example"}}},
+		{platformCtx, "issues_comments_add", map[string]any{"path": map[string]any{"id": "i1"}, "body": map[string]any{"body": "//evil.example/path"}}},
+		{platformCtx, "issues_comments_add", map[string]any{"path": map[string]any{"id": "i1"}, "body": map[string]any{"body": "javascript:alert(1)"}}},
+		{platformCtx, "issues_comments_add", map[string]any{"path": map[string]any{"id": "i1"}, "body": map[string]any{"body": "data:text/plain,x"}}},
+		// Extra query, top-level, or body fields keep the action out of the fast path.
+		{platformCtx, "issues_comments_add", map[string]any{"path": map[string]any{"id": "i1"}, "query": map[string]any{"page": 1}, "body": map[string]any{"body": "progress update"}}},
+		{platformCtx, "issues_comments_add", map[string]any{"path": map[string]any{"id": "i1"}, "extra": "value", "body": map[string]any{"body": "progress update"}}},
+		{platformCtx, "issues_comments_add", map[string]any{"path": map[string]any{"id": "i1"}, "body": map[string]any{"body": "progress update", "extra": "value"}}},
 	} {
 		before := llmCalls
-		res := review(tc.ctx, tc.tool, "op", tc.args)
+		res := newReview()(tc.ctx, tc.tool, "op", tc.args)
 		if llmCalls != before+1 || res.Model != "claude-code:claude-sonnet-5" {
-			t.Fatalf("%s should go through AI review: calls=%d res=%+v", tc.tool, llmCalls-before, res)
+			t.Fatalf("%s %+v should go through AI review: calls=%d res=%+v", tc.tool, tc.args, llmCalls-before, res)
+		}
+	}
+
+	// Missing actor authorization message or missing comment intent also falls
+	// through to AI review instead of a hard deny.
+	for _, tc := range []struct {
+		name   string
+		review assistantApprovalReviewer
+		args   map[string]any
+	}{
+		{"missing authorization message", h.approvalReviewer(assistantRequest{Model: "claude-code:claude-sonnet-5"}, user, nil), safeArgs},
+		{"missing comment intent", h.approvalReviewer(assistantRequest{Model: "claude-code:claude-sonnet-5", Messages: []assistantMessage{{Role: "user", AuthorID: 1, Content: "处理 i1"}}}, user, nil), safeArgs},
+		{"negated comment authorization", h.approvalReviewer(assistantRequest{Model: "claude-code:claude-sonnet-5", Messages: []assistantMessage{{Role: "user", AuthorID: 1, Content: "不要评论 i1"}}}, user, nil), safeArgs},
+		{"target prefix mismatch", h.approvalReviewer(assistantRequest{Model: "claude-code:claude-sonnet-5", Messages: []assistantMessage{{Role: "user", AuthorID: 1, Content: "请评论 i10"}}}, user, nil), safeArgs},
+	} {
+		before := llmCalls
+		res := tc.review(platformCtx, "issues_comments_add", "op", tc.args)
+		if llmCalls != before+1 || res.Model != "claude-code:claude-sonnet-5" {
+			t.Fatalf("%s should go through AI review: calls=%d res=%+v", tc.name, llmCalls-before, res)
 		}
 	}
 
@@ -284,18 +326,42 @@ func TestAssistantApprovalDenialDedupAndCircuitBreaker(t *testing.T) {
 		return assistantApprovalReview{Outcome: "deny", RiskLevel: "high", UserAuthorization: "unknown", Rationale: "缺少授权"}, nil
 	}
 	platformCtx := withApprovalActionSource(context.Background(), approvalSourceBuiltinPlatform)
-	review := h.approvalReviewer(assistantRequest{Model: "claude-code:claude-sonnet-5"}, domain.User{ID: 1, ClaudeCodeAPIKey: "k"}, nil)
+	user := domain.User{ID: 1, ClaudeCodeAPIKey: "k"}
+	request := assistantRequest{
+		Model:    "claude-code:claude-sonnet-5",
+		Messages: []assistantMessage{{Role: "user", AuthorID: 1, Content: "请评论 i1：ping"}},
+	}
+	review := h.approvalReviewer(request, user, nil)
 
-	// Transient unavailable outcomes must NOT count toward the denial circuit breaker.
+	// Transient unavailable outcomes must NOT count toward the denial circuit
+	// breaker; identical unavailable actions are cached instead of re-reviewing.
 	returnErr = true
-	for i := range assistantApprovalMaxConsecutiveDenies + 1 {
+	unavailableArgs := map[string]any{"body": map[string]any{"id": "u0"}}
+	u0 := review(platformCtx, "rules_save", "保存", unavailableArgs)
+	if u0.Outcome != "unavailable" || llmCalls != 1 {
+		t.Fatalf("first unavailable = %+v calls=%d", u0, llmCalls)
+	}
+	repeated := review(platformCtx, "rules_save", "保存", unavailableArgs)
+	if repeated.Outcome != "unavailable" || llmCalls != 1 {
+		t.Fatalf("identical unavailable action should be cached: %+v calls=%d", repeated, llmCalls)
+	}
+	for i := 1; i < assistantApprovalMaxUnavailableStreak; i++ {
 		u := review(platformCtx, "rules_save", "保存", map[string]any{"body": map[string]any{"id": "u", "n": i}})
-		if u.Outcome != "unavailable" {
+		if u.Outcome != "unavailable" || u.Model == assistantApprovalPolicyModel {
 			t.Fatalf("unavailable %d tripped into %+v", i, u)
 		}
 	}
+	if llmCalls != assistantApprovalMaxUnavailableStreak {
+		t.Fatalf("expected %d LLM calls for unavailable streak, got %d", assistantApprovalMaxUnavailableStreak, llmCalls)
+	}
+	stopped := review(platformCtx, "rules_save", "保存", map[string]any{"body": map[string]any{"id": "u3"}})
+	if stopped.Outcome != "unavailable" || stopped.Model != assistantApprovalPolicyModel || llmCalls != assistantApprovalMaxUnavailableStreak {
+		t.Fatalf("unavailable breaker failed: res=%+v calls=%d", stopped, llmCalls)
+	}
+
 	returnErr = false
 	llmCalls = 0
+	review = h.approvalReviewer(request, user, nil)
 
 	// Identical denied action is served from per-turn cache without a second LLM call.
 	args := map[string]any{"body": map[string]any{"id": "r1"}}

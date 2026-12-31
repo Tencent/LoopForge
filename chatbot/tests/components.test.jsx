@@ -1011,7 +1011,7 @@ describe("content and panels", () => {
 
     rerender(
       <DraftCard
-        artifact={artifact({ decision: "rejected", review: { model: "claude-code:claude-haiku-4-5", rationale: "缺少发布授权" } })}
+        artifact={artifact({ decision: "rejected", review: { outcome: "deny", model: "claude-code:claude-haiku-4-5", rationale: "缺少发布授权" } })}
         onApply={vi.fn()}
         onDecide={decide}
         onPreview={vi.fn()}
@@ -1019,8 +1019,49 @@ describe("content and panels", () => {
       />,
     );
     expect(screen.getByText(/AI 已拒绝/)).toBeInTheDocument();
-    expect(screen.getByText(/缺少发布授权/)).toBeInTheDocument();
+    expect(screen.getByText(/帮我批准 · claude-code:claude-haiku-4-5：缺少发布授权/)).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "建需求并走 LOOP" })).not.toBeInTheDocument();
+
+    rerender(
+      <DraftCard
+        artifact={artifact({ decision: "rejected", review: { outcome: "unavailable", model: "rule", rationale: "审查暂时不可用" } })}
+        onApply={vi.fn()}
+        onDecide={decide}
+        onPreview={vi.fn()}
+        context={context}
+      />,
+    );
+    expect(screen.getByText(/审查不可用/)).toBeInTheDocument();
+    expect(screen.getByText(/帮我批准 · 规则快路径：审查暂时不可用/)).toBeInTheDocument();
+    expect(screen.queryByText(/AI 已拒绝/)).not.toBeInTheDocument();
+
+    rerender(
+      <DraftCard
+        artifact={artifact({ decision: "rejected" })}
+        onApply={vi.fn()}
+        onDecide={decide}
+        onPreview={vi.fn()}
+        context={context}
+      />,
+    );
+    expect(screen.getByText(/AI 已拒绝/)).toBeInTheDocument();
+
+    for (const [model, label] of [
+      ["policy", "熔断保护"],
+      ["api:my-model", "自定义审查"],
+      ["", "AI 审查"],
+    ]) {
+      rerender(
+        <DraftCard
+          artifact={artifact({ decision: "rejected", review: { outcome: "deny", model, rationale: "拒绝" } })}
+          onApply={vi.fn()}
+          onDecide={decide}
+          onPreview={vi.fn()}
+          context={context}
+        />,
+      );
+      expect(screen.getByText(new RegExp(`帮我批准 · ${label}：拒绝`))).toBeInTheDocument();
+    }
   });
 
   test("a LOOP proposal card names the LOOP route", async () => {

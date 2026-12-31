@@ -54,6 +54,35 @@ function formatCountdown(seconds) {
   return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
 }
 
+function approvalReviewModel(model) {
+  const id = String(model || "").trim();
+  if (!id) return uiText("AI 审查", "AI review");
+  if (id === "rule") return uiText("规则快路径", "Policy check");
+  if (id === "policy") return uiText("熔断保护", "Write attempts paused");
+  if (id.startsWith("api:")) return uiText("自定义审查", "Custom review");
+  return id;
+}
+
+function draftDecisionLabel(draft, declined) {
+  if (!declined) {
+    if (draft.saved) return uiText("已执行", "Applied");
+    if (draft.resolved) return uiText("已完成", "Completed");
+    if (draft.inherited) return uiText("继承的历史记录", "Inherited from earlier");
+    if (draft.proposal) return uiText("AI 助手的建议", "AI suggestion");
+    return uiText("待确认", "Pending confirmation");
+  }
+  if (draft.decision === "muted")
+    return uiText("未采纳，本会话不再建议", "Dismissed; won’t suggest again in this chat");
+  if (draft.decision === "expired") return uiText("已超时", "Timed out");
+  if (draft.decision === "rejected") {
+    const outcome = draft.review?.outcome;
+    if (draft.review && outcome !== "deny" && outcome !== "allow")
+      return uiText("审查不可用", "Review unavailable");
+    return uiText("AI 已拒绝", "Rejected by AI");
+  }
+  return uiText("未采纳", "Declined");
+}
+
 // Display names for the IDs a confirmation card shows (LOOP, repositories,
 // target). Looked up one ID at a time so a project with many issues or runs
 // is not listed in full; cached briefly so re-rendered cards do not refetch.
@@ -256,23 +285,7 @@ export function DraftCard({
             {artifact.name !== actionName(draft.tool)
               ? `${actionName(draft.tool)} · `
               : ""}
-            {declined
-              ? draft.decision === "muted"
-                ? uiText("未采纳，本会话不再建议", "Dismissed; won’t suggest again in this chat")
-                : draft.decision === "expired"
-                  ? uiText("已超时", "Timed out")
-                  : draft.decision === "rejected"
-                    ? uiText("AI 已拒绝", "Rejected by AI")
-                    : uiText("未采纳", "Declined")
-              : draft.saved
-              ? uiText("已执行", "Applied")
-              : draft.resolved
-                ? uiText("已完成", "Completed")
-                : draft.inherited
-                  ? uiText("继承的历史记录", "Inherited from earlier")
-                  : draft.proposal
-                    ? uiText("AI 助手的建议", "AI suggestion")
-                    : uiText("待确认", "Pending confirmation")}
+            {draftDecisionLabel(draft, declined)}
           </small>
         </span>
         {target ? <ExternalLink size={16} /> : <ChevronRight size={16} />}
@@ -294,7 +307,13 @@ export function DraftCard({
           </p>
         ) : null}
         {draft.review ? (
-          <p className="muted">{uiText(`帮我批准 · ${draft.review.model || "AI 审查"}：`, `Assisted approval · ${draft.review.model || "AI review"}: `)}{draft.review.rationale}</p>
+          <p className="muted">
+            {uiText(
+              `帮我批准 · ${approvalReviewModel(draft.review.model)}：`,
+              `Assisted approval · ${approvalReviewModel(draft.review.model)}: `,
+            )}
+            {draft.review.rationale}
+          </p>
         ) : null}
         <p>{summary.effect}</p>
         {summary.fields.length ? (

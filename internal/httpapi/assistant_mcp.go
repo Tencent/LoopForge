@@ -63,17 +63,21 @@ var assistantPublicOperations = func() map[string]application.Operation {
 }()
 
 func assistantPlatformServer(server string) bool {
-	switch strings.ToLower(strings.TrimSpace(server)) {
-	case "", "agentflow", "agentflow-platform", "platform":
-		return true
-	default:
-		return false
-	}
+	return strings.TrimSpace(server) == "" || domain.IsReservedPlatformMCPServerName(server)
+}
+
+func assistantReservedPlatformMCP(ref string) bool {
+	return strings.TrimSpace(ref) != "" && domain.IsReservedPlatformMCPServerName(ref)
 }
 
 func (h *assistantHandlers) dispatchAssistantMCPCall(ctx context.Context, user domain.User, projectID string, call assistantMCPCall) (string, error) {
 	if err := h.validateScheduledAssets(ctx, projectID); err != nil {
 		return "", err
+	}
+	// A non-empty platform server name always targets the platform MCP, even
+	// when a legacy external row carries the same name.
+	if strings.TrimSpace(call.Server) != "" && assistantPlatformServer(call.Server) {
+		return h.callAssistantPlatform(ctx, user, projectID, call)
 	}
 	if h != nil && h.repo != nil {
 		if _, ok := h.lookupAssistantMCP(projectID, user.ID, call.Server); ok {
@@ -493,6 +497,9 @@ func (h *assistantHandlers) lookupAssistantMCP(projectID string, userID int64, r
 		return domain.MCPServerDefinition{}, false
 	}
 	for _, item := range assistantOutboundMCPServers(h.repo.MCPServers(), projectID, userID) {
+		if assistantReservedPlatformMCP(item.ID) || assistantReservedPlatformMCP(item.Name) || assistantReservedPlatformMCP(item.MarketID) {
+			continue
+		}
 		if item.ID == ref || strings.EqualFold(item.Name, ref) || strings.EqualFold(item.MarketID, ref) {
 			return item, true
 		}

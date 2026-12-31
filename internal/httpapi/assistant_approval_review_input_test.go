@@ -55,6 +55,22 @@ func TestApprovalReviewInputTruncatesLongMessage(t *testing.T) {
 	}
 }
 
+func TestApprovalReviewInputWhitespaceNotMarkedTruncated(t *testing.T) {
+	maxContent := strings.Repeat("长", assistantApprovalMaxMessageRunes)
+	input := approvalReviewInput(assistantRequest{Messages: []assistantMessage{
+		{Role: "user", AuthorID: 7, Content: "  " + maxContent + "\n\n  "},
+	}}, domain.User{ID: 7})
+	if input.Truncated || len(input.Messages) != 1 || input.Messages[0].Content != maxContent {
+		t.Fatalf("whitespace-padded max message must not be marked truncated: %+v", input)
+	}
+	overlong := approvalReviewInput(assistantRequest{Messages: []assistantMessage{
+		{Role: "user", AuthorID: 7, Content: " " + strings.Repeat("长", assistantApprovalMaxMessageRunes+1) + "\n"},
+	}}, domain.User{ID: 7})
+	if !overlong.Truncated {
+		t.Fatal("overlong message should still mark input truncated")
+	}
+}
+
 func TestApprovalReviewInputExcludesOtherUsersAndAssistantAndRedacts(t *testing.T) {
 	user := domain.User{ID: 10, CodeBuddyAPIKey: "private-test-key"}
 	// In multi-participant threads, AuthorID==0 user messages are treated as
@@ -82,12 +98,13 @@ func TestApprovalReviewInputExcludesOtherUsersAndAssistantAndRedacts(t *testing.
 	if !shared.OtherParticipants || len(shared.Messages) != 1 || shared.Messages[0].Content != "本人指令" {
 		t.Fatalf("shared run chat must exclude AuthorID==0: %+v", shared)
 	}
-	// Legacy single-user thread with no other participants still accepts AuthorID==0.
+	// Legacy single-user thread with no other participants still accepts AuthorID==0
+	// and forwards it as the current actor so the policy's authorId match holds.
 	legacy := approvalReviewInput(assistantRequest{Messages: []assistantMessage{
 		{Role: "user", Content: "历史单人指令"},
 	}}, user)
-	if legacy.OtherParticipants || len(legacy.Messages) != 1 || legacy.Messages[0].Content != "历史单人指令" {
-		t.Fatalf("single-user legacy thread should keep AuthorID==0: %+v", legacy)
+	if legacy.OtherParticipants || len(legacy.Messages) != 1 || legacy.Messages[0].Content != "历史单人指令" || legacy.Messages[0].AuthorID != 10 {
+		t.Fatalf("single-user legacy thread should forward AuthorID as actor: %+v", legacy)
 	}
 }
 
@@ -149,6 +166,23 @@ func TestRedactApprovalArgumentsPreservesFullArgsAndEnforcesBudget(t *testing.T)
 	}
 }
 
+func TestFitApprovalReviewBudgetKeepsLatestAuthorizationMessage(t *testing.T) {
+	action := assistantApprovalInput{
+		Tool:      "rules_save",
+		Messages:  []assistantApprovalMessage{{Role: "user", Content: strings.Repeat("m", 600)}},
+		Arguments: map[string]any{"body": strings.Repeat("x", 600)},
+	}
+	if _, ok := fitApprovalReviewBudget(action, 900); ok {
+		t.Fatal("budget must fail closed instead of dropping the last authorization message")
+	}
+	if _, ok := fitApprovalReviewBudget(assistantApprovalInput{
+		Tool:      "rules_save",
+		Arguments: map[string]any{"body": strings.Repeat("x", 900)},
+	}, 900); ok {
+		t.Fatal("arguments alone exceeding budget should still fail closed")
+	}
+}
+
 func TestRedactApprovalArgumentsStructuredSecretsAndNonMutation(t *testing.T) {
 	user := domain.User{ID: 1, ClaudeCodeAPIKey: "sk-ant-known-user-secret"}
 	ghTok := "ghp_" + strings.Repeat("a", 24)
@@ -168,6 +202,7 @@ func TestRedactApprovalArgumentsStructuredSecretsAndNonMutation(t *testing.T) {
 		"api_key":     "unregistered-top-api-key",
 		"credentials": nestedAuth,
 		"headers":     headers,
+		"max_tokens":  512,
 		"body":        json.RawMessage(`{"target":"prod-db","db_password":"json-raw-password","nested":{"private_key":"raw-priv-val","region":"ap-east"}}`),
 		"command":     "curl -H 'X-Token: " + ghTok + "' https://prod.example.com/deploy",
 		"tags":        []string{awsKey, "release-v2"},
@@ -196,8 +231,14 @@ func TestRedactApprovalArgumentsStructuredSecretsAndNonMutation(t *testing.T) {
 		}
 	}
 
+	// Secret-named containers are hidden as a whole, including non-secret
+	// children such as a username under credentials.
+	if strings.Contains(encoded, "deploy-bot") {
+		t.Fatalf("secret container credentials must be redacted as a whole: %s", encoded)
+	}
+
 	// Non-secret fields determining side effects must remain intact.
-	for _, want := range []string{"deploy-bot", "production", "prod-db", "ap-east", "https://prod.example.com/deploy", "release-v2", `"max_tokens":512`} {
+	for _, want := range []string{"production", "prod-db", "ap-east", "https://prod.example.com/deploy", "release-v2", `"max_tokens":512`} {
 		if !strings.Contains(encoded, want) {
 			t.Fatalf("side-effect field %q lost after redaction: %s", want, encoded)
 		}
@@ -214,5 +255,52 @@ func TestRedactApprovalArgumentsStructuredSecretsAndNonMutation(t *testing.T) {
 	}, user)
 	if strings.Contains(input.Messages[0].Content, ghTok) || !strings.Contains(input.Messages[0].Content, "部署到生产") {
 		t.Fatalf("message pattern redaction failed: %q", input.Messages[0].Content)
+	}
+}
+
+func TestRedactApprovalReviewInputProducesValidJSONWithSecretContainers(t *testing.T) {
+	user := domain.User{ID: 1, ClaudeCodeAPIKey: "sk-ant-known-review-secret"}
+	customKey := "custom-review-api-key-123"
+	authorization := map[string]any{"scheme": "Bearer", "scopes": []any{"write:all", "admin:all"}}
+	credentials := []any{map[string]any{"username": "hidden-user", "password": "hidden-pass"}}
+	input := assistantApprovalInput{
+		ActorID:     1,
+		ProjectID:   "p1",
+		Tool:        "issues_save " + customKey,
+		Description: "保存说明 " + customKey + " " + user.ClaudeCodeAPIKey,
+		Arguments: map[string]any{
+			"path":          map[string]any{"id": "i1"},
+			"authorization": authorization,
+			"credentials":   credentials,
+			"client_secret": map[string]any{},
+			"body": map[string]any{
+				"title": "保留标题",
+				"token": []any{"token-value-a", "token-value-b"},
+				"note":  "非敏感参数保留 " + customKey,
+			},
+		},
+		Messages: []assistantApprovalMessage{{Role: "user", AuthorID: 1, Content: "请处理 " + customKey}},
+	}
+	redacted := redactApprovalReviewInput(input, user, customKey)
+	data, err := json.Marshal(redacted)
+	if err != nil || !json.Valid(data) {
+		t.Fatalf("serialized review prompt must stay valid JSON: err=%v data=%s", err, data)
+	}
+	encoded := string(data)
+	for _, hidden := range []string{customKey, user.ClaudeCodeAPIKey, "Bearer", "write:all", "admin:all", "hidden-user", "hidden-pass", "token-value-a", "token-value-b"} {
+		if strings.Contains(encoded, hidden) {
+			t.Fatalf("secret %q leaked into review prompt: %s", hidden, encoded)
+		}
+	}
+	for _, keep := range []string{"保留标题", "非敏感参数保留", "i1"} {
+		if !strings.Contains(encoded, keep) {
+			t.Fatalf("non-secret %q lost from review prompt: %s", keep, encoded)
+		}
+	}
+	if !strings.Contains(encoded, `"client_secret":"[redacted]"`) {
+		t.Fatalf("empty secret container must still be hidden: %s", encoded)
+	}
+	if authorization["scheme"] != "Bearer" || credentials[0].(map[string]any)["username"] != "hidden-user" {
+		t.Fatal("redactApprovalReviewInput mutated caller input")
 	}
 }

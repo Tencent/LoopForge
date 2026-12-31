@@ -97,7 +97,8 @@ func TestClaudeCodeApprovalUsesOnlyConfiguredAuthScheme(t *testing.T) {
 			if !ok {
 				t.Fatal("Claude approval target did not resolve")
 			}
-			if _, status, err := postApprovalHTTP(t.Context(), target, map[string]any{"model": target.Model}); status != http.StatusUnauthorized || err == nil || attempts.Load() != 1 {
+			client := approvalHTTPClientFactory(assistantApprovalMaxTimeout)
+			if _, status, err := postApprovalHTTP(t.Context(), client, target, map[string]any{"model": target.Model}); status != http.StatusUnauthorized || err == nil || attempts.Load() != 1 {
 				t.Fatalf("unexpected approval result: attempts=%d status=%d err=%v", attempts.Load(), status, err)
 			}
 		})
@@ -723,6 +724,147 @@ func TestApprovalHTTPEgressAndRedirectProtection(t *testing.T) {
 		t.Setenv(approvalEgressAllowCIDRsEnv, "10.0.0.0/8")
 		if err := validateApprovalReviewBaseURL("http://internal-gw.local/v1"); err != nil {
 			t.Fatalf("expected http:// Base URL allowed with allowlist, got %v", err)
+		}
+	})
+}
+
+func TestApprovalHTTPEgressPublicIPDenylist(t *testing.T) {
+	blocked := []string{
+		"0.1.2.3",
+		"10.0.0.1",
+		"100.64.0.1",
+		"127.0.0.1",
+		"169.254.1.1",
+		"192.0.0.1",
+		"192.0.2.1",
+		"192.88.99.1",
+		"198.18.0.1",
+		"198.51.100.1",
+		"203.0.113.1",
+		"240.0.0.1",
+		"255.255.255.255",
+		"::",
+		"::1",
+		"::102:304",
+		"::ffff:8.8.8.8",
+		"100::1",
+		"64:ff9b::8.8.8.8",
+		"64:ff9b:1::1",
+		"2001::1",
+		"2001:2::1",
+		"2001:db8::1",
+		"2002:808:808::1",
+		"fc00::1",
+		"fd00::1",
+		"fe80::1",
+		"fec0::1",
+	}
+	for _, raw := range blocked {
+		ip := netip.MustParseAddr(raw)
+		if approvalIsPublicIP(ip) {
+			t.Errorf("approvalIsPublicIP(%s) = true, want blocked", raw)
+		}
+	}
+	allowed := []string{
+		"1.1.1.1",
+		"8.8.8.8",
+		"93.184.216.34",
+		"2001:4860:4860::8888",
+		"2606:4700:4700::1111",
+		"2a00:1450:4001:81b::200e",
+	}
+	for _, raw := range allowed {
+		ip := netip.MustParseAddr(raw)
+		if !approvalIsPublicIP(ip) {
+			t.Errorf("approvalIsPublicIP(%s) = false, want public", raw)
+		}
+	}
+
+	var policyErr errApprovalPolicyBlocked
+	for _, raw := range blocked {
+		// checkApprovalEgressAddress unmaps IPv4-mapped addresses, so a mapped
+		// public IP is deliberately allowed there.
+		if ip := netip.MustParseAddr(raw); ip.Is4In6() && approvalIsPublicIP(ip.Unmap()) {
+			continue
+		}
+		addr := net.JoinHostPort(raw, "443")
+		if err := checkApprovalEgressAddress(addr, nil, false); !errors.As(err, &policyErr) {
+			t.Errorf("checkApprovalEgressAddress(%s) = %v, want policy block", addr, err)
+		}
+	}
+	if err := checkApprovalEgressAddress("[::ffff:127.0.0.1]:443", nil, false); !errors.As(err, &policyErr) {
+		t.Errorf("mapped loopback should be policy blocked, got %v", err)
+	}
+	for _, raw := range allowed {
+		addr := net.JoinHostPort(raw, "443")
+		if err := checkApprovalEgressAddress(addr, nil, false); err != nil {
+			t.Errorf("checkApprovalEgressAddress(%s) = %v, want nil", addr, err)
+		}
+		if err := checkApprovalEgressAddress(addr, nil, true); !errors.As(err, &policyErr) {
+			t.Errorf("plaintext checkApprovalEgressAddress(%s) = %v, want policy block", addr, err)
+		}
+	}
+}
+
+func TestValidateApprovalReviewBaseURLRejectsQueryAndFragment(t *testing.T) {
+	t.Setenv(approvalEgressAllowCIDRsEnv, "10.0.0.0/8")
+	for _, raw := range []string{
+		"https://gateway.example.com/v1?x=1",
+		"https://gateway.example.com/v1?",
+		"https://gateway.example.com/v1#frag",
+		"https://gateway.example.com/v1#",
+	} {
+		if err := validateApprovalReviewBaseURL(raw); err == nil {
+			t.Fatalf("expected %q rejected", raw)
+		}
+	}
+	if err := validateApprovalReviewBaseURL("https://gateway.example.com/v1"); err != nil {
+		t.Fatalf("plain Base URL should be accepted, got %v", err)
+	}
+}
+
+func TestApprovalHTTPResponseLimitAndExtractionErrors(t *testing.T) {
+	t.Setenv(approvalEgressAllowCIDRsEnv, "127.0.0.1/32,::1/128")
+
+	t.Run("oversized_response_preserves_status", func(t *testing.T) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write(bytes.Repeat([]byte("a"), (512<<10)+64))
+		}))
+		defer srv.Close()
+		target := approvalHTTPTarget{Protocol: runtime.AgentCLIProtocolChat, Endpoint: srv.URL + "/chat/completions", APIKey: "k", Model: "m"}
+		client := approvalHTTPClientFactory(assistantApprovalMaxTimeout)
+		_, status, err := postApprovalHTTP(context.Background(), client, target, map[string]any{"model": "m"})
+		if err == nil || status != http.StatusOK || !strings.Contains(err.Error(), "超过") {
+			t.Fatalf("oversized response: status=%d err=%v", status, err)
+		}
+	})
+
+	t.Run("malformed_extraction_error_not_masked_as_empty", func(t *testing.T) {
+		hits := 0
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			hits++
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`not-json`))
+		}))
+		defer srv.Close()
+		target := approvalHTTPTarget{Protocol: runtime.AgentCLIProtocolChat, Endpoint: srv.URL + "/chat/completions", APIKey: "k", Model: "m"}
+		_, err := runAssistantApprovalHTTP(context.Background(), target, "policy", "{}")
+		if err == nil || strings.Contains(err.Error(), "empty review content") || hits != 2 {
+			t.Fatalf("malformed response should surface extraction error: err=%v hits=%d", err, hits)
+		}
+	})
+
+	t.Run("blank_content_reports_empty_review_content", func(t *testing.T) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"choices":[{"message":{"content":"  "}}]}`))
+		}))
+		defer srv.Close()
+		target := approvalHTTPTarget{Protocol: runtime.AgentCLIProtocolChat, Endpoint: srv.URL + "/chat/completions", APIKey: "k", Model: "m"}
+		_, err := runAssistantApprovalHTTP(context.Background(), target, "policy", "{}")
+		if err == nil || !strings.Contains(err.Error(), "empty review content") {
+			t.Fatalf("blank content should report empty review content, got %v", err)
 		}
 	})
 }

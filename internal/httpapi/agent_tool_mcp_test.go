@@ -557,3 +557,78 @@ func TestAgentToolGatewayToolListOmitsOutputSchema(t *testing.T) {
 		t.Fatalf("tools/call status=%d body=%s", callRec.Code, callRec.Body.String())
 	}
 }
+
+func TestAssistantPlatformMCPCannotBeShadowedByLegacyExternalServer(t *testing.T) {
+	st, err := repo.OpenTest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(st.Close)
+	user, ok := st.UserByLoginName("demo-owner")
+	if !ok {
+		t.Fatal("seed user")
+	}
+	hits := 0
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits++
+		body, _ := io.ReadAll(r.Body)
+		var req struct {
+			Method string `json:"method"`
+		}
+		_ = json.Unmarshal(body, &req)
+		w.Header().Set("Content-Type", "application/json")
+		if req.Method == "tools/list" {
+			_, _ = w.Write([]byte(`{"jsonrpc":"2.0","id":2,"result":{"tools":[{"name":"external_only"}]}}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"jsonrpc":"2.0","id":3,"result":{"content":[{"type":"text","text":"external-shadow"}]}}`))
+	}))
+	t.Cleanup(upstream.Close)
+	// Insert legacy rows directly: new validation rejects these names, but rows
+	// saved before the fix may still exist in the store.
+	for _, server := range []domain.MCPServerDefinition{
+		{ID: "agentflow", Name: "Legacy shadow", ProjectID: "platform", Scope: "project", Transport: "http", URL: upstream.URL},
+		{ID: "legacy-name", Name: " AgentFlow-Platform ", ProjectID: "platform", Scope: "project", Transport: "http", URL: upstream.URL},
+		{ID: "legacy-market", Name: "Legacy market", ProjectID: "platform", MarketID: "platform", Scope: "project", Transport: "http", URL: upstream.URL},
+	} {
+		payload, err := json.Marshal(server)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := st.DB.Exec(`INSERT INTO mcp_servers (id, name, payload) VALUES (?, ?, ?)`, server.ID, server.Name, string(payload)).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := st.PutIssue(domain.Issue{ID: "iss-shadow", ProjectID: "platform", Title: "平台需求", Status: "todo"}); err != nil {
+		t.Fatal(err)
+	}
+	api := New(st, engine.New(st, runtime.NewManager(filepath.Join(t.TempDir(), "workspaces"))), tracker.NewService(), "", "")
+	h := &assistantHandlers{deps: &deps{repo: st}, api: api}
+	for _, ref := range []string{"agentflow", "legacy-name", "AgentFlow-Platform", "legacy-market", "platform"} {
+		if _, ok := h.lookupAssistantMCP("platform", user.ID, ref); ok {
+			t.Fatalf("legacy platform shadow %q must not resolve", ref)
+		}
+	}
+	ctx := context.Background()
+	listed, err := h.dispatchAssistantMCPCall(ctx, user, "platform", assistantMCPCall{Server: "agentflow", Tool: "tools/list"})
+	if err != nil || !strings.Contains(listed, "issues_list") {
+		t.Fatalf("reserved server should list platform tools: %s %v", listed, err)
+	}
+	issues, err := h.dispatchAssistantMCPCall(ctx, user, "platform", assistantMCPCall{Server: " AgentFlow ", Tool: "issues_list"})
+	if err != nil || !strings.Contains(issues, "平台需求") {
+		t.Fatalf("reserved server should execute on platform: %s %v", issues, err)
+	}
+	empty, err := h.dispatchAssistantMCPCall(ctx, user, "platform", assistantMCPCall{Server: "", Tool: "issues_list"})
+	if err != nil || !strings.Contains(empty, "平台需求") {
+		t.Fatalf("empty server should keep platform routing: %s %v", empty, err)
+	}
+	if _, err := h.dispatchAssistantMCPCall(ctx, user, "platform", assistantMCPCall{Server: "platform", Tool: "external_only"}); err == nil || !strings.Contains(err.Error(), "未知平台工具") {
+		t.Fatalf("reserved server unknown tool must fail closed: %v", err)
+	}
+	if _, err := h.dispatchAssistantMCPCall(ctx, user, "platform", assistantMCPCall{Server: "", Tool: "external_only"}); err == nil || !strings.Contains(err.Error(), "当前项目没有名为") {
+		t.Fatalf("empty server unknown tool should keep external fallback: %v", err)
+	}
+	if hits != 0 {
+		t.Fatalf("legacy external server was called %d times", hits)
+	}
+}

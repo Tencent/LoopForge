@@ -227,10 +227,14 @@ func (h *assistantHandlers) chat(c *gin.Context) {
 		}
 	} else {
 		// Generations stamp their question before this point; a direct chat
-		// call stamps it here so personal messages also carry a send time.
+		// call stamps it here so personal messages also carry a send time and
+		// actor identity for the approval review's authorId match.
 		for i := len(old.Messages); i < len(req.Messages); i++ {
-			if req.Messages[i].Role == "user" && req.Messages[i].CreatedAt.IsZero() {
-				req.Messages[i].CreatedAt = time.Now().UTC()
+			if req.Messages[i].Role == "user" {
+				if req.Messages[i].CreatedAt.IsZero() {
+					req.Messages[i].CreatedAt = time.Now().UTC()
+				}
+				req.Messages[i].AuthorID = user.ID
 			}
 		}
 	}

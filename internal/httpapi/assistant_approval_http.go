@@ -28,15 +28,29 @@ const approvalEgressAllowCIDRsEnv = "AGENTFLOW_APPROVAL_EGRESS_ALLOW_CIDRS"
 
 var approvalNonPublicPrefixes = []netip.Prefix{
 	netip.MustParsePrefix("0.0.0.0/8"),
+	netip.MustParsePrefix("100::/64"),
 	netip.MustParsePrefix("100.64.0.0/10"),
 	netip.MustParsePrefix("192.0.0.0/24"),
+	netip.MustParsePrefix("192.0.2.0/24"),
+	netip.MustParsePrefix("192.88.99.0/24"),
 	netip.MustParsePrefix("198.18.0.0/15"),
+	netip.MustParsePrefix("198.51.100.0/24"),
+	netip.MustParsePrefix("203.0.113.0/24"),
+	netip.MustParsePrefix("240.0.0.0/4"),
+	netip.MustParsePrefix("255.255.255.255/32"),
+	netip.MustParsePrefix("::/96"),
+	netip.MustParsePrefix("::ffff:0:0/96"),
 	netip.MustParsePrefix("64:ff9b::/96"),
+	netip.MustParsePrefix("64:ff9b:1::/48"),
+	netip.MustParsePrefix("2001::/23"),
+	netip.MustParsePrefix("2001::/32"),
 	netip.MustParsePrefix("2001:db8::/32"),
+	netip.MustParsePrefix("2002::/16"),
+	netip.MustParsePrefix("fec0::/10"),
 }
 
 // approvalHTTPClientFactory creates an egress-guarded HTTP client for each
-// call so allowlist changes take effect without reusing stale connections.
+// approval run so allowlist changes take effect without reusing stale connections.
 var approvalHTTPClientFactory = newApprovalEgressClient
 
 func newApprovalEgressClient(timeout time.Duration) *http.Client {
@@ -107,7 +121,7 @@ func approvalEgressDialContext(allowed []netip.Prefix, resolver *net.Resolver) f
 			mu.Lock()
 			policyErr := blocked
 			mu.Unlock()
-			if policyErr != nil {
+			if policyErr != nil && ctx.Err() == nil {
 				return nil, policyErr
 			}
 			return nil, err
@@ -318,9 +332,10 @@ func buildApprovalHTTPTarget(protocol, baseURL, apiKey, modelID string) (approva
 // of cold-starting a full CLI subprocess.
 func runAssistantApprovalHTTP(ctx context.Context, target approvalHTTPTarget, systemPrompt, prompt string) (assistantApprovalReview, error) {
 	payloads := approvalHTTPPayloads(target.Protocol, target.Model, systemPrompt, prompt)
+	client := approvalHTTPClientFactory(assistantApprovalMaxTimeout)
 	var lastErr error
 	for _, payload := range payloads {
-		raw, status, err := postApprovalHTTP(ctx, target, payload)
+		raw, status, err := postApprovalHTTP(ctx, client, target, payload)
 		if err != nil {
 			lastErr = err
 			var policyErr errApprovalPolicyBlocked
@@ -344,8 +359,12 @@ func runAssistantApprovalHTTP(ctx context.Context, target approvalHTTPTarget, sy
 			return assistantApprovalReview{}, err
 		}
 		text, err := extractApprovalHTTPText(target.Protocol, raw)
-		if err != nil || strings.TrimSpace(text) == "" {
-			lastErr = fmt.Errorf("empty review content")
+		if err != nil {
+			lastErr = err
+			continue
+		}
+		if strings.TrimSpace(text) == "" {
+			lastErr = errors.New("empty review content")
 			continue
 		}
 		review, err := decodeAssistantApprovalReview(text)
@@ -447,7 +466,7 @@ func approvalHTTPPayloads(protocol, model, systemPrompt, prompt string) []map[st
 	}
 }
 
-func postApprovalHTTP(ctx context.Context, target approvalHTTPTarget, payload map[string]any) ([]byte, int, error) {
+func postApprovalHTTP(ctx context.Context, client *http.Client, target approvalHTTPTarget, payload map[string]any) ([]byte, int, error) {
 	bodyBytes, err := json.Marshal(payload)
 	if err != nil {
 		return nil, 0, err
@@ -483,9 +502,6 @@ func postApprovalHTTP(ctx context.Context, target approvalHTTPTarget, payload ma
 		default:
 			req.Header.Set("Authorization", "Bearer "+target.APIKey)
 		}
-		// Bound direct HTTP inference at assistantApprovalMaxTimeout (5m) so
-		// slow reasoning models succeed without leaking hung connections.
-		client := approvalHTTPClientFactory(assistantApprovalMaxTimeout)
 		resp, err := client.Do(req)
 		if err != nil {
 			var policyErr errApprovalPolicyBlocked
@@ -498,10 +514,13 @@ func postApprovalHTTP(ctx context.Context, target approvalHTTPTarget, payload ma
 			resp.Body.Close()
 			return nil, resp.StatusCode, errApprovalPolicyBlocked{msg: fmt.Sprintf("审查接口返回重定向 HTTP %d，已拒绝跟随跳转", resp.StatusCode)}
 		}
-		raw, readErr := io.ReadAll(io.LimitReader(resp.Body, 512<<10))
+		raw, readErr := io.ReadAll(io.LimitReader(resp.Body, 512<<10+1))
 		resp.Body.Close()
 		if readErr != nil {
 			return nil, resp.StatusCode, readErr
+		}
+		if len(raw) > 512<<10 {
+			return nil, resp.StatusCode, fmt.Errorf("审查接口响应超过 %d KB 上限", 512)
 		}
 		if resp.StatusCode >= 200 && resp.StatusCode < 300 {
 			return raw, resp.StatusCode, nil

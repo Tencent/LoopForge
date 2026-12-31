@@ -406,6 +406,9 @@ func validateApprovalReviewBaseURL(raw string, languages ...locale.Language) err
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" || u.User != nil {
 		return fmt.Errorf("%s", lang.Text("Base URL 必须以 https:// 开头", "Base URL must start with https://."))
 	}
+	if strings.ContainsAny(raw, "?#") {
+		return fmt.Errorf("%s", lang.Text("Base URL 不能包含查询参数或片段", "Base URL must not contain a query string or fragment."))
+	}
 	if u.Scheme == "http" && len(approvalAllowedEgressPrefixes()) == 0 {
 		return fmt.Errorf(lang.Text("自定义审查 Base URL 仅支持 https://（如需通过 http:// 访问内网网关，请配置 %s）", "Custom review Base URL requires https:// (to allow an internal http:// gateway, configure %s)."), approvalEgressAllowCIDRsEnv)
 	}
