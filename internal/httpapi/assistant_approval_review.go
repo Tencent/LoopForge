@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"os"
 	"slices"
 	"strings"
@@ -293,6 +294,15 @@ func (h *assistantHandlers) approvalReviewPreferences(userID int64) domain.Assis
 	return h.repo.AssistantPreferences(userID)
 }
 
+// logApprovalReviewDecision records the decision envelope without user
+// messages, tool arguments, rationale text, credentials or URLs. It is the
+// audit trail for why an operation proceeded, was denied, or stayed blocked.
+func logApprovalReviewDecision(ctx context.Context, req assistantRequest, user domain.User, tool string, result assistantApprovalReview) {
+	tool = truncateRunes(strings.TrimSpace(tool), 120)
+	log.Printf("assistant approval review session=%q run=%q actor=%d source=%s tool=%q model=%q outcome=%s risk=%s authorization=%s",
+		req.SessionID, req.RunID, user.ID, approvalActionSourceFrom(ctx), tool, result.Model, result.Outcome, result.RiskLevel, result.UserAuthorization)
+}
+
 func (h *assistantHandlers) approvalReviewer(req assistantRequest, user domain.User, notify func(assistantStreamEvent)) assistantApprovalReviewer {
 	lang := req.language
 	input := approvalReviewInput(req, user)
@@ -315,7 +325,8 @@ func (h *assistantHandlers) approvalReviewer(req assistantRequest, user domain.U
 	reviewsThisTurn := 0
 	deniedCache := map[string]assistantApprovalReview{}
 
-	emitDecision := func(result assistantApprovalReview) {
+	emitDecision := func(ctx context.Context, tool string, result assistantApprovalReview) {
+		logApprovalReviewDecision(ctx, req, user, tool, result)
 		if notify == nil {
 			return
 		}
@@ -340,7 +351,7 @@ func (h *assistantHandlers) approvalReviewer(req assistantRequest, user domain.U
 		stateMu.Lock()
 		if cached, ok := deniedCache[fp]; ok {
 			stateMu.Unlock()
-			emitDecision(cached)
+			emitDecision(ctx, tool, cached)
 			return cached
 		}
 		if consecutiveDenies >= assistantApprovalMaxConsecutiveDenies {
@@ -352,7 +363,7 @@ func (h *assistantHandlers) approvalReviewer(req assistantRequest, user domain.U
 				Model:             assistantApprovalPolicyModel,
 				Rationale:         lang.Text("本轮连续多次操作未通过审批，已停止后续写入尝试", "Several consecutive operations were denied. Further writes for this turn have stopped."),
 			}
-			emitDecision(tripped)
+			emitDecision(ctx, tool, tripped)
 			return tripped
 		}
 		stateMu.Unlock()
@@ -361,7 +372,7 @@ func (h *assistantHandlers) approvalReviewer(req assistantRequest, user domain.U
 		// and never resets either streak, so a trivial comment cannot defeat
 		// the circuit breakers.
 		if fast, ok := h.evaluateApprovalFastPath(ctx, user, tool, args, input); ok {
-			emitDecision(fast)
+			emitDecision(ctx, tool, fast)
 			return fast
 		}
 
@@ -377,7 +388,7 @@ func (h *assistantHandlers) approvalReviewer(req assistantRequest, user domain.U
 				Model:     assistantApprovalPolicyModel,
 				Rationale: lang.Text("待审查操作参数超过安全审查大小上限，已停止本次自动审批", "The action is too large for automatic review. It was not performed."),
 			}
-			emitDecision(oversized)
+			emitDecision(ctx, tool, oversized)
 			return oversized
 		}
 		action = fitted
@@ -390,7 +401,7 @@ func (h *assistantHandlers) approvalReviewer(req assistantRequest, user domain.U
 				Model:     assistantApprovalPolicyModel,
 				Rationale: lang.Text("本轮自动审查已停止，操作未执行", "Automatic review stopped for this turn. The action was not performed."),
 			}
-			emitDecision(stopped)
+			emitDecision(ctx, tool, stopped)
 			return stopped
 		}
 		active := candidates
@@ -489,7 +500,7 @@ func (h *assistantHandlers) approvalReviewer(req assistantRequest, user domain.U
 			deniedCache[fp] = result
 		}
 		stateMu.Unlock()
-		emitDecision(result)
+		emitDecision(ctx, tool, result)
 		return result
 	}
 }

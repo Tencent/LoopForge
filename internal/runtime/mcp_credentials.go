@@ -2,6 +2,8 @@ package runtime
 
 import (
 	"fmt"
+	"net/url"
+	"os"
 	"sort"
 	"strings"
 
@@ -23,6 +25,63 @@ func cloneHeaders(in map[string]string) map[string]string {
 // the secret.
 const MCPAuthCredential = "credential"
 
+// CredentialMCPHostsEnv configures which hosts may receive each saved
+// credential kind as an Authorization Bearer. The value is a semicolon-
+// separated list of "kind=host1,host2" entries; a host may be an exact
+// hostname or a "*.example.com" suffix wildcard. Missing kinds fail closed so
+// a project or personal MCP asset cannot exfiltrate another server's token.
+const CredentialMCPHostsEnv = "AGENTFLOW_MCP_CREDENTIAL_HOSTS"
+
+func credentialMCPHostPolicy() map[string][]string {
+	raw := strings.TrimSpace(os.Getenv(CredentialMCPHostsEnv))
+	if raw == "" {
+		return nil
+	}
+	policy := map[string][]string{}
+	for _, entry := range strings.Split(raw, ";") {
+		kind, hosts, ok := strings.Cut(entry, "=")
+		kind = strings.TrimSpace(kind)
+		if !ok || kind == "" {
+			continue
+		}
+		for _, host := range strings.Split(hosts, ",") {
+			host = strings.ToLower(strings.TrimSuffix(strings.TrimSpace(host), "."))
+			if host != "" {
+				policy[kind] = append(policy[kind], host)
+			}
+		}
+	}
+	return policy
+}
+
+func credentialMCPAllowedHost(kind, rawURL string, policy map[string][]string) (string, bool) {
+	hosts := policy[kind]
+	if len(hosts) == 0 {
+		return "", false
+	}
+	parsed, err := url.Parse(strings.TrimSpace(rawURL))
+	if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") {
+		return "", false
+	}
+	host := strings.ToLower(strings.TrimSuffix(parsed.Hostname(), "."))
+	if host == "" {
+		return host, false
+	}
+	for _, allowed := range hosts {
+		if strings.HasPrefix(allowed, "*.") {
+			suffix := strings.TrimPrefix(allowed, "*")
+			if strings.HasSuffix(host, suffix) && len(host) > len(suffix) {
+				return host, true
+			}
+			continue
+		}
+		if host == allowed {
+			return host, true
+		}
+	}
+	return host, false
+}
+
 // BindCredentialMCPHeaders binds the responsible user's saved credential
 // (named by CredentialKind) into HTTP MCP servers that opt in with
 // AuthType "credential". Stored MCP assets are never mutated: the bundle is
@@ -41,6 +100,7 @@ func BindCredentialMCPHeaders(assets domain.AgentAssetBundle, extra map[string]s
 	out := assets
 	out.MCPServers = append([]domain.MCPServerDefinition(nil), assets.MCPServers...)
 	kept := out.MCPServers[:0]
+	hostPolicy := credentialMCPHostPolicy()
 	var dropped []string
 	for i := range out.MCPServers {
 		server := out.MCPServers[i]
@@ -59,6 +119,9 @@ func BindCredentialMCPHeaders(assets domain.AgentAssetBundle, extra map[string]s
 			}
 			dropped = append(dropped, server.Name)
 			continue
+		}
+		if host, allowed := credentialMCPAllowedHost(kind, server.URL, hostPolicy); !allowed {
+			return out, nil, fmt.Errorf("MCP %s requires the saved credential %q, but its host %q is not allowed by %s", server.Name, kind, host, CredentialMCPHostsEnv)
 		}
 		server.Headers = cloneHeaders(server.Headers)
 		for key := range server.Headers {
