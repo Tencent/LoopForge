@@ -30,6 +30,7 @@ type roomIssueRequest struct {
 	// IssueID dispatches onto an existing requirement instead of opening a
 	// new one; the issue must belong to the room's project.
 	IssueID string `json:"issueId"`
+	Rerun   bool   `json:"rerun"`
 }
 
 type roomIssueResult struct {
@@ -257,7 +258,11 @@ func (h *roomsHandlers) dispatchRoomIssue(c *gin.Context, room domain.ChatRoom, 
 			c.JSON(http.StatusBadRequest, gin.H{"error": "需求不存在或不属于当前项目"})
 			return roomIssueResult{}, false
 		}
-		return h.dispatchToIssue(c, room, existing, req.Description, workflowIDs, workflowNames, userID, author)
+		return h.dispatchToIssue(c, room, existing, req, workflowIDs, workflowNames, userID, author)
+	}
+	if req.Rerun {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "请先关联已运行的需求，再重新运行 LOOP"})
+		return roomIssueResult{}, false
 	}
 	issue := domain.Issue{
 		ID:          newChatID("iss"),
@@ -283,12 +288,12 @@ func (h *roomsHandlers) dispatchRoomIssue(c *gin.Context, room domain.ChatRoom, 
 		return roomIssueResult{}, false
 	}
 	stored, _ := h.repo.Issue(issue.ID)
-	return h.dispatchToIssue(c, room, stored, req.Description, workflowIDs, workflowNames, userID, author)
+	return h.dispatchToIssue(c, room, stored, req, workflowIDs, workflowNames, userID, author)
 }
 
 // dispatchToIssue starts each workflow on stored and records one dispatch
 // message per lane on the room timeline.
-func (h *roomsHandlers) dispatchToIssue(c *gin.Context, room domain.ChatRoom, stored domain.Issue, description string, workflowIDs, workflowNames []string, userID int64, author string) (roomIssueResult, bool) {
+func (h *roomsHandlers) dispatchToIssue(c *gin.Context, room domain.ChatRoom, stored domain.Issue, req roomIssueRequest, workflowIDs, workflowNames []string, userID int64, author string) (roomIssueResult, bool) {
 	targetType, targetID, targetName := roomDispatchTarget(workflowIDs, workflowNames)
 	result := roomIssueResult{Issue: stored}
 	base := domain.ChatMessage{
@@ -306,9 +311,9 @@ func (h *roomsHandlers) dispatchToIssue(c *gin.Context, room domain.ChatRoom, st
 		msg.WorkflowID = wfID
 		msg.WorkflowName = workflowNames[i]
 		if i == 0 {
-			msg.Body = description
+			msg.Body = req.Description
 		}
-		task, err := dispatchIssue(h.deps, dispatchRequest{IssueID: stored.ID, WorkflowID: wfID, TriggerUserID: userID, Language: string(locale.Request(c.Request))})
+		task, err := dispatchIssue(h.deps, dispatchRequest{IssueID: stored.ID, WorkflowID: wfID, Rerun: req.Rerun, TriggerUserID: userID, Language: string(locale.Request(c.Request))})
 		if err != nil {
 			msg.DispatchError = err.Error()
 			errs = append(errs, "「"+fallbackName(workflowNames[i], wfID)+"」"+err.Error())
@@ -316,9 +321,12 @@ func (h *roomsHandlers) dispatchToIssue(c *gin.Context, room domain.ChatRoom, st
 			msg.TaskID = task.ID
 			msg.RunID = task.RunID
 			result.Tasks = append(result.Tasks, publicTask(task))
-			name := workflowNames[i]
+			detail := "协作群派发 LOOP「" + workflowNames[i] + "」"
+			if req.Rerun {
+				detail = "协作群重新运行 LOOP「" + workflowNames[i] + "」"
+			}
 			_, _ = h.repo.PatchIssue(stored.ID, func(iss *domain.Issue) error {
-				iss.AppendOperation(domain.IssueOperation{Actor: author, ActorUserID: userID, Action: "dispatch", Detail: "协作群派发 LOOP「" + name + "」"})
+				iss.AppendOperation(domain.IssueOperation{Actor: author, ActorUserID: userID, Action: "dispatch", Detail: detail})
 				return nil
 			})
 		}

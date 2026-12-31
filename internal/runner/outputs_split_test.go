@@ -12,24 +12,24 @@ import (
 	"agentflow/internal/gitwork"
 )
 
-func TestPatchInventoryDirsDefaultsToWorkspaceRoot(t *testing.T) {
+func TestPatchInventoryTargetsDefaultsToWorkspaceRoot(t *testing.T) {
 	for _, inv := range []*domain.RunnerInvocation{nil, {}} {
-		if got := patchInventoryDirs(inv); !reflect.DeepEqual(got, []string{""}) {
-			t.Fatalf("dirs = %q", got)
+		if got := patchInventoryTargets(inv); !reflect.DeepEqual(got, []domain.RepositoryContext{{}}) {
+			t.Fatalf("dirs = %+v", got)
 		}
 	}
 }
 
-func TestPatchInventoryDirsListsRepositoryCheckouts(t *testing.T) {
-	single := &domain.RunnerInvocation{Repository: &domain.RunnerRepository{Dir: "app"}}
-	if got := patchInventoryDirs(single); !reflect.DeepEqual(got, []string{"app"}) {
-		t.Fatalf("single repository dirs = %q", got)
+func TestPatchInventoryTargetsListsRepositoryCheckouts(t *testing.T) {
+	single := &domain.RunnerInvocation{Repository: &domain.RunnerRepository{Dir: "app", Ref: "main", IntegrateBranch: "qa", WorkBranch: "feature"}}
+	if got := patchInventoryTargets(single); !reflect.DeepEqual(got, []domain.RepositoryContext{{WorkspaceDir: "app", BaseBranch: "main", IntegrateBranch: "qa", WorkBranch: "feature"}}) {
+		t.Fatalf("single repository dirs = %+v", got)
 	}
 	multi := &domain.RunnerInvocation{Repositories: []domain.RunnerRepository{
 		{Dir: "repos/api"}, {Dir: "../escape"}, {Dir: " "},
 	}}
-	if got := patchInventoryDirs(multi); !reflect.DeepEqual(got, []string{"repos/api", "", ""}) {
-		t.Fatalf("multi repository dirs = %q", got)
+	if got := patchInventoryTargets(multi); !reflect.DeepEqual(got, []domain.RepositoryContext{{WorkspaceDir: "repos/api"}, {}, {}}) {
+		t.Fatalf("multi repository dirs = %+v", got)
 	}
 }
 
@@ -56,11 +56,11 @@ func TestCollectPatchInventoriesReportsOnlyChangedCheckouts(t *testing.T) {
 	if err := os.Mkdir(filepath.Join(workspace, "plain"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	patches := collectPatchInventories(workspace, []string{"changed", "clean", "plain"})
+	patches := collectPatchInventories(workspace, []domain.RepositoryContext{{WorkspaceDir: "changed"}, {WorkspaceDir: "clean"}, {WorkspaceDir: "plain"}})
 	if len(patches) != 1 || !strings.Contains(patches["changed"], "new.txt") {
 		t.Fatalf("patches = %v", patches)
 	}
-	if got := collectPatchInventories(workspace, []string{"clean", "plain"}); got != nil {
+	if got := collectPatchInventories(workspace, []domain.RepositoryContext{{WorkspaceDir: "clean"}, {WorkspaceDir: "plain"}}); got != nil {
 		t.Fatalf("unchanged patches = %v", got)
 	}
 }

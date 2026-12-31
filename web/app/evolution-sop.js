@@ -1011,7 +1011,7 @@ function evoSOPDetailHTML(view) {
       <div class="evo-sop-detail-id">
         <div class="evo-sop-detail-title-row">
           <h1 id="evoSopDetailTitle" data-i18n-data>${escapeHTML(d.workflowName || d.workflowId)}</h1>
-          <span class="evo-sop-ver mono">${escapeHTML(d.currentVersion || 'v1')} ${lfT('生效中', 'live')}</span>
+          <span class="evo-sop-ver mono">${escapeHTML(d.currentVersion || 'v1')} ${lfT('当前版本', 'Current version')}</span>
           ${evoSOPStageBadge(d.stage)}
         </div>
         ${d.description ? `<p class="evo-sop-detail-desc">${escapeHTML(d.description)}</p>` : ''}
@@ -1263,7 +1263,7 @@ function evoSOPTrendTabHTML(view, d) {
   return `<div class="evo-sop-trend-wrap">
     <div class="evo-sop-trend-controls">
       <div class="evo-sop-seg" role="group" aria-label="趋势数据范围">
-        <button type="button" data-evo-sop-scope="versions" aria-pressed="${scope === 'versions'}">历史正式版本</button>
+        <button type="button" data-evo-sop-scope="versions" aria-pressed="${scope === 'versions'}">版本历史</button>
         <button type="button" data-evo-sop-scope="gray" aria-pressed="${scope === 'gray'}">${lfT('近几次灰度数据', 'Recent canaries')}${grayCount ? `<span>${grayCount}</span>` : ''}</button>
       </div>
       <div class="evo-sop-seg" role="group" aria-label="选择趋势指标">
@@ -1326,7 +1326,7 @@ function evoSOPVersionsTableHTML(versions, assets = []) {
       actionCell = `<td class="num">${actionHTML}</td>`;
     }
     return `<tr>
-      <td><span class="mono">${escapeHTML(v.version)}</span>${v.current ? ` ${kbBadge('生效中', 'ok')}` : ''}${srcBadge ? ` ${srcBadge}` : ''}${v.changeNote ? `<small class="evo-sop-cell-sub">${escapeHTML(v.changeNote)}</small>` : ''}</td>
+      <td><span class="mono">${escapeHTML(v.version)}</span>${v.current ? ` ${kbBadge('当前版本', 'ok')}` : ''}${srcBadge ? ` ${srcBadge}` : ''}${v.changeNote ? `<small class="evo-sop-cell-sub">${escapeHTML(v.changeNote)}</small>` : ''}</td>
       <td class="num">${m.runs || 0}</td>
       <td class="num"><b>${m.score != null ? lfT(`${m.score} 分`, `${m.score} pts`) : '—'}</b></td>
       <td class="num">${escapeHTML(evoSOPFormatTokens(m.avgTokens))}</td>

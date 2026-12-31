@@ -25,7 +25,7 @@ func (s *Service) lookupMRState(client *MCPClient, project string, iid int) (sta
 	}
 	state = "unknown"
 	if client == nil {
-		client = s.gongfeng
+		client = s.standaloneGongfengClient()
 	}
 	if client != nil {
 		raw, err := client.CallTool("search_merge_request", map[string]any{

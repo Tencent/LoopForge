@@ -11,7 +11,6 @@ import (
 	"strings"
 	"sync"
 	"testing"
-	"time"
 
 	"agentflow/internal/domain"
 	"agentflow/internal/engine"
@@ -208,22 +207,33 @@ func fakeRunnerConnection(t *testing.T, hub *runnerControlHub, runnerID string, 
 	}()
 }
 
-// On a cloud runner the checkout only exists after a prepare request. Opening
-// a workspace in a fresh chat used to list a directory that did not exist yet.
+// A fresh conversation uses its pinned machine. Preparation must precede
+// the first listing, and an old Runner must still be able to save its files.
 func TestConversationWorkspaceOpenPreparesRunnerCheckout(t *testing.T) {
-	hostConversationWorkspace(t)
 	h, owner := workbenchFixture(t)
-	configureConversationSandbox(t, h)
 	if err := h.repo.PutRepository(domain.Repository{ID: "repo-web", ProjectID: "workbench", Name: "web", CloneURL: "https://git.example.com/team/web.git", DefaultBranch: "main"}); err != nil {
 		t.Fatal(err)
 	}
-	if err := h.repo.PutAssistantSession(owner.ID, domain.AssistantSession{ID: "chat-runner", ProjectID: "workbench"}); err != nil {
+	target := domain.AssistantExecutionTarget{Pool: domain.ExecutionModeRunner, RunnerID: "cloud-runner"}
+	if err := h.repo.PutAssistantSession(owner.ID, domain.AssistantSession{ID: "chat-runner", ProjectID: "workbench", ExecutionTarget: &target}); err != nil {
 		t.Fatal(err)
 	}
-	if err := h.repo.PutRunner(domain.Runner{ID: "cloud-runner", RunnerVersion: domain.RunnerVersionConversationWorkspace, Status: domain.RunnerStatusOnline}); err != nil {
+	if err := h.repo.PutRunner(domain.Runner{ID: target.RunnerID, OwnerUserID: owner.ID, RunnerVersion: domain.RunnerVersionConversationCLI, Status: domain.RunnerStatusOnline}); err != nil {
 		t.Fatal(err)
 	}
-	if err := h.repo.SetDefaultRunner(owner.ID, "cloud-runner", time.Now().UTC()); err != nil {
+	root := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(root, "web"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "web", "README.md"), []byte("hello\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	archive, err := runtime.CreateWorkspaceCheckpoint(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	legacy, err := json.Marshal(map[string]any{"checkpoint": archive})
+	if err != nil {
 		t.Fatal(err)
 	}
 	en := engine.New(h.repo, runtime.NewManager(t.TempDir()))
@@ -234,18 +244,23 @@ func TestConversationWorkspaceOpenPreparesRunnerCheckout(t *testing.T) {
 	var mu sync.Mutex
 	var operations []string
 	prepared := false
-	fakeRunnerConnection(t, hub, "cloud-runner", func(request domain.RunnerWorkspaceRequest) domain.RunnerWorkspaceResponse {
+	fakeRunnerConnection(t, hub, target.RunnerID, func(request domain.RunnerWorkspaceRequest) domain.RunnerWorkspaceResponse {
 		mu.Lock()
 		defer mu.Unlock()
 		operations = append(operations, request.Operation)
 		switch request.Operation {
 		case domain.RunnerWorkspaceOperationPrepare:
-			if request.RefreshCleanRepositories || request.PreparationInvocation == nil || len(request.PreparationInvocation.Repositories) != 1 {
+			// Registering a project repository alone must not clone it into a new chat.
+			if request.RefreshCleanRepositories || request.PreparationInvocation == nil || len(request.PreparationInvocation.Repositories) != 0 {
 				return domain.RunnerWorkspaceResponse{Status: 400, Error: "unexpected prepare request"}
 			}
 			prepared = true
 			raw, _ := json.Marshal(runtime.WorkspacePreparationStatus{Status: "ready", Steps: []runtime.WorkspacePreparationStep{}})
 			return domain.RunnerWorkspaceResponse{Payload: raw}
+		case domain.RunnerWorkspaceOperationCheckpointExport:
+			return domain.RunnerWorkspaceResponse{Status: 400, Error: "unsupported"}
+		case domain.RunnerWorkspaceOperationCheckpoint:
+			return domain.RunnerWorkspaceResponse{Payload: legacy}
 		case domain.RunnerWorkspaceOperationTree:
 			if !prepared {
 				return domain.RunnerWorkspaceResponse{Status: 404, Error: "stat /runner/workspaces/" + request.RunID + ": no such file or directory"}
@@ -254,13 +269,18 @@ func TestConversationWorkspaceOpenPreparesRunnerCheckout(t *testing.T) {
 		}
 		return domain.RunnerWorkspaceResponse{Status: 409, Error: "not simulated"}
 	})
-	s := &AgentToolSession{Mode: AgentToolAssistant, ProjectID: "workbench", UserID: owner.ID, User: owner, ChatSessionID: "chat-runner", ChatOwnerID: owner.ID}
+	s := &AgentToolSession{Mode: AgentToolAssistant, ProjectID: "workbench", UserID: owner.ID, User: owner, ChatSessionID: "chat-runner", ChatOwnerID: owner.ID, ExecutionRunnerID: target.RunnerID}
 	raw, err := gateway.callMainBotWorkspace(context.Background(), s, "workbench_workspace_open", map[string]any{})
 	if err != nil {
 		t.Fatalf("first open on a runner failed: %v", err)
 	}
 	if !strings.Contains(raw, "web/README.md") {
 		t.Fatalf("open must list the checkout: %s", raw)
+	}
+	waitWorkspaceCheckpointSettled(t, h.repo, s.workspaceRun())
+	saved, err := h.repo.WorkspaceCheckpointArchive(s.workspaceRun())
+	if err != nil || !bytes.Equal(saved, archive) {
+		t.Fatalf("legacy Runner checkpoint: %v, %d bytes", err, len(saved))
 	}
 	mu.Lock()
 	defer mu.Unlock()

@@ -66,6 +66,25 @@ func checkouts(ctx context.Context, root string, includeNested bool) []Checkout 
 	return out
 }
 
+// CheckoutPaths identifies the same top-level checkouts as Checkouts
+// without enumerating branch tips or remote URLs. Keep the repo check so
+// a directory merely named .git does not authorize rewriting its config.
+func CheckoutPaths(ctx context.Context, root string) []string {
+	var paths []string
+	for _, dir := range checkoutDirectories(root, false) {
+		if ctx.Err() != nil {
+			break
+		}
+		if _, err := checkoutGit(ctx, dir, "rev-parse", "--git-dir"); err != nil {
+			continue
+		}
+		if rel, err := filepath.Rel(root, dir); err == nil {
+			paths = append(paths, filepath.ToSlash(rel))
+		}
+	}
+	return paths
+}
+
 // UnboundWorkspaceRepositories returns relative paths for clones created by a chat
 // inside an initially empty workspace. A checkout at the root already has
 // the standard workspace label.
@@ -178,48 +197,34 @@ func ContinueSOPCheckout(ctx context.Context, dir, branch string) error {
 	return nil
 }
 
-// CleanupLocalSOPBranch removes a cancelled SOP run's local work branch from a
-// shared workspace (such as a borrowed conversation checkout) without losing
-// uncommitted working-tree edits. If HEAD is currently on branch, it first
-// switches back to fallbackBranch (or a safe local/detached target) without
-// --force before deleting the branch ref.
+// CleanupLocalSOPBranch only removes an empty local work branch. A shared
+// checkout can contain user commits even if a run requested a new branch.
 func CleanupLocalSOPBranch(ctx context.Context, dir, branch, fallbackBranch string) (bool, error) {
-	branch = strings.TrimSpace(branch)
-	if dir == "" || branch == "" {
+	branch, fallbackBranch = strings.TrimSpace(branch), strings.TrimSpace(fallbackBranch)
+	if dir == "" || branch == "" || fallbackBranch == "" || branch == fallbackBranch || strings.HasPrefix(fallbackBranch, "-") {
 		return false, nil
 	}
-	if _, err := checkoutGit(ctx, dir, "show-ref", "--verify", "refs/heads/"+branch); err != nil {
+	tip, err := checkoutGit(ctx, dir, "show-ref", "--hash", "--verify", "refs/heads/"+branch)
+	if err != nil || tip == "" {
+		return false, nil
+	}
+	base, err := checkoutGit(ctx, dir, "show-ref", "--hash", "--verify", "refs/heads/"+fallbackBranch)
+	if err != nil || base != tip {
 		return false, nil
 	}
 	current, _ := checkoutGit(ctx, dir, "symbolic-ref", "--quiet", "HEAD")
+	args := []string{"branch", "-d", "--", branch}
 	if current == "refs/heads/"+branch {
-		candidates := make([]string, 0, 4)
-		if fb := strings.TrimSpace(fallbackBranch); fb != "" && fb != branch {
-			candidates = append(candidates, fb)
+		if _, err := checkoutGit(ctx, dir, "checkout", "--quiet", fallbackBranch, "--"); err != nil {
+			return false, err
 		}
-		for _, name := range []string{"main", "master"} {
-			if name != branch {
-				candidates = append(candidates, name)
-			}
-		}
-		switched := false
-		for _, candidate := range candidates {
-			if _, err := checkoutGit(ctx, dir, "show-ref", "--verify", "refs/heads/"+candidate); err != nil {
-				continue
-			}
-			if _, err := checkoutGit(ctx, dir, "checkout", "--quiet", candidate); err != nil {
-				return false, err
-			}
-			switched = true
-			break
-		}
-		if !switched {
-			if _, err := checkoutGit(ctx, dir, "checkout", "--quiet", "--detach", "HEAD"); err != nil {
-				return false, err
-			}
-		}
+	} else if current != "refs/heads/"+fallbackBranch && !strings.Contains(branch, "=") {
+		// Check merged status against the verified base for this command only.
+		// Keep Git's protection for branches checked out in another worktree.
+		args = append([]string{"-c", "branch." + branch + ".remote=.",
+			"-c", "branch." + branch + ".merge=refs/heads/" + fallbackBranch}, args...)
 	}
-	if _, err := checkoutGit(ctx, dir, "branch", "-D", branch); err != nil {
+	if _, err := checkoutGit(ctx, dir, args...); err != nil {
 		return false, err
 	}
 	return true, nil

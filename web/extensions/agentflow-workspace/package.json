@@ -2,7 +2,7 @@
   "name": "workspace",
   "displayName": "LoopForge Run Workspace",
   "description": "LOOP run workspace with explicit human takeover for VS Code for the Web",
-  "version": "1.5.0",
+  "version": "1.5.1",
   "publisher": "agentflow",
   "engines": {
     "vscode": "^1.91.0"

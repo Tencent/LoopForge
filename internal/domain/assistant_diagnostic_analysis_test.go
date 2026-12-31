@@ -109,3 +109,22 @@ func TestAnalyzeAssistantDiagnosticsUserCancelWithEarlyError(t *testing.T) {
 		t.Fatalf("missing early error context on user cancel:\n%s", joined)
 	}
 }
+
+func TestAnalyzeAssistantDiagnosticsDSHStderr(t *testing.T) {
+	const rejection = "dsh: INVALID_REQUEST: provider API error (400) private detail"
+	attempt := AssistantCLIAttempt{ID: "attempt", Engine: "dsh", Status: "failed", FirstStderr: []string{"Loaded 4 models", rejection}}
+	report := AssistantDiagnostics{Version: 2, Status: "failed", Failure: &AssistantFailure{Code: "GENERATION_FAILED"}, Attempts: []AssistantCLIAttempt{attempt}}
+	AnalyzeAssistantDiagnostics(&report)
+	evidence := strings.Join(report.Assessment.Evidence, "\n")
+	if report.Assessment.Outcome != "failure_observed" || !strings.Contains(evidence, "HTTP 400") || strings.Contains(evidence, "private detail") {
+		t.Fatalf("failed DSH request = %+v", report.Assessment)
+	}
+
+	for _, lines := range [][]string{{"Loaded 4 models"}, {"warning: HTTP 400 from optional update"}, {"dsh: INVALID_REQUEST: response took 400ms"}} {
+		report.Attempts = []AssistantCLIAttempt{attempt, {ID: "retry", Engine: "dsh", Status: "failed", FirstStderr: lines}}
+		AnalyzeAssistantDiagnostics(&report)
+		if report.Assessment.Outcome != "undetermined" {
+			t.Fatalf("unrelated stderr %q determined the outcome: %+v", lines, report.Assessment)
+		}
+	}
+}

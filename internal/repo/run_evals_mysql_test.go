@@ -56,3 +56,35 @@ func TestMySQLConcurrentRunEvalStartsKeepOne(t *testing.T) {
 		}
 	}
 }
+
+func TestMySQLRunEvalProgressAndCompletion(t *testing.T) {
+	s := openBotMySQL(t)
+	id := fmt.Sprintf("eval-progress-%d", time.Now().UnixNano())
+	if err := s.PutRun(domain.Run{ID: id, Status: "succeeded"}); err != nil {
+		t.Fatal(err)
+	}
+	rec := domain.RunEvalRecord{ID: id, RunID: id, Status: domain.RunEvalRunning, CreatedAt: time.Now().UTC()}
+	if ok, err := s.StartRunEval(rec, func(domain.RunEvalRecord) bool { return true }, "interrupted"); err != nil || !ok {
+		t.Fatalf("start: %t %v", ok, err)
+	}
+	rec.Facts.RunID = id
+	for i := 0; i < 2; i++ {
+		if err := s.UpdateRunningEval(rec); err != nil {
+			t.Fatalf("progress %d: %v", i, err)
+		}
+	}
+	rec.Status, rec.Score, rec.Passed = domain.RunEvalSucceeded, 91, true
+	rec.Result.Summary = "complete"
+	rec.FinishedAt = time.Now().UTC()
+	if err := s.UpdateRunningEval(rec); err != nil {
+		t.Fatal(err)
+	}
+	rec.Status = domain.RunEvalFailed
+	if err := s.UpdateRunningEval(rec); err == nil {
+		t.Fatal("late failure replaced completion")
+	}
+	got, ok := s.RunEval(id)
+	if !ok || got.Status != domain.RunEvalSucceeded || got.Score != 91 || !got.Passed || got.Facts.RunID != id || got.Result.Summary != "complete" {
+		t.Fatalf("bad completion: found=%t status=%q score=%d", ok, got.Status, got.Score)
+	}
+}

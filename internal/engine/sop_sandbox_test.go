@@ -16,6 +16,7 @@ func TestAutomaticSOPSandboxRunsSelectedToolchain(t *testing.T) {
 		t.Skip("native sandbox unavailable")
 	}
 	e, store := retryEngine(t)
+	defer drainTestEngine(t, e)
 	profile := domain.SandboxProfile{
 		ID: "project-toolchain", Name: "Project toolchain", ProjectID: "platform", Driver: domain.SandboxDriverNative,
 		Environment: map[string]string{"SOP_TOOLCHAIN_TEST": "selected"},

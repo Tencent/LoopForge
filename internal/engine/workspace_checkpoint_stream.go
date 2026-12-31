@@ -19,19 +19,72 @@ import (
 )
 
 func (e *Engine) saveConversationWorkspace(ctx context.Context, run domain.Run, token string, previous *repo.WorkspaceCheckpoint) error {
+	// A tokenless export must still surface the Runner's terminal fence.
+	if token != "" {
+		// A foreground handoff can leave less time than it takes to stream
+		// the archive. Renew only our own short lease. RenewWorkspaceUse checks
+		// the token again under the run lock, as does publication.
+		until, err := e.repo.WorkspaceSaveLeaseUntil(run.ID, token)
+		if err != nil {
+			return err
+		}
+		now := time.Now().UTC()
+		// Leave time for publication and the final ownership check after export.
+		if until.Before(now.Add(conversationSaveTimeout + 30*time.Second)) {
+			if err := e.repo.RenewWorkspaceUse(run.ID, token, now); err != nil {
+				return fmt.Errorf("renew workspace save lease: %w", err)
+			}
+		}
+	}
+	var exported *domain.RunnerWorkspaceResponse
+	if token != "" && run.ExecutionContext.ExecutionMode == domain.ExecutionModeRunner && run.ExecutionContext.ExecutionRunnerID != "" {
+		var err error
+		exported, err = e.offerRunnerCheckpoint(ctx, run, token, previous)
+		if err != nil || exported == nil {
+			return err
+		}
+		// Only a terminal reclaim may reuse a saved generation after the
+		// Runner loses its checkout. A failed transfer or a plain 404 is
+		// insufficient, and the previous generation must still be readable.
+		if previous != nil && !run.IsWorkspace() && (run.Status == "cancelled" || run.Status == "succeeded") &&
+			exported.Status == http.StatusNotFound && exported.Code == domain.WorkspaceErrorMissing {
+			probe, probeErr := e.runnerCheckpointStatus(ctx, run)
+			if probeErr != nil {
+				return probeErr
+			}
+			if probe.Status == http.StatusNotFound && probe.Code == domain.WorkspaceErrorMissing {
+				return e.reuseWorkspaceCheckpoint(ctx, run.ID, token, previous)
+			}
+			if probeErr = workspaceCheckpointResponseError(probe); probeErr != nil {
+				return probeErr
+			}
+			return workspaceCheckpointResponseError(*exported)
+		}
+	}
 	file, err := os.CreateTemp("", "agentflow-checkpoint-save-")
 	if err != nil {
 		return err
 	}
 	defer func() { file.Close(); os.Remove(file.Name()) }()
+	// Only an explicit reclaim retry may fall back to an old archive when
+	// the workspace is missing. A regular save must export it successfully.
+	var published repo.WorkspaceCheckpoint
+	if previous == nil && token != "" {
+		published, _ = e.repo.WorkspaceCheckpoint(run.ID)
+	}
 	digest := sha256.New()
 	var destination io.Writer = file
-	if previous != nil {
+	if previous != nil || published.ArchiveID != "" {
 		destination = io.MultiWriter(file, digest)
 	}
 	runner := e.defaultExecutionRunner(run) != ""
 	if runner || e.foreignWorkspaceBind(run) {
-		if err = e.downloadConversationCheckpoint(ctx, run, destination); err != nil {
+		if exported != nil {
+			err = e.receiveConversationCheckpoint(ctx, run, destination, *exported)
+		} else {
+			err = e.downloadConversationCheckpoint(ctx, run, destination)
+		}
+		if err != nil {
 			if previous != nil && !runner && errors.Is(err, os.ErrNotExist) && e.workerWorkspaceMissing(ctx, run, token) {
 				return e.reuseWorkspaceCheckpoint(ctx, run.ID, token, previous)
 			}
@@ -79,11 +132,25 @@ func (e *Engine) saveConversationWorkspace(ctx context.Context, run domain.Run, 
 	}
 	// A reclaim retry still captures late edits, but a byte-for-byte match
 	// does not need to write the already stored checkpoint again.
-	if previous != nil && hex.EncodeToString(digest.Sum(nil)) == previous.SHA256 && e.reuseWorkspaceCheckpoint(ctx, run.ID, token, previous) == nil {
+	if previous != nil && !previous.RunnerLocal() && hex.EncodeToString(digest.Sum(nil)) == previous.SHA256 && e.reuseWorkspaceCheckpoint(ctx, run.ID, token, previous) == nil {
 		return nil
+	}
+	// Identical exports still count as new saves. Verify all stored chunks
+	// first, and repair a missing/corrupt archive via normal publication.
+	// A disabled or older Runner must migrate even identical local bytes
+	// back to SQL before the machine can be retired.
+	if !published.RunnerLocal() && published.ArchiveID != "" && published.LeaseToken == token && published.SavedAt != nil &&
+		hex.EncodeToString(digest.Sum(nil)) == published.SHA256 && e.verifyStoredCheckpoint(ctx, run.ID) == nil {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		return e.repo.RefreshVerifiedWorkspaceCheckpoint(published, time.Now().UTC())
 	}
 	if _, err = file.Seek(0, io.SeekStart); err != nil {
 		return err
+	}
+	if token == "" {
+		return repo.ErrWorkspaceInUse
 	}
 	return e.repo.SaveWorkspaceCheckpointStream(run.ID, token, time.Now().UTC(), workspaceCheckpointContextReader{ctx, file})
 }
@@ -96,6 +163,14 @@ func (e *Engine) reuseWorkspaceCheckpoint(ctx context.Context, runID, token stri
 		return e.repo.ClearVerifiedWorkspaceCheckpointError(runID, token, previous.SHA256, time.Now().UTC())
 	}
 	return nil
+}
+
+// An export can also fail on a missing file inside an existing checkout.
+// Only the Runner's direct probe can confirm that the root is absent.
+func (e *Engine) runnerCheckpointStatus(ctx context.Context, run domain.Run) (domain.RunnerWorkspaceResponse, error) {
+	return e.requestWorkspaceCheckpoint(ctx, run, domain.RunnerWorkspaceRequest{
+		RunID: run.ID, WorkspaceLayout: run.ExecutionContext.RunnerWorkspaceLayout, Operation: domain.RunnerWorkspaceOperationCheckpointStatus,
+	})
 }
 
 func (e *Engine) workerWorkspaceMissing(ctx context.Context, run domain.Run, token string) bool {
@@ -155,14 +230,14 @@ func (e *Engine) checkpointTransferRequest(ctx context.Context, run domain.Run, 
 	}
 	return result, nil
 }
-func (e *Engine) beginCheckpointExport(ctx context.Context, run domain.Run) (domain.RunnerWorkspaceResponse, error) {
-	response, err := e.requestWorkspaceCheckpoint(ctx, run, domain.RunnerWorkspaceRequest{RunID: run.ID, RunStatus: run.Status, WorkspaceLayout: run.ExecutionContext.RunnerWorkspaceLayout, Operation: domain.RunnerWorkspaceOperationCheckpointExport})
+func (e *Engine) beginCheckpointExport(ctx context.Context, run domain.Run, offer *domain.WorkspaceCheckpointTransfer) (domain.RunnerWorkspaceResponse, error) {
+	response, err := e.requestWorkspaceCheckpoint(ctx, run, domain.RunnerWorkspaceRequest{RunID: run.ID, RunStatus: run.Status, WorkspaceLayout: run.ExecutionContext.RunnerWorkspaceLayout, Operation: domain.RunnerWorkspaceOperationCheckpointExport, CheckpointTransfer: offer})
 	if err != nil {
 		return response, err
 	}
 	// Compatibility with runners predating chunked transfers. They can still
 	// save small workspaces; a large archive is never retried as a huge RPC.
-	if response.Status == 400 || strings.Contains(response.Error, "unsupported") {
+	if response.Code != "local_checkpoint_failed" && (response.Status == 400 || strings.Contains(response.Error, "unsupported")) {
 		response, err = e.requestWorkspaceCheckpoint(ctx, run, domain.RunnerWorkspaceRequest{RunID: run.ID, RunStatus: run.Status, WorkspaceLayout: run.ExecutionContext.RunnerWorkspaceLayout, Operation: domain.RunnerWorkspaceOperationCheckpoint})
 		if err != nil {
 			return response, err
@@ -171,21 +246,25 @@ func (e *Engine) beginCheckpointExport(ctx context.Context, run domain.Run) (dom
 	return response, nil
 }
 func (e *Engine) downloadConversationCheckpoint(ctx context.Context, run domain.Run, destination io.Writer) error {
-	response, err := e.beginCheckpointExport(ctx, run)
+	response, err := e.beginCheckpointExport(ctx, run, nil)
 	if err != nil {
 		return err
 	}
+	return e.receiveConversationCheckpoint(ctx, run, destination, response)
+}
+
+func (e *Engine) receiveConversationCheckpoint(ctx context.Context, run domain.Run, destination io.Writer, response domain.RunnerWorkspaceResponse) error {
+	var err error
 	if err = workspaceCheckpointResponseError(response); err != nil {
-		if errors.Is(err, os.ErrNotExist) && idleSOPStatus(run) && e.defaultExecutionRunner(run) != "" {
-			// Export may also report a missing file inside the checkout. Only
-			// the Runner's direct probe can confirm that the root is absent.
+		if errors.Is(err, os.ErrNotExist) && e.defaultExecutionRunner(run) != "" &&
+			(idleSOPStatus(run) || !run.IsWorkspace() && (run.Status == "cancelled" || run.Status == "succeeded")) {
 			meta, _ := e.repo.WorkspaceCheckpoint(run.ID)
 			if meta.SavedAt == nil {
-				probe, probeErr := e.requestWorkspaceCheckpoint(ctx, run, domain.RunnerWorkspaceRequest{RunID: run.ID, WorkspaceLayout: run.ExecutionContext.RunnerWorkspaceLayout, Operation: domain.RunnerWorkspaceOperationCheckpointStatus})
+				probe, probeErr := e.runnerCheckpointStatus(ctx, run)
 				if probeErr != nil {
 					return probeErr
 				}
-				if probe.Status == 404 && probe.Code == domain.WorkspaceErrorMissing {
+				if probe.Status == http.StatusNotFound && probe.Code == domain.WorkspaceErrorMissing {
 					_, err = destination.Write(runtime.EmptyWorkspaceCheckpoint())
 				}
 			}
@@ -245,7 +324,7 @@ func (e *Engine) restoreOrReuseRemoteConversationCheckpoint(ctx context.Context,
 	}
 	if probe.Status == 400 || strings.Contains(probe.Error, "unsupported") {
 		// Compatibility with workers/runners deployed before the cheap probe.
-		probe, err = e.beginCheckpointExport(ctx, run)
+		probe, err = e.beginCheckpointExport(ctx, run, nil)
 		if err != nil {
 			return err
 		}
@@ -302,6 +381,10 @@ func legacyCheckpointMissingPath(message string) bool {
 }
 
 func (e *Engine) restoreConversationCheckpoint(ctx context.Context, run domain.Run, root string) error {
+	meta, _ := e.repo.WorkspaceCheckpoint(run.ID)
+	if meta.RunnerLocal() {
+		return e.readRunnerCheckpoint(ctx, run, meta, true)
+	}
 	source, err := e.repo.OpenWorkspaceCheckpointArchive(run.ID)
 	if err != nil {
 		return err
@@ -311,7 +394,6 @@ func (e *Engine) restoreConversationCheckpoint(ctx context.Context, run domain.R
 	if root != "" {
 		return runtime.RestoreWorkspaceCheckpointFrom(root, sourceReader)
 	}
-	meta, _ := e.repo.WorkspaceCheckpoint(run.ID)
 	if meta.ArchiveBytes <= runtime.WorkspaceCheckpointMaxBytes {
 		archive, err := io.ReadAll(io.LimitReader(sourceReader, runtime.WorkspaceCheckpointMaxBytes+1))
 		if err != nil {
@@ -355,6 +437,13 @@ func (e *Engine) restoreConversationCheckpoint(ctx context.Context, run domain.R
 }
 
 func (e *Engine) verifyStoredCheckpoint(ctx context.Context, id string) error {
+	if meta, ok := e.repo.WorkspaceCheckpoint(id); ok && meta.RunnerLocal() {
+		run, err := e.repo.RunHeader(id)
+		if err != nil {
+			return err
+		}
+		return e.readRunnerCheckpoint(ctx, run, meta, false)
+	}
 	source, err := e.repo.OpenWorkspaceCheckpointArchive(id)
 	if err != nil {
 		return err

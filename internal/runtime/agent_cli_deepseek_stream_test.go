@@ -206,6 +206,32 @@ func TestAgentCLITranslatorDeepSeekFlushesHeldTruncatedText(t *testing.T) {
 			want: []string{"text:截断A", "result:true:quota exceeded"},
 		},
 		{
+			name: "failed final repeats progress but reports the CLI error",
+			raws: []string{
+				`{"type":"text","text":"saved a draft"}`,
+				`{"type":"error","message":"upstream failure"}`,
+				`{"type":"final","reason":{"kind":"error"},"text":"saved a draft"}`,
+			},
+			want: []string{"text:saved a draft", "result:true:upstream failure"},
+		},
+		{
+			name: "failed final extends a held text block",
+			raws: []string{
+				`{"type":"text","truncated":true,"text":"saved"}`,
+				`{"type":"final","reason":{"kind":"error"},"text":"saved a draft"}`,
+			},
+			want: []string{"text:saved a draft", "result:true:DeepSeek Harness 运行结束：error"},
+		},
+		{
+			name: "an error repeated in final is not assistant progress",
+			raws: []string{
+				`{"type":"error","message":"upstream failure"}`,
+				`{"type":"final","reason":{"kind":"error"},"text":"upstream failure"}`,
+				`{"type":"final","reason":{"kind":"error"},"text":"late text"}`,
+			},
+			want: []string{"result:true:upstream failure"},
+		},
+		{
 			name: "failed final without text or error names the reason",
 			raws: []string{
 				`{"type":"final","reason":{"kind":"aborted"}}`,

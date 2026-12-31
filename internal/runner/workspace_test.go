@@ -239,3 +239,81 @@ func TestRunnerReadWorkspaceBaseFileForIntentToAdd(t *testing.T) {
 		}
 	}
 }
+
+func TestRunnerInfoOnlyMarksAnAbsentWorkspaceRoot(t *testing.T) {
+	d := &Daemon{cfg: Config{DefaultWorkspaceRoot: t.TempDir()}}
+	req := domain.RunnerWorkspaceRequest{RunID: "missing", WorkspaceLayout: domain.RunnerWorkspaceLayoutShared, Operation: domain.RunnerWorkspaceOperationInfo}
+	root, err := d.runnerWorkspaceRoot(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, op := range []string{domain.RunnerWorkspaceOperationInfo, domain.RunnerWorkspaceOperationCheckpointStatus} {
+		req.Operation = op
+		got := d.readRunnerWorkspace(t.Context(), req)
+		if got.Status != 404 || got.Code != domain.WorkspaceErrorMissing {
+			t.Fatalf("absent root %s: %+v", op, got)
+		}
+	}
+	if err := os.MkdirAll(root, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	req.Operation = domain.RunnerWorkspaceOperationFile
+	req.Path = "missing.txt"
+	if got := d.readRunnerWorkspace(t.Context(), req); got.Status != 404 || got.Code == domain.WorkspaceErrorMissing {
+		t.Fatalf("absent file in an existing checkout: %+v", got)
+	}
+	req.Operation = domain.RunnerWorkspaceOperationInfo
+	req.Path = ""
+	if got := d.readRunnerWorkspace(t.Context(), req); got.Error != "" || got.Code != "" {
+		t.Fatalf("existing checkout: %+v", got)
+	}
+}
+
+func TestRunnerInfoDoesNotMarkADanglingWorkspaceLinkAsMissing(t *testing.T) {
+	d := &Daemon{cfg: Config{DefaultWorkspaceRoot: t.TempDir()}}
+	req := domain.RunnerWorkspaceRequest{RunID: "link", WorkspaceLayout: domain.RunnerWorkspaceLayoutShared, Operation: domain.RunnerWorkspaceOperationInfo}
+	root, err := d.runnerWorkspaceRoot(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Dir(root), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("missing-target", root); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	if got := d.readRunnerWorkspace(t.Context(), req); got.Error == "" || got.Code == domain.WorkspaceErrorMissing {
+		t.Fatalf("dangling root link: %+v", got)
+	}
+}
+
+func TestRunnerMediaPreviewUsesBoundedWorkspaceRead(t *testing.T) {
+	root := t.TempDir()
+	workspace := filepath.Join(root, "runs", "media", "workspace")
+	if err := os.MkdirAll(workspace, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	clip := []byte("\x1a\x45\xdf\xa3\x00\xff")
+	for name, data := range map[string][]byte{"clip.webm": clip, "large.webm": make([]byte, runnerWorkspaceFileLimit+1), "wrong.png": clip} {
+		if err := os.WriteFile(filepath.Join(workspace, name), data, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	d := &Daemon{cfg: Config{DefaultWorkspaceRoot: root}}
+	req := domain.RunnerWorkspaceRequest{RunID: "media", WorkspaceLayout: domain.RunnerWorkspaceLayoutShared, Operation: domain.RunnerWorkspaceOperationFile, Path: "clip.webm"}
+	if res := d.readRunnerWorkspace(t.Context(), req); res.Status != 400 {
+		t.Fatalf("standard text read got %d", res.Status)
+	}
+	req.MediaPreview = true
+	res := d.readRunnerWorkspace(t.Context(), req)
+	var got []byte
+	if res.Status != 200 || json.Unmarshal(res.Payload, &got) != nil || string(got) != string(clip) {
+		t.Fatalf("media preview got %d %x %s", res.Status, got, res.Error)
+	}
+	for _, path := range []string{"large.webm", "wrong.png"} {
+		req.Path = path
+		if res := d.readRunnerWorkspace(t.Context(), req); res.Status != 400 {
+			t.Errorf("read %s got %d", path, res.Status)
+		}
+	}
+}

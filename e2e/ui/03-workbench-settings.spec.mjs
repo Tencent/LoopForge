@@ -35,6 +35,16 @@ for (const [layout, width] of [['desktop', 1440], ['narrow', 390]]) {
     await expect(english).toHaveAttribute('aria-checked', 'true');
     await expect(languages.getByRole('radio', { name: 'Chinese', exact: true })).toHaveText('ZH');
 
+    await rail.locator('#userBadge').click();
+    const profile = rail.locator('#userProfilePopover');
+    const appearance = profile.getByRole('radiogroup', { name: 'Appearance' });
+    await expect(appearance.getByRole('radio')).toHaveText(['Light', 'Dark', 'System default']);
+    // Both the card and its segmented control must fit before the browser scrolls a focused option into view.
+    for (const area of [profile, appearance]) {
+      await expect.poll(() => area.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
+    }
+    await page.keyboard.press('Escape');
+
     await settings.click();
     await expect(page).toHaveURL(/#\/collaboration$/);
     await expect(workbench.locator('html')).toHaveAttribute('lang', 'en');

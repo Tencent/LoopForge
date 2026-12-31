@@ -2,12 +2,15 @@ package engine
 
 import (
 	"agentflow/internal/domain"
+	"agentflow/internal/textclip"
 	"os"
 	"path/filepath"
 	"strings"
 )
 
 const maxHumanContextBytes = 8000
+const maxHumanHistoryBytes = 65535 // runs.human_context is a MySQL TEXT column.
+const humanContextSeparator = "\n\n---\n"
 
 func composeHumanFeedback(reason, context string) string {
 	reason = strings.TrimSpace(reason)
@@ -18,9 +21,7 @@ func composeHumanFeedback(reason, context string) string {
 	if context != "" && strings.HasSuffix(reason, "\n\n人工补充上下文：\n"+context) {
 		return reason
 	}
-	if context != "" && len(context) > maxHumanContextBytes {
-		context = context[:maxHumanContextBytes]
-	}
+	context = textclip.Prefix(context, maxHumanContextBytes)
 	switch {
 	case context == "":
 		return reason
@@ -33,15 +34,22 @@ func composeHumanFeedback(reason, context string) string {
 
 func recordHumanContext(r *domain.Run, nodeID, reason, context string) string {
 	note := composeHumanFeedback(reason, context)
-	ctx := strings.TrimSpace(context)
+	ctx := textclip.Prefix(strings.TrimSpace(context), maxHumanContextBytes)
 	if ctx == "" {
 		return note
 	}
-	if len(ctx) > maxHumanContextBytes {
-		ctx = ctx[:maxHumanContextBytes]
-	}
 	if prev := strings.TrimSpace(r.HumanContext); prev != "" && prev != ctx {
-		r.HumanContext = prev + "\n\n---\n" + ctx
+		r.HumanContext = prev + humanContextSeparator + ctx
+		// Keep recent notes together for the next agent. All individual
+		// submissions remain available as human-context artifacts.
+		if len(r.HumanContext) > maxHumanHistoryBytes {
+			const marker = "…"
+			recent := textclip.Suffix(r.HumanContext, maxHumanHistoryBytes-len(marker))
+			if cut := strings.Index(recent, humanContextSeparator); cut >= 0 {
+				recent = recent[cut:]
+			}
+			r.HumanContext = marker + recent
+		}
 	} else {
 		r.HumanContext = ctx
 	}

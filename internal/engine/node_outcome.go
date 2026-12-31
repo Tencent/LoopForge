@@ -64,6 +64,7 @@ func (e *Engine) nodeFailedAt(runID string, node domain.WorkflowNode, attempt, g
 		previousStatus := nr.Status
 		nr.Error = err.Error()
 		nr.RecoveryState = domain.RunRecoveryForError(err)
+		nr.SOPBindingFailed = nr.ChildRunID != "" && (isSOPBindingError(err) || errors.Is(err, errSOPArtifactWrite))
 		nr.FinishedAt = time.Now().UTC()
 		reworkBudget := node.RejectTo != "" && r.Nodes[node.RejectTo] != nil && r.Nodes[node.RejectTo].ReworkCount >= max(1, node.MaxReworks)
 		if shouldRetryFailedAttempt(node, nr.Attempt, err) && !gateReworkReject(allowReject, nr) {
@@ -96,15 +97,15 @@ func (e *Engine) nodeFailedAt(runID string, node domain.WorkflowNode, attempt, g
 	// Every attempt reloads the run and checks the lease, generation and attempt.
 	writeFailure := func() error {
 		rejectFrom = NodeExpectation{}
-		return e.updateRunErr(runID, storeFailure)
+		return e.updateNodeOutcome(runID, node, storeFailure)
 	}
 	writeErr := repo.RetryDeadlock(writeFailure)
 	if runWriteLockErrorCode(writeErr) == mysqlLockWaitTimeout {
 		// PutRun rolls back the transaction on a lock wait timeout.
 		writeErr = repo.RetryDeadlock(writeFailure)
 	}
-	if errors.Is(writeErr, repo.ErrRunLeaseLost) || errors.Is(writeErr, repo.ErrRunLeaseHeld) {
-		// Another worker owns the run now; it decides what happens next.
+	if errors.Is(writeErr, repo.ErrRunDecisionStale) || errors.Is(writeErr, repo.ErrRunLeaseLost) || errors.Is(writeErr, repo.ErrRunLeaseHeld) {
+		// Cancellation or a new owner takes precedence over automatic rejection.
 		return
 	}
 	// Any other write failure keeps the auto-reject: Reject reloads the run
@@ -115,7 +116,7 @@ func (e *Engine) nodeFailedAt(runID string, node domain.WorkflowNode, attempt, g
 			rejectFrom.Status = "failed"
 		}
 		req := domain.RejectRequest{NodeID: node.ID, TargetID: node.RejectTo, Reason: "节点失败自动打回：" + err.Error()}
-		if rejectErr := e.Reject(runID, req, rejectFrom); rejectErr != nil {
+		if rejectErr := e.rejectBy(0, runID, req, node.Type == "sop", rejectFrom); rejectErr != nil {
 			log.Printf("automatically reject run %s node %s: %v", runID, node.ID, rejectErr)
 		}
 	}
@@ -138,11 +139,11 @@ var errNodeArtifactCommit = errors.New("保存节点终态和产物失败")
 
 func shouldRetryFailedAttempt(node domain.WorkflowNode, attempt int, err error) bool {
 	// A failed artifact write follows a completed execution, which may have side effects.
-	if errors.Is(err, errRunnerExitUnconfirmed) || errors.Is(err, ErrWorkspaceControlConfiguration) ||
+	if isSOPBindingError(err) || errors.Is(err, errRunnerExitUnconfirmed) || errors.Is(err, ErrWorkspaceControlConfiguration) ||
 		errors.Is(err, errSOPArtifactWrite) || errors.Is(err, errNodeArtifactCommit) || isArtifactHandoffFailure(err) {
 		return false
 	}
-	if err != nil && (isMaxTurnsErr(err) || strings.Contains(err.Error(), "verification ") || runtime.IsCwdMountFailure(err)) {
+	if err != nil && (isMaxTurnsErr(err) || runtime.IsAgentTimeout(err) || strings.Contains(err.Error(), "verification ") || runtime.IsCwdMountFailure(err)) {
 		return false
 	}
 	return attempt < max(1, node.MaxAttempts)
@@ -321,7 +322,7 @@ func (e *Engine) requeueInterruptedNode(runID, nodeID string, attempt, generatio
 
 func (e *Engine) pauseAt(runID string, generation int, message string) {
 	e.stopRunScheduler(runID)
-	_, _ = e.updateRunAfterCheck(runID, false, func(r domain.Run) (bool, bool, error) {
+	_, _ = e.updateRunAfterCheck(runID, runUpdateOptions{}, func(r domain.Run) (bool, bool, error) {
 		if r.Generation != generation || ((r.OwnerInstanceID != "" || r.Generation > 0) && !e.ownsRun(r)) {
 			return false, false, nil
 		}
@@ -446,6 +447,11 @@ func (e *Engine) finishAtReason(id string, generation int, status, msg string, r
 		}
 		r.Status, settledStatus = finalStatus, finalStatus
 		e.event(r, "", "run."+finalStatus, finalMessage)
+		if finalStatus == "succeeded" || finalStatus == "cancelled" {
+			// Persist the close event with settlement. An asynchronous flush
+			// during checkpoint export would invalidate its cleanup revision.
+			e.applyObservation(r, "", domain.TelemetryEvent{Category: "sandbox", Name: "sandbox.closed", Phase: "finish", Message: "run sandbox released"})
+		}
 		// A child LOOP shares the parent's issue; only the top-level run delivers it.
 		// Evolution replays never deliver.
 		if finalStatus == "succeeded" && r.ExecutionContext.IssueID != "" && r.ExecutionContext.ParentRunID == "" && !r.ExecutionContext.IsEvolutionReplay() {
@@ -463,7 +469,6 @@ func (e *Engine) finishAtReason(id string, generation int, status, msg string, r
 	// cancelled runs release their workspace immediately to keep control-plane
 	// and low-capacity Runner disks bounded.
 	if settledStatus == "succeeded" || settledStatus == "cancelled" {
-		e.observe(id, "", domain.TelemetryEvent{Category: "sandbox", Name: "sandbox.closed", Phase: "finish", Message: "run sandbox released"})
 		if settledStatus == "succeeded" && e.preview != nil {
 			if current, ok := e.repo.RunState(id); ok && e.preview.BeginFinalization(current) {
 				return

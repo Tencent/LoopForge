@@ -193,6 +193,10 @@ type NodeRun struct {
 	// artifact router whose original role configuration was not recorded.
 	LegacyRoutingReplay bool `json:"legacyRoutingReplay,omitempty"`
 
+	// SOPBindingFailed protects an existing child from automatic retry or
+	// rework by an ancestor when this attempt could not recover its outcome.
+	SOPBindingFailed bool `json:"sopBindingFailed,omitempty"`
+
 	// Stream cursors are message-scoped; pending usage is already included in
 	// Usage until a session result replaces it with authoritative totals.
 	UsageStreamCursors map[string]TokenUsage `json:"usageStreamCursors,omitempty"`
@@ -222,6 +226,42 @@ type GateResult struct {
 	Summary        string        `json:"summary,omitempty"`
 	Findings       []GateFinding `json:"findings,omitempty"`
 	Route          RouteValues   `json:"route,omitempty"`
+}
+
+// ParseGateResult validates a submitted decision for both the execution
+// monitor and the engine that applies it to a node.
+func ParseGateResult(raw []byte) (*GateResult, error) {
+	var result GateResult
+	if err := json.Unmarshal(raw, &result); err != nil {
+		return nil, fmt.Errorf("submit_gate_result payload is invalid: %w", err)
+	}
+	result.Decision = strings.ToLower(strings.TrimSpace(result.Decision))
+	result.Reason = strings.TrimSpace(result.Reason)
+	result.ActionRequired = strings.TrimSpace(result.ActionRequired)
+	result.Summary = strings.TrimSpace(result.Summary)
+	switch result.Decision {
+	case "pass", "rework", "fail", "human":
+	default:
+		return nil, fmt.Errorf("submit_gate_result decision %q is invalid", result.Decision)
+	}
+	if result.Reason == "" {
+		return nil, fmt.Errorf("submit_gate_result reason is required")
+	}
+	if result.Decision == "human" && result.ActionRequired == "" {
+		return nil, fmt.Errorf("submit_gate_result actionRequired is required for human decisions")
+	}
+	if len(result.Route) > 0 && result.Decision != "pass" && result.Decision != "human" {
+		return nil, fmt.Errorf("submit_gate_result route is only valid with pass or human decisions")
+	}
+	if len(result.Reason) > 4000 || len(result.ActionRequired) > 4000 || len(result.Summary) > 4000 || len(result.Findings) > 50 {
+		return nil, fmt.Errorf("submit_gate_result exceeds size limits")
+	}
+	for _, finding := range result.Findings {
+		if strings.TrimSpace(finding.Title) == "" || len(finding.Title) > 500 || len(finding.Severity) > 64 || len(finding.Evidence) > 4000 {
+			return nil, fmt.Errorf("submit_gate_result contains an invalid finding")
+		}
+	}
+	return &result, nil
 }
 
 // RouteValues accepts either a single label or a list from an agent or script.
@@ -273,6 +313,9 @@ type TokenUsage struct {
 }
 
 type TelemetryEvent struct {
+	// ActorUserID identifies the account that made a manual gate decision.
+	// A configured approver or run owner need not have acted.
+	ActorUserID    int64             `json:"actorUserId,omitempty"`
 	SpecVersion    string            `json:"specVersion"`
 	ID             string            `json:"id"`
 	RunID          string            `json:"runId"`

@@ -2,6 +2,22 @@
 
 Platform releases use `vX.Y.Z` tags and publish `ghcr.io/tencent/loopforge`. LoopForge Local packages use `local-vX.Y.Z` tags and are published by manually running the `release-local` workflow.
 
+## Unreleased
+
+- Select a base branch for each repository in a requirement. New work branches start there and target the same branch in their PRs. Execution machines need Runner 0.13.10 or later for an explicitly selected base.
+- Native sandboxes can list extra writable directories on the execution machine, such as a shared build cache. Older Runners ignore the setting, so upgrade them if writes to those directories fail.
+
+## 0.4.7 — Self-hosted scheduling, storage and Runner reliability
+
+- Runner task claims and expiration skip busy work. Scheduler recovery and run lists read less history, and completed work releases capacity more reliably.
+- Runner 0.13.9 can keep compressed checkpoints on the execution machine. Back up the original Runner directory with the database. Review [capacity, retention and downgrade instructions](docs/deployment.md#runner-checkpoint-storage) before upgrading.
+- Unchanged workspace checkpoints avoid duplicate writes. Cleanup preserves recoverable work and retries failed Runner cleanup. New bundled MySQL installations use a three-day binary log retention period and a 64 MiB rotation target. Upgrades preserve the current policy.
+- Independent repositories can be prepared in parallel. Shared checkouts serialize Git writes, and branch checks avoid enumerating unrelated history when the required refs are known.
+- Runner 0.13.9 batches bursts of output. Agent execution distinguishes inactivity from a valid gate submission. The administration task list omits large payloads unless requested with `?includePayload=true`.
+- Update execution machines to the bundled Runner 0.13.10 build. Native Agent browsers on macOS can navigate without a login keychain prompt. The task panel keeps an active browser command connected until it finishes, times out or is cancelled.
+
+**Upgrading from v0.4.6.** Drain work, back up the database and data directory, and review the [upgrade procedure](docs/deployment.md#upgrading-from-v046-to-v047). Check the existing Runner event column before sending large events. Review replica lag and point-in-time recovery needs before shortening binary log retention.
+
 ## 0.4.6 — Requirement dependencies, Main Bot memory and Runner recovery
 
 - Split requirements into dependent steps and start a LOOP when its prerequisites are complete. Assign approvers by user or role, select execution machines for requirements, roles and LOOP steps, and preview interactive HTML prototypes in requirements and deliverables.

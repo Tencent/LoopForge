@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from "react";
 import HarnessIcon from "./HarnessIcon";
 import { api } from "./api";
 import { uiText } from "./display-copy.js";
-import { devServerAddress, devServerLabel, devServerOrigin, devServerTarget, devServerURL } from "./agent-browser-links.js";
+import { devServerAddress, devServerLabel, devServerOrigin, devServerPrefix, devServerTarget, devServerURL } from "./agent-browser-links.js";
 import { elementLabel, elementReference, inspectionReference } from "./element-context.js";
 import "./agent-browser.css";
 
@@ -60,7 +60,10 @@ export default function AgentBrowser({ runId, request = null, onRequestHandled =
             setForward({ id: `${Date.now()}-${Math.random()}`, url });
           }
         }}
-        onScreencast={() => setNative(null)}
+        onScreencast={(url) => {
+          setNative(null);
+          if (url) setForward({ id: `${Date.now()}-${Math.random()}`, url });
+        }}
         onAddElement={onAddElement}
       />
     );
@@ -85,11 +88,15 @@ function DevServerFrame({ runId, port, path, onOpen, onScreencast, onAddElement 
   const [src] = useState(() => devServerURL(runId, port, path));
   const [loading, setLoading] = useState(true);
   const [loads, setLoads] = useState(0);
+  const [tooLarge, setTooLarge] = useState(false);
   const pick = useElementPicker(frameRef, loads);
   const targetLabel = port === "file" ? uiText("工作区文件", "Workspace file") : devServerLabel(port);
   const current = () => {
     try {
-      return frameRef.current?.contentWindow?.location || null;
+      // Reading location alone can succeed for a cross-origin frame even
+      // though reading its href throws. Take a same-origin snapshot here.
+      const url = new URL(frameRef.current.contentWindow.location.href);
+      return url.origin === window.location.origin ? url : null;
     } catch {
       return null;
     }
@@ -110,18 +117,27 @@ function DevServerFrame({ runId, port, path, onOpen, onScreencast, onAddElement 
       /* cross-origin page: ignore */
     }
   };
+  // During router startup and popstate the shim temporarily exposes the
+  // app path. An action at that instant must stay on this run and port.
+  const previewURL = (location) => {
+    if (!location) return src;
+    const prefix = devServerPrefix(runId, port);
+    if (location.pathname === prefix || location.pathname.startsWith(`${prefix}/`)) return location.href;
+    return devServerURL(runId, port, location.pathname + location.search + location.hash);
+  };
   const reload = () => {
     setLoading(true);
     try {
-      frameRef.current.contentWindow.location.reload();
+      const location = current();
+      const href = previewURL(location);
+      if (location?.href === href) frameRef.current.contentWindow.location.reload();
+      else frameRef.current.contentWindow.location.replace(href);
     } catch {
       frameRef.current.src = src;
     }
   };
   const openWindow = () => {
-    const location = current();
-    const href = location && location.href !== "about:blank" ? location.href : src;
-    window.open(href, "_blank", "noopener");
+    window.open(previewURL(current()), "_blank", "noopener");
   };
   const button = (icon, label, onClick, extra = "") => (
     <button type="button" className={`agent-browser-btn${extra}`} title={label} aria-label={label} onClick={onClick}>
@@ -160,7 +176,10 @@ function DevServerFrame({ runId, port, path, onOpen, onScreencast, onAddElement 
           {onAddElement ? <AnnotateButton picking={pick.picking} onClick={pick.toggle} /> : null}
         </form>
         {button("preview-expand", "在新窗口打开", openWindow)}
-        {button("monitor", "切换到 Agent 浏览器画面", onScreencast)}
+        {button("monitor", uiText("切换到 Agent 浏览器画面", "Switch to Agent Browser"), () => {
+          const location = current();
+          onScreencast(tooLarge && port !== "file" && location ? devServerAddress(runId, port, location) : null);
+        })}
       </div>
       <div className="agent-browser-stage agent-browser-native">
         <iframe
@@ -172,6 +191,17 @@ function DevServerFrame({ runId, port, path, onOpen, onScreencast, onAddElement 
             setLoading(false);
             setLoads((n) => n + 1);
             const location = current();
+            // A failed script's text response never appears in the iframe.
+            const win = location && frameRef.current.contentWindow;
+            const resources = win?.performance?.getEntriesByType?.("resource");
+            const oversized = win?.__AGENTFLOW_DEV_SERVER__?.oversizedScript ||
+              resources?.some((entry) => entry.serverTiming?.some((metric) => metric.name === "af-preview-too-large"));
+            setTooLarge(!!oversized);
+            if (win && !oversized && port !== "file") {
+              win.addEventListener("af-preview-oversized-script", () => {
+                if (win.__AGENTFLOW_DEV_SERVER__?.oversizedScript) setTooLarge(true);
+              }, { once: true });
+            }
             if (location && document.activeElement !== addressRef.current)
               setAddress(devServerAddress(runId, port, location));
           }}
@@ -193,10 +223,12 @@ function DevServerFrame({ runId, port, path, onOpen, onScreencast, onAddElement 
       </div>
       <div className="agent-browser-foot">
         <span>{uiText("原生预览", "Browser preview")} · {port === "file" ? targetLabel : uiText(`端口 ${port}`, `Port ${port}`)}</span>
-        <small role="status">
-          {port === "file"
-            ? "页面在你的浏览器里直接渲染；文件改动后点刷新"
-            : "页面在你的浏览器里直接渲染；暂不支持热更新，代码改动后点刷新"}
+        <small role="status" data-tone={tooLarge ? "error" : undefined}>
+          {tooLarge
+            ? uiText("资源超过原生预览大小限制，请切换到 Agent 浏览器画面", "A resource exceeds the preview size limit. Switch to Agent Browser.")
+            : port === "file"
+              ? "页面在你的浏览器里直接渲染；文件改动后点刷新"
+              : "页面在你的浏览器里直接渲染；暂不支持热更新，代码改动后点刷新"}
         </small>
       </div>
     </div>

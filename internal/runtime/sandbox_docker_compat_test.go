@@ -96,7 +96,7 @@ func TestDockerLegacyWorkspace(t *testing.T) {
 		}
 	}
 	if !s.started || strings.Count(log, "network inspect ") != 1 || strings.Count(log, "inspect --type container ") != 3 ||
-		!strings.Contains(log, "start box\nrm -f box\ncreate ") || strings.Count(log, "start box\n") != 2 {
+		!strings.Contains(log, "start box\nrm -f -v box\ncreate ") || strings.Count(log, "start box\n") != 2 {
 		t.Fatalf("expected cleanup and a fresh resource check before restarting:\n%s", log)
 	}
 	gate := s.networkIsolatedRunArgs("gate", s.workspace, "image", false, "", CommandSpec{Argv: []string{"true"}})

@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"agentflow/internal/domain"
+	"agentflow/internal/observability"
 )
 
 // OpenRemoteSandbox creates a sandbox at an existing runner task workspace.
@@ -41,6 +42,10 @@ func ExecRunnerCommand(ctx context.Context, sandbox Sandbox, command CommandSpec
 func WithCommandEnvironment(command CommandSpec, values map[string]string) CommandSpec {
 	bound := command
 	bound.environment = mergeEnvironmentMaps(command.environment, values)
+	// Runner commands bypass managedSandbox.Exec, which is where bindCommand
+	// normally applies telemetry. Bind it here so prepared commands keep the
+	// run/node tags in every execution path.
+	bindRunnerTelemetryEnvironment(bound.environment, command)
 	return bindRunnerLoginLease(bound)
 }
 
@@ -48,7 +53,63 @@ func WithCommandEnvironment(command CommandSpec, values map[string]string) Comma
 // runner daemons that spawn a prepared remote command without a Sandbox.Exec
 // binding layer.
 func CommandEnvironment(command CommandSpec) map[string]string {
-	return mergeEnvironmentMaps(nil, command.environment)
+	env := mergeEnvironmentMaps(nil, command.environment)
+	bindRunnerTelemetryEnvironment(env, command)
+	if command.Telemetry != nil && strings.TrimSpace(env["OTEL_EXPORTER_OTLP_TRACES_ENDPOINT"]) == "" {
+		env["OTEL_EXPORTER_OTLP_TRACES_ENDPOINT"] = resolvedTracesEndpoint()
+	}
+	return env
+}
+
+// CommandEnvironmentForSandbox is CommandEnvironment for a command that will
+// run inside a sandbox whose profile environment is applied after the command
+// environment. An endpoint explicitly configured on the sandbox wins, so the
+// default is only added when neither the command nor the sandbox sets one.
+func CommandEnvironmentForSandbox(command CommandSpec, sandboxEnvironment map[string]string) map[string]string {
+	env := mergeEnvironmentMaps(nil, command.environment)
+	bindRunnerTelemetryEnvironment(env, command)
+	if command.Telemetry != nil && strings.TrimSpace(env["OTEL_EXPORTER_OTLP_TRACES_ENDPOINT"]) == "" &&
+		strings.TrimSpace(sandboxEnvironment["OTEL_EXPORTER_OTLP_TRACES_ENDPOINT"]) == "" {
+		env["OTEL_EXPORTER_OTLP_TRACES_ENDPOINT"] = resolvedTracesEndpoint()
+	}
+	return env
+}
+
+// bindRunnerTelemetryEnvironment binds telemetry fields for Runner commands
+// while preserving any endpoint already present in env. Endpoint resolution is
+// deferred until the sandbox and host environment layers are known.
+func bindRunnerTelemetryEnvironment(env map[string]string, command CommandSpec) {
+	if command.Telemetry == nil {
+		return
+	}
+	endpoint := strings.TrimSpace(env["OTEL_EXPORTER_OTLP_TRACES_ENDPOINT"])
+	bindTelemetryFields(env, command.Telemetry, command.Provider)
+	if endpoint != "" {
+		env["OTEL_EXPORTER_OTLP_TRACES_ENDPOINT"] = endpoint
+	}
+}
+
+func resolvedTracesEndpoint() string {
+	if endpoint := runnerExplicitTracesEndpoint(); endpoint != "" {
+		return endpoint
+	}
+	return observability.CollectorTracesURL()
+}
+
+// runnerExplicitTracesEndpoint returns the traces endpoint configured on the
+// Runner, if any. Precedence: AgentFlow-specific endpoint, explicit standard
+// OTLP endpoint inherited by the Runner process, then AGENTFLOW_OTEL_ENDPOINT.
+func runnerExplicitTracesEndpoint() string {
+	if v := strings.TrimSpace(os.Getenv("AGENTFLOW_OTEL_TRACES_ENDPOINT")); v != "" {
+		return v
+	}
+	if v := strings.TrimSpace(os.Getenv("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT")); v != "" {
+		return v
+	}
+	if base := strings.TrimSpace(os.Getenv("AGENTFLOW_OTEL_ENDPOINT")); base != "" {
+		return strings.TrimRight(base, "/") + "/v1/traces"
+	}
+	return ""
 }
 
 // WithSandboxCredentials binds only explicitly requested command credentials to

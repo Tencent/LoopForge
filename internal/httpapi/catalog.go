@@ -712,15 +712,20 @@ func (h *catalogHandlers) cloneAgentMCPServers(ids []string, projectID string, u
 			}
 			continue
 		}
-		source.ID = destinationMCPInstallID(h.repo, h.mcpInstallIDKey(), "clone-"+source.ID, "project", projectID)
-		if slices.Contains(out, source.ID) {
+		targetID := destinationMCPInstallID(h.repo, h.mcpInstallIDKey(), "clone-"+source.ID, "project", projectID)
+		if slices.Contains(out, targetID) {
 			continue
 		}
-		if _, exists := h.repo.MCPServer(source.ID); !exists {
-			source.ProjectID, source.OwnerUserID = projectID, 0
-			changes = append(changes, repo.MCPServerChange{Definition: source})
+		if _, exists := h.repo.MCPServer(targetID); !exists {
+			clone := source
+			clone.ID, clone.ProjectID, clone.OwnerUserID = targetID, projectID, 0
+			change := repo.MCPServerChange{Definition: clone}
+			if len(source.FileRefs) > 0 {
+				change.CopyFilesFrom = &source
+			}
+			changes = append(changes, change)
 		}
-		out = append(out, source.ID)
+		out = append(out, targetID)
 	}
 	if len(changes) > 0 {
 		if _, err := h.repo.SaveMCPServers(changes...); err != nil {
@@ -1475,8 +1480,8 @@ func (h *catalogHandlers) workflow(c *gin.Context) {
 			c.JSON(http.StatusConflict, map[string]string{"error": lang.Text("通用模板不可删除，平台管理员请直接保存修改", "Built-in templates cannot be deleted. Platform administrators can edit and save them directly.")})
 			return
 		}
-		for _, run := range h.repo.Runs() {
-			if run.WorkflowID == id && (run.Status == "running" || run.Status == "waiting") {
+		for _, run := range h.repo.ActiveWorkflowRuns(id) {
+			if run.Status == "running" || run.Status == "waiting" {
 				c.JSON(409, map[string]string{"error": lang.Text("该 LOOP 还有进行中的运行，请先终止后再删除", "This LOOP still has active runs. Stop them before deleting.")})
 				return
 			}

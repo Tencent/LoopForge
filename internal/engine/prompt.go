@@ -4,6 +4,7 @@ import (
 	"agentflow/internal/domain"
 	"agentflow/internal/locale"
 	"agentflow/internal/repo"
+	"agentflow/internal/textclip"
 	"fmt"
 	"strings"
 )
@@ -242,7 +243,7 @@ func hostedMRBlurb(st *repo.Store, run domain.Run) string {
 	clip := func(content string) string {
 		content = strings.TrimSpace(content)
 		if len(content) > 2500 {
-			return content[:2500] + "…"
+			return textclip.Prefix(content, 2500) + "…"
 		}
 		return content
 	}

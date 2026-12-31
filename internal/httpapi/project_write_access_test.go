@@ -6,6 +6,7 @@ import (
 	"agentflow/internal/preview"
 	"agentflow/internal/repo"
 	"agentflow/internal/runtime"
+	"agentflow/internal/tracker"
 	"bytes"
 	"encoding/json"
 	"fmt"
@@ -24,7 +25,8 @@ func TestProjectContentWritesRequireMembership(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(s.Close)
-	h := New(s, engine.New(s, runtime.NewManager(t.TempDir())), nil, "", "")
+	syncSvc := tracker.NewService()
+	h := New(s, engine.New(s, runtime.NewManager(t.TempDir())), syncSvc, "", "")
 	session := func(login string) *http.Cookie {
 		r := httptest.NewRequest("POST", "http://localhost/api/auth/register", bytes.NewBufferString(`{"login":"`+login+`","password":"secret1"}`))
 		r.Header.Set("Content-Type", "application/json")
@@ -305,6 +307,41 @@ func TestProjectContentWritesRequireMembership(t *testing.T) {
 	if code := call(other, "PUT", "/api/sync/config", `{}`); code != 403 {
 		t.Fatalf("non-admin sync config: %d", code)
 	}
+	t.Run("project auto sync and manual sync follow project scope", func(t *testing.T) {
+		if code := call(owner, "PUT", "/api/projects", `{"id":"p1","name":"P1","autoSyncEnabled":true}`); code != 200 {
+			t.Fatalf("owner enable project auto-sync: %d", code)
+		}
+		if saved, _ := s.Project("p1"); !saved.AutoSyncEnabled {
+			t.Fatalf("project auto-sync not saved: %+v", saved)
+		}
+		// Project settings forms that omit the switch must not clear it.
+		if code := call(owner, "PUT", "/api/projects", `{"id":"p1","name":"P1"}`); code != 200 {
+			t.Fatalf("owner save project without auto-sync field: %d", code)
+		}
+		if saved, _ := s.Project("p1"); !saved.AutoSyncEnabled {
+			t.Fatalf("omitted auto-sync field cleared the setting: %+v", saved)
+		}
+		for name, cookie := range map[string]*http.Cookie{"other": other, "viewer": viewer} {
+			if code := call(cookie, "POST", "/api/sync/now?projectId=p1", `{}`); code != http.StatusForbidden {
+				t.Fatalf("%s scoped sync: want 403, got %d", name, code)
+			}
+		}
+		if code := call(member, "POST", "/api/sync/now?projectId=p1", `{}`); code != 200 {
+			t.Fatalf("member scoped sync: %d", code)
+		}
+		for deadline := time.Now().Add(2 * time.Second); syncSvc.IsSyncing() && time.Now().Before(deadline); {
+			time.Sleep(10 * time.Millisecond)
+		}
+		if code := call(member, "POST", "/api/sync/now", `{}`); code != http.StatusForbidden {
+			t.Fatalf("project member global sync: want 403, got %d", code)
+		}
+		if code := call(other, "GET", "/api/sync/logs?projectId=p1", ""); code != http.StatusForbidden {
+			t.Fatalf("non-member project sync logs: want 403, got %d", code)
+		}
+		if code := call(member, "GET", "/api/sync/logs?projectId=p1", ""); code != 200 {
+			t.Fatalf("member project sync logs: %d", code)
+		}
+	})
 	if code := call(other, "POST", "/api/mcp-servers/custom", `{"scope":"project","projectId":"p1","server":{"id":"m1","name":"M","transport":"http","url":"https://example.com/mcp"}}`); code != 403 {
 		t.Fatalf("non-member install project MCP: %d", code)
 	}

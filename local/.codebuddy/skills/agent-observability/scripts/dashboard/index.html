@@ -441,7 +441,11 @@ footer.note code{font-family:"IBM Plex Mono",monospace; background:var(--surface
   function renderReminders(){
     var d = sliced();
     var totalCost = d.reduce(function(a,x){return a+x.cost;},0);
-    var totalInput = d.reduce(function(a,x){return a+x.input;},0);
+    var totalInput = d.reduce(function(a,x){
+      // 旧快照没有逐条归一后的提示词总量，按当日缓存读取和输入估算。
+      var prompt = x.promptTokens == null ? (x.cache > x.input ? x.input + x.cache : x.input) : x.promptTokens;
+      return a + prompt;
+    },0);
     var totalCache = d.reduce(function(a,x){return a+x.cache;},0);
     var cacheRate = totalInput ? (totalCache/totalInput*100) : 0;
     var budget = 40;
@@ -456,7 +460,7 @@ footer.note code{font-family:"IBM Plex Mono",monospace; background:var(--surface
     items.push({
       level: cacheRate < 30 ? "warn" : "good",
       label: "Prompt Cache 命中",
-      text: "cache_read 占 input 的 <b>"+cacheRate.toFixed(0)+"%</b>"+(cacheRate<30 ? "，偏低，可能是 system prompt 频繁变化导致缓存失效，白花了 input 成本。" : "，处于正常区间。")
+      text: "缓存读取约占总输入的 <b>"+cacheRate.toFixed(0)+"%</b>"+(cacheRate<30 ? "，偏低，可能是 system prompt 频繁变化导致缓存失效，白花了 input 成本。" : "，处于正常区间。")
     });
     var unusedCount = NEVER_USED.length;
     items.push({

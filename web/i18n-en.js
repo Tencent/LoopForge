@@ -2655,12 +2655,15 @@ Object.assign(window.LF_I18N_EN, {
   "TAPD 链接或分享文本": "TAPD link or shared text",
   "【工作项标题】\nhttps://www.tapd.cn/tapd_fe/…/story/detail/…": "[Work item title]\nhttps://www.tapd.cn/tapd_fe/…/story/detail/…",
   "继续开发分支（可选）": "Continue a branch (optional)",
+  "基线分支（可选）": "Base branch (optional)",
+  "从基线新建工作分支，MR 默认提回同一基线。每个仓库与「继续开发分支」二选一。": "Create a work branch from the selected base and target that base in the merge request. For each repository, choose a base branch or continue an existing branch.",
   "留空从配置主分支新建工作分支；填写时直接继续该已有分支，不新建。": "Leave empty to create a working branch from the configured default branch. If you fill one in, work continues on that branch and no new branch is created.",
   "复制会创建可独立编辑的项目草稿。直接运行使用平台当前版本。": "Copying creates a project draft you can edit on its own. Running directly uses the platform's current version.",
   "核对后运行": "Review and run",
   "关联 TAPD ID（可选，仅统计）": "Linked TAPD ID (optional, for counts only)",
   "不填写也会按平台需求统计": "Leave empty and it still counts as a platform requirement",
   "不会自动同步或回写 TAPD；以后可以补填或清空。": "It is not synced or written back to TAPD. You can fill it in or clear it later.",
+  "默认全选；可调整本次需求涉及的仓库。": "All repositories are selected by default. Adjust the selection for this requirement.",
   "默认全选；可调整本次需求涉及的仓库。留空时各仓库从配置主分支新建工作分支。": "All are selected by default. Adjust the repositories this requirement touches. If a branch is left empty, each repository gets a new working branch from its configured default branch.",
   "添加代码仓库": "Add a repository",
   "请输入有效的 Git HTTP(S) 地址或 Git SSH 克隆地址。": "Enter a valid Git HTTP(S) URL or Git SSH clone URL.",
@@ -2746,7 +2749,7 @@ Object.assign(window.LF_I18N_EN, {
   "最后一步：由原聊天发送者确认": "Last step: the person who started the chat confirms",
   "复制下面的指令，发回提供绑定链接的 Bot。群聊请 @Bot，也可以在同一 Bot 的单聊里发送。": "Copy the command below and send it back to the bot that gave you the link. In a group, @ the bot. You can also send it in a direct chat with the same bot.",
   "复制确认指令": "Copy confirmation command",
-  "请选中上方指令复制": "Select the command above and copy it",
+  "请手动复制上方已选中的指令": "The command above is selected. Copy it manually.",
   "将关联到": "This will link to",
   "请勿转发确认码。": "Don't forward the confirmation code.",
   "等待聊天中的确认，页面会自动更新…": "Waiting for confirmation in the chat. This page updates on its own…",
@@ -6204,3 +6207,20 @@ window.LF_I18N_PRODUCT_ONLY = {
   "，需要有权限的成员确认": true,
   "，默认 10 条顶层 LOOP，平台管理员可在「执行机器」调整。个人和共享机器按各自上限计数。": true
 };
+
+Object.assign(window.LF_I18N_EN,{
+  "当前项目已绑定的仓库与 TAPD 配置":"repositories and TAPD settings bound to this project",
+  "拉取。立即同步和自动同步只作用于当前项目；平台的连接地址与同步间隔由平台管理员在「平台管理 → 外部同步」配置。":". Sync now and auto-sync apply only to this project; platform connection addresses and the sync interval are configured by platform administrators under Platform → External sync.",
+  "为本项目启用自动同步":"Enable auto-sync for this project",
+  "保存项目同步配置":"Save project sync settings"
+});
+
+Object.assign(window.LF_I18N_EN,{
+  "系统轻量隔离直接使用执行机器上已安装的语言和工具，系统目录只读，默认可写的只有工作区等固定目录。需要的设置（如 JAVA_HOME、代理）写进下面的环境变量。仓库从执行机器的仓库缓存共享克隆，不重复下载。": "Lightweight system isolation uses the languages and tools installed on the execution machine. System directories are read-only, and by default only the workspace and a few fixed directories are writable. Put settings such as JAVA_HOME or a proxy in the environment variables below. Repositories are shared clones of the execution machine's repository cache, so they are not downloaded again.",
+  "额外可写目录": "Extra writable directories",
+  "每行一个执行机器上的绝对路径，追加到下面列出的默认可写目录之后。放开的目录里 Agent 写入不受限制，请只填写确实需要写入的目录。": "One absolute path on the execution machine per line, added to the default writable directories listed below. The Agent can write anywhere inside these directories without restriction, so list only the directories it really needs to write.",
+  "默认可写目录": "Default writable directories",
+  "本次运行的工作区": "The workspace of this run",
+  "仅 macOS": "macOS only",
+  "默认，不可修改": "Default, cannot be changed"
+});

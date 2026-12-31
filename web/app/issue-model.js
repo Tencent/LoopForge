@@ -357,9 +357,29 @@ function issueOutcome(i){
   if(issueWithoutSOP(i))return{key:'idle',short:'未开始',title:'尚未开始',body:'这条需求不使用 LOOP，在对话里澄清需求、直接改代码；定时任务不会自动认领它。'};
   return{key:'idle',short:'未开始',title:'尚未执行',body:'触发后会按 LOOP 执行。未绑定仓库时会先确认绑定。'};
 }
-function issueIdForRun(runId){
-  const run=(state.data.runs||[]).find(r=>r.id===runId)||(state.activeRun?.id===runId?state.activeRun:null);
-  return run?.executionContext?.issueId||(state.data.tasks||[]).find(t=>t.runId===runId)?.issueId||null
+// A nested LOOP can inherit the issue id without owning a task. Keep the
+// nearest issue, but continue to its dispatch task for the approval list.
+function runIssueLink(runId,current,index){
+  const seen=new Set();
+  let issueId=null,projectId='';
+  while(runId&&!seen.has(runId)){
+    seen.add(runId);
+    const run=current?.id===runId?current:
+      (index?index.runs.get(runId):(state.data.runs||[]).find(r=>r.id===runId))||
+      (state.activeRun?.id===runId?state.activeRun:null);
+    const ctx=run?.executionContext;
+    if(ctx?.projectId&&projectId&&ctx.projectId!==projectId)break;
+    projectId=projectId||ctx?.projectId;
+    issueId=issueId||ctx?.issueId;
+    if(issueId&&!index)break;
+    const task=index?index.tasks.get(runId):(state.data.tasks||[]).find(t=>t.runId===runId);
+    if(task?.issueId)return {issueId:issueId||task.issueId,task};
+    runId=ctx?.parentRunId;
+  }
+  return {issueId:issueId||null};
+}
+function issueIdForRun(runId,run){
+  return runIssueLink(runId,run).issueId;
 }
 function gongfengIssueClosed(i){
   return String(i?.source||'').toLowerCase()==='gongfeng' && String(i?.externalRef?.externalState||'').toLowerCase()==='closed';

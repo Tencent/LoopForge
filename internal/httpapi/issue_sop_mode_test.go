@@ -52,6 +52,7 @@ func TestRequirementWithoutSOP(t *testing.T) {
 		t.Fatalf("scheduled LOOPs must not claim a no-LOOP requirement: %v", err)
 	}
 	requestJSON[map[string]any](t, h, http.MethodPost, "/api/issues/"+created.ID+"/dispatch", map[string]any{}, http.StatusBadRequest)
+	setTestDispatchRepository(t, st, "sop-mode")
 	if _, err := dispatchIssue(d, dispatchRequest{IssueID: created.ID, WorkflowID: "sop-mode-missing"}); err == nil {
 		t.Fatal("a missing LOOP started")
 	}
@@ -94,6 +95,7 @@ func TestRequirementBackToSOPRejoinsScheduledClaims(t *testing.T) {
 	if err := st.PutProject(domain.Project{ID: "sop-back", Name: "LOOP back", OwnerID: 1, WorkflowID: "sop-back-flow"}); err != nil {
 		t.Fatal(err)
 	}
+	setTestDispatchRepository(t, st, "sop-back")
 	e := engine.New(st, runtime.NewManager(filepath.Join(t.TempDir(), "workspaces")))
 	h := New(st, e, tracker.NewService(), "", "")
 

@@ -2559,6 +2559,7 @@ paths:
     post:
       tags: [Issues, Tasks]
       operationId: dispatchIssue
+      description: Dispatch a LOOP for an issue. The issue's bound repositories take precedence over the project's default repository. If neither is set, returns 409 with code `issue_dispatch_repository_required` without creating a Task or Run.
       requestBody:
         content:
           application/json:
@@ -2589,7 +2590,7 @@ paths:
     post:
       tags: [Issues, Runs]
       operationId: preflightIssueDispatch
-      description: Check the selected LOOP, effective repositories, and execution requirements for an issue without creating a task or run.
+      description: Check the selected LOOP, effective repositories, and execution requirements for an issue without creating a task or run. If neither the issue nor the project supplies a repository, the preflight response reports this in its `blocker` field.
       requestBody:
         content:
           application/json:
@@ -3545,9 +3546,64 @@ paths:
     get:
       tags: [Runs]
       operationId: listRuns
+      parameters:
+        - name: projectId
+          in: query
+          required: false
+          schema: {type: string}
+          description: Only runs attributed to this project are returned.
+        - name: workflowId
+          in: query
+          required: false
+          schema: {type: string}
+          description: Filter by LOOP workflow ID.
+        - name: ids
+          in: query
+          required: false
+          schema: {type: string}
+          description: Filter by comma-separated run IDs before pagination.
+        - name: status
+          in: query
+          required: false
+          schema: {type: string}
+          description: Filter by run status. Comma-separated values are OR-matched.
+        - name: from
+          in: query
+          required: false
+          schema: {type: string, format: date-time}
+          description: Include runs created at or after this RFC3339 timestamp.
+        - name: to
+          in: query
+          required: false
+          schema: {type: string, format: date-time}
+          description: Include runs created at or before this RFC3339 timestamp.
+        - name: responsible
+          in: query
+          required: false
+          schema: {type: string, enum: [me]}
+          description: When set to me, only runs the current user is responsible for are returned.
+        - name: limit
+          in: query
+          required: false
+          schema: {type: integer, minimum: 1, maximum: 200}
+          description: When omitted, the response is Run[]. When set, the response is a page object and limit is capped at 200.
+        - name: offset
+          in: query
+          required: false
+          schema: {type: integer, minimum: 0}
       responses:
         "200":
-          $ref: "#/components/responses/RunList"
+          description: Run list, or a page when limit is set
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - type: array
+                    items:
+                      $ref: "#/components/schemas/Run"
+                  - $ref: "#/components/schemas/RunListPage"
+        "400":
+          $ref: "#/components/responses/BadRequest"
         "401":
           $ref: "#/components/responses/Unauthorized"
     post:
@@ -4318,6 +4374,23 @@ paths:
     post:
       tags: [Sync]
       operationId: startSync
+      parameters:
+        - name: projectId
+          in: query
+          required: false
+          description: Pull only this project. Omit to pull every project (platform administrators only).
+          schema:
+            type: string
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                projectId:
+                  type: string
+                  description: Same as the projectId query parameter.
       responses:
         "200":
           description: Sync accepted
@@ -4331,12 +4404,27 @@ paths:
                     type: string
                   syncing:
                     type: boolean
+                  projectId:
+                    type: string
         "401":
           $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
   /api/sync/logs:
     get:
       tags: [Sync]
       operationId: listSyncLogs
+      parameters:
+        - name: projectId
+          in: query
+          required: false
+          description: Only return logs for this project. Requires project read access.
+          schema:
+            type: string
       responses:
         "200":
           description: Sync logs
@@ -4348,10 +4436,19 @@ paths:
                   $ref: "#/components/schemas/SyncLog"
         "401":
           $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
   /api/sync/status:
     get:
       tags: [Sync]
       operationId: getSyncStatus
+      parameters:
+        - name: projectId
+          in: query
+          required: false
+          description: Only return logs for this project. Requires project read access.
+          schema:
+            type: string
       responses:
         "200":
           description: Sync status, config, and recent logs
@@ -4371,6 +4468,8 @@ paths:
                       $ref: "#/components/schemas/SyncLog"
         "401":
           $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
   /api/sync/create:
     post:
       tags: [Sync, Issues]
@@ -5215,6 +5314,8 @@ components:
       content:
         application/json:
           schema:
+            type: object
+            description: Supply the issue fields as a nested JSON object.
             allOf:
               - $ref: "#/components/schemas/Issue"
               - type: object
@@ -5624,6 +5725,10 @@ components:
         memoryMiB: {type: integer, format: int64, minimum: 0, maximum: 8796093022207, description: "Docker memory limit in MiB. 0 or omitted inherits machine settings, and the minimum configured limit is 6."}
         storageMiB: {type: integer, format: int64, minimum: 0, maximum: 8796093022207, description: "Docker writable layer limit in MiB. 0 or omitted inherits machine settings. Skipped if the Docker storage backend lacks quota support."}
         environment: {type: object, additionalProperties: {type: string}, description: Variables added to every command; a native sandbox keeps the execution machine's PATH unless this sets one}
+        nativeWritablePaths:
+          type: array
+          items: {type: string}
+          description: "driver=native only. Extra absolute directories on the execution machine the sandbox may write, besides the run workspace, temporary directories and the conversation HOME. Blank and duplicate entries are dropped; other drivers discard the field. A Linux directory must exist or the sandbox fails to start. Older Runners ignore the field."
     APIToken:
       type: object
       required: [id, userId, name, prefix, createdAt]
@@ -5771,6 +5876,9 @@ components:
           type: string
         tapdIterationId:
           type: string
+        autoSyncEnabled:
+          type: boolean
+          description: Include this project's repositories and TAPD pool in the periodic external pull. The interval is platform-wide.
         createdAt:
           type: string
           format: date-time
@@ -5996,6 +6104,22 @@ components:
           type: string
           maxLength: 2000
           description: Optional repository naming instructions for AI mode.
+    RunListPage:
+      type: object
+      required: [items, total, offset, limit, hasMore]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/Run"
+        total:
+          type: integer
+        offset:
+          type: integer
+        limit:
+          type: integer
+        hasMore:
+          type: boolean
     IssueListPage:
       type: object
       required: [items, total, offset, limit, hasMore]
@@ -6371,6 +6495,9 @@ components:
           enum: [draft, published, archived]
         owner:
           type: string
+        projectId:
+          type: string
+          description: Set the owning project when creating a project LOOP. Updates that omit this field keep the saved project. Generic templates are independent of projects.
         sourceProjectName:
           type: string
           readOnly: true
@@ -6880,6 +7007,7 @@ components:
           $ref: "#/components/schemas/OpenObject"
     SyncConfig:
       type: object
+      description: Platform-level external sync settings. Each project's auto-sync switch lives on Project.autoSyncEnabled.
       properties:
         playbookSeedRev:
           type: integer
@@ -6893,8 +7021,6 @@ components:
           type: string
         tapdMcpUrl:
           type: string
-        autoSyncEnabled:
-          type: boolean
         autoSyncIntervalSec:
           type: integer
         lastSyncAt:

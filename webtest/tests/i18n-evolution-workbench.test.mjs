@@ -182,7 +182,12 @@ test('English LOOP detail, canary table and change tab leave no Chinese product 
   const detail = await copy();
   assert.deepEqual(leftovers, []);
   assert.equal(detail.querySelector('#evoSopDetailTitle').textContent, 'Bug fixer');
-  assert.match(detail.querySelector('.evo-sop-ver').textContent, /^v3 live$/);
+  assert.equal(detail.querySelector('.evo-sop-ver').textContent, 'v3 Current version');
+  assert.equal(detail.querySelector('[data-evo-sop-scope="versions"]').textContent, 'Version history');
+  const versionRows = [...detail.querySelectorAll('.evo-sop-data-table tbody tr')];
+  assert.deepEqual(versionRows.map(row => [
+    row.querySelector('.mono').textContent, row.textContent.includes('Current version'),
+  ]), [['v3', true], ['v2', false]]);
   assert.equal(detail.querySelector('[data-evo-sop-back]').textContent, '‹ Back to LOOPs');
   assert.equal(detail.querySelector('[data-evo-sop-assert-open]').textContent, 'Result checks · Not set');
   assert.equal(detail.querySelector('[data-evo-sop-assert-open]').getAttribute('title'), 'No result checks by default (manual publish only). Click to add one in a sentence.');

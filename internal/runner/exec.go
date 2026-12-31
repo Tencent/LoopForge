@@ -2,6 +2,7 @@ package runner
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -17,6 +18,7 @@ import (
 
 	"agentflow/internal/domain"
 	flowruntime "agentflow/internal/runtime"
+	"agentflow/internal/textclip"
 )
 
 const (
@@ -40,9 +42,74 @@ type eventBatcher struct {
 	seq          int64
 	size         int
 	buf          []domain.RunnerTaskEvent
-	tail         []string
+	tail         runnerOutputTail
+	sender       sync.Mutex
 	observer     *flowruntime.ProtocolObserver
 	lastActivity time.Time
+}
+
+func watchTaskGate(ctx context.Context, task domain.RunnerTask, workspace string) <-chan flowruntime.AgentStop {
+	if task.Invocation == nil {
+		return nil
+	}
+	return flowruntime.WatchAgentGate(ctx, workspace, task.Invocation.GateResultPath)
+}
+
+// taskCompletion is owned by the task select loop. Both process drivers
+// must resolve a queued deadline the same way, regardless of select order.
+type taskCompletion struct {
+	gate      <-chan flowruntime.AgentStop
+	drain     <-chan struct{}
+	reclaimed bool
+	gateErr   error
+}
+
+func (c *taskCompletion) observeStop(b *eventBatcher, reason *flowruntime.AgentStop) {
+	// A timeout already sent by WatchAgentGate wins over a simultaneous
+	// protocol drain. Never wait for a future timeout after process exit.
+	if reason == nil {
+		reason = flowruntime.PendingAgentStop(c.gate)
+	}
+	c.gate, c.drain = nil, nil
+	if reason != nil {
+		reason.Report(b.addObservation)
+		c.gateErr = reason.Err
+	}
+}
+
+func (c *taskCompletion) requestStop(b *eventBatcher, reason *flowruntime.AgentStop, interrupted bool, stop func() bool) {
+	if interrupted {
+		c.gate, c.drain = nil, nil
+		return
+	}
+	c.observeStop(b, reason)
+	// The exit may already be ready even when select chose the gate or
+	// drain. Only suppress a process error if the driver initiated a stop.
+	stopped := stop()
+	c.reclaimed = stopped && c.gateErr == nil
+}
+
+func (c *taskCompletion) processError(b *eventBatcher, err error, interrupted bool) error {
+	if !interrupted && c.gate != nil {
+		// The process exited on its own. A pending successful gate did not
+		// cause the exit, so it cannot mask an unrelated process failure.
+		c.observeStop(b, nil)
+	}
+	if c.gateErr != nil {
+		return c.gateErr
+	}
+	return b.protocolProcessError(err, c.reclaimed)
+}
+
+func cancelSandboxProcess(processDone <-chan struct{}, cancel context.CancelFunc) bool {
+	select {
+	case <-processDone:
+		// A late cancel would also make a completed Docker task look unconfirmed.
+		return false
+	default:
+		cancel()
+		return true
+	}
 }
 
 // executeSandboxProcess runs a prepared command through a sandbox created on
@@ -60,12 +127,13 @@ func (d *Daemon) executeSandboxProcess(ctx context.Context, task domain.RunnerTa
 	}
 	execCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	drainDeadline := batcher.observer.SOPDrainDeadline(execCtx)
-	type outcome struct {
+	completion := taskCompletion{drain: batcher.observer.SOPDrainDeadline(execCtx), gate: watchTaskGate(execCtx, task, sandbox.Workspace())}
+	var completed struct {
 		output, dockerExit string
 		err                error
 	}
-	done := make(chan outcome, 1)
+	processDone := make(chan struct{})
+	stop := func() bool { return cancelSandboxProcess(processDone, cancel) }
 	sink := func(event domain.TelemetryEvent) {
 		if event.Name == "process.stdout" {
 			batcher.addLine("stdout", event.Message)
@@ -77,8 +145,8 @@ func (d *Daemon) executeSandboxProcess(ctx context.Context, task domain.RunnerTa
 		}
 	}
 	go func() {
-		output, dockerExit, err := flowruntime.ExecRunnerCommand(execCtx, sandbox, command, sink)
-		done <- outcome{output: output, dockerExit: dockerExit, err: err}
+		completed.output, completed.dockerExit, completed.err = flowruntime.ExecRunnerCommand(execCtx, sandbox, command, sink)
+		close(processDone) // Publish the result without consuming it when checking for a late stop.
 	}()
 	renewTicker := time.NewTicker(leaseRenewInterval)
 	defer renewTicker.Stop()
@@ -88,7 +156,6 @@ func (d *Daemon) executeSandboxProcess(ctx context.Context, task domain.RunnerTa
 	flushTicker := time.NewTicker(eventFlushInterval)
 	defer flushTicker.Stop()
 	canceled := false
-	stoppedAfterDrain := false
 	stalledOut := false
 	stallTimeout := flowruntime.SOPNodeStallTimeout()
 	batcher.touchActivity()
@@ -99,12 +166,12 @@ func (d *Daemon) executeSandboxProcess(ctx context.Context, task domain.RunnerTa
 			ctxDone = nil
 			canceled = true
 			cancel()
-		case <-drainDeadline:
-			drainDeadline = nil
-			stoppedAfterDrain = true
-			cancel()
-		case completed := <-done:
-			err := batcher.protocolProcessError(completed.err, stoppedAfterDrain)
+		case reason := <-completion.gate:
+			completion.requestStop(batcher, &reason, canceled || stalledOut, stop)
+		case <-completion.drain:
+			completion.requestStop(batcher, nil, canceled || stalledOut, stop)
+		case <-processDone:
+			err := completion.processError(batcher, completed.err, canceled || stalledOut)
 			if execCtx.Err() != nil && runnerTaskSandboxDriver(task) == "docker" && completed.dockerExit == "" {
 				completed.dockerExit = domain.RunnerDockerExitUnconfirmed
 			}
@@ -113,7 +180,7 @@ func (d *Daemon) executeSandboxProcess(ctx context.Context, task domain.RunnerTa
 				err = errors.New("无法确认 Docker 任务已退出，请在执行机器核实后重试")
 			}
 			batcher.finalizeProtocol(err == nil)
-			batcher.flush(context.Background())
+			batcher.flushFinal(ctx)
 			result := execResult{result: batcher.taskResult(completed.output), dockerExit: completed.dockerExit}
 			if result.dockerExit == domain.RunnerDockerExitUnconfirmed {
 				result.status, result.errMsg = domain.RunnerTaskFailed, err.Error()
@@ -139,8 +206,8 @@ func (d *Daemon) executeSandboxProcess(ctx context.Context, task domain.RunnerTa
 			}
 			return result
 		case <-flushTicker.C:
-			batcher.flush(ctx)
-			if stallTimeout > 0 && !canceled && !stalledOut && batcher.idleFor() >= stallTimeout {
+			batcher.flushAsync(ctx)
+			if stallTimeout > 0 && !canceled && !completion.reclaimed && completion.gateErr == nil && !stalledOut && batcher.idleFor() >= stallTimeout {
 				stalledOut = true
 				batcher.addLine("system", fmt.Sprintf("executor produced no output for %s; stopping stalled process", stallTimeout))
 				cancel()
@@ -177,10 +244,7 @@ func (d *Daemon) executeSandboxProcess(ctx context.Context, task domain.RunnerTa
 }
 
 func tailString(value string, limit int) string {
-	if len(value) <= limit {
-		return value
-	}
-	return value[len(value)-limit:]
+	return textclip.Suffix(value, limit)
 }
 
 func newEventBatcher(task domain.RunnerTask, client *Client) *eventBatcher {
@@ -214,7 +278,7 @@ func (b *eventBatcher) add(typ, data string) {
 	b.buf = append(b.buf, domain.RunnerTaskEvent{Seq: b.seq, Type: typ, Data: data, Ts: time.Now().UTC()})
 	b.size += len(data)
 	if typ == "stdout" {
-		b.tail = append(b.tail, data)
+		b.tail.add(data)
 	}
 }
 
@@ -265,37 +329,6 @@ func (b *eventBatcher) protocolProcessError(err error, stoppedAfterDrain bool) e
 	return err
 }
 
-func (b *eventBatcher) flush(ctx context.Context) {
-	b.mu.Lock()
-	pending := b.buf
-	b.buf = nil
-	b.size = 0
-	b.mu.Unlock()
-	if len(pending) == 0 {
-		return
-	}
-	if err := b.client.SendEvents(ctx, b.taskID, pending); err != nil {
-		// Re-queue for the next batch; seq keys make the retry idempotent.
-		b.mu.Lock()
-		b.buf = append(pending, b.buf...)
-		b.size = 0
-		for _, ev := range b.buf {
-			b.size += len(ev.Data)
-		}
-		b.mu.Unlock()
-	}
-}
-
-func (b *eventBatcher) result() string {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	joined := strings.Join(b.tail, "\n")
-	if len(joined) > resultTailBytes {
-		joined = joined[len(joined)-resultTailBytes:]
-	}
-	return joined
-}
-
 func (b *eventBatcher) visibleOutput() string {
 	if b == nil || b.observer == nil {
 		return ""
@@ -311,7 +344,7 @@ func (b *eventBatcher) taskResult(rawFallback string) string {
 		if len(text) <= resultTailBytes {
 			return text
 		}
-		return text[:resultTailBytes] + fmt.Sprintf("\n… [output truncated, %d bytes]", len(text))
+		return textclip.Prefix(text, resultTailBytes) + fmt.Sprintf("\n… [output truncated, %d bytes]", len(text))
 	}
 	return tailString(rawFallback, resultTailBytes)
 }
@@ -385,6 +418,9 @@ func (d *Daemon) executeHostCommand(ctx context.Context, task domain.RunnerTask,
 	// after the main executor process exits (e.g. a detached child/hook/MCP
 	// process that kept the pipe open).
 	cmd.WaitDelay = time.Second
+	drainCtx, stopDrain := context.WithCancel(ctx)
+	defer stopDrain()
+	completion := taskCompletion{gate: watchTaskGate(drainCtx, task, dir)}
 	if err := cmd.Start(); err != nil {
 		return execResult{status: domain.RunnerTaskFailed, errMsg: fmt.Sprintf("spawn %s: %v", argv[0], err)}
 	}
@@ -394,6 +430,7 @@ func (d *Daemon) executeHostCommand(ctx context.Context, task domain.RunnerTask,
 	// One goroutine owns Wait, including cancellation and early control failures.
 	// Closing processDone publishes processErr after output writers are flushed.
 	processDone := make(chan struct{})
+	stop := func() bool { return terminateProcessGroup(cmd, processDone) }
 	var processErr error
 	go func() {
 		processErr = cmd.Wait()
@@ -421,11 +458,8 @@ func (d *Daemon) executeHostCommand(ctx context.Context, task domain.RunnerTask,
 	flushTicker := time.NewTicker(eventFlushInterval)
 	defer flushTicker.Stop()
 
-	drainCtx, stopDrain := context.WithCancel(ctx)
-	defer stopDrain()
-	drainDeadline := batcher.observer.SOPDrainDeadline(drainCtx)
+	completion.drain = batcher.observer.SOPDrainDeadline(drainCtx)
 	canceled := false
-	stoppedAfterDrain := false
 	stalledOut := false
 	stallTimeout := flowruntime.SOPNodeStallTimeout()
 	batcher.touchActivity()
@@ -438,15 +472,13 @@ func (d *Daemon) executeHostCommand(ctx context.Context, task domain.RunnerTask,
 				canceled = true
 				terminateProcessGroup(cmd, processDone)
 			}
-		case <-drainDeadline:
-			drainDeadline = nil
-			if !canceled {
-				stoppedAfterDrain = true
-				terminateProcessGroup(cmd, processDone)
-			}
+		case reason := <-completion.gate:
+			completion.requestStop(batcher, &reason, canceled || stalledOut, stop)
+		case <-completion.drain:
+			completion.requestStop(batcher, nil, canceled || stalledOut, stop)
 		case <-processDone:
-			err := batcher.protocolProcessError(processErr, stoppedAfterDrain)
-			canceled = canceled || (stoppedAfterDrain && ctx.Err() != nil)
+			err := completion.processError(batcher, processErr, canceled || stalledOut)
+			canceled = canceled || ctx.Err() != nil
 			if canceled {
 				err = nil
 			}
@@ -457,7 +489,7 @@ func (d *Daemon) executeHostCommand(ctx context.Context, task domain.RunnerTask,
 			}
 			batcher.addObservation(domain.TelemetryEvent{Category: "process", Name: "process.finished", Phase: "finish", Level: level, Message: fmt.Sprintf("executor exited %d", code), Attributes: map[string]any{"exitCode": code}})
 			batcher.finalizeProtocol(err == nil && !stalledOut)
-			batcher.flush(context.Background())
+			batcher.flushFinal(ctx)
 			result := execResult{result: batcher.taskResult(batcher.result())}
 			if stalledOut {
 				result.status = domain.RunnerTaskFailed
@@ -479,8 +511,8 @@ func (d *Daemon) executeHostCommand(ctx context.Context, task domain.RunnerTask,
 			}
 			return result
 		case <-flushTicker.C:
-			batcher.flush(ctx)
-			if stallTimeout > 0 && !canceled && !stalledOut && batcher.idleFor() >= stallTimeout {
+			batcher.flushAsync(ctx)
+			if stallTimeout > 0 && !canceled && !completion.reclaimed && completion.gateErr == nil && !stalledOut && batcher.idleFor() >= stallTimeout {
 				stalledOut = true
 				batcher.addLine("system", fmt.Sprintf("executor produced no output for %s; stopping stalled process", stallTimeout))
 				terminateProcessGroup(cmd, processDone)
@@ -541,29 +573,23 @@ func newLineStreamWriter(typ string, batcher *eventBatcher) *lineStreamWriter {
 func (w *lineStreamWriter) Write(p []byte) (int, error) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	w.pending = append(w.pending, p...)
+	n := len(p)
 	for {
-		idx := -1
-		for i, b := range w.pending {
-			if b == '\n' {
-				idx = i
-				break
-			}
+		i := bytes.IndexByte(p, '\n')
+		if i < 0 {
+			break
 		}
-		if idx >= 0 {
-			line := strings.TrimSuffix(string(w.pending[:idx]), "\r")
-			w.pending = append(w.pending[:0], w.pending[idx+1:]...)
-			w.batcher.addLine(w.typ, line)
-			continue
-		}
-		if len(w.pending) >= maxStreamLineBytes {
-			line := string(w.pending)
-			w.pending = w.pending[:0]
-			w.batcher.addLine(w.typ, line)
-		}
-		break
+		w.pending = append(w.pending, p[:i]...)
+		w.batcher.addLine(w.typ, strings.TrimSuffix(string(w.pending), "\r"))
+		w.pending = w.pending[:0]
+		p = p[i+1:]
 	}
-	return len(p), nil
+	w.pending = append(w.pending, p...)
+	if len(w.pending) >= maxStreamLineBytes {
+		w.batcher.addLine(w.typ, string(w.pending))
+		w.pending = w.pending[:0]
+	}
+	return n, nil
 }
 
 func (w *lineStreamWriter) Flush() {
@@ -631,30 +657,32 @@ func setProcessGroup(cmd *exec.Cmd) {
 }
 
 // terminateProcessGroup sends SIGTERM to the whole group, waits a grace
-// period, then escalates to SIGKILL.
+// period, then escalates to SIGKILL. It reports whether a signal was sent.
 // processDone belongs to the single Wait caller; termination must not reap it.
-func terminateProcessGroup(cmd *exec.Cmd, processDone <-chan struct{}) {
+func terminateProcessGroup(cmd *exec.Cmd, processDone <-chan struct{}) bool {
 	select {
 	case <-processDone:
-		return
+		return false
 	default:
 	}
 	if cmd.Process == nil {
-		return
+		return false
 	}
 	if runtime.GOOS == "windows" {
-		_ = cmd.Process.Kill()
-		return
+		return cmd.Process.Kill() == nil
 	}
 	pgid := -cmd.Process.Pid
-	_ = syscall.Kill(pgid, syscall.SIGTERM)
+	signaled := syscall.Kill(pgid, syscall.SIGTERM) == nil
 	timer := time.NewTimer(cancelGrace)
 	defer timer.Stop()
 	select {
 	case <-processDone:
 	case <-timer.C:
-		_ = syscall.Kill(pgid, syscall.SIGKILL)
 	}
+	// The CLI can exit on TERM while a child keeps writing to the checkout.
+	// Keep the final signal scoped to the process group that we created.
+	killed := syscall.Kill(pgid, syscall.SIGKILL) == nil
+	return signaled || killed
 }
 
 func upsertProcessEnv(env []string, key, value string) []string {

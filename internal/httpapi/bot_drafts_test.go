@@ -283,6 +283,7 @@ var _ = http.MethodGet
 // switch to another LOOP of the project and start it right away.
 func TestBotDraftChoosesSOPAndStartsIt(t *testing.T) {
 	s, h, _, ask, last := confirmModeFixtureFor(t, domain.BotChannelFeishu)
+	setTestDispatchRepository(t, s, "p")
 	member, _ := s.User(43)
 	if err := s.PutAgent(domain.AgentDefinition{ID: "dev-agent", Name: "开发"}); err != nil {
 		t.Fatal(err)
@@ -379,6 +380,7 @@ func toStrings(v any) []string {
 // "取消" cancels.
 func TestFeishuDraftCardButtons(t *testing.T) {
 	s, h, bot, ask, _ := confirmModeFixtureFor(t, domain.BotChannelFeishu)
+	setTestDispatchRepository(t, s, "p")
 	if err := s.PutAgent(domain.AgentDefinition{ID: "dev-agent", Name: "开发"}); err != nil {
 		t.Fatal(err)
 	}
@@ -522,6 +524,7 @@ func TestBotDraftRequirementWithoutSOP(t *testing.T) {
 // by the card's confirm button and preselected on the platform page.
 func TestFeishuDraftCardUsesPickedSOP(t *testing.T) {
 	s, h, bot, ask, _ := confirmModeFixtureFor(t, domain.BotChannelFeishu)
+	setTestDispatchRepository(t, s, "p")
 	member, _ := s.User(43)
 	if err := s.PutAgent(domain.AgentDefinition{ID: "dev-agent", Name: "开发"}); err != nil {
 		t.Fatal(err)

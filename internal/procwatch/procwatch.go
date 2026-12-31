@@ -49,6 +49,17 @@ func WithObserver(ctx context.Context, observer Observer) context.Context {
 	return context.WithValue(ctx, observerKey{}, observer)
 }
 
+// SerializeObserver lets concurrent commands share an existing callback
+// without requiring their caller to add synchronization.
+func SerializeObserver(ctx context.Context) context.Context {
+	observer := observerFrom(ctx)
+	if observer == nil {
+		return ctx
+	}
+	var mu sync.Mutex
+	return WithObserver(ctx, func(ev Event) { mu.Lock(); defer mu.Unlock(); observer(ev) })
+}
+
 func observerFrom(ctx context.Context) Observer {
 	observer, _ := ctx.Value(observerKey{}).(Observer)
 	return observer
@@ -199,7 +210,18 @@ type StoppedError struct {
 	err    error
 }
 
-func (e *StoppedError) Error() string { return e.reason + ": " + e.err.Error() }
+// RemoteStoppedError retains a remote watchdog's full diagnostic when the
+// original process error is unavailable on this host.
+func RemoteStoppedError(message string) *StoppedError {
+	return &StoppedError{reason: message}
+}
+
+func (e *StoppedError) Error() string {
+	if e.err == nil {
+		return e.reason
+	}
+	return e.reason + ": " + e.err.Error()
+}
 func (e *StoppedError) Unwrap() error { return e.err }
 
 // Stopped reports whether err comes from a command Run killed for a stall or

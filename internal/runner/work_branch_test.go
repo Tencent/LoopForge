@@ -43,6 +43,9 @@ func bareRemoteWithBaseline(t *testing.T) string {
 
 // 执行机器上跑完的节点不提交、不推送：改动留在本机工作区给下个节点用，远程工作分支只由交付步骤写入。
 func TestRunnerModeNodeKeepsChangesLocal(t *testing.T) {
+	// Keep the test server's poll within the client's short timeout. A slow
+	// first checkout can otherwise strand the verification claim in backoff.
+	t.Setenv("AGENTFLOW_RUNNER_LONG_POLL_TIMEOUT", "2s")
 	server, s, e := newDaemonTestServer(t)
 	remote := bareRemoteWithBaseline(t)
 	daemon, err := New(Config{
