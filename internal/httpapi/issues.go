@@ -395,8 +395,6 @@ func (h issuesHandlers) issues(c *gin.Context) {
 		}
 		if !found {
 			h.recordIssueOperation(c, &v, "create", "创建需求")
-		} else if detail, changes := issueChangeDetail(existing, v); len(changes) != 0 {
-			h.recordIssueOperation(c, &v, "update", detail, changes...)
 		}
 		var images []repo.IssueImage
 		if len(imageFiles) > 0 {
@@ -432,6 +430,16 @@ func (h issuesHandlers) issues(c *gin.Context) {
 			return
 		}
 		stored, _ := h.repo.Issue(v.ID)
+		if found {
+			if detail, changes := issueChangeDetail(existing, stored); len(changes) != 0 {
+				h.recordIssueOperation(c, &stored, "update", detail, changes...)
+				if err := h.repo.PutIssue(stored); err != nil {
+					respond(c, err)
+					return
+				}
+				stored, _ = h.repo.Issue(v.ID)
+			}
+		}
 		h.writeIssueView(c, 200, stored)
 		return
 	}
