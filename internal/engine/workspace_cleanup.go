@@ -225,6 +225,17 @@ func (e *Engine) cleanupWorkspace(run domain.Run, now time.Time) {
 		if err != nil {
 			log.Printf("release borrowed LOOP admission %s: %v", run.ID, err)
 		} else if released {
+			// The owner can now archive its checkout. Retire the borrower's
+			// handle before a Docker sweep removes the mounted container.
+			// Recheck under stateMu in case approval already resumed this run.
+			if runnerID == "" && e.executes() {
+				e.runEnvMu.Lock()
+				held := e.runEnvs[run.ID] != nil
+				e.runEnvMu.Unlock()
+				if held {
+					e.discardIdleRunContainer(context.Background(), run.ID, now)
+				}
+			}
 			e.publish(run.ID)
 			e.wakeRunClaimLoop()
 		}
@@ -763,6 +774,9 @@ func (e *Engine) discardIdleRunContainer(ctx context.Context, runID string, now 
 func runContainerIdle(run domain.Run, now time.Time) bool {
 	if !run.WorkspaceCleanedAt.IsZero() || now.Before(run.WorkspaceCleanupNotBefore) || run.HasActiveNode() {
 		return false
+	}
+	if run.AdmissionState == "released" && borrowsConversationWorkspace(run) && sharesWorkspace(run) && idleSOPStatus(run) {
+		return true
 	}
 	switch run.Status {
 	case "succeeded", "failed", "cancelled":

@@ -120,7 +120,7 @@ func (e *Engine) execute(ctx context.Context, runID string) {
 	}
 	var prepareWorkspace func() error
 	if borrowsConversationWorkspace(r) {
-		prepareWorkspace = sync.OnceValue(func() error {
+		prepareWorkspace = sharedWorkspacePreparation(ctx, func() error {
 			return e.prepareBorrowedConversationWorkspace(ctx, r)
 		})
 	}
@@ -595,7 +595,13 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 	}
 	if len(prepareWorkspace) > 0 && prepareWorkspace[0] != nil && node.Type != "approval" {
 		if err := prepareWorkspace[0](); err != nil {
-			failNode(fmt.Errorf(lang.Text("准备对话工作区：%w", "Prepare the conversation workspace: %w"), err), false)
+			// No user command has started. A persistent preparation error
+			// must consume the normal attempt budget, not requeue forever.
+			// Cancellation still belongs to the scheduler's recovery path.
+			if ctx.Err() == nil {
+				err = fmt.Errorf(lang.Text("准备对话工作区：%w", "Prepare the conversation workspace: %w"), err)
+				e.nodeFailedAt(runID, node, executionAttempt, executionGeneration, err, false)
+			}
 			return
 		}
 	}

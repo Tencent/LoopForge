@@ -383,7 +383,11 @@ func TestSOPIdleReclaimBorrowedAdmissionLetsOwnerReclaim(t *testing.T) {
 	if err := s.PutRun(run); err != nil {
 		t.Fatal(err)
 	}
-	run = setSOPIdleTime(t, s, run, now.Add(-2*time.Hour))
+	// The shared checkout can be archived before the normal two-hour
+	// waiting-container timeout. Do not leave a handle to its old mount.
+	run = setSOPIdleTime(t, s, run, now.Add(-75*time.Minute))
+	borrower := &recordingSandbox{workspace: e.RunWorkspace(owner.ID)}
+	e.runEnvs[run.ID] = &runEnvironment{sandbox: borrower}
 	e.cleanupWorkspace(owner, now)
 	if got, _ := s.RunState(owner.ID); !got.WorkspaceCleanedAt.IsZero() {
 		t.Fatal("owner reclaimed while its borrower was waiting with a slot")
@@ -391,6 +395,9 @@ func TestSOPIdleReclaimBorrowedAdmissionLetsOwnerReclaim(t *testing.T) {
 	e.cleanupWorkspace(run, now)
 	if got, _ := s.RunState(run.ID); got.AdmissionState != "released" || !got.WorkspaceCleanedAt.IsZero() {
 		t.Fatalf("borrower should only release its slot: admission=%q, cleaned=%v", got.AdmissionState, got.WorkspaceCleanedAt)
+	}
+	if !borrower.closed || e.runEnvs[run.ID] != nil {
+		t.Fatal("borrower's environment still references the checkout being archived")
 	}
 	if _, exists := s.WorkspaceCheckpoint(run.ID); exists {
 		t.Fatal("borrower got its own checkpoint")
