@@ -162,11 +162,16 @@ func TestPushTimeoutSeconds(t *testing.T) {
 	}
 }
 
-func TestPushClassification(t *testing.T) {
+func TestPushFailureLabel(t *testing.T) {
 	for _, tc := range []struct {
 		err  error
 		want string
 	}{
+		{errors.New("TLS handshake timeout"), "timeout"},
+		{errors.New("Operation too slow. Less than 1 bytes/sec"), "timeout"},
+		{errors.New("context deadline exceeded"), "timeout"},
+		{errors.New("remote rejected: connection timed out"), "rejected"},
+		{errors.New("Authentication failed: TLS handshake timeout"), "auth"},
 		{context.Canceled, "canceled"},
 		{context.DeadlineExceeded, "timeout"},
 		{errors.New("Authentication failed: connection reset"), "auth"},
@@ -175,8 +180,15 @@ func TestPushClassification(t *testing.T) {
 		{errors.New("Could not resolve host"), "network"},
 		{errors.New("unknown failure"), "other"},
 	} {
-		if got := pushClassification(tc.err); got != tc.want {
-			t.Errorf("pushClassification(%v) = %q, want %q", tc.err, got, tc.want)
+		if got := pushFailureLabel(tc.err); got != tc.want {
+			t.Errorf("pushFailureLabel(%v) = %q, want %q", tc.err, got, tc.want)
 		}
+	}
+}
+
+func TestPushTimeoutLabelKeepsTransientRetry(t *testing.T) {
+	err := errors.New("TLS handshake timeout")
+	if pushClassification(err) != "network" || pushFailureLabel(err) != "timeout" {
+		t.Fatal("a transient timeout must retain network retry eligibility and a timeout label")
 	}
 }

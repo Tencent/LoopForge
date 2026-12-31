@@ -206,7 +206,7 @@ func pushWorkBranch(ctx context.Context, workspace, branch, message string, requ
 			}
 			return "", fmt.Errorf("远程工作分支 %s 有本机没有的提交，拒绝覆盖（请检查是否有人手动推送过该分支）: %w", branch, pushErr)
 		}
-		return "", fmt.Errorf("push work branch %s [%s]: %w", branch, pushClassification(pushErr), pushErr)
+		return "", fmt.Errorf("push work branch %s [%s]: %w", branch, pushFailureLabel(pushErr), pushErr)
 	}
 	_, _ = C(ctx, workspace, "update-ref", trackingRef, head)
 	return head, nil

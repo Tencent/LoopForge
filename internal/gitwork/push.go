@@ -128,6 +128,18 @@ func pushClassification(err error) string {
 	return kind
 }
 
+var pushTransportTimeout = regexp.MustCompile(`(?i)\b(operation too slow|low speed limit|TLS handshake timeout|connection timed out|operation timed out|context deadline exceeded|i/o timeout)\b`)
+
+// Refine the final message only. A transient transport timeout can still
+// be retried within the shared deadline, unlike a stopped command.
+func pushFailureLabel(err error) string {
+	kind := pushClassification(err)
+	if (kind == "network" || kind == "other") && pushTransportTimeout.MatchString(err.Error()) {
+		return "timeout"
+	}
+	return kind
+}
+
 func newPushAttempt(ctx context.Context, attempt int, started, deadline time.Time, out string, err error) pushAttempt {
 	out = redactContextGitSecrets(ctx, Redact(out, TokenFrom(ctx)))
 	out = privateGitLine.ReplaceAllString(out, "***")
