@@ -71,6 +71,39 @@ func putSessionListRun(t testing.TB, h *assistantHandlers, run domain.Run) {
 	t.Cleanup(func() { _ = h.repo.DeleteRun(run.ID) })
 }
 
+func TestAssistantSessionMessageSearchKeepsConversationVisibility(t *testing.T) {
+	h, owner, viewer, prefix := sessionListFixture(t)
+	memberProject, privateProject := prefix+"member", prefix+"private"
+	putSessionListProject(t, h, domain.Project{ID: memberProject, OwnerID: owner.ID, Members: []domain.ProjectMember{{UserID: viewer.ID, Role: "member"}}})
+	putSessionListProject(t, h, domain.Project{ID: privateProject, OwnerID: owner.ID})
+	needle := prefix + "部署验收"
+	for _, item := range []struct {
+		id      string
+		project string
+		message domain.AssistantMessage
+	}{
+		{"visible", memberProject, domain.AssistantMessage{Role: "assistant", Content: fmt.Sprintf(`{"message":%q}`, needle)}},
+		{"private", privateProject, domain.AssistantMessage{Role: "user", Content: needle}},
+		{"personal", "", domain.AssistantMessage{Role: "user", Content: needle}},
+		{"draft", memberProject, domain.AssistantMessage{Role: "assistant", Content: fmt.Sprintf(`{"message":"无匹配","drafts":[{"note":%q}]}`, needle)}},
+		{"internal", memberProject, domain.AssistantMessage{Role: "system", Content: needle}},
+	} {
+		putSessionListConversation(t, h, owner.ID, domain.AssistantSession{
+			ID: prefix + item.id, ProjectID: item.project, Title: "Delivery", Archived: true,
+			Messages: []domain.AssistantMessage{item.message},
+		})
+	}
+	c, response := workbenchContext(viewer, "GET", "/api/assistant/sessions?messageQuery="+needle, bytes.NewBuffer(nil))
+	h.listSessions(c)
+	var sessions []domain.AssistantSession
+	if response.Code != 200 || json.Unmarshal(response.Body.Bytes(), &sessions) != nil || len(sessions) != 1 {
+		t.Fatalf("expected one visible search result, got %d %s", response.Code, response.Body)
+	}
+	if session := sessions[0]; session.ID != prefix+"visible" || !session.Archived || len(session.Messages) != 0 {
+		t.Fatalf("search returned unexpected metadata: %+v", session)
+	}
+}
+
 func TestAssistantSessionListPreservesVisibilityAndMetadata(t *testing.T) {
 	t.Setenv("AGENTFLOW_PLATFORM_ADMINS", "example-maintainer")
 	h, owner, viewer, prefix := sessionListFixture(t)

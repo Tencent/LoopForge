@@ -5,10 +5,12 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"sort"
 	"strings"
 	"unicode/utf8"
 
 	"agentflow/internal/domain"
+	"agentflow/internal/locale"
 )
 
 const (
@@ -34,7 +36,7 @@ func terminalToolDescriptors(mode AgentToolMode, exec assistantExecMode) []agent
 		schema, _ := json.Marshal(map[string]any{"type": "object", "additionalProperties": false, "required": []string{"body"}, "properties": map[string]any{
 			"title": map[string]any{"type": "string", "maxLength": 200}, "summary": map[string]any{"type": "string", "maxLength": 4000}, "body": map[string]any{"type": "string", "minLength": 1, "maxLength": 20000},
 		}})
-		return []agentToolDescriptor{{Name: submitNotificationReportTool, Description: "提交本次 SOP 的整体成果报告。body 必填，可使用 Markdown；只汇总已提供的资料。校验失败时修正参数重新提交，成功后本轮结束。", InputSchema: schema, Kind: "terminal", Terminal: true, UpstreamName: submitNotificationReportTool}}
+		return []agentToolDescriptor{{Name: submitNotificationReportTool, Description: "提交本次 LOOP 的整体成果报告。body 必填，可使用 Markdown；只汇总已提供的资料。校验失败时修正参数重新提交，成功后本轮结束。", InputSchema: schema, Kind: "terminal", Terminal: true, UpstreamName: submitNotificationReportTool}}
 	case AgentToolClarify:
 		schema, _ := json.Marshal(submitClarificationSchema())
 		return []agentToolDescriptor{{
@@ -61,13 +63,13 @@ func terminalToolDescriptors(mode AgentToolMode, exec assistantExecMode) []agent
 }
 
 // submitAssistantReplyDescription 按会话执行模式描述 drafts 的用途：
-// confirm 全部走草稿；assisted 审查未通过时转草稿；auto 完全不用草稿。
+// confirm 全部走草稿；assisted 由 AI 终审不走草稿；auto 完全不用草稿。
 // 工具描述是模型选择直连写入还是提交草稿的关键信号，必须与网关的
 // 写入拦截策略一致。
 func submitAssistantReplyDescription(exec assistantExecMode) string {
 	switch {
 	case exec.ReviewWrites:
-		return "仅用本工具提交需要用户确认的写入草稿，成功后本轮结束。当前为帮我批准模式：直接调用平台写入工具，独立 AI 审查具体操作和对话授权，通过后执行；未批准或审查不可用时才放入 drafts（每轮最多 1 个，含完整参数）供用户确认。不要绕过审查，不接受空 drafts 或进度占位回复。"
+		return "本工具仅用于提交待确认写入草稿，成功后立即结束本轮。当前为帮我批准模式，平台写入工具直接调用并由独立 AI 审查后直接决定放行或拒绝，无需人工审批；不要调用本工具，完成操作或收到拒绝后直接用自然语言向用户汇总结果或说明原因。"
 	case exec.AutoWrite && !exec.ConfirmDangerous:
 		return "本工具仅用于提交待确认写入草稿，成功后立即结束本轮。当前为完全权限模式，平台写入工具已授权直接调用执行；完成全部操作后用自然语言汇总实际结果，不要调用本工具，不接受空 drafts 或进度占位回复。"
 	case exec.AutoWrite && exec.ConfirmDangerous:
@@ -105,17 +107,29 @@ func submitClarificationSchema() map[string]any {
 	}
 }
 
-// submitAssistantReplySchema offers SOP proposals only where the user
-// answers them: full access starts a SOP without asking.
+// submitAssistantReplySchema offers LOOP proposals only where the user
+// answers them: full access starts a LOOP without asking.
 func submitAssistantReplySchema(exec assistantExecMode) map[string]any {
 	names := assistantWriteToolNameList()
 	toolSchema := map[string]any{"type": "string", "description": "必填：本草稿要执行的写入工具名称，如 issues_save、issues_dispatch；不要省略，不带 mcp__ 前缀"}
 	if len(names) > 0 {
-		enum := make([]any, 0, len(names)+1)
+		seen := make(map[string]struct{}, len(names)+1)
+		ordered := make([]string, 0, len(names)+1)
 		for _, name := range names {
-			enum = append(enum, name)
+			if _, ok := seen[name]; ok {
+				continue
+			}
+			seen[name] = struct{}{}
+			ordered = append(ordered, name)
 		}
-		enum = append(enum, "assistant_tasks_save")
+		if _, ok := seen["assistant_tasks_save"]; !ok {
+			ordered = append(ordered, "assistant_tasks_save")
+		}
+		sort.Strings(ordered)
+		enum := make([]any, len(ordered))
+		for i, name := range ordered {
+			enum[i] = name
+		}
 		toolSchema["enum"] = enum
 	}
 	draft := map[string]any{
@@ -124,7 +138,7 @@ func submitAssistantReplySchema(exec assistantExecMode) map[string]any {
 		"query": map[string]any{"type": "object"},
 		"body":  map[string]any{},
 	}
-	if !exec.AutoWrite || exec.ReviewWrites {
+	if !exec.AutoWrite {
 		draft["proposal"] = assistantProposalSchema()
 	}
 	return map[string]any{
@@ -153,15 +167,16 @@ func assistantWriteToolNameList() []string {
 	for name := range assistantWriteOperations {
 		names = append(names, name)
 	}
+	sort.Strings(names)
 	return names
 }
 
-func parseSubmitClarificationArgs(raw json.RawMessage) (clarifyModelResult, error) {
+func parseSubmitClarificationArgs(lang locale.Language, raw json.RawMessage) (clarifyModelResult, error) {
 	if err := rejectOversizedAgentToolPayload(raw); err != nil {
 		return clarifyModelResult{}, err
 	}
 	if jsonHasKey(raw, "mcpCalls") {
-		return clarifyModelResult{}, fmt.Errorf("submit_clarification 不接受 mcpCalls")
+		return clarifyModelResult{}, fmt.Errorf("%s", lang.Text("submit_clarification 不接受 mcpCalls", "submit_clarification does not accept mcpCalls."))
 	}
 	var payload struct {
 		Summary   string                         `json:"summary"`
@@ -169,7 +184,7 @@ func parseSubmitClarificationArgs(raw json.RawMessage) (clarifyModelResult, erro
 		Ready     bool                           `json:"ready"`
 	}
 	if err := json.Unmarshal(raw, &payload); err != nil {
-		return clarifyModelResult{}, fmt.Errorf("submit_clarification 参数无效: %w", err)
+		return clarifyModelResult{}, fmt.Errorf(lang.Text("submit_clarification 参数无效: %w", "Invalid submit_clarification arguments: %w"), err)
 	}
 	result := clarifyModelResult{
 		Summary:   strings.TrimSpace(payload.Summary),
@@ -179,7 +194,7 @@ func parseSubmitClarificationArgs(raw json.RawMessage) (clarifyModelResult, erro
 	if utf8.RuneCountInString(result.Summary) > agentToolMaxSummaryLen {
 		result.Summary = string([]rune(result.Summary)[:agentToolMaxSummaryLen])
 	}
-	if err := validateSubmitClarification(result); err != nil {
+	if err := validateSubmitClarification(lang, result); err != nil {
 		return clarifyModelResult{}, err
 	}
 	rawMap := map[string]any{
@@ -191,39 +206,40 @@ func parseSubmitClarificationArgs(raw json.RawMessage) (clarifyModelResult, erro
 	return result, nil
 }
 
-func validateSubmitClarification(result clarifyModelResult) error {
+func validateSubmitClarification(lang locale.Language, result clarifyModelResult) error {
 	if strings.TrimSpace(result.Summary) != "" {
 		if result.Ready {
 			return nil
 		}
 	} else if result.Ready {
-		return fmt.Errorf("ready 结论缺少 summary")
+		return fmt.Errorf("%s", lang.Text("ready 结论缺少 summary", "A ready result requires summary."))
 	}
 	if len(result.Questions) == 0 {
-		return fmt.Errorf("ready=false 时 questions 至少需要一个具体问题，不能只提交 summary。请补齐问题及选项后重新调用 submit_clarification；开放填写题使用 freeText=true、options=[]")
+		return fmt.Errorf("%s", lang.Text("ready=false 时 questions 至少需要一个具体问题，不能只提交 summary。请补齐问题及选项后重新调用 submit_clarification；开放填写题使用 freeText=true、options=[]",
+			"With ready=false, include at least one specific question. Add the questions and options and call submit_clarification again. For open answers, use freeText=true and options=[]."))
 	}
 	seen := map[string]bool{}
 	for _, q := range result.Questions {
 		id := strings.TrimSpace(q.ID)
 		if id == "" {
-			return fmt.Errorf("问题缺少 id")
+			return fmt.Errorf("%s", lang.Text("问题缺少 id", "A question is missing its id."))
 		}
 		if seen[id] {
-			return fmt.Errorf("问题 id 重复: %s", id)
+			return fmt.Errorf(lang.Text("问题 id 重复: %s", "Duplicate question id: %s"), id)
 		}
 		seen[id] = true
 		if strings.TrimSpace(q.Question) == "" {
-			return fmt.Errorf("问题文本为空")
+			return fmt.Errorf("%s", lang.Text("问题文本为空", "Question text is empty."))
 		}
 		if utf8.RuneCountInString(q.Question) > agentToolMaxQuestionLen {
-			return fmt.Errorf("问题过长")
+			return fmt.Errorf("%s", lang.Text("问题过长", "A question is too long."))
 		}
 		if len(q.Options) > agentToolMaxOptions {
-			return fmt.Errorf("单个问题选项过多")
+			return fmt.Errorf("%s", lang.Text("单个问题选项过多", "A question contains too many options."))
 		}
 		if q.FreeText {
 			if len(q.Options) != 0 || q.MultiSelect {
-				return fmt.Errorf("问题 %s：freeText=true 的填写题应使用 options=[]、multiSelect=false", id)
+				return fmt.Errorf(lang.Text("问题 %s：freeText=true 的填写题应使用 options=[]、multiSelect=false", "Question %s: with freeText=true, use options=[] and multiSelect=false."), id)
 			}
 		} else {
 			options := map[string]bool{}
@@ -233,12 +249,13 @@ func validateSubmitClarification(result clarifyModelResult) error {
 				}
 			}
 			if len(options) < 2 {
-				return fmt.Errorf("问题 %s：选择题 options 至少需要两个不同的选项，请补齐后重新调用 submit_clarification；开放填写题使用 freeText=true、options=[]", id)
+				return fmt.Errorf(lang.Text("问题 %s：选择题 options 至少需要两个不同的选项，请补齐后重新调用 submit_clarification；开放填写题使用 freeText=true、options=[]",
+					"Question %s: provide at least two distinct options and call submit_clarification again. For an open answer, use freeText=true and options=[]."), id)
 			}
 		}
 	}
 	if len(result.Questions) > agentToolMaxQuestions {
-		return fmt.Errorf("问题数量超过 %d", agentToolMaxQuestions)
+		return fmt.Errorf(lang.Text("问题数量超过 %d", "The result exceeds %d questions."), agentToolMaxQuestions)
 	}
 	return nil
 }

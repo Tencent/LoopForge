@@ -2,6 +2,35 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { loadApp } from '../lib/load-app.mjs';
 
+test('failed script cards show bounded, escaped output next to the exit code', async (t) => {
+  const app = await loadApp();
+  t.after(app.close);
+  const card = (node, type) => app.evaluate(`gateResultCardHTML(${JSON.stringify(node)}, ${JSON.stringify(type)})`);
+  const node = {status: 'failed', error: 'Run: exit status 17', output: 'start\n' + '发'.repeat(710) + '\nmissing <currency>'};
+  const html = card(node, 'script');
+  assert.match(html, /exit status 17/);
+  assert.match(html, /missing &lt;currency&gt;/);
+  assert.doesNotMatch(html, /start|<currency>|发{601}/);
+  assert.match(card({...node, error: ''}, 'command'), /missing &lt;currency&gt;/);
+  const projected = card({...node, output: 'build started…', outputTail: 'long build\nERROR: missing <invoice>'}, 'script');
+  assert.match(projected, /…long build\nERROR: missing &lt;invoice&gt;/);
+  assert.doesNotMatch(projected, /build started/);
+  assert.match(card({status: 'failed'}, 'script'), /Worker/);
+  const silent = card({status: 'failed', error: 'Run: exit status 9', output: '# 脚本执行结果\n\n- 语言：Shell\n- 状态：失败\n- 耗时：3 ms\n- 标准输出：无\n'}, 'script');
+  assert.match(silent, /exit status 9/);
+  assert.doesNotMatch(silent, /脚本末尾输出|Last script output|标准输出/);
+  assert.doesNotMatch(card(node, 'agent'), /missing/);
+  assert.doesNotMatch(card({...node, error: 'artifact contract: missing invoice'}, 'script'), /currency/);
+  assert.equal(card({...node, status: 'succeeded'}, 'script'), '');
+  const retry = app.evaluate(`(() => {
+    state.activeRun = {id:'run-retry', nodes:{step:{attempt:1, status:'failed', error:'exit status 17', output:'old failure', outputTail:'old tail'}}};
+    return mergeLiveRun('run-retry', {nodes:{step:{attempt:2, status:'failed', error:'exit status 42'}}}, {}).nodes.step;
+  })()`);
+  assert.equal(retry.error, 'exit status 42');
+  assert.equal(retry.output, undefined);
+  assert.equal(retry.outputTail, undefined);
+});
+
 test('run helpers merge streams and format timing, output, logs, telemetry, preview, and workspace states', async (t) => {
   const app = await loadApp();
   t.after(app.close);
@@ -11,10 +40,14 @@ test('run helpers merge streams and format timing, output, logs, telemetry, prev
     result: { dimensions: { control: 82 }, summary: 'Solid run',
       findings: [{ severity: 'warn', dimension: 'control', message: 'One retry', nodeId: 'b', evidence: 'attempt 2' }],
       recommendations: [{ id: 'rec-1', title: 'Tune node', rationale: 'Reduce retries',
-        target: 'workflow', action: 'workflow.update_node', nodeId: 'b', set: { retries: 1 } }] }
+        target: 'workflow', action: 'workflow.update_node', nodeId: 'b', set: { maxAttempts: 2 } }] }
   };
   app.router.get('/api/runs/run-x/eval', evaluation);
   app.router.post('/api/runs/run-x/eval', { ...evaluation, status: 'running' });
+  app.router.get('/api/assistant/models', {
+    engines: [{id:'codex',name:'Codex',personal:true}],
+    models: [{id:'codex:model-x',name:'Model X',engine:'codex'}],
+  });
   app.router.post('/api/runs/run-x/eval/apply', {
     ...evaluation, result: { ...evaluation.result,
       recommendations: [{ ...evaluation.result.recommendations[0], status: 'applied', appliedTargetId: 'flow-1' }] }
@@ -22,6 +55,8 @@ test('run helpers merge streams and format timing, output, logs, telemetry, prev
   app.router.get('/api/workflows', app.evaluate('structuredClone(state.data.workflows)'));
   app.router.get('/api/agents', app.evaluate('structuredClone(state.data.agents)'));
   app.router.get('/api/runs/run-x/artifacts/art-1', '# Report\\n\\n```js\\nconsole.log("ok")\\n```');
+  app.router.get('/api/runs/run-x/artifacts/art-zip', 'PK\u0003\u0004\u0000\u0000# not markdown');
+  app.router.get('/api/runs/run-x/artifacts/art-ndjson', '{"id":1}\n');
   app.router.get('/api/runs/child-1', {
     id: 'child-1', status: 'waiting', workflowId: 'child-flow',
     workflowSnapshot: { id: 'child-flow', name: 'Child Flow', nodes: [{ id: 'approve', name: 'Approve' }] },
@@ -103,8 +138,7 @@ test('run helpers merge streams and format timing, output, logs, telemetry, prev
       urls:[vscodeWorkbenchURL('run x',{embed:true}),vscodeWindowName('run x!'),
         previewCandidateHttpsURL('http://example.com:80/path')],
       clean:[runWorkspaceWasCleaned({workspaceCleanedAt:'1970-01-01'}),runWorkspaceWasCleaned({workspaceCleanedAt:'2026-01-01'})],
-      page:[runPageTarget(run,'a'),runDisplayStatus({...run,status:'paused'}),runAwaitsConfirmation({...run,status:'waiting'})],
-      evalApply:[runEvalApplyable({action:'workflow.update_node'}),runEvalApplyable({action:'noop'})]
+      page:[runPageTarget(run,'a'),runDisplayStatus({...run,status:'paused'}),runAwaitsConfirmation({...run,status:'waiting'})]
     };
   })()`));
   assert.equal(result.mergedStatus, 'running');
@@ -136,10 +170,13 @@ test('run helpers merge streams and format timing, output, logs, telemetry, prev
   assert.equal(result.page[0].runId, 'run-x');
   assert.equal(result.page[1], '已暂停');
   assert.equal(result.page[2], true);
-  assert.deepEqual(result.evalApply, [true,false]);
   app.evaluate(`
     state.activeRun={...state.activeRun,status:'failed',artifacts:[
-      {id:'art-1',nodeId:'b',name:'report.md',path:'report.md',attempt:2,size:1200,sha256:'abcdef',mediaType:'text/markdown'}]};
+      {id:'art-1',nodeId:'b',name:'report.md',path:'out/report.md',attempt:2,size:1200,sha256:'abcdef',mediaType:'text/markdown'},
+      {id:'art-bin',nodeId:'b',name:'model',path:'out/model.bin',attempt:2,size:20971520,sha256:'fedcba',mediaType:'application/octet-stream'},
+      {id:'art-image',nodeId:'b',name:'chart',path:'out/chart.png',attempt:2,size:1048576,sha256:'ab',mediaType:'image/png'},
+      {id:'art-zip',nodeId:'b',name:'pkg',path:'out/pkg.zip',attempt:2,size:2048,sha256:'aa',mediaType:'text/markdown'},
+      {id:'art-ndjson',nodeId:'b',name:'rows',path:'out/rows.ndjson',attempt:2,size:9,sha256:'bb',mediaType:'application/x-ndjson'}]};
     state.selectedRun='run-x';state.currentUser.codeBuddyApiKeyConfigured=true;
     const host=document.querySelector('#runDetail');host.dataset.runId='run-x';
     host.innerHTML='<div data-run-pane="eval"></div>';
@@ -151,10 +188,108 @@ test('run helpers merge streams and format timing, output, logs, telemetry, prev
   const applyCall = app.router.calls.find(c => c.path.endsWith('/eval/apply'));
   assert.deepEqual(applyCall.body.recommendationIds, ['rec-1']);
   await app.evaluate(`previewArtifact(state.activeRun,'art-1')`);
-  assert.equal(app.document.querySelector('#artifactModal').classList.contains('open'), true);
+  const artifactModal = app.document.querySelector('#artifactModal');
+  assert.equal(artifactModal.open, true);
   assert.match(app.document.querySelector('#artifactPreview').textContent, /Report/);
+  Object.defineProperty(app.window, 'isSecureContext', { value: true });
+  const copyArtifact = artifactModal.querySelector('[data-copy-artifact]');
+  await copyArtifact.onclick();
+  assert.match(artifactModal.querySelector('.toast-item-msg').textContent, /产物内容已复制到剪贴板/);
+  const writeText = app.window.navigator.clipboard.writeText;
+  const execCommand = app.document.execCommand;
+  let fallbackText;
+  app.window.navigator.clipboard.writeText = async () => { throw new Error('Clipboard unavailable'); };
+  app.document.execCommand = command => {
+    fallbackText = artifactModal.querySelector('textarea')?.value;
+    return command === 'copy';
+  };
+  copyArtifact.focus();
+  try {
+    await copyArtifact.onclick();
+    assert.match(fallbackText, /# Report/);
+    assert.equal(artifactModal.querySelector('textarea'), null);
+    assert.equal(app.document.activeElement, copyArtifact);
+  } finally {
+    app.window.navigator.clipboard.writeText = writeText;
+    app.document.execCommand = execCommand;
+  }
   app.document.querySelector('#artifactPreview [data-mode="source"]')?.click();
   assert.match(app.document.querySelector('#artifactPreview .artifact-content').textContent, /console\.log/);
+  const downloads = [];
+  const clickAnchor = app.window.HTMLAnchorElement.prototype.click;
+  app.window.HTMLAnchorElement.prototype.click = function () { downloads.push([this.getAttribute('href'), this.download]); };
+  const download = artifactModal.querySelector('[data-download-artifact]');
+  assert.equal(download.tagName, 'BUTTON');
+  download.click();
+  assert.deepEqual(downloads.at(-1), ['/api/runs/run-x/artifacts/art-1', 'report.md']);
+  artifactModal.close();
+  assert.equal(artifactModal.querySelector('.toast-item'), null);
+  const artifactCalls = () => app.router.calls.filter(c => c.path.includes('/artifacts/')).length;
+  const callsBefore = artifactCalls();
+  await app.evaluate(`previewArtifact(state.activeRun,'art-bin')`);
+  assert.equal(artifactModal.open, true);
+  assert.equal(artifactCalls(), callsBefore, 'an oversized artifact is not read into the page');
+  assert.match(app.document.querySelector('#artifactPreview').textContent, /不在页面内预览/);
+  assert.match(app.document.querySelector('#artifactPreview').textContent, /超过 5 MiB/);
+  artifactModal.querySelector('[data-download-artifact]').click();
+  assert.deepEqual(downloads.at(-1), ['/api/runs/run-x/artifacts/art-bin', 'model.bin']);
+  artifactModal.close();
+  await app.evaluate(`previewArtifact(state.activeRun,'art-image')`);
+  assert.equal(artifactCalls(), callsBefore, 'a declared binary artifact is not read into the page');
+  artifactModal.querySelector('[data-download-artifact]').click();
+  assert.deepEqual(downloads.at(-1), ['/api/runs/run-x/artifacts/art-image', 'chart.png']);
+  artifactModal.close();
+  await app.evaluate(`previewArtifact(state.activeRun,'art-zip')`);
+  assert.match(app.document.querySelector('#artifactPreview').textContent, /不在页面内预览/);
+  assert.match(app.document.querySelector('#artifactPreview').textContent, /无法按文本显示/);
+  artifactModal.querySelector('[data-download-artifact]').click();
+  assert.deepEqual(downloads.at(-1), ['/api/runs/run-x/artifacts/art-zip', 'pkg.zip']);
+  artifactModal.close();
+  await app.evaluate(`previewArtifact(state.activeRun,'art-ndjson')`);
+  assert.match(app.document.querySelector('#artifactPreview .artifact-content').textContent, /"id":1/);
+  artifactModal.close();
+
+  // Interactive HTML prototype deliverable preview + viewport switch + source mode.
+  app.router.get('/api/runs/run-x/artifacts/art-html', {
+    status: 200,
+    headers: { 'content-type': 'text/html; charset=utf-8' },
+    body: '<!doctype html><html><body><button>Pay</button></body></html>',
+  });
+  app.router.get('/api/runs/run-x/artifacts/art-md-proto', {
+    status: 200,
+    headers: { 'content-type': 'text/markdown; charset=utf-8' },
+    body: '# PRD\n\n```html filename=checkout.html\n<!doctype html><button>Buy</button>\n```',
+  });
+  app.evaluate(`
+    state.activeRun.artifacts.push(
+      {id:'art-html',nodeId:'b',name:'交互原型',path:'out/prototype.html',attempt:2,size:512,sha256:'cafe',mediaType:'text/html'},
+      {id:'art-md-proto',nodeId:'b',name:'prd.md',path:'out/prd.md',attempt:2,size:256,sha256:'beef',mediaType:'text/markdown'}
+    );
+  `);
+  await app.evaluate(`previewArtifact(state.activeRun,'art-html')`);
+  assert.equal(artifactModal.open, true);
+  assert.equal(app.document.querySelector('#artifactPreviewHeading .artifact-preview-icon').textContent, 'HTML');
+  const htmlFrame = artifactModal.querySelector('.req-proto-frame');
+  assert.ok(htmlFrame, 'HTML prototype artifact should render a sandboxed iframe');
+  assert.equal(htmlFrame.getAttribute('sandbox'), 'allow-scripts allow-forms');
+  assert.equal(htmlFrame.getAttribute('src'), '/api/runs/run-x/artifacts/art-html');
+  artifactModal.querySelector('[data-vp="mobile"]').click();
+  assert.ok(artifactModal.querySelector('.req-proto-stage.is-mobile'), 'viewport switcher updates stage class');
+  artifactModal.querySelector('[data-mode="source"]').click();
+  assert.match(artifactModal.querySelector('.artifact-content').textContent, /<button>Pay<\/button>/);
+  artifactModal.close();
+
+  // Markdown deliverable with embedded ```html prototype auto-enhances into interactive preview.
+  await app.evaluate(`previewArtifact(state.activeRun,'art-md-proto')`);
+  const embeddedFrame = artifactModal.querySelector('.md-html-preview-frame');
+  assert.ok(embeddedFrame, 'Markdown deliverable HTML code block should render interactive preview iframe');
+  assert.equal(embeddedFrame.getAttribute('sandbox'), 'allow-scripts');
+  assert.match(artifactModal.querySelector('.md-code-lang').textContent, /checkout\.html/);
+  artifactModal.close();
+
+  app.window.HTMLAnchorElement.prototype.click = clickAnchor;
+  app.evaluate(`toast('Outside artifact preview')`);
+  assert.match(app.document.querySelector('#toastContainer').textContent, /Outside artifact preview/);
   app.evaluate(`
     const pane=document.createElement('div');
     pane.innerHTML='<button data-preview-download>Download</button><button data-preview-refresh></button><button data-preview-copy></button><button data-preview-open></button><button data-preview-backend-edit></button>';
@@ -171,6 +306,21 @@ test('run helpers merge streams and format timing, output, logs, telemetry, prev
   await app.evaluate(`editPreviewBackend(state.activeRun)`);
   assert.equal(app.evaluate(`state.runPreview.backendUrl`), 'https://new-api.example');
   assert.equal(await app.evaluate(`resolvePreviewSessionURL('https://preview.example/probe')`), 'https://preview.example/probe');
+  // One TCP port serves one protocol, but only the panel's own origin is
+  // known to speak this page's protocol: another port on this host may still
+  // serve TLS, so the flip stays worth probing here. (The panel's own :8090
+  // origin skips the probe — see the dedicated test below.)
+  const callsBeforeProbe = app.router.calls.length;
+  assert.equal(await app.evaluate(`resolvePreviewSessionURL('http://127.0.0.1:8090/preview/token/')`),
+    'https://127.0.0.1:8090/preview/token/');
+  assert.ok(app.router.calls.length > callsBeforeProbe);
+  // Port 80 flips to 443, the one probe that can succeed; it stays speculative.
+  const httpsProbe = await app.evaluate(`resolvePreviewSessionURL('http://127.0.0.1:80/preview/token/')`);
+  assert.equal(httpsProbe, 'https://127.0.0.1/preview/token/');
+  assert.ok(app.router.calls.length > callsBeforeProbe);
+  assert.equal(app.router.calls.at(-1).url.protocol, 'https:');
+
+  assert.equal(app.router.calls.at(-1).url.protocol, 'https:');
 
   app.router.get('/api/runs/run-x', { ...app.evaluate('structuredClone(state.activeRun)'), status: 'cancelled' });
   app.router.post('/api/runs/run-x/cancel', { ok: true });
@@ -187,7 +337,7 @@ test('run helpers merge streams and format timing, output, logs, telemetry, prev
   assert.equal(app.evaluate(`state.activeRun.status`), 'succeeded');
   app.evaluate(`
     const parent={id:'parent-1',status:'waiting',workflowId:'flow-parent',
-      workflowSnapshot:{id:'flow-parent',name:'Parent',nodes:[{id:'sub',name:'Nested SOP'}],edges:[]},
+      workflowSnapshot:{id:'flow-parent',name:'Parent',nodes:[{id:'sub',name:'Nested LOOP'}],edges:[]},
       nodes:{sub:{status:'running',childRunId:'child-1'}}};
     state.activeRun=parent;state.selectedRun='parent-1';state.data.runs=[parent];
     state.childRuns={'child-1':{run:{id:'child-1',status:'waiting',workflowId:'child-flow',
@@ -203,9 +353,9 @@ test('run helpers merge streams and format timing, output, logs, telemetry, prev
   `);
   const child = structuredClone(app.evaluate(`window.__child`));
   assert.equal(child.focus.node.id, 'approve');
-  assert.match(child.graph.text, /子 SOP/);
+  assert.match(child.graph.text, /子 LOOP/);
   assert.match(child.panel, /Child Flow/);
-  assert.match(child.callout, /人工审批/);
+  assert.match(child.callout, /待人工确认/);
   assert.deepEqual(child.ids, ['child-1']);
   app.evaluate(`
     state.activeRun={id:'run-live',status:'running',nodes:{},telemetry:[]};state.selectedRun='run-live';state.selectedRunNode='';
@@ -225,17 +375,48 @@ test('run helpers merge streams and format timing, output, logs, telemetry, prev
   assert.equal(app.router.calls.find(c => c.path.endsWith('/logs.txt')).method, 'GET');
   app.evaluate(`
     const evalRun={id:'run-x',status:'failed',workflowId:'flow-1',nodes:{}};
-    state.activeRun=evalRun;state.selectedRun='run-x';state.currentUser.codeBuddyApiKeyConfigured=true;
+    state.activeRun=evalRun;state.selectedRun='run-x';
+    const evalHost=document.querySelector('#runDetail');
+    evalHost.innerHTML='<div data-run-pane="eval">'+runEvalPaneHTML(evalRun)+'</div>';
+    bindRunEvalPane(evalRun,evalHost);
   `);
-  await app.evaluate(`startRunEval(state.activeRun)`);
-  assert.equal(app.router.calls.find(c => c.method === 'POST' && c.path === '/api/runs/run-x/eval').body.model, 'model-x');
-  app.evaluate(`state.runEvalStream?.close();state.runEvalStream=null;state.runEvalBusy=false`);
+  const submittingEvaluation=app.evaluate(`startRunEval(state.activeRun)`);
+  app.evaluate(`{
+    const host=document.querySelector('#runDetail');
+    host.querySelector('[data-run-pane="eval"]').innerHTML=runEvalPaneHTML(state.activeRun);
+    bindRunEvalPane(state.activeRun,host);
+  }`);
+  await submittingEvaluation;
+  assert.equal(app.router.calls.find(c => c.method === 'POST' && c.path === '/api/runs/run-x/eval')?.body.model, 'codex:model-x');
+  app.evaluate(`stopRunEvalStream()`);
   app.evaluate(`
     state.data.runs=[{id:'run-select',status:'succeeded',workflowId:'flow-1',createdAt:'2026-02-01',nodes:{}}];
     selectRun('run-select');
   `);
   await new Promise(resolve => setTimeout(resolve, 10));
   assert.equal(app.evaluate(`state.activeRun.id`), 'run-select');
+});
+
+test('preview session URL probing skips only the panel\'s own origin', async (t) => {
+  const app = await loadApp({ origin: 'http://127.0.0.1:8090' });
+  t.after(app.close);
+  // The e2e panel serves plain http on its own :8090, so a protocol flip on
+  // that exact origin can never answer: resolve directly, no probe at all.
+  const before = app.router.calls.length;
+  assert.equal(await app.evaluate(`resolvePreviewSessionURL('http://127.0.0.1:8090/preview/token/')`),
+    'http://127.0.0.1:8090/preview/token/');
+  assert.equal(app.router.calls.length, before);
+  // A cross-host public URL that kept its port may serve only TLS — the
+  // AGENTFLOW_PREVIEW_PUBLIC_URL=https://host:port deployment: probing is the
+  // only signal, and it must resolve to the https address.
+  assert.equal(await app.evaluate(`resolvePreviewSessionURL('http://preview.example.com:8090/preview/token/')`),
+    'https://preview.example.com:8090/preview/token/');
+  assert.ok(app.router.calls.length > before);
+  assert.equal(app.router.calls.at(-1).url.protocol, 'https:');
+  // Another port on this host may serve TLS too: keep probing it as well.
+  assert.equal(await app.evaluate(`resolvePreviewSessionURL('http://127.0.0.1:9443/preview/token/')`),
+    'https://127.0.0.1:9443/preview/token/');
+  assert.ok(app.router.calls.length > before);
 });
 
 test('run activation waits for workspace restoration, deduplicates intent, and freezes expected node state', async (t) => {

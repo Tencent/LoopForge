@@ -58,7 +58,7 @@ func TestPublicCatalogPassesRunInputToEveryRole(t *testing.T) {
 	}
 }
 
-// A code SOP must not succeed with its changes only in the reclaimed
+// A code LOOP must not succeed with its changes only in the reclaimed
 // workspace: the MR node runs after acceptance and before the summary, and
 // its command gate blocks while a checkout has unpushed work.
 func TestPublicCodeSOPsOpenMRBeforeDeliver(t *testing.T) {
@@ -113,9 +113,25 @@ func TestPublicCodeSOPsOpenMRBeforeDeliver(t *testing.T) {
 	}
 	for _, node := range templates[GenericProductDeliveryWorkflowID].Workflow.Nodes {
 		if node.ID == "mr" {
-			t.Errorf("product SOP delivers documents only and must not open an MR")
+			t.Errorf("product LOOP delivers documents only and must not open an MR")
 		}
 	}
+}
+
+// A fresh install gets only the seed, not migration 044. Without a rework
+// target, a REJECT from the product review fails the run instead of sending
+// design.md back.
+func TestPublicProductReviewReworksDesign(t *testing.T) {
+	for _, node := range publicCatalogTemplates(t)[GenericProductDeliveryWorkflowID].Workflow.Nodes {
+		if node.ID != "review" {
+			continue
+		}
+		if node.RejectTo != "design" || node.MaxReworks != 2 {
+			t.Fatalf("product review must rework design with a budget of 2, got rejectTo=%q maxReworks=%d", node.RejectTo, node.MaxReworks)
+		}
+		return
+	}
+	t.Fatal("product review node missing")
 }
 
 func TestPublicMRGateRequiresTheRunWorkBranchPushed(t *testing.T) {

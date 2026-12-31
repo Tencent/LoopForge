@@ -1,5 +1,6 @@
 import React from "react";
 import HarnessIcon from "./HarnessIcon";
+import { uiText } from "./display-copy.js";
 
 export function SidebarSection({
   title,
@@ -9,11 +10,12 @@ export function SidebarSection({
   expanded,
   onToggle,
   className = "",
+  named = false,
 }) {
   return (
     <section
       className={`sidebar-project-section ${className}`.trim()}
-      aria-label={`${title}的会话`}
+      aria-label={uiText(`${title}的会话`, `${title} conversations`)}
     >
       <button
         type="button"
@@ -22,7 +24,7 @@ export function SidebarSection({
         onClick={onToggle}
       >
         {icon ? <HarnessIcon name={icon} size={14} /> : null}
-        <span title={title}>{title}</span>
+        <span title={title} data-i18n-skip={named ? "" : undefined}>{title}</span>
         <HarnessIcon name={expanded ? "chevron-down" : "chevron-right"} size={12} />
         <small>{count}</small>
       </button>

@@ -51,6 +51,7 @@ const ctx = {
   state:{projectFilter:"agentflow",currentUser:{id:1},projectAdminDetailId:null,projectAdminTab:"basic",projectDraft:null,projectDraftFor:"",projectDraftBase:null,
     data:{projects,repositories,issues:[],users,workflows:[{id:"generic-backend-delivery",name:"后端交付",generic:true},{id:"wf",name:"Backend"}],businessDomains:[],mcpServers:[{id:"tapd",marketId:"70"}]}},
   escapeHTML:s=>String(s??"").replace(/[&<>'"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;","'":"&#39;",'"':"&quot;"}[c])),
+  lfT:zh=>zh, // boot.js fallback: the page always defines it
   safeColor:v=>/^#[0-9a-f]{3,8}$/i.test(String(v||""))?v:"#74829a",
   clone:v=>v==null?v:JSON.parse(JSON.stringify(v)),
   userById:id=>users.find(u=>u.id===Number(id)),
@@ -87,7 +88,11 @@ const ctx = {
 ctx.document={activeElement:null,contains:()=>false,addEventListener(){},body:{dataset:{},classList:{add(){},remove(){}},appendChild(el){dom["#"+el.id]=el}},createElement:()=>host()};
 dom["#projectSwitcher"]={value:"",dispatchEvent(e){switcherEvents.push({type:e.type,value:this.value})}};
 vm.createContext(ctx);
+const gitParsers = fs.readFileSync(require("node:path").join(__dirname, "app", "git-ssh.js"), "utf8");
+vm.runInContext(gitParsers, ctx);
+
 for (const name of ["parseGongfengRepoURL","repoDisplayPath","repoProviderLabel"]) vm.runInContext(extract(fs.readFileSync(issuesPath,"utf8"),name),ctx);
+vm.runInContext(extract(fs.readFileSync(require("node:path").join(__dirname, "app.js"),"utf8"),"resourceIdProblem"),ctx);
 vm.runInContext(fs.readFileSync(projectsPath,"utf8"),ctx);
 vm.runInContext(fs.readFileSync(drawerPath,"utf8"),ctx);
 vm.runInContext(fs.readFileSync(wizardPath,"utf8"),ctx);
@@ -173,10 +178,10 @@ function assertFooterLayout(step){
 
   // Repositories: invalid URL is rejected locally; the first saved repo becomes the default.
   requests.length=0;
-  W().repo.url="https://bitbucket.org/foo/bar";
+  W().repo.url="https://bitbucket.org";
   assert.equal(await ctx.projectWizardAddRepo(),false);
   assert.equal(requests.length,0);
-  assert.match(html(),/请输入 GitHub 链接或有效的 Git SSH 地址/);
+  assert.match(html(),/请输入有效的 Git HTTP\(S\) 链接或 Git SSH 地址/);
   Object.assign(W().repo,{url:"https://github.com/example/web-console",branch:"",integrate:"agentflow/integration"});
   assert.equal(await ctx.projectWizardAddRepo(),true);
   assert.equal(requests[0].url,"/api/repositories");assert.equal(requests[0].method,"POST");
@@ -191,11 +196,19 @@ function assertFooterLayout(step){
   assert.equal(W().repo.url,"","inputs reset after adding");
   assert.match(html(),/data-pw-repo="r9"[^]*is-def">默认/);
   requests.length=0;
-  W().repo.url="git@git.example.com:example/api-service.git";
+  W().repo.url="http://git.example.com/example/api-service.git";
   await ctx.projectWizardAddRepo();
   assert.equal(requests.length,1,"second repository does not touch the default");
+  assert.equal(requests[0].body.provider,"gongfeng");
+  assert.equal(requests[0].body.cloneUrl,"https://git.example.com/example/api-service.git");
   W().repo.url="https://git.example.com/example/api-service";
   assert.equal(await ctx.projectWizardAddRepo(),false,"duplicate repository");
+  assert.match(html(),/仓库 git\.example\.com\/example\/api-service 已经绑定到这个项目/);
+  // A GitHub duplicate names the repository as the user typed it, not the stored github: key.
+  W().repo.url="https://github.com/example/web-console";
+  assert.equal(await ctx.projectWizardAddRepo(),false,"duplicate GitHub repository");
+  assert.match(html(),/仓库 github\.com\/example\/web-console 已经绑定到这个项目/);
+  assert.doesNotMatch(html(),/github:example/);
   W().repo.url="";
   requests.length=0;
   await ctx.projectWizardNext();

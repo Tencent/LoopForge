@@ -1,3 +1,5 @@
+import { uiText } from "./display-copy.js";
+
 // The source remains editable Markdown; export produces a real OOXML deck.
 export function presentationPages(source) {
   return source
@@ -48,7 +50,7 @@ export async function createPresentation(source) {
     const title = plain(
       titleIndex >= 0
         ? lines.splice(titleIndex, 1)[0].replace(/^#{1,6}\s+/, "")
-        : `第 ${index + 1} 页`,
+        : uiText(`第 ${index + 1} 页`, `Slide ${index + 1}`),
     );
     const color = index === 0 ? "FFFFFF" : "142B45";
     slide.addText(title, {

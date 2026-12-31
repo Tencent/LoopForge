@@ -26,6 +26,18 @@ func TestRewriteDevServerHTML(t *testing.T) {
 	}
 }
 
+func TestDevServerPreviewStaticHTMLKeepsItsPrefix(t *testing.T) {
+	for _, tc := range []struct{ html, want string }{
+		{"<html><head></head><body>Static</body></html>", "var routed = false;"},
+		{`<html><head></head><body><script src="/app.js"></script></body></html>`, "var routed = true;"},
+	} {
+		out := string(RewriteDevServerHTML([]byte(tc.html), "/devpreview/run/3000", 3000))
+		if !strings.Contains(historyShimFrom(t, out), tc.want) {
+			t.Fatalf("expected %q for %q", tc.want, tc.html)
+		}
+	}
+}
+
 func TestRewriteDevServerModuleSpecifiers(t *testing.T) {
 	prefix := "/devpreview/r/5173"
 	html := string(RewriteDevServerHTML([]byte(`<head><script type="module">import { injectIntoGlobalHook } from "/@react-refresh";</script></head>`), prefix, 5173))

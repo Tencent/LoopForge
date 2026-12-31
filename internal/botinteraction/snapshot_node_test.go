@@ -54,19 +54,21 @@ func TestActionsForDeliverySnapshotButtons(t *testing.T) {
 		event   string
 		key     string
 		present bool
+		detail  string
 	}{
-		{"reject shown", domain.WorkflowNode{ID: "n", RejectTo: "fix"}, "waiting_approval", "waiting", "reject", true},
-		{"reject hidden", domain.WorkflowNode{ID: "n"}, "waiting_approval", "waiting", "reject", false},
-		{"reject other node", domain.WorkflowNode{ID: "other", RejectTo: "fix"}, "waiting_approval", "waiting", "reject", false},
-		{"pass shown", domain.WorkflowNode{ID: "n", Type: "script"}, "failed", "failed", "pass", true},
-		{"pass hidden", domain.WorkflowNode{ID: "n", Type: "agent"}, "failed", "failed", "pass", false},
-		{"pass other node", domain.WorkflowNode{ID: "other", Type: "script"}, "failed", "failed", "pass", false},
+		{"reject shown", domain.WorkflowNode{ID: "n", RejectTo: "fix"}, "waiting_approval", "waiting", "reject", true, ""},
+		{"reject hidden", domain.WorkflowNode{ID: "n"}, "waiting_approval", "waiting", "reject", false, ""},
+		{"reject other node", domain.WorkflowNode{ID: "other", RejectTo: "fix"}, "waiting_approval", "waiting", "reject", false, ""},
+		{"skip script via advanced run recovery", domain.WorkflowNode{ID: "n", Type: "script"}, "failed", "failed", "pass", false, ""},
+		{"retry script remains available", domain.WorkflowNode{ID: "n", Type: "script"}, "failed", "failed", "retry", true, ""},
+		{"missing result cannot be used to approve", domain.WorkflowNode{ID: "n", Type: "agent"}, "waiting_approval", "waiting", "approve", false, "未收到 submit_gate_result"},
+		{"missing result can be retried", domain.WorkflowNode{ID: "n", Type: "agent"}, "waiting_approval", "waiting", "retry", true, "未收到 submit_gate_result"},
 	}
 	for i, tc := range cases {
 		run := domain.Run{
 			ID: "snapshot-buttons-" + string(rune('a'+i)), Status: "waiting",
 			WorkflowSnapshot: domain.WorkflowDefinition{Nodes: []domain.WorkflowNode{tc.def}},
-			Nodes:            map[string]*domain.NodeRun{"n": {NodeID: "n", Status: tc.status}},
+			Nodes:            map[string]*domain.NodeRun{"n": {NodeID: "n", Status: tc.status, Error: tc.detail}},
 			CreatedAt:        time.Now(),
 		}
 		if err := st.PutRun(run); err != nil {

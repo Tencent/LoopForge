@@ -3,6 +3,7 @@ package engine
 import (
 	"agentflow/internal/domain"
 	"agentflow/internal/gitwork"
+	"context"
 	"fmt"
 	"os"
 	"os/exec"
@@ -11,8 +12,9 @@ import (
 
 // collectRepositoryPatch is the filename inventory of workspace changes
 // handed to downstream nodes; see gitwork.PatchInventory.
-func collectRepositoryPatch(workspace string) ([]byte, error) {
-	return gitwork.PatchInventory(workspace)
+func collectRepositoryPatch(workspace, checkout string, rc domain.RepositoryContext) ([]byte, error) {
+	ctx := gitwork.WithWorkspaceCheckoutRoot(context.Background(), workspace)
+	return gitwork.PatchInventoryForRepository(ctx, checkout, rc)
 }
 
 type patchFileSummary = gitwork.PatchFileSummary

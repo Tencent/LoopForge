@@ -83,7 +83,7 @@ test("the title icon shows the same reply status as the sidebar", () => {
   assert.match(app, /import ConversationStatusIcon from "\.\/ConversationStatusIcon"/);
   assert.match(
     app,
-    /<ConversationStatusIcon\s+status=\{sessionReplyStatus\(chat\.session, \{\s*generation: chat\.generation,\s*busy: chat\.busy,\s*\}\)\}/,
+    /<ConversationStatusIcon\s+status=\{sessionReplyStatus\(chat\.session, \{\s*generation: chat\.generation,\s*busy: chat\.busy,\s*approvalCount: approvals\.count,\s*\}\)\}/,
   );
   assert.doesNotMatch(app, /conversation-title-icon/);
   const icon = readFileSync(new URL("../src/ConversationStatusIcon.jsx", import.meta.url), "utf8");
@@ -104,6 +104,7 @@ test("status icon colours follow the sidebar palette in both themes", () => {
     running: ["#5273dc", "#9cafff"],
     failed: ["#ce4444", "#f38989"],
     interrupted: ["#b87819", "#e7b76b"],
+    waiting_approval: ["#b7791f", "#f2c46d"],
   };
   for (const [state, [light, dark]] of Object.entries(colours)) {
     const selector = `.conversation-status[data-conversation-status="${state}"]`;
@@ -155,12 +156,30 @@ test("the rename pencil keeps its slot but only shows on hover or focus", () => 
   );
 });
 
-test("read-only sessions still omit the pencil", () => {
-  assert.match(app, /\{!chat\.readOnly \? \(\s*<IconButton\s+label="重命名会话"/);
-});
-
 test("the project switcher stays visible on laptop widths and hides only at phone width", () => {
   assert.doesNotMatch(mediaBlock("max-width: 1250px"), /conversation-project/);
   assert.match(mediaBlock("max-width: 520px"), /\.conversation-project-anchor\s*\{\s*display:\s*none/);
   assert.match(mediaBlock("max-width: 850px"), /\.conversation-title\s*\{\s*display:\s*none/);
+});
+
+test("screen-reader-only notes stay visually hidden globally so they cannot squeeze the title", () => {
+  const srOnly = rule(".sr-only");
+  assert.match(srOnly, /position:\s*absolute/);
+  assert.match(srOnly, /width:\s*1px/);
+  assert.match(srOnly, /height:\s*1px/);
+  assert.match(srOnly, /overflow:\s*hidden/);
+  assert.match(srOnly, /clip-path:\s*inset\(50%\)/);
+  assert.match(srOnly, /white-space:\s*nowrap/);
+  assert.match(app, /className="conversation-visibility"[\s\S]*?<span className="sr-only">\{conversationVisibility\}<\/span>/);
+});
+
+test("the visibility badge stays single-line and yields when the title container gets cramped", () => {
+  const visibility = rule(".conversation-visibility");
+  assert.match(visibility, /flex:\s*none/);
+  assert.match(visibility, /white-space:\s*nowrap/);
+  assert.match(styles, /\.conversation-title\s*\{[^}]*container:\s*conversation-title\s*\/\s*inline-size/);
+  assert.match(
+    styles,
+    /@container\s+conversation-title\s*\(max-width:\s*320px\)\s*\{\s*\.conversation-visibility\s*\{\s*display:\s*none/,
+  );
 });

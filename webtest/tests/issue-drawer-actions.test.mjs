@@ -71,13 +71,35 @@ test('drawer clarification, activity, delivery, and operation helpers render mea
   assert.match(result.acceptance, /门禁失败/);
   assert.deepEqual(result.labels, ['节点失败','运行 · custom','重新打开']);
   assert.equal(result.badTime, '—');
+
+  // HTML prototype deliverables render inline preview in artifactsPane & approvals.
+  const protoResult = structuredClone(app.evaluate(`(() => {
+    const run = {
+      ...state.issueDetailData.run,
+      workflowSnapshot: { id: 'flow-1', nodes: [{ id: 'design', name: '需求原型设计', type: 'agent' }, { id: 'approve', name: '原型确认', type: 'approval' }], edges: [{ source: 'design', target: 'approve' }] },
+      nodes: { design: { status: 'succeeded', attempt: 1 }, approve: { status: 'waiting_approval', attempt: 1 } },
+      artifacts: [
+        { id: 'a-proto', nodeId: 'design', name: '结账页原型', path: 'checkout-proto.html', mediaType: 'text/html', attempt: 1, size: 1024, sha256: 'deadbeef1234' },
+        { id: 'a-prd', nodeId: 'design', name: 'prd.md', path: 'prd.md', mediaType: 'text/markdown', attempt: 1, size: 512, sha256: 'cafebabe5678' }
+      ]
+    };
+    const artifactsHtml = artifactsPane({ issue: state.issueDetailData.issue, run, attachments: [] });
+    const approvalHtml = approvalArtifactLinksHTML(run, run.workflowSnapshot.nodes[1]);
+    return { artifactsHtml, approvalHtml };
+  })()`));
+  assert.match(protoResult.artifactsHtml, /issue-proto-section/);
+  assert.match(protoResult.artifactsHtml, /sandbox="allow-scripts allow-forms"/);
+  assert.match(protoResult.artifactsHtml, /\/api\/runs\/run-x\/artifacts\/a-proto/);
+  assert.match(protoResult.artifactsHtml, /HTML 原型/);
+  assert.match(protoResult.approvalHtml, /approval-proto-details/);
+  assert.match(protoResult.approvalHtml, /HTML 原型/);
 });
 
-test('acceptance gates follow the SOP edges, so a node inserted by a SOP update shows where it runs', async (t) => {
+test('acceptance gates follow the LOOP edges, so a node inserted by a LOOP update shows where it runs', async (t) => {
   const app = await loadApp();
   t.after(app.close);
   const result = structuredClone(app.evaluate(`(() => {
-    // SOP v2 inserted "preview" between "test" and "accept"; the editor appended
+    // LOOP v2 inserted "preview" between "test" and "accept"; the editor appended
     // it to the nodes array, and refresh-sop keeps that array order.
     const wf={id:'flow-1',
       nodes:[{id:'design',name:'方案设计',type:'agent'},{id:'test',name:'测试验证',type:'agent'},
@@ -92,24 +114,27 @@ test('acceptance gates follow the SOP edges, so a node inserted by a SOP update 
     const html=acceptancePane(issue,{issue,run,task:null,requirement:null});
     const names=html.split('<span class="node-name">').slice(1).map(part=>part.split('<')[0]);
     const cyclic={...wf,edges:[...wf.edges,{source:'summary',target:'design'}]};
-    return {names,
+    const cancelled=acceptancePane(issue,{run:{...run,status:'cancelled'}});
+    return {names,cancelled,
       unordered:nodesInExecutionOrder({nodes:wf.nodes}).map(n=>n.id),
       cyclic:nodesInExecutionOrder(cyclic).map(n=>n.id)};
   })()`));
   assert.deepEqual(result.names, ['方案设计','测试验证','构建静态站点','人工验收','交付汇总']);
+  assert.match(result.cancelled, /status cancelled[^>]*>已取消/);
+  assert.doesNotMatch(result.cancelled, /等待人工判断/);
   assert.deepEqual(result.unordered, ['design','test','accept','summary','preview']);
   assert.equal(result.cyclic.length, 5);
   assert.deepEqual([...result.cyclic].sort(), ['accept','design','preview','summary','test']);
 });
 
-test('acceptance gate ordering ignores self-loops and edges to deleted nodes, and keeps degenerate SOPs as stored', async (t) => {
+test('acceptance gate ordering ignores self-loops and edges to deleted nodes, and keeps degenerate LOOPs as stored', async (t) => {
   const app = await loadApp();
   t.after(app.close);
   const result = structuredClone(app.evaluate(`(() => {
     const ids=wf=>nodesInExecutionOrder(wf).map(n=>n.id);
     const nodes=[{id:'c'},{id:'a'},{id:'b'}];
     return {
-      // A self-loop and an edge from/to a node removed in a later SOP version
+      // A self-loop and an edge from/to a node removed in a later LOOP version
       // must not block the real order a -> b -> c.
       dangling:ids({nodes,edges:[{source:'a',target:'b'},{source:'b',target:'c'},
         {source:'a',target:'a'},{source:'gone',target:'a'},{source:'a',target:'gone'}]}),
@@ -183,4 +208,24 @@ test('drawer actions write back clarification and resync TAPD with API payloads'
   assert.equal(calls.find(c => c.path.endsWith('/clarification')).body.retry, true);
   assert.equal(calls.find(c => c.path.endsWith('/resync-tapd')).path, '/api/issues/issue-1/resync-tapd');
   assert.equal(calls.find(c => c.path.endsWith('/chat-clarify')).body.message, 'Safari is required');
+  assert.equal(calls.find(c => c.path.endsWith('/chat-clarify')).body.model, undefined);
+});
+
+test('another clarification round waits for the responsible account catalog and sends its selected model', async (t) => {
+  const app = await loadApp();
+  t.after(app.close);
+  const catalog = Promise.withResolvers();
+  app.router.get('/api/issues/issue-1/clarify-models', () => catalog.promise);
+  app.router.post('/api/issues/issue-1/chat-clarify', { ready: true });
+  app.evaluate(`
+    state.issueDetailData={issue:state.data.issues[0],comments:[],run:null,task:null,requirement:null};
+    state.drawerOpen=true;
+    openIssueClarification(false,true);
+  `);
+  const posted = () => app.router.calls.find(call => call.method==='POST' && call.path.endsWith('/chat-clarify'));
+  await settle(2);
+  assert.equal(posted(), undefined);
+  catalog.resolve({engines:[{id:'codex',name:'Codex',personal:true}],models:[{id:'codex:fixture-model',engine:'codex'}]});
+  await settle(6);
+  assert.equal(posted()?.body.model, 'codex:fixture-model');
 });

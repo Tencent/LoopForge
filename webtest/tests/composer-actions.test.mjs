@@ -12,11 +12,11 @@ test('draft restore brings back the description, repositories, branch and target
   assert.ok($('#requirementModal').classList.contains('open'));
   assert.equal($('#chatInput').value, 'Restored text');
   assert.equal($('#reqBaseBranch').value, 'feature/keep');
-  assert.equal($('#reqWorkflow').value, 'flow-1', 'an SOP picked before is kept');
+  assert.equal($('#reqWorkflow').value, 'flow-1', 'a LOOP picked before is kept');
   app.evaluate(`setReqDelivery('none')`);
   assert.equal(app.evaluate(`JSON.parse(sessionStorage.getItem('agentflow.requirementComposer')).delivery`), 'none');
   app.evaluate(`state.reqDelivery='sop';applyRequirementComposerDraft(JSON.parse(sessionStorage.getItem('agentflow.requirementComposer')))`);
-  assert.equal($('[data-req-delivery="none"]').getAttribute('aria-checked'), 'true', 'the no-SOP choice is restored');
+  assert.equal($('[data-req-delivery="none"]').getAttribute('aria-checked'), 'true', 'the no-LOOP choice is restored');
   assert.equal($('#reqCreate').disabled, false);
   const saved = app.evaluate(`JSON.parse(sessionStorage.getItem('agentflow.requirementComposer'))`);
   assert.equal(saved.input, 'Restored text');
@@ -51,12 +51,12 @@ test('repository controls stay in sync and Escape closes the popover before the 
   app.evaluate(`state.data.repositories=[];renderReqContext();renderReqFooter()`);
   assert.equal($('#reqRepoChip').hidden, true);
   app.evaluate(`state.data.workflows=[];fillReqWorkflow();$('#chatInput').value='x';renderReqFooter()`);
-  assert.equal($('#reqCreate').disabled, false, 'a requirement does not need an SOP to be created');
+  assert.equal($('#reqCreate').disabled, false, 'a requirement does not need a LOOP to be created');
   assert.equal($('#reqCreateChat').disabled, false);
   app.evaluate(`state.reqDelivery='sop';renderReqDelivery()`);
-  assert.equal($('[data-req-delivery="sop"]').disabled, true, 'SOP delivery needs a runnable SOP');
+  assert.equal($('[data-req-delivery="sop"]').disabled, true, 'LOOP delivery needs a runnable LOOP');
   assert.equal($('[data-req-delivery="none"]').getAttribute('aria-checked'), 'true');
-  assert.equal($('#reqDeliverySOPHint').textContent, '当前项目还没有可运行的 SOP');
+  assert.equal($('#reqDeliverySOPHint').textContent, '当前项目还没有可运行的 LOOP');
   assert.equal(app.evaluate(`selectedReqWorkflowId()`), '');
   app.evaluate(`setReqDelivery('sop')`);
   assert.equal(app.evaluate(`reqUsesSOP()`), false);
@@ -74,7 +74,7 @@ test('pushing an existing issue to TAPD from the detail page updates it and repo
   assert.match($('#toastContainer').textContent, /未找到工作项/);
   await app.evaluate(`pushIssueToTAPDFromDetail('issue-1')`);
   assert.match($('#toastContainer').textContent, /未配置 TAPD/);
-  app.evaluate(`Object.assign(state.data.projects[0],{tapdWorkspaceId:'ws',tapdIterationId:'it'});state.data.syncConfig={tapdMcpUrl:'https://tapd.example/mcp'}`);
+  app.evaluate(`Object.assign(state.data.projects[0],{tapdWorkspaceId:'ws',tapdIterationId:'it'});state.data.mcpServers=[{id:'project-tapd',scope:'project',projectId:'project-1',marketId:'70',url:'https://tapd.example/mcp',headers:{Authorization:'Bearer test'}}];state.data.syncConfig={tapdMcpUrl:'https://tapd.example/mcp'}`);
   assert.equal(app.evaluate(`issueCanPushTAPD(state.data.issues[0])`), true);
   app.router.post('/api/sync/create', (call) => ({ status: 200, body: { ...app.evaluate(`state.data.issues[0]`), id: call.body.issueId, externalRef: { externalId: 'T-42' } } }));
   await app.evaluate(`pushIssueToTAPDFromDetail('issue-1')`);

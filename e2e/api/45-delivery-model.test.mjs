@@ -8,13 +8,15 @@ import {createAgent,createWorkflow,agentNode,script,approval,startRun} from '../
 before(ensureProject);
 after(cleanup);
 
-test('real delivery SOP plans, fixes code, reviews, tests, waits for approval and delivers',{skip:!cfg.model,timeout:900_000},async()=>{
+test('real delivery LOOP plans, fixes code, reviews, tests, waits for approval and delivers',{skip:!cfg.model,timeout:900_000},async()=>{
   const common='这是隔离项目内的真实自动化验收。只处理当前工作目录的测试任务，不访问网络、不安装依赖、不执行 Git、不修改测试文件。';
   const plan=await createAgent('delivery-plan',common+' 阅读 mathutil.py 和 test_mathutil.py，写 plan.md，简要说明 clamp 的目标与实现计划。不修改代码。');
   const implement=await createAgent('delivery-implement',common+' 阅读 plan.md，修复 mathutil.py 的 clamp，使已有测试通过。执行 python3 -m unittest test_mathutil。写 implementation.md 记录实际改动和测试。');
   const review=await createAgent('delivery-review',common+' 独立检查 mathutil.py 和 test_mathutil.py，并执行 python3 -m unittest test_mathutil。不要修改代码。将真实评审结论写 review.md，通过时第一行写 APPROVED，有缺陷时写 REJECT 并说明。');
   const deliver=await createAgent('delivery-summary',common+' 阅读 plan.md、implementation.md、review.md 和 verification.txt，将已完成的变更、测试结果与交付物清单写 delivery.md。只写总结，不修改代码或已有报告。');
   const artifact=(name,path,mediaType='text/markdown')=>({name,path,mediaType,required:true});
+  // Python is already required by this fixture. Stock macOS has no sha256sum.
+  const codeDigest = "python3 -c 'import hashlib, pathlib; print(hashlib.sha256(pathlib.Path(\"mathutil.py\").read_bytes()).hexdigest())'";
   const fixture=[
     "cat > mathutil.py <<'PY'",'def clamp(value, lower, upper):','    return value','PY',
     "cat > test_mathutil.py <<'PY'",'import unittest','from mathutil import clamp','class ClampTests(unittest.TestCase):',
@@ -27,10 +29,10 @@ test('real delivery SOP plans, fixes code, reviews, tests, waits for approval an
     agentNode('plan',plan,{artifactOutputs:[artifact('plan','plan.md')]}),
     agentNode('implement',implement,{artifactOutputs:[artifact('implementation','implementation.md'),artifact('code','mathutil.py','text/x-python')]}),
     agentNode('review',review,{artifactOutputs:[artifact('review','review.md')]}),
-    script('verify','set -eu\npython3 -m unittest test_mathutil -v > verification.txt 2>&1\ngrep -q APPROVED review.md\nsha256sum mathutil.py > code.sha256',{artifactOutputs:[artifact('verification','verification.txt','text/plain')]}),
+    script('verify','set -eu\npython3 -m unittest test_mathutil -v > verification.txt 2>&1\ngrep -q APPROVED review.md\n'+codeDigest+' > code.sha256',{artifactOutputs:[artifact('verification','verification.txt','text/plain')]}),
     approval('accept','implement'),
     agentNode('delivery',deliver,{artifactOutputs:[artifact('delivery','delivery.md')]}),
-    script('confirm','set -eu\npython3 -m unittest test_mathutil\nsha256sum -c code.sha256'),
+    script('confirm','set -eu\npython3 -m unittest test_mathutil\n'+codeDigest+' > delivered.sha256\ncmp code.sha256 delivered.sha256'),
   ]);
   const {id}=await startRun(workflow,'修复 clamp 的上下界截断，完成独立评审、测试和人工验收后交付。');
   const waiting=await waitRun(id,r=>r.status==='waiting',{label:'real delivery awaiting human acceptance',timeoutMs:720_000});

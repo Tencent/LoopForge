@@ -91,13 +91,23 @@ func TestQuerySummaryProjectionAndScope(t *testing.T) {
 		t.Fatal("artifact summary changed")
 	}
 	found := false
+	headers := 0
 	for _, q := range recorder.queries {
+		if strings.Contains(strings.ReplaceAll(q, "`", ""), "FROM runs ") {
+			headers++
+			if strings.Contains(q, "ORDER BY") {
+				t.Fatalf("wide run headers should be sorted in memory: %s", q)
+			}
+		}
 		if strings.Contains(q, "run_nodes") {
 			found = true
 			if !strings.Contains(q, "JSON_OBJECT") || !strings.Contains(q, " IN ") {
 				t.Fatalf("unbounded payload query: %s", q)
 			}
 		}
+	}
+	if headers != 1 {
+		t.Fatalf("read run headers %d times, want a single projection", headers)
 	}
 	if !found {
 		t.Fatal("missing node projection")
@@ -278,6 +288,36 @@ func TestRunViewLimitsLargeTextBeforeTransfer(t *testing.T) {
 	counts, err := s.artifactCounts(ids)
 	if err != nil || counts[id] != 0 {
 		t.Fatalf("artifact batch boundary: %v", err)
+	}
+}
+
+func TestFailedRunViewProjectsBoundedTail(t *testing.T) {
+	s := queryTestStore(t)
+	id := fmt.Sprintf("failure-tail-%d", time.Now().UnixNano())
+	tail := strings.Repeat("终🙂", domain.RunFailureTailChars/2)
+	output := strings.Repeat("开", domain.RunOutputPreviewChars+1) + tail
+	nodes := map[string]*domain.NodeRun{
+		"failed":  {NodeID: "failed", Status: "failed", Output: output},
+		"short":   {NodeID: "short", Status: "failed", Output: "短"},
+		"success": {NodeID: "success", Status: "succeeded", Output: output},
+	}
+	if err := s.PutRun(domain.Run{ID: id, Status: "failed", Nodes: nodes}); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = s.DeleteRun(id) })
+	view, ok := s.RunView(id)
+	if !ok || len(view.Nodes) != len(nodes) {
+		t.Fatal("missing run view nodes")
+	}
+	if view.Nodes["failed"].OutputTail != tail || view.Nodes["failed"].Output != strings.Repeat("开", domain.RunOutputPreviewChars+1) {
+		t.Fatal("long failure lost original head or tail")
+	}
+	if view.Nodes["short"].OutputTail != "" || view.Nodes["success"].OutputTail != "" {
+		t.Fatal("unexpected tail on short or successful output")
+	}
+	full, ok := s.Run(id)
+	if !ok || full.Nodes["failed"].Output != output || full.Nodes["failed"].OutputTail != "" {
+		t.Fatal("full run was modified")
 	}
 }
 

@@ -89,6 +89,10 @@
   outline-offset: -1px;
 }
 
+.permission-menu .permission-menu-option[aria-disabled="true"] {
+  cursor: not-allowed;
+}
+
 .permission-menu .permission-menu-option > svg {
   flex: none;
   margin-top: 1px;

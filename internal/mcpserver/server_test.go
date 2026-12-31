@@ -226,3 +226,35 @@ func TestLocalInvokerForwardsIncomingAuth(t *testing.T) {
 		t.Fatalf("Authorization = %q, want forwarded bearer", gotAuth)
 	}
 }
+
+func TestToolCallAcceptsTopLevelQueryParameters(t *testing.T) {
+	api := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		query := r.URL.Query()
+		if r.URL.Path != "/api/issues" || query.Get("projectId") != "loop-forge" || query.Get("limit") != "20" || query.Get("status") != "open" {
+			t.Fatalf("unexpected request %s %s", r.Method, r.URL.String())
+		}
+		io.WriteString(w, `[]`)
+	})
+	server := New(LocalInvoker{Handler: api})
+	params := json.RawMessage(`{"name":"issues_list","arguments":{"projectId":"loop-forge","limit":20,"query":{"status":"open"}}}`)
+	result, err := server.callTool(context.Background(), params)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result["isError"] != false {
+		t.Fatalf("unexpected result: %+v", result)
+	}
+}
+
+func TestToolCallStillRejectsTopLevelBodyFields(t *testing.T) {
+	api := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		t.Fatalf("unexpected request %s %s", r.Method, r.URL.String())
+	})
+	result, err := New(LocalInvoker{Handler: api}).callTool(context.Background(), json.RawMessage(`{"name":"issues_save","arguments":{"title":"misplaced"}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result["isError"] != true {
+		t.Fatalf("expected tool error: %+v", result)
+	}
+}

@@ -8,6 +8,7 @@ type AssistantFailure struct {
 	Code       string `json:"code"`
 	Phase      string `json:"phase"`
 	Message    string `json:"message"`
+	StatusCode int    `json:"statusCode,omitempty"` // HTTP status observed from the provider
 	Suggestion string `json:"suggestion,omitempty"`
 }
 

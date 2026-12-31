@@ -9,6 +9,7 @@ import (
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 	"log"
+	"sort"
 	"strings"
 	"time"
 )
@@ -18,6 +19,11 @@ func RunAssistantSessionID(runID string) string {
 	return fmt.Sprintf("sop-%x", sum[:20])
 }
 func (r *AssistantRepo) SharedAssistantSession(id string) (domain.AssistantSession, bool) {
+	// Both run roots and their branches have an sop- ID. Ordinary chats
+	// only need ProjectAssistantSession's metadata for authorization.
+	if !strings.HasPrefix(id, "sop-") {
+		return domain.AssistantSession{}, false
+	}
 	var row assistantSessionRow
 	if r.DB.Where("id = ?", id).Take(&row).Error != nil {
 		return domain.AssistantSession{}, false
@@ -34,9 +40,18 @@ func (r *AssistantRepo) EnsureRunAssistantSession(runID, projectID, title string
 	item := domain.AssistantSession{ID: id, RunID: runID, ProjectID: projectID, Title: title, UserID: userID, Shared: true, Source: domain.AssistantSourceSOP, CreatedAt: now, UpdatedAt: now}
 	// Existing task discussions become the initial shared transcript, preserving authors.
 	var rows []assistantSessionRow
-	if err := r.DB.Where("project_id = ?", projectID).Where(r.sqlJSONText("$.runId")+" = ?", "$.runId", runID).Order("created_at ASC").Find(&rows).Error; err != nil {
+	if err := r.DB.Where("project_id = ?", projectID).Where(r.sqlJSONText("$.runId")+" = ?", "$.runId", runID).Find(&rows).Error; err != nil {
 		return item, err
 	}
+	// MySQL filesort can exhaust its sort buffer on a single large JSON
+	// transcript. Keep the original ascending, NULL-first creation order.
+	sort.SliceStable(rows, func(i, j int) bool {
+		a, b := rows[i].Created, rows[j].Created
+		if a == nil || b == nil {
+			return a == nil && b != nil
+		}
+		return a.Before(*b)
+	})
 	for _, row := range rows {
 		old := decodeAssistantSession(row)
 		if old.RunID != runID || old.Shared {
@@ -60,7 +75,7 @@ func (r *AssistantRepo) EnsureRunAssistantSession(runID, projectID, title string
 		item.ExecutionTarget = &target
 	}
 	deriveAssistantParticipants(&item, item.Messages)
-	row := assistantSessionRow{ID: id, UserID: userID, ProjectID: projectID, Title: title, Source: item.Source, TaskID: item.TaskID, Payload: mustJSON(item), Created: &now, Updated: &now}
+	row := assistantSessionRow{ID: id, UserID: userID, ProjectID: projectID, Title: title, Source: item.Source, TaskID: item.TaskID, Payload: encodeAssistantSession(item), Created: &now, Updated: &now}
 	if err := r.DB.Clauses(clause.OnConflict{DoNothing: true}).Create(&row).Error; err != nil {
 		return item, err
 	}
@@ -87,7 +102,7 @@ func (r *AssistantRepo) ListSharedAssistantSessions() []domain.AssistantSession 
 	return out
 }
 
-// ListCrossUserAssistantSessions returns, in one query, SOP shared sessions
+// ListCrossUserAssistantSessions returns, in one query, LOOP shared sessions
 // and project-shared conversations created by other users. The HTTP layer
 // filters both by project membership.
 func (r *AssistantRepo) ListCrossUserAssistantSessions(excludeUserID int64) (shared, project []domain.AssistantSession) {
@@ -118,10 +133,8 @@ func (r *AssistantRepo) PutSharedAssistantReceipt(userID int64, next domain.Assi
 			return err
 		}
 		old := decodeAssistantSession(row)
-		a, _ := json.Marshal(old.Messages)
-		b, _ := json.Marshal(expected.Messages)
-		if !(old.Shared || ProjectSharedAssistantSession(old)) || !old.UpdatedAt.Equal(expected.UpdatedAt) || !bytes.Equal(a, b) {
-			return fmt.Errorf("共享会话已更新，请重新打开")
+		if !(old.Shared || ProjectSharedAssistantSession(old)) || !sameAssistantTranscript(old, expected) {
+			return ErrAssistantSessionVersion
 		}
 		var active int64
 		if err := tx.Model(&assistantGenerationRow{}).Where("session_id = ? AND status = ?", next.ID, "running").Count(&active).Error; err != nil {
@@ -145,13 +158,25 @@ func validSharedAssistantSession(s domain.AssistantSession) bool {
 }
 
 // ProjectSharedAssistantSession reports whether an ordinary conversation is
-// shared with its project's members. SOP run sessions keep their own rules;
-// legacy per-user run discussions stay private.
+// shared with its project's members. LOOP run sessions keep their own rules;
+// legacy per-user run discussions stay private. A LOOP designer conversation
+// stays private to its author too: it edits one person's unsaved canvas and
+// is not a project discussion.
 func ProjectSharedAssistantSession(s domain.AssistantSession) bool {
-	return !s.Shared && s.RunID == "" && strings.TrimSpace(s.ProjectID) != "" && !strings.HasPrefix(s.ID, "sop-")
+	return !s.Shared && s.RunID == "" && strings.TrimSpace(s.ProjectID) != "" && !strings.HasPrefix(s.ID, "sop-") && s.Source != domain.AssistantSourceSOPDesigner
 }
 
 const assistantSessionMetadataColumns = "id, user_id, project_id, title, model, source, task_id, created_at, updated_at, JSON_REMOVE(payload, '$.messages') AS payload"
+
+// AssistantSessionMetadata looks up a conversation without its transcript.
+// Callers authorize access using the returned owner and project.
+func (r *AssistantRepo) AssistantSessionMetadata(id string) (domain.AssistantSession, bool) {
+	var row assistantSessionRow
+	if r.DB.Select(assistantSessionMetadataColumns).Where("id = ?", assistantRecordID(id)).Take(&row).Error != nil {
+		return domain.AssistantSession{}, false
+	}
+	return decodeAssistantSession(row), true
+}
 
 // ProjectAssistantSession returns the metadata of a project-shared
 // conversation regardless of who created it. Callers must authorize the
@@ -161,12 +186,8 @@ func (r *AssistantRepo) ProjectAssistantSession(id string) (domain.AssistantSess
 	if id == "" || strings.HasPrefix(id, "sop-") {
 		return domain.AssistantSession{}, false
 	}
-	var row assistantSessionRow
-	if r.DB.Table("assistant_sessions").Select(assistantSessionMetadataColumns).Where("id = ?", id).Take(&row).Error != nil {
-		return domain.AssistantSession{}, false
-	}
-	item := decodeAssistantSession(row)
-	return item, ProjectSharedAssistantSession(item)
+	item, ok := r.AssistantSessionMetadata(id)
+	return item, ok && ProjectSharedAssistantSession(item)
 }
 
 // Freeze the source under its generation lock; a branch never overwrites it.
@@ -193,6 +214,9 @@ func (r *AssistantRepo) CreateAssistantSessionBranch(source domain.AssistantSess
 		scoped.deps = &base
 		target := old.Execution()
 		branch.ExecutionTarget = &target
+		if err := scoped.copyAssistantActivity(source.ID, branch); err != nil {
+			return err
+		}
 		return scoped.putAssistantSession(branch.UserID, branch)
 	})
 }
@@ -218,6 +242,9 @@ func (r *AssistantRepo) ReplaceAssistantTurn(source domain.AssistantSession, ind
 		}
 		if active > 0 {
 			return fmt.Errorf("请先停止生成再编辑消息")
+		}
+		if old.ParentSessionID != "" && old.Executor == "" {
+			old.Executor = source.Executor
 		}
 		prefix := append([]domain.AssistantMessage(nil), old.Messages[:index]...)
 		if len(target) > 0 {
@@ -245,6 +272,9 @@ func (r *AssistantRepo) ReplaceAssistantTurn(source domain.AssistantSession, ind
 		base := *r.deps
 		base.DB = tx
 		scoped.deps = &base
+		if err := scoped.copyAssistantActivity(source.ID, old); err != nil {
+			return err
+		}
 		if err := scoped.putAssistantSession(old.UserID, old); err != nil {
 			return err
 		}
@@ -253,6 +283,15 @@ func (r *AssistantRepo) ReplaceAssistantTurn(source domain.AssistantSession, ind
 			return fmt.Errorf("无法读取更新后的会话")
 		}
 		saved.HistoryRevision++
-		return tx.Model(&assistantSessionRow{}).Where("id = ? AND user_id = ?", saved.ID, saved.UserID).Update("payload", mustJSON(saved)).Error
+		return tx.Model(&assistantSessionRow{}).Where("id = ? AND user_id = ?", saved.ID, saved.UserID).Update("payload", encodeAssistantSession(saved)).Error
 	})
+}
+
+func sameAssistantTranscript(old, expected domain.AssistantSession) bool {
+	if !old.UpdatedAt.Equal(expected.UpdatedAt) {
+		return false
+	}
+	a, errA := json.Marshal(old.Messages)
+	b, errB := json.Marshal(expected.Messages)
+	return errA == nil && errB == nil && bytes.Equal(a, b)
 }

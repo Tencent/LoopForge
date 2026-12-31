@@ -40,8 +40,10 @@ func TestBindCLIInstallsDockerRunnerHelper(t *testing.T) {
 		relativeServiceTemplate          bool
 		missingRequiredGate              bool
 		missingReplacementHelper         bool
+		concurrency                      string
 	}{
 		{name: "macOS_install", hostOS: "darwin", arch: "arm64", unameArch: "arm64"},
+		{name: "macOS_explicit_fallback_concurrency", hostOS: "darwin", arch: "arm64", unameArch: "arm64", concurrency: "4"},
 		{name: "macOS_uses_template_in_manual_start_and_upgrade", hostOS: "darwin", arch: "arm64", unameArch: "arm64", templatePath: true, source: "from"},
 		{name: "macOS_rejects_template_aliasing_the_runner", hostOS: "darwin", arch: "arm64", unameArch: "arm64", templatePath: true, helperAliasesRunner: true},
 		{name: "macOS_upgrade", hostOS: "darwin", arch: "amd64", unameArch: "x86_64", upgrade: true},
@@ -240,6 +242,9 @@ func TestBindCLIInstallsDockerRunnerHelper(t *testing.T) {
 				args = append(args, "--upgrade")
 			} else {
 				args = append(args, "--server", server.URL, "--token", "fixture")
+				if tc.concurrency != "" {
+					args = append(args, "--concurrency", tc.concurrency)
+				}
 			}
 			switch tc.source {
 			case "from":
@@ -376,6 +381,19 @@ func TestBindCLIInstallsDockerRunnerHelper(t *testing.T) {
 				}
 				return
 			}
+			if !tc.upgrade {
+				env, err := os.ReadFile(envPath)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if tc.concurrency == "" {
+					if strings.Contains(output, "-concurrency ") || strings.Contains(string(env), "AGENTFLOW_RUNNER_CONCURRENCY=") {
+						t.Fatal("default installation pinned a local concurrency")
+					}
+				} else if !strings.Contains(output, "-concurrency "+tc.concurrency) || !strings.Contains(string(env), "AGENTFLOW_RUNNER_CONCURRENCY="+tc.concurrency) {
+					t.Fatal("explicit fallback concurrency missing from service arguments or environment")
+				}
+			}
 			if tc.source == "checkout" && !strings.Contains(output, "-auto-update=false") {
 				t.Fatalf("local source fallback did not disable automatic updates: %s", output)
 			}
@@ -416,6 +434,10 @@ func TestBindCLIInstallsDockerRunnerHelper(t *testing.T) {
 					patternEnv = ""
 				}
 				install() // The same upgrade must keep only one disabling argument.
+				marker, err := exec.Command("/usr/bin/plutil", "-extract", "EnvironmentVariables.AGENTFLOW_RUNNER_SERVICE", "raw", filepath.Join(fixtureHome, "reloaded.plist")).CombinedOutput()
+				if err != nil || strings.TrimSpace(string(marker)) != "1" {
+					t.Fatalf("launchd registration service marker = %q, %v", marker, err)
+				}
 				out, err := exec.Command("/usr/bin/plutil", "-extract", "ProgramArguments", "json", "-o", "-", filepath.Join(fixtureHome, "reloaded.plist")).CombinedOutput()
 				if err != nil {
 					t.Fatalf("read reloaded launchd arguments: %v %s", err, out)

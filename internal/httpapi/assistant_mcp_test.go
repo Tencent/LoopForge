@@ -323,3 +323,35 @@ func TestAssistantPlatformReadsSessionByLink(t *testing.T) {
 		t.Fatalf("owner reads own personal conversation: %s %v", own, err)
 	}
 }
+
+func TestAssistantToolInputAcceptsTopLevelQueryParameters(t *testing.T) {
+	input := assistantToolInput(assistantMCPCall{Tool: "business_domain_report", Arguments: map[string]any{"businessDomainId": "all", "grain": "week", "query": map[string]any{"from": "2026-12-01T00:00:00Z"}}})
+	want := map[string]string{"businessDomainId": "all", "grain": "week", "from": "2026-12-01T00:00:00Z"}
+	if len(input.Query) != len(want) {
+		t.Fatalf("query = %#v, want %#v", input.Query, want)
+	}
+	for key, value := range want {
+		if input.Query[key] != value {
+			t.Fatalf("query = %#v, want %#v", input.Query, want)
+		}
+	}
+	runs := assistantToolInput(assistantMCPCall{Tool: "runs_get", Arguments: map[string]any{"id": "run-1"}})
+	if runs.Path["id"] != "run-1" || len(runs.Query) != 0 {
+		t.Fatalf("runs_get input = %#v", runs)
+	}
+	blankPath := assistantToolInput(assistantMCPCall{Tool: "runs_get", Arguments: map[string]any{"id": "run-1", "path": map[string]any{"id": ""}}})
+	if blankPath.Path["id"] != "run-1" {
+		t.Fatalf("runs_get with blank path.id = %#v", blankPath)
+	}
+	paging := assistantToolInput(assistantMCPCall{Tool: "issues_list", Arguments: map[string]any{"limit": 20.0, "query": map[string]any{"offset": json.Number("2e1")}}})
+	if paging.Query["limit"] != "20" || paging.Query["offset"] != "20" {
+		t.Fatalf("issues_list paging = %#v", paging.Query)
+	}
+}
+
+func TestAssistantDraftAcceptsNonStringQueryValues(t *testing.T) {
+	draft := assistantDraft{Tool: "issues_delete", Path: map[string]any{"id": "issue-1"}, Query: map[string]any{"force": true}}
+	if err := validateAssistantDraft(&draft, "p1"); err != nil {
+		t.Fatalf("draft rejected: %v", err)
+	}
+}

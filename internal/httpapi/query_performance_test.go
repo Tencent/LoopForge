@@ -1,7 +1,9 @@
 package httpapi
 
 import (
+	"encoding/json"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -70,11 +72,48 @@ func TestRunViewProjectionPreservesHTTPClipping(t *testing.T) {
 		}
 		want := publicRun(run, false).Nodes["n"]
 		got := publicRun(view, false).Nodes["n"]
-		if *got != *want {
+		if !reflect.DeepEqual(got, want) {
 			t.Fatalf("detail clipping changed for %d bytes", len(text))
 		}
 		if len(view.Nodes["n"].Output) > 2501*4 {
 			t.Fatal("view hydrated unbounded output")
 		}
+	}
+}
+
+func TestFailedRunViewKeepsTheLastScriptOutput(t *testing.T) {
+	store, err := repo.OpenTest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	output := "first line\n" + strings.Repeat("编译🙂\n", 1100) + "ERROR: missing <currency>"
+	run := domain.Run{ID: "failed-script-tail", Status: "failed", Nodes: map[string]*domain.NodeRun{
+		"build": {NodeID: "build", Status: "failed", Error: "exit status 17", Output: output},
+	}}
+	if err := store.PutRun(run); err != nil {
+		t.Fatal(err)
+	}
+	view, ok := store.RunView(run.ID)
+	if !ok {
+		t.Fatal("missing detail view")
+	}
+	// Compare the SQL projection with the full in-memory run used by SSE.
+	for _, got := range []domain.Run{publicRun(view, false), publicLiveRun(run)} {
+		var wire map[string]any
+		raw, err := json.Marshal(got.Nodes["build"])
+		if err != nil || json.Unmarshal(raw, &wire) != nil {
+			t.Fatal("invalid published node")
+		}
+		tail, _ := wire["outputTail"].(string)
+		if !strings.HasPrefix(got.Nodes["build"].Output, "first line\n") ||
+			strings.Contains(got.Nodes["build"].Output, "<currency>") ||
+			len([]rune(tail)) != 600 || !strings.HasSuffix(tail, "ERROR: missing <currency>") {
+			t.Fatalf("incorrect output preview or failure tail, tail length %d", len([]rune(tail)))
+		}
+	}
+	summary, _ := json.Marshal(publicRun(view, true).Nodes["build"])
+	if strings.Contains(string(summary), "outputTail") {
+		t.Fatal("run list included the failure tail")
 	}
 }

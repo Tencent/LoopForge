@@ -2,8 +2,8 @@ package httpapi
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
-	"net/url"
 	"strconv"
 	"strings"
 
@@ -47,12 +47,23 @@ func (h *usersHandlers) user(c *gin.Context) {
 	if raw := body.CodeBuddyInternetEnvironment; raw != nil {
 		environment, ok := domain.NormalizeCodeBuddyInternetEnvironment(*raw)
 		if !ok {
-			c.JSON(http.StatusBadRequest, map[string]string{"error": "CodeBuddy 网络环境只能是国际站（留空）、国内站（internal）或 iOA（ioa）"})
+			c.JSON(http.StatusBadRequest, map[string]string{"error": "请选择有效的 CodeBuddy 网络环境"})
 			return
 		}
 		body.CodeBuddyInternetEnvironment = &environment
 	}
-	baseURLs := []*string{body.CodexBaseURL, body.ClaudeCodeBaseURL}
+	if body.CodeBuddyInternetEnvironment == nil && !body.CodeBuddyAPIKeyClear && strings.TrimSpace(body.CodeBuddyAPIKey) != "" {
+		stored, _ := h.repo.User(id)
+		baseURL := stored.CodeBuddyBaseURL
+		if body.CodeBuddyBaseURL != nil {
+			baseURL = *body.CodeBuddyBaseURL
+		}
+		if strings.TrimSpace(stored.CodeBuddyAPIKey) == "" && strings.TrimSpace(baseURL) == "" {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "请选择签发 CodeBuddy API Key 的站点"})
+			return
+		}
+	}
+	baseURLs := []*string{body.CodeBuddyBaseURL, body.CodexBaseURL, body.ClaudeCodeBaseURL}
 	for _, cred := range body.AgentCLICredentials {
 		baseURLs = append(baseURLs, cred.BaseURL)
 	}
@@ -62,8 +73,45 @@ func (h *usersHandlers) user(c *gin.Context) {
 			return
 		}
 	}
+	if defaults := body.AssistantDefaults; defaults != nil {
+		defaults.Executor = strings.TrimSpace(defaults.Executor)
+		defaults.Model = strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(defaults.Model), defaults.Executor+":"))
+		defaults.Effort = strings.TrimSpace(defaults.Effort)
+		defaults.Approval = strings.TrimSpace(defaults.Approval)
+		if defaults.Model != "" && (!assistantValidEngineModel(defaults.Model) || defaults.Model == assistantDefaultModel ||
+			defaults.Executor == assistantEngineCodeBuddy && codeBuddyIsDefaultModel(defaults.Model)) {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "请选择具体的默认模型"})
+			return
+		}
+		if defaults.Effort != "" {
+			if defaults.Model == "" {
+				c.JSON(http.StatusBadRequest, gin.H{"error": "请先选择默认模型"})
+				return
+			}
+			user, _ := h.repo.User(id)
+			if err := validateAssistantEffort(c.Request.Context(), user, defaults.Executor+":"+defaults.Model, defaults.Effort); err != nil {
+				c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+				return
+			}
+		}
+		switch defaults.Approval {
+		case "", AssistantApprovalConfirm, AssistantApprovalAssisted, AssistantApprovalAuto:
+		default:
+			c.JSON(http.StatusBadRequest, gin.H{"error": "请选择有效的操作确认方式"})
+			return
+		}
+	}
 	saved, err := h.repo.UpdateUserCredentials(id, body)
 	if err != nil {
+		if errors.Is(err, repo.ErrAssistantDefaultExecutorUnavailable) ||
+			errors.Is(err, domain.ErrCodeBuddyEnterpriseEndpointRequired) ||
+			errors.Is(err, domain.ErrInvalidAntigravityGeminiBaseURL) ||
+			errors.Is(err, domain.ErrInvalidClaudeCodeAuthMode) ||
+			errors.Is(err, domain.ErrInvalidClaudeCodeBearerCredential) ||
+			errors.Is(err, domain.ErrClaudeCodeCredentialRequired) {
+			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+			return
+		}
 		respond(c, err)
 		return
 	}
@@ -75,12 +123,7 @@ const errInvalidCLIBaseURL = "Base URL 必须为 HTTP(S) 服务地址，不能�
 // validCLIBaseURL accepts an empty value (the CLI's official endpoint) or a
 // plain HTTP(S) service address.
 func validCLIBaseURL(raw string) bool {
-	raw = strings.TrimSpace(raw)
-	if raw == "" {
-		return true
-	}
-	u, err := url.Parse(raw)
-	return err == nil && (u.Scheme == "https" || u.Scheme == "http") && u.Hostname() != "" && u.User == nil && u.RawQuery == "" && u.Fragment == "" && len(raw) <= 2048
+	return domain.ValidCLIBaseURL(raw)
 }
 
 func (h *usersHandlers) platformAdmins(c *gin.Context) {

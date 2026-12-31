@@ -1,6 +1,63 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { loadApp, settle } from '../lib/load-app.mjs';
+import { readFile } from 'node:fs/promises';
+import path from 'node:path';
+import { JSDOM } from 'jsdom';
+import { loadApp, settle, WEB_ROOT } from '../lib/load-app.mjs';
+
+test('the English overview localizes missing TAPD and branch defaults and keeps explicit values', async (t) => {
+  const app = await loadApp({ lang: 'en' });
+  t.after(app.close);
+  const facts = () => Array.from(app.document.querySelectorAll('#issueDetailBody .detail-fact'), fact => fact.textContent);
+  app.evaluate(`{
+    const issue={...state.data.issues[0], source:'local', workflowId:'flow-1', sopMode:'sop', tapdId:'',
+      repositoryIds:['qa-repository'], repositoryBranches:{}};
+    state.issueDetailData={issue,comments:[]};
+    state.issueDetailTab='overview';state.drawerOpen=true;renderIssueDetailTab();
+  }`);
+  assert.ok(facts().some(text => text.includes('TAPD reporting link') && text.includes('Unbound (still counted)')));
+  assert.ok(facts().some(text => text.includes('Create a new branch')));
+  app.evaluate(`{
+    const issue=state.issueDetailData.issue;
+    issue.repositoryBranches={'qa-repository':'feature/退款'};
+    issue.tapdId='TAPD-123';
+    renderIssueDetailTab();
+  }`);
+  assert.ok(facts().some(text => text.includes('feature/退款')));
+  assert.ok(facts().some(text => text.includes('TAPD-123')));
+});
+
+test('discussion posts the draft through the issue API, retains it on refresh, and respects viewers', async (t) => {
+  const app = await loadApp();
+  t.after(app.close);
+  app.router.post('/api/issues/issue-1/comments', call => ({
+    ok: true, comment: { id: 'c1', authorType: 'member', authorId: 'Owner', body: call.body.body, createdAt: '2026-12-02T10:00:00Z' },
+  }));
+  app.evaluate(`{
+    state.drawerOpen=true;
+    state.issueDetailData={issue:state.data.issues[0],comments:[]};
+    state.issueDetailTab='activity';
+    renderIssueDetailTab();
+  }`);
+  const form = () => app.document.querySelector('[data-issue-comment]');
+  form().elements.body.value = '<b>Acceptance reviewed.</b>';
+  form().elements.body.dispatchEvent(new app.window.Event('input', { bubbles: true }));
+  app.evaluate(`renderIssueDetailTab()`);
+  assert.equal(form().elements.body.value, '<b>Acceptance reviewed.</b>');
+  form().dispatchEvent(new app.window.Event('submit', { bubbles: true, cancelable: true }));
+  await settle(4);
+  const comment = app.document.querySelector('.comment-row p');
+  assert.equal(comment.textContent, '<b>Acceptance reviewed.</b>');
+  assert.equal(comment.children.length, 0);
+  assert.equal(form().elements.body.value, '');
+  app.evaluate(`{
+    state.authRequired=true;state.currentUser={id:8};
+    Object.assign(state.data.projects[0],{ownerId:2,members:[{userId:8,role:'viewer'}]});
+    renderIssueDetailTab();
+  }`);
+  assert.equal(form(), null);
+  assert.equal(app.router.calls.filter(c => c.method === 'POST' && c.path.endsWith('/comments')).length, 1);
+});
 
 test('issue drawer loads every tab and preserves clarification answers', async (t) => {
   const app = await loadApp();
@@ -78,4 +135,178 @@ test('issue clarification helpers handle thinking, protocol recovery, and action
   `);
   assert.ok(recovered.length === 4);
   app.evaluate(`finishIssueClarifyJob('issue-1',true);closeIssueDrawer()`);
+});
+
+for (const [pane, verify] of [
+  ['sop', body => {
+    const row = body.querySelector('.node-progress-row:has(.status.skipped)');
+    assert.equal(row.querySelector('.status').textContent, '已跳过');
+    assert.equal(row.querySelector('.node-progress-track i').style.width, '100%');
+  }],
+  ['acceptance', body => assert.equal(body.querySelector('.status.skipped').textContent, '已跳过')],
+  ['activity', body => assert.equal(body.querySelector('.activity-row b').textContent, '节点已跳过')],
+]) {
+  test(`issue drawer ${pane} treats a skipped stage as terminal`, async (t) => {
+    const app = await loadApp();
+    t.after(app.close);
+    app.evaluate(`{
+      const issue={...state.data.issues[0],workflowId:'flow-1'};
+      const run={...state.data.runs[0],status:'succeeded',workflowSnapshot:state.data.workflows[0],
+        nodes:{'node-1':{status:'skipped'}},events:[{type:'node.skipped',timestamp:'2026-10-21T10:00:00Z',message:'未选择此分支'}]};
+      const requirement={lanes:[{workflowId:'flow-1',latestRunId:run.id,started:true,stages:[{nodeId:'node-1',status:'skipped'}]}]};
+      state.issueDetailData={issue,run,requirement};state.issueDetailTab=${JSON.stringify(pane)};
+      state.drawerOpen=true;renderIssueDetailTab();
+    }`);
+    verify(app.document.querySelector('#issueDetailBody'));
+  });
+}
+
+test('issue activity falls back to the frozen skip when run events are omitted', async (t) => {
+  const app = await loadApp();
+  t.after(app.close);
+  const labels = app.evaluate(`(() => {
+    const issue=state.data.issues[0];
+    const run={workflowSnapshot:state.data.workflows[0],nodes:{'node-1':{status:'skipped',
+      finishedAt:'2026-10-21T10:00:00Z',skipReason:'未选择此分支'}}};
+    const fallback=activityPane(issue,{run});
+    run.events=[{type:'node.skipped',nodeId:'node-1',timestamp:'2026-10-21T10:00:00Z',message:'已有跳过事件'}];
+    return [fallback,activityPane(issue,{run})];
+  })()`);
+  assert.match(labels[0], /节点已跳过/);
+  assert.match(labels[0], /Implement · 未选择此分支/);
+  assert.equal(labels[1].match(/节点已跳过/g)?.length, 1);
+  assert.match(labels[1], /已有跳过事件/);
+});
+
+// The attachment preview and HTML prototype modals open from inside the issue
+// drawer, so their stacking must sit above .drawer (z-index:2000); otherwise
+// the drawer covers the modal and the editor cannot be focused (see the
+// review on z-index:1200 being below the drawer).
+test('attachment preview and HTML prototype modals stack above the issue drawer', async () => {
+  const css = await readFile(path.join(WEB_ROOT, 'platform.css'), 'utf8');
+  const dom = new JSDOM(`<!doctype html><style>${css}</style><body>
+    <div id="issueDetailDrawer" class="drawer"><div class="drawer-backdrop"></div><aside class="drawer-panel"></aside></div>
+    <dialog class="modal req-asset-preview-modal" id="reqAssetPreviewModal"></dialog>
+    <div class="modal req-html-proto-modal" id="reqHtmlProtoModal"></div>
+  </body>`);
+  const { document, getComputedStyle } = dom.window;
+  const drawerZ = Number(getComputedStyle(document.querySelector('.drawer')).zIndex);
+  assert.ok(Number.isFinite(drawerZ) && drawerZ > 0, `drawer exposes a stacking z-index (got ${drawerZ})`);
+  for (const selector of ['.req-asset-preview-modal', '.req-html-proto-modal']) {
+    const modalZ = Number(getComputedStyle(document.querySelector(selector)).zIndex);
+    assert.ok(Number.isFinite(modalZ), `${selector} exposes a z-index (got ${modalZ})`);
+    assert.ok(modalZ > drawerZ, `${selector} z-index ${modalZ} must stack above the drawer (${drawerZ})`);
+  }
+  dom.window.close();
+});
+
+test('the activity tab selected while a requirement loads stays open', async t => {
+  const app = await loadApp();
+  t.after(app.close);
+  const issue = { id: 'shift-handoff', projectId: 'project-1', title: 'Shift handoff', status: 'backlog' };
+  let finish;
+  const response = new Promise(resolve => { finish = resolve; });
+  app.router.get('/api/issues/' + issue.id, () => response);
+  const opening = app.evaluate("openIssueDetail('shift-handoff')");
+  app.document.querySelector('[data-dtab="activity"]').click();
+  finish({ issue, comments: [{ id: 'receipt', authorId: 'Owner', body: 'Read at shift change', createdAt: '2026-12-02T00:00:00Z' }] });
+  await opening;
+  assert.equal(app.evaluate('state.issueDetailTab'), 'activity');
+  assert.match(app.document.querySelector('#issueDetailBody').textContent, /Read at shift change/);
+});
+
+test('triggering from the drawer waits for an attachment upload started there', async t => {
+  const app = await loadApp();
+  t.after(app.close);
+  const flow = { id: 'project-delivery', name: 'Project delivery', projectId: 'project-1', status: 'published', publishedRevision: 1 };
+  const issue = { id: 'drawer-up', projectId: 'project-1', number: 9, title: '抽屉上传', description: '', status: 'todo',
+    priority: 'medium', source: 'local', repositoryIds: ['repo-1'], workflowId: flow.id, sopMode: 'sop' };
+  const order = [];
+  let finishUpload;
+  app.router.get('/api/issues/drawer-up', () => ({ issue, comments: [], attachments: [] }));
+  app.router.get('/api/issues/drawer-up/requirement', {});
+  app.router.get('/api/issues/drawer-up/attachments', []);
+  app.router.post('/api/issues/drawer-up/attachments', () => {
+    order.push('upload');
+    return new Promise(resolve => { finishUpload = resolve; });
+  }, 201);
+  app.router.post('/api/issues/drawer-up/dispatch-preflight', () => {
+    order.push('preflight');
+    return { workflowId: flow.id, steps: [], repositories: [] };
+  });
+  app.router.post('/api/issues/drawer-up/dispatch', () => { order.push('dispatch'); return { id: 'task-9', issueId: issue.id, workflowId: flow.id, status: 'queued' }; });
+  app.evaluate(`state.projectFilter='project-1';state.data.issues=[${JSON.stringify(issue)}];state.data.workflows=[${JSON.stringify(flow)}];state.data.tasks=[];state.data.runs=[]`);
+  await app.evaluate(`openIssueDetail('drawer-up','overview')`);
+  await settle(4);
+
+  const body = app.document.querySelector('#issueDetailBody');
+  const input = body.querySelector('#issueDrawerFileInput');
+  Object.defineProperty(input, 'files', { configurable: true, value: [new app.window.File(['<p>drawer</p>'], 'drawer.html', { type: 'text/html' })] });
+  input.dispatchEvent(new app.window.Event('change', { bubbles: true }));
+  await settle(2);
+  body.querySelector('[data-dispatch-issue]').click();
+  await settle(6);
+  const start = app.document.querySelector('#confirmOkBtn');
+  assert.equal(start.disabled, false);
+  start.click();
+  await settle(6);
+  assert.deepEqual(order, ['upload', 'preflight'], 'the run is not started while the drawer upload runs');
+  assert.match(app.document.querySelector('#toastContainer').textContent, /正在等待附件上传完成/);
+
+  finishUpload([{ id: 'att-drawer', name: 'drawer.html', kind: 'html', size: 13 }]);
+  await settle(8);
+  assert.deepEqual(order, ['upload', 'preflight', 'dispatch']);
+});
+
+test('an upload that fails while the retrigger confirmation is open stops the run', async t => {
+  const app = await loadApp();
+  t.after(app.close);
+  const flow = { id: 'project-delivery', name: 'Project delivery', projectId: 'project-1', status: 'published', publishedRevision: 1 };
+  const issue = { id: 'drawer-re', projectId: 'project-1', number: 10, title: '重新触发', description: '', status: 'in_progress',
+    priority: 'medium', source: 'local', repositoryIds: ['repo-1'], workflowId: flow.id, sopMode: 'sop' };
+  const task = { id: 'task-old', issueId: issue.id, workflowId: flow.id, status: 'failed' };
+  const order = [];
+  app.router.post('/api/issues/drawer-re/dispatch-preflight', () => {
+    order.push('preflight');
+    return { workflowId: flow.id, steps: [], repositories: [] };
+  });
+  app.router.post('/api/issues/drawer-re/dispatch', () => { order.push('dispatch'); return { ...task, id: 'task-new', status: 'queued' }; });
+  app.evaluate(`state.projectFilter='project-1';state.data.issues=[${JSON.stringify(issue)}];state.data.workflows=[${JSON.stringify(flow)}];state.data.tasks=[${JSON.stringify(task)}];state.data.runs=[]`);
+  app.evaluate(`window.pendingUpload=Promise.withResolvers();trackIssueAttachmentUpload('drawer-re',window.pendingUpload.promise)`);
+
+  const retrigger = app.evaluate(`retriggerIssue('drawer-re')`);
+  await settle(6);
+  assert.deepEqual(order, ['preflight']);
+  app.evaluate(`window.pendingUpload.resolve(false)`);
+  await settle(2);
+  app.document.querySelector('#confirmOkBtn').click();
+  await retrigger;
+  await settle(4);
+  assert.deepEqual(order, ['preflight'], 'a run is not started after an upload failed during the confirmation');
+});
+
+test('a late attachment upload updates its own requirement', async t => {
+  const app = await loadApp();
+  t.after(app.close);
+  app.router.get('/api/issues/issue-a/attachments', []);
+  app.router.get('/api/issues/issue-b/attachments', [
+    { id: 'existing-b', name: 'brief.md', kind: 'markdown' },
+  ]);
+  let finishUpload;
+  app.router.post('/api/issues/issue-a/attachments', () => new Promise(resolve => {
+    finishUpload = resolve;
+  }), 201);
+
+  app.evaluate("setupIssueEditRichInput({id:'issue-a'})");
+  const uploading = app.evaluate("addIssueEditFiles([new File(['Design notes'], 'spec.md', {type:'text/markdown'})])");
+  await settle();
+  assert.equal(typeof finishUpload, 'function');
+
+  app.evaluate("setupIssueEditRichInput({id:'issue-b'})");
+  await settle();
+  finishUpload([{ id: 'new-a', name: 'spec.md', kind: 'markdown', size: 12 }]);
+  await uploading;
+
+  const edit = structuredClone(app.evaluate('issueEditAttachmentsState.items'));
+  assert.deepEqual(edit.map(a => a.id), ['existing-b']);
 });

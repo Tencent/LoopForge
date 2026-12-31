@@ -59,3 +59,34 @@ func TestSubscriptionSkipsUnchangedRunPayloads(t *testing.T) {
 		t.Fatal("subscription did not observe revision change")
 	}
 }
+
+func TestRecoveryLiveLeaseSkipsEventAndArtifactHistory(t *testing.T) {
+	t.Parallel()
+	e, s := newRecoveryEngine(t)
+	e.ConfigureExecution("observer", "host-b", time.Minute, true)
+	r := domain.Run{ID: "live-owner", WorkflowID: "wf", Status: "running",
+		Nodes: map[string]*domain.NodeRun{"active": {NodeID: "active", Status: "running"}}}
+	if err := s.PutRun(r); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.TryAcquireRunLease(r.ID, "worker", 0, time.Minute); err != nil {
+		t.Fatal(err)
+	}
+	var history, nodes atomic.Int64
+	if err := s.DB.Callback().Query().After("gorm:query").Register("test:count_live_history", func(tx *gorm.DB) {
+		switch tx.Statement.Table {
+		case "run_nodes":
+			nodes.Add(1)
+		case "run_events", "run_artifacts", "run_telemetry", "run_logs":
+			history.Add(1)
+		}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if resumed := e.ResumeInterruptedRuns(); len(resumed) != 0 {
+		t.Fatalf("resumed a live owner: %v", resumed)
+	}
+	if history.Load() > 0 || nodes.Load() > 1 {
+		t.Fatalf("live recovery read history %d times and nodes %d times", history.Load(), nodes.Load())
+	}
+}

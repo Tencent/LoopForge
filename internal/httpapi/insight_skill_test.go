@@ -118,6 +118,11 @@ func TestUsageSkillZipPortable(t *testing.T) {
 		}
 	}
 	run(true)
+	// RFC3339Nano drops trailing zeros. Python 3.9 and 3.10 cannot parse
+	// the resulting one- and five-digit fractions directly.
+	report["startedAt"] = "2025-01-01T00:00:00.1Z"
+	report["finishedAt"] = "2025-01-01T08:00:00.10001+08:00"
+	run(true)
 	item := report["usage"].([]map[string]any)[0]
 	delete(item, "inputTokens")
 	run(false) // Missing real counts cannot become fabricated zeroes.

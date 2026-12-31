@@ -61,3 +61,94 @@ func TestWriteResultExclusiveAllowsOneSubmission(t *testing.T) {
 		t.Fatalf("successful submissions=%d, want 1", got)
 	}
 }
+
+func TestDecodeRouteValues(t *testing.T) {
+	for _, raw := range []string{`{"decision":"pass","reason":"ok","route":"small"}`, `{"decision":"pass","reason":"ok","route":["small","frontend"]}`} {
+		result, problem := decodeResult([]byte(raw))
+		if problem != "" || len(result.Route) == 0 {
+			t.Fatalf("decode %s: %q", raw, problem)
+		}
+	}
+	for _, raw := range []string{`{"decision":"pass","reason":"ok","route":null}`, `{"decision":"pass","reason":"ok","route":[5]}`, `{"decision":"pass","reason":"ok","route":""}`} {
+		if _, problem := decodeResult([]byte(raw)); problem == "" {
+			t.Fatalf("accepted %s", raw)
+		}
+	}
+}
+
+func TestRouteSchemaLimits(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		route any
+		valid bool
+	}{
+		{"label at limit", strings.Repeat("界", maxRouteLabelLen), true},
+		{"label over limit", strings.Repeat("界", maxRouteLabelLen+1), false},
+		{"labels at limit", makeLabels(maxRouteLabels), true},
+		{"labels over limit", makeLabels(maxRouteLabels + 1), false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			raw, err := json.Marshal(map[string]any{"decision": "pass", "reason": "ok", "route": tc.route})
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, problem := decodeResult(raw)
+			if (problem == "") != tc.valid {
+				t.Fatalf("problem=%q", problem)
+			}
+		})
+	}
+}
+
+func makeLabels(n int) []string {
+	labels := make([]string, n)
+	for i := range labels {
+		labels[i] = "label"
+	}
+	return labels
+}
+
+func TestToolsCallAcceptsPrefixedGateToolNames(t *testing.T) {
+	accepted := []string{
+		"submit_gate_result",
+		" submit_gate_result ",
+		"mcp__agentflow-gate__submit_gate_result",
+		"agentflow-gate__submit_gate_result",
+		"agentflow-gate_submit_gate_result",
+		"agentflow-gate:submit_gate_result",
+		"agentflow-gate/submit_gate_result",
+		"agentflow-gate.submit_gate_result",
+	}
+	for _, toolName := range accepted {
+		t.Run(toolName, func(t *testing.T) {
+			resultPath := filepath.Join(t.TempDir(), "result.json")
+			input := `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":` + strconvQuote(toolName) + `,"arguments":{"decision":"pass","reason":"ok"}}}` + "\n"
+			var output bytes.Buffer
+			if err := Run(strings.NewReader(input), &output, resultPath); err != nil {
+				t.Fatal(err)
+			}
+			if !strings.Contains(output.String(), "Gate result submitted") {
+				t.Fatalf("expected tool %q to succeed, got: %s", toolName, output.String())
+			}
+		})
+	}
+	rejected := []string{"", "unknown_tool", "submit_gate_result_extra", "other_submit_gate_result_v2", "__submit_gate_result"}
+	for _, toolName := range rejected {
+		t.Run("reject_"+toolName, func(t *testing.T) {
+			resultPath := filepath.Join(t.TempDir(), "result.json")
+			input := `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":` + strconvQuote(toolName) + `,"arguments":{"decision":"pass","reason":"ok"}}}` + "\n"
+			var output bytes.Buffer
+			if err := Run(strings.NewReader(input), &output, resultPath); err != nil {
+				t.Fatal(err)
+			}
+			if !strings.Contains(output.String(), "unknown tool") {
+				t.Fatalf("expected tool %q to be rejected, got: %s", toolName, output.String())
+			}
+		})
+	}
+}
+
+func strconvQuote(s string) string {
+	raw, _ := json.Marshal(s)
+	return string(raw)
+}

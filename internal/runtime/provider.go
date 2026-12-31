@@ -17,6 +17,8 @@ type SandboxRequirements struct {
 	BunFS            bool
 	// RunnerLoginRelay allows Docker Codex account login to reach the host refresh listener.
 	RunnerLoginRelay bool `json:",omitempty"`
+	// Kept outside the replaceable checkout and set by the workspace owner.
+	dependencyCacheRoot string
 }
 
 type CLIStateRequirement struct {
@@ -34,8 +36,11 @@ type providerMaterializeContext struct {
 	Content    []byte
 	SkillPaths []string
 	MCPServers []domain.MCPServerDefinition
-	Assets     domain.AgentAssetBundle
-	Compiled   *compiledConfig
+	// GateMCP reports that the platform injected the invocation-scoped gate
+	// MCP (agentflow-gate) as the last MCP server of this invocation.
+	GateMCP  bool
+	Assets   domain.AgentAssetBundle
+	Compiled *compiledConfig
 }
 
 type providerInvocation struct {
@@ -45,6 +50,7 @@ type providerInvocation struct {
 	PromptFile string
 	Driver     string
 	Options    InvocationOptions
+	SOP        bool
 }
 
 // Provider owns all behavior that varies by executor kind. The runtime remains
@@ -97,7 +103,7 @@ func appendEffortArgs(argv []string, effort string) []string {
 }
 
 // maxArgvPromptBytes stays under Linux MAX_ARG_STRLEN (~128KiB per argument).
-// Ordinary node task books stay on argv so existing SOP behavior is unchanged.
+// Ordinary node task books stay on argv so existing LOOP behavior is unchanged.
 const maxArgvPromptBytes = 96 << 10
 
 // PromptFitsArgv reports whether a prompt leaves headroom under the platform's

@@ -1,19 +1,20 @@
 package domain
 
 import (
+	"agentflow/internal/locale"
 	"encoding/json"
 	"strings"
 )
 
-// WorkflowNotifications selects one SOP Bot, with compatibility for legacy node bindings.
-// Explicit SOP configuration takes precedence over all node configuration.
+// WorkflowNotifications selects one LOOP Bot, with compatibility for legacy node bindings.
+// Explicit LOOP configuration takes precedence over all node configuration.
 func WorkflowNotifications(w WorkflowDefinition) []NotificationBinding {
 	var selected *NotificationBinding
 	if len(w.Notifications) > 0 {
 		b := w.Notifications[0]
 		selected = &b
 	}
-	// Prefer legacy SOP configuration to individual node settings.
+	// Prefer legacy LOOP configuration to individual node settings.
 	if selected == nil {
 		for _, node := range w.Nodes {
 			for _, b := range node.Notifications {
@@ -50,11 +51,15 @@ func WorkflowNotifications(w WorkflowDefinition) []NotificationBinding {
 }
 
 // Node reminders always use platform status and never reuse an AI completion report.
-func NodeReminderBindings(bindings []NotificationBinding) []NotificationBinding {
+func NodeReminderBindings(bindings []NotificationBinding, languages ...locale.Language) []NotificationBinding {
+	lang := locale.Chinese
+	if len(languages) > 0 {
+		lang = languages[0]
+	}
 	out := []NotificationBinding{}
 	for _, b := range bindings {
 		events := []string{"waiting", "failed"}
-		out = append(out, NotificationBinding{BotID: b.BotID, Events: events, Scope: "node", WaitingPolicy: "actionable", Template: "### {{status}}\n需求：{{issue.title}}\nSOP：{{workflow}}\n节点：{{node}}\n{{error}}\n查看详情：{{url}}"})
+		out = append(out, NotificationBinding{BotID: b.BotID, Mentions: b.Mentions, Events: events, Scope: "node", WaitingPolicy: "actionable", Template: lang.Text("### {{status}}\n需求：{{issue.title}}\nLOOP：{{workflow}}\n节点：{{node}}\n{{error}}\n查看详情：{{url}}", "### {{status}}\nRequirement: {{issue.title}}\nLOOP: {{workflow}}\nNode: {{node}}\n{{error}}\nView details: {{url}}")})
 	}
 	return out
 }
@@ -62,6 +67,8 @@ func NodeReminderBindings(bindings []NotificationBinding) []NotificationBinding 
 // BuildWorkflowNotificationResult combines contributions from every node in graph order.
 // No model call occurs inside a database transaction or during notification retries.
 func BuildWorkflowNotificationResult(run Run) string {
+	lang := locale.Language(run.ExecutionContext.Language)
+	run.WorkflowSnapshot = run.WorkflowSnapshot.LocalizedTemplate(lang)
 	sections := []string{}
 	generatedAny, simulated := false, false
 	budget := 1200
@@ -72,10 +79,10 @@ func BuildWorkflowNotificationResult(run Run) string {
 		}
 	}
 	for _, node := range run.WorkflowSnapshot.Nodes {
-		status, result, errorText := "未执行", "", ""
+		status, result, errorText := lang.Text("未执行", "Not started"), "", ""
 		if nr := run.Nodes[node.ID]; nr != nil {
 			status = nr.Status
-			if label, ok := map[string]string{"succeeded": "已完成", "failed": "失败", "skipped": "已跳过", "pending": "未执行", "running": "执行中", "waiting_approval": "待人工处理"}[status]; ok {
+			if label, ok := map[string]string{"succeeded": lang.Text("已完成", "Completed"), "failed": lang.Text("失败", "Failed"), "skipped": lang.Text("已跳过", "Skipped"), "pending": lang.Text("未执行", "Not started"), "running": lang.Text("执行中", "Running"), "waiting_approval": lang.Text("待人工处理", "Waiting for approval")}[status]; ok {
 				status = label
 			}
 			result = nr.Output
@@ -90,12 +97,12 @@ func BuildWorkflowNotificationResult(run Run) string {
 				plain = ai.Summary
 			}
 		}
-		section := "### " + NotificationText(node.Name, 160) + "（" + status + "）"
+		section := "### " + NotificationText(node.Name, 160) + lang.Text("（", " (") + status + lang.Text("）", ")")
 		if text := NotificationText(plain, budget); text != "" {
 			section += "\n" + text
 		}
 		if errorText != "" {
-			section += "\n失败原因：" + NotificationText(errorText, 600)
+			section += lang.Text("\n失败原因：", "\nFailure: ") + NotificationText(errorText, 600)
 		}
 		sections = append(sections, section)
 	}
@@ -103,7 +110,7 @@ func BuildWorkflowNotificationResult(run Run) string {
 	if !generatedAny {
 		return body
 	}
-	content := AINotificationContent{Title: run.WorkflowSnapshot.Name + " · SOP 已完成", Summary: body, Body: body, Simulated: simulated}
+	content := AINotificationContent{Title: run.WorkflowSnapshot.Name + " · LOOP 已完成", Summary: body, Body: body, Simulated: simulated}
 	raw, _ := json.Marshal(content)
 	return body + "\n\n```notification\n" + string(raw) + "\n```"
 }

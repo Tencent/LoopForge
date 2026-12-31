@@ -120,6 +120,48 @@ func TestExecuteProcessAndSandboxCancellation(t *testing.T) {
 	if result.status != domain.RunnerTaskCanceled {
 		t.Fatalf("sandbox=%+v", result)
 	}
+	// A custom Docker image without supervision cannot acknowledge exit.
+	// Merely canceling the client must not be reported as a clean stop.
+	unmanaged := &cvRBlockingRunnerSandbox{workspace: t.TempDir(), started: make(chan struct{})}
+	ctx, cancel = context.WithCancel(t.Context())
+	defer cancel()
+	go func() {
+		<-unmanaged.started
+		cancel()
+	}()
+	task := domain.RunnerTask{ID: "cancel-docker", Sandbox: domain.RunnerSandbox(domain.SandboxProfile{Driver: "docker"})}
+	result = d.executeSandboxProcess(ctx, task, unmanaged, flowruntime.CommandSpec{Argv: []string{"x"}})
+	if result.status != domain.RunnerTaskFailed || result.dockerExit != domain.RunnerDockerExitUnconfirmed {
+		t.Fatalf("unconfirmed Docker exit=%+v", result)
+	}
+}
+
+func TestExecuteCodeBuddySOPStopsAtDrainDeadline(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) }))
+	defer server.Close()
+	ctx, cancel := context.WithTimeout(t.Context(), 12*time.Second)
+	defer cancel()
+	d := &Daemon{cfg: Config{DefaultWorkspaceRoot: t.TempDir()}, client: NewClient(server.URL)}
+	executor := domain.ExecutorDefinition{Kind: "codebuddy", Binary: "codebuddy", Protocol: "stream-json"}
+	agent := domain.AgentDefinition{ID: "test", Name: "Test"}
+	prepared, err := flowruntime.NewExecutorRunner().PrepareRemote(t.TempDir(), flowruntime.RemoteInvocation{
+		InvocationID: "test", Executor: executor, Agent: agent, Prompt: "test",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	task := domain.RunnerTask{ID: "codebuddy-drain", Invocation: &domain.RunnerInvocation{Executor: executor}}
+	command := prepared.Command
+	command.Argv = []string{"sh", "-c", `
+IFS= read -r prompt || exit 1
+printf '%s\n' '{"type":"result","result":"parent done"}'
+if IFS= read -r extra; then exit 1; fi
+exec sleep 60
+`}
+	result := d.executeHostCommand(ctx, task, command)
+	if result.status != domain.RunnerTaskSuccess || result.result != "parent done" || ctx.Err() != nil {
+		t.Fatalf("Runner did not preserve the parent result after stopping the process: %+v, context=%v", result, ctx.Err())
+	}
 }
 
 func TestEventBatcherRequeuesFailedFlush(t *testing.T) {
@@ -180,17 +222,16 @@ func TestEnsureRunnerBrowserDisabled(t *testing.T) {
 
 func TestRunSandboxKeysAndRequirements(t *testing.T) {
 	dockerfile := domain.DockerfileDefinition{ID: "d", Content: "FROM scratch"}
-	environment := domain.EnvironmentDefinition{ID: "e"}
 	task := domain.RunnerTask{
 		ID: "task", RunID: "run/id", Provider: "codex", Workspace: "runs/run-id/workspace",
 		Sandbox: &domain.RunnerSandboxSpec{
-			Profile:    domain.SandboxProfile{Driver: "docker"},
-			Dockerfile: &dockerfile, Environment: &environment,
+			Profile:      domain.SandboxProfile{Driver: "docker"},
+			Dockerfile:   &dockerfile,
 			Requirements: &domain.RunnerSandboxRequirements{PrivateHome: true, BunFS: true, RunnerLoginRelay: true, CLIStates: []domain.RunnerCLIStateRequirement{{Directory: ".x", Files: []string{"a"}}}},
 		},
 	}
 	requirements, resources := taskSandboxSpec(task)
-	if !requirements.PrivateHome || !requirements.BunFS || !requirements.RunnerLoginRelay || len(requirements.CLIStates) != 1 || resources.Dockerfile.ID != "d" || resources.Environment.ID != "e" {
+	if !requirements.PrivateHome || !requirements.BunFS || !requirements.RunnerLoginRelay || len(requirements.CLIStates) != 1 || resources.Dockerfile.ID != "d" {
 		t.Fatalf("requirements=%+v resources=%+v", requirements, resources)
 	}
 	key, id, shared := runSandboxKey(task, requirements, resources)
@@ -333,6 +374,12 @@ func TestExecuteRunCleanupSafeAndUnsafe(t *testing.T) {
 	target := filepath.Join(root, "runs", "run")
 	_ = os.MkdirAll(target, 0o755)
 	_ = os.WriteFile(filepath.Join(target, "file"), []byte("x"), 0o600)
+	// A Go module cache leaves read-only directories in the workspace.
+	readOnly := filepath.Join(target, "pkg", "mod")
+	_ = os.MkdirAll(readOnly, 0o755)
+	_ = os.WriteFile(filepath.Join(readOnly, "go.mod"), []byte("module fixture\n"), 0o444)
+	_ = os.Chmod(readOnly, 0o555)
+	_ = os.Chmod(filepath.Dir(readOnly), 0o555)
 	d := &Daemon{cfg: Config{DefaultWorkspaceRoot: root}, client: NewClient(server.URL), runSandboxes: map[string]*runSandbox{}}
 	result := d.executeRunCleanup(context.Background(), domain.RunnerTask{ID: "cleanup", RunID: "run", Workspace: "runs/run"})
 	if result.status != domain.RunnerTaskSuccess {

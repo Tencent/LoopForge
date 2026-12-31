@@ -10,9 +10,13 @@ import (
 	"time"
 
 	"agentflow/internal/domain"
+	"agentflow/internal/runtime"
 )
 
-const diagnosticTimelineLimit = 160
+const (
+	diagnosticTimelineLimit     = 160
+	diagnosticProtocolLineLimit = 256 << 10
+)
 
 // Keep the beginning and tail. Repeated warnings must not evict the first
 // failure, the initial configuration, or the process's start.
@@ -73,6 +77,12 @@ func (a *assistantDiagnosticAttempt) process(event domain.TelemetryEvent) {
 	if a == nil {
 		return
 	}
+	if event.Name == runtime.CLIVersionEvent {
+		version, _ := event.Attributes["version"].(string)
+		source, _ := event.Attributes["source"].(string)
+		a.recordCLIVersion(version, source)
+		return
+	}
 	now := time.Now().UTC()
 	if !event.Timestamp.IsZero() {
 		now = event.Timestamp
@@ -129,10 +139,30 @@ func (a *assistantDiagnosticAttempt) process(event domain.TelemetryEvent) {
 	})
 }
 
+func (a *assistantDiagnosticAttempt) recordCLIVersion(version, source string) {
+	version = runtime.NormalizeCLIVersion(version)
+	if version == "" {
+		return
+	}
+	switch source {
+	case "managed_inventory", "package_metadata", "version_probe":
+		a.update(func(attempt *domain.AssistantCLIAttempt) {
+			if attempt.CLIVersion == "" {
+				attempt.CLIVersion, attempt.VersionSource = version, source
+			}
+			if source == "managed_inventory" && attempt.BinarySource != "explicit_override" {
+				attempt.BinarySource = source
+			}
+		})
+	}
+}
+
 var (
-	diagnosticRequestID  = regexp.MustCompile(`(?i)\b(?:request[ _-]?id|x-request-id)\s*[=:]\s*["']?([A-Za-z0-9_.:/-]{4,160})`)
-	diagnosticTraceID    = regexp.MustCompile(`(?i)\b(?:trace[ _-]?id|x-trace-id)\s*[=:]\s*["']?([A-Za-z0-9_.:/-]{4,160})`)
-	diagnosticHTTPStatus = regexp.MustCompile(`(?i)\b(?:HTTP(?:/[0-9.]+)?\s+|status(?:\s+code)?[\s:=]+)([1-5][0-9]{2})\b`)
+	diagnosticRequestID    = regexp.MustCompile(`(?i)\b(?:request[ _-]?id|x-request-id)\s*[=:]\s*["']?([A-Za-z0-9_.:/-]{4,160})`)
+	diagnosticTraceID      = regexp.MustCompile(`(?i)\b(?:trace[ _-]?id|x-trace-id)\s*[=:]\s*["']?([A-Za-z0-9_.:/-]{4,160})`)
+	diagnosticHTTPStatus   = regexp.MustCompile(`(?i)\b(?:HTTP(?:/[0-9.]+)?\s+|status(?:\s+code)?[\s:=]+)([1-5][0-9]{2})\b`)
+	bareAuthStatus         = regexp.MustCompile(`(?i)\b(401|403)\s+(?:unauthorized|forbidden)\b`)
+	codexDiagnosticVersion = regexp.MustCompile(`\b[0-9]+\.[0-9]+\.[0-9]+(?:-[A-Za-z0-9.-]+)?(?:\+[A-Za-z0-9.-]+)?`)
 )
 
 func diagnosticTextMetadata(e *domain.AssistantDiagnosticEvent) {
@@ -142,9 +172,26 @@ func diagnosticTextMetadata(e *domain.AssistantDiagnosticEvent) {
 	if match := diagnosticTraceID.FindStringSubmatch(e.Message); e.TraceID == "" && len(match) > 1 {
 		e.TraceID = match[1]
 	}
-	if match := diagnosticHTTPStatus.FindStringSubmatch(e.Message); e.StatusCode == 0 && len(match) > 1 {
-		e.StatusCode, _ = strconv.Atoi(match[1])
+	if e.StatusCode == 0 {
+		e.StatusCode = assistantHTTPStatus(e.Message)
 	}
+}
+
+func assistantHTTPStatus(text string) int {
+	// A retry can include both an earlier status and the terminal response.
+	if matches := diagnosticHTTPStatus.FindAllStringSubmatch(text, -1); len(matches) > 0 {
+		status, _ := strconv.Atoi(matches[len(matches)-1][1])
+		return status
+	}
+	if isCredentialRejection(text) {
+		status, _ := strconv.Atoi(strings.TrimSpace(text)[:3])
+		return status
+	}
+	if match := bareAuthStatus.FindStringSubmatch(text); len(match) > 1 {
+		status, _ := strconv.Atoi(match[1])
+		return status
+	}
+	return 0
 }
 
 func isPlaceholderRetryEvent(e *domain.AssistantDiagnosticEvent) bool {
@@ -213,7 +260,14 @@ func (d *assistantDiagnosticsCollector) toolStart(source, id, name, parent, atte
 	return id
 }
 
-func (d *assistantDiagnosticsCollector) toolEnd(source, id, attemptID, message string, failed bool, exitCode *int, user domain.User) {
+func diagnosticToolStatus(failed bool) string {
+	if failed {
+		return "failed"
+	}
+	return "completed"
+}
+
+func (d *assistantDiagnosticsCollector) toolEnd(source, id, attemptID, status, message string, exitCode *int, user domain.User) {
 	if d == nil {
 		return
 	}
@@ -225,10 +279,9 @@ func (d *assistantDiagnosticsCollector) toolEnd(source, id, attemptID, message s
 			continue
 		}
 		now := time.Now().UTC()
-		t.FinishedAt, t.ExitCode, t.Status = &now, exitCode, "completed"
-		e := domain.AssistantDiagnosticEvent{At: now, Source: source, Kind: "tool.completed", AttemptID: attemptID, ToolID: id, Tool: t.Name}
-		if failed {
-			t.Status, e.Kind = "failed", "tool.failed"
+		t.FinishedAt, t.ExitCode, t.Status = &now, exitCode, status
+		e := domain.AssistantDiagnosticEvent{At: now, Source: source, Kind: "tool." + status, AttemptID: attemptID, ToolID: id, Tool: t.Name}
+		if status == "failed" {
 			t.Error = sanitizeAssistantDiagnostic(message, user, 1024)
 			if t.Error == "" {
 				t.Error = "工具返回失败标记，未提供错误详情"
@@ -271,8 +324,8 @@ func diagnosticErrorText(raw json.RawMessage) string {
 	return ""
 }
 
-func (a *assistantDiagnosticAttempt) tools(line string) {
-	if a == nil || len(line) > 256<<10 {
+func (a *assistantDiagnosticAttempt) tools(line string, events []assistantStreamEvent) {
+	if a == nil || len(line) > diagnosticProtocolLineLimit {
 		return
 	}
 	var event struct {
@@ -298,17 +351,37 @@ func (a *assistantDiagnosticAttempt) tools(line string) {
 		b := event.Event.ContentBlock
 		a.d.toolStart("cli", b.ID, b.Name, event.Parent, a.id, a.user)
 	}
+	var errorsByTool map[string]json.RawMessage
 	for _, b := range event.Message.Content {
-		if event.Type == "assistant" && b.Type == "tool_use" && b.ID != "" {
+		switch {
+		case event.Type == "assistant" && b.Type == "tool_use" && b.ID != "":
 			a.d.toolStart("cli", b.ID, b.Name, event.Parent, a.id, a.user)
-		}
-		if event.Type == "user" && b.Type == "tool_result" && b.ToolUseID != "" {
-			message := ""
-			if b.IsError {
-				message = diagnosticErrorText(b.Content)
+		case event.Type == "user" && b.Type == "tool_result" && b.IsError && b.ToolUseID != "":
+			if errorsByTool == nil {
+				errorsByTool = map[string]json.RawMessage{}
 			}
-			a.d.toolEnd("cli", b.ToolUseID, a.id, message, b.IsError, nil, a.user)
+			errorsByTool[strings.TrimSpace(b.ToolUseID)] = b.Content
 		}
+	}
+
+	// Use the same completion events as the chat stream. The task tracker
+	// waits for the child outcome and correlates it with the launch receipt.
+	for _, e := range events {
+		if e.Kind != "toolDone" {
+			continue
+		}
+		status := e.Outcome
+		switch status {
+		case "":
+			status = diagnosticToolStatus(e.Failed)
+		case "stopped":
+			status = "cancelled"
+		}
+		message := ""
+		if raw := errorsByTool[e.ID]; status == "failed" && len(raw) > 0 {
+			message = diagnosticErrorText(raw)
+		}
+		a.d.toolEnd("cli", e.ID, a.id, status, message, nil, a.user)
 	}
 }
 
@@ -342,15 +415,15 @@ func (a *assistantDiagnosticAttempt) nativeMetadata(raw map[string]any) {
 	result, _ := raw["result"].(map[string]any)
 	version := ""
 	for _, key := range []string{"claude_code_version", "codebuddy_version", "cliVersion"} {
-		if value := get(raw, key); diagnosticVersion.MatchString(value) {
+		if value := runtime.NormalizeCLIVersion(get(raw, key)); value != "" {
 			version = value
 		}
 	}
 	// Codex initialize returns a userAgent; extract only the version, not host
 	// descriptions or other fields from the initialization response.
 	if agent := get(result, "userAgent"); strings.Contains(agent, "codex") {
-		if match := regexp.MustCompile(`\b[0-9]+\.[0-9]+\.[0-9]+\b`).FindString(agent); match != "" {
-			version = match
+		if value := runtime.NormalizeCLIVersion(codexDiagnosticVersion.FindString(agent)); value != "" {
+			version = value
 		}
 	}
 	method := get(raw, "method")
@@ -358,6 +431,14 @@ func (a *assistantDiagnosticAttempt) nativeMetadata(raw map[string]any) {
 	a.update(func(attempt *domain.AssistantCLIAttempt) {
 		if version != "" {
 			attempt.CLIVersion, attempt.VersionSource = version, "native_handshake"
+		} else if attempt.Engine == runtime.AgentCLIZCode && get(raw, "type") == "session.updated" {
+			// ZCode reports its build in the request metadata of its model
+			// events. Only keep the version, never the request headers.
+			payload, _ := raw["payload"].(map[string]any)
+			headers, _ := payload["requestHeaders"].(map[string]any)
+			if value := runtime.NormalizeCLIVersion(get(headers, "x-zcode-app-version")); value != "" {
+				attempt.CLIVersion, attempt.VersionSource = value, "native_protocol"
+			}
 		}
 		for _, key := range []string{"session_id", "sessionId", "sessionID", "conversation_id"} {
 			if id := get(raw, key); id != "" {
@@ -417,6 +498,6 @@ func (a *assistantDiagnosticAttempt) nativeMetadata(raw map[string]any) {
 				message = fmt.Sprintf("工具进程退出码 %d", *exitCode)
 			}
 		}
-		a.d.toolEnd("cli", id, a.id, message, failed, exitCode, a.user)
+		a.d.toolEnd("cli", id, a.id, diagnosticToolStatus(failed), message, exitCode, a.user)
 	}
 }

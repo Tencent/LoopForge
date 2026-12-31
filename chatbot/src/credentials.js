@@ -1,7 +1,15 @@
+import { EXECUTORS, personalEngineConfigured } from "./engines.js";
+import { uiText } from "./display-copy.js";
+
 // Personal credentials configured under 个人配置 → 个人凭证. Field names match
 // the inputs there so the parent page can scroll to and focus the right card.
 // Keep the rules in sync with credentialHint in web/app/access.js.
+const agentCLIFields = EXECUTORS.filter(({ id }) => !["codebuddy", "codex", "claude-code"].includes(id))
+  .map(({ id, label }) => [`agentCli.${id}`, id === "cursor" ? "Cursor CLI" : label]);
+
 export const CREDENTIALS = {
+  executors: "执行器",
+  ...Object.fromEntries(agentCLIFields.map(([field, name]) => [field, `${name} API Key`])),
   codeBuddyApiKey: "CodeBuddy API Key",
   codexApiKey: "Codex API Key",
   claudeCodeApiKey: "Claude Code API Key",
@@ -9,6 +17,14 @@ export const CREDENTIALS = {
   gitSshKey: "Git SSH 密钥",
   gitHttpCredentials: "Git 访问令牌",
 };
+
+export function credentialFieldForEngine(engine) {
+  if (engine === "codebuddy") return "codeBuddyApiKey";
+  if (engine === "codex") return "codexApiKey";
+  if (engine === "claude-code") return "claudeCodeApiKey";
+  const field = `agentCli.${engine}`;
+  return Object.hasOwn(CREDENTIALS, field) ? field : "executors";
+}
 
 // A CodeBuddy key only works on the edition that issued it, and the CLI
 // treats an unrecognized environment as 国际站. Keep in sync with
@@ -33,6 +49,8 @@ export const CODEBUDDY_ENVIRONMENTS = [
     site: "tencent.sso.copilot.tencent.com",
     keyUrl: "https://tencent.sso.copilot.tencent.com/profile/keys",
   },
+  { value: "cloudhosted", label: "企业域 · 专享版", enterprise: true },
+  { value: "selfhosted", label: "企业域 · 私有化部署", enterprise: true },
 ];
 
 const CODEBUDDY_ENVIRONMENT_ALIASES = new Map([
@@ -71,7 +89,7 @@ export function codeBuddyEnvironmentLegacy(value) {
 
 export function codeBuddyKeyURL(value) {
   return (codeBuddyEnvironmentIntent(value) || CODEBUDDY_ENVIRONMENTS[0])
-    .keyUrl;
+    .keyUrl || "";
 }
 
 // Advisory only: a third-party model key is accepted but CodeBuddy answers it
@@ -90,7 +108,7 @@ export const CREDENTIAL_GUIDES = {
   gitSshKey: {
     steps: [
       "把专用公钥添加到代码托管账号，并按需授予仓库写权限",
-      "到「个人配置 → Git SSH 密钥」为该主机添加无口令私钥，同一主机的仓库自动共用；请管理员信任该 SSH 主机",
+      "到「个人配置 → Git SSH 密钥」为该主机添加无口令私钥，同一主机的仓库自动共用；请平台管理员在「平台管理 → Git 主机信任」登记主机公钥",
       "回到这里重试",
     ],
   },
@@ -115,7 +133,7 @@ export const CREDENTIAL_GUIDES = {
     url: CODEBUDDY_ENVIRONMENTS[0].keyUrl,
     link: "打开 CodeBuddy 创建 Key",
     steps: [
-      "在 CodeBuddy 账号所在站点（国际站、国内站或 iOA）创建 API Key 并复制",
+      "在 CodeBuddy 账号所在站点创建 API Key 并复制",
       "到「个人配置 → CodeBuddy API Key」选择同一网络环境，粘贴 Key 并保存；DeepSeek 等第三方模型的 Key 不能用在这里",
       "回到这里点「重试节点」",
     ],
@@ -137,20 +155,39 @@ export const CREDENTIAL_GUIDES = {
 // credentialGuide points the CodeBuddy link at the key page of the edition
 // the credential owner has selected.
 export function credentialGuide(field, owner) {
+  if (field === "executors") return { steps: [uiText("在个人配置中添加要使用的执行器，再重试", "Add an executor in Personal settings and retry")] };
+  if (field?.startsWith("agentCli.") && Object.hasOwn(CREDENTIALS, field)) {
+    return { steps: [uiText(`到「个人配置 → ${CREDENTIALS[field]}」检查凭据，保存后重试`, `Open Personal settings → ${CREDENTIALS[field]} to check your credentials, save, and retry`)] };
+  }
   const guide = CREDENTIAL_GUIDES[field];
   if (!guide || field !== "codeBuddyApiKey") return guide || null;
-  const env =
-    codeBuddyEnvironmentIntent(owner?.codeBuddyInternetEnvironment) ||
-    CODEBUDDY_ENVIRONMENTS[0];
-  return { ...guide, url: env.keyUrl, link: `打开 CodeBuddy ${env.label}创建 Key` };
+  const env = codeBuddyEnvironmentIntent(owner?.codeBuddyInternetEnvironment) || CODEBUDDY_ENVIRONMENTS[0];
+  if (env.enterprise) {
+    return { steps: [
+      uiText("在企业 CodeBuddy 站点创建 API Key，在个人配置核对企业版本和服务地址", "Create an API key on your enterprise CodeBuddy site and verify the edition and service URL in Personal settings"),
+      uiText("使用「测试连接」验证配置，再返回重试", "Use “Test connection” to verify the configuration, then return and retry"),
+    ] };
+  }
+  if (owner?.codeBuddyBaseUrl) {
+    return { steps: [uiText("在个人配置核对 CodeBuddy 自定义网关的 Base URL、密钥和模型权限", "Check the custom CodeBuddy gateway Base URL, API key, and model permissions in Personal settings"), uiText("使用「测试连接」验证网关，再返回重试", "Use “Test connection” to verify the gateway, then return and retry")] };
+  }
+  return { ...guide, url: env.keyUrl, link: uiText(`打开 CodeBuddy ${env.label}创建 Key`, `Open CodeBuddy ${env.label} to create a key`) };
+}
+
+export function credentialFieldConfigured(user, field) {
+  if (field === "executors") return EXECUTORS.some(({ id }) => personalEngineConfigured(user, id));
+  if (field.startsWith("agentCli.")) return personalEngineConfigured(user, field.slice("agentCli.".length));
+  return Boolean(user?.[`${field}Configured`]);
 }
 
 const RULES = [
-  ["codexApiKey", /Codex[^。\n]{0,16}API Key/i],
+  ["executors", /配置至少一个 CLI 的凭据|选择已配置个人凭据的执行器/],
+  ...agentCLIFields.map(([field, name]) => [field, new RegExp(`\\b${name}[^。\\n]{0,20}API Key`, "i")]),
+  ["codexApiKey", /Codex[^。\n]{0,64}(?:API Key|\b40[13]\b)|\b40[13]\b[^。\n]{0,64}Codex/i],
   ["claudeCodeApiKey", /Claude Code[^。\n]{0,16}API Key/i],
   [
     "codeBuddyApiKey",
-    /CodeBuddy[^。\n]{0,20}(API Key|Key|凭据)|拒绝了你的 API Key/i,
+    /CodeBuddy[^。\n]{0,20}(API Key|Key|凭据)/i,
   ],
   [
     "gitSshKey",
@@ -164,7 +201,7 @@ const RULES = [
 
 // credentialHint recognizes errors caused by a missing or rejected personal
 // credential. owner is true when the message says the credential belongs to
-// the responsible user (SOP runs use their credentials, not the viewer's).
+// the responsible user (LOOP runs use their credentials, not the viewer's).
 export function credentialHint(text) {
   const message = String(text || "");
   if (!message) return null;
@@ -178,12 +215,30 @@ export function credentialHint(text) {
   return null;
 }
 
-export function openCredentialSettings(field, sshRemote) {
-  const credential = CREDENTIALS[field] ? field : "";
-  if (window.parent !== window)
+export function openCredentialSettings(field, sshRemote, { returnToQuickAccess = false } = {}) {
+  const credential = field === "executors" || Object.hasOwn(CREDENTIALS, field) ? field : "";
+  const resume = credential === "executors" && returnToQuickAccess;
+  if (window.parent !== window) {
     window.parent.postMessage(
-      { type: "agentflow-chat-open-view", view: "settings", credential, ...(credential === "gitSshKey" && sshRemote ? { sshRemote } : {}) },
+      {
+        type: "agentflow-chat-open-view", view: "settings", credential,
+        ...(credential === "gitSshKey" && sshRemote ? { sshRemote } : {}),
+        ...(resume ? { returnToQuickAccess: true } : {}),
+      },
       location.origin,
     );
-  else location.href = "/#/settings";
+  } else if (resume) {
+    const current = new URL(location.href);
+    current.searchParams.set("quickAccess", "1");
+    history.replaceState(history.state, "", current);
+    const settings = new URL("/", location.origin);
+    for (const [key, source] of [["projectId", "projectId"], ["chatSession", "session"]]) {
+      const value = current.searchParams.get(source);
+      if (value) settings.searchParams.set(key, value);
+    }
+    settings.hash = "/settings/executors/quick-access";
+    location.assign(settings);
+  } else {
+    location.href = credential === "executors" ? "/#/settings/executors" : credential ? `/#/settings/credential/${encodeURIComponent(credential)}` : "/#/settings";
+  }
 }

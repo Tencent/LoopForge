@@ -22,6 +22,7 @@ type Repository interface {
 	ExpiredReadyPreviews(now time.Time) []domain.RunPreview
 	MarkPreviewAccessed(id string, now time.Time) error
 	UpdatePreviewBackendURL(id, backendURL string) error
+	UpdatePreviewSiteBackend(p domain.RunPreview, site, backendURL string) (domain.RunPreview, error)
 	SetRunWorkspaceCleanupHold(runID string, until time.Time) error
 	ClearRunWorkspaceCleanupHold(runID string) error
 	PutPreviewSession(s domain.PreviewSession) error

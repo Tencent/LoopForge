@@ -12,7 +12,7 @@ import (
 )
 
 // ErrNoOpenMR reports that no open MR exists for the requested source branch.
-// Callers treat it as a normal outcome (the SOP may deliver without an MR).
+// Callers treat it as a normal outcome (the LOOP may deliver without an MR).
 var ErrNoOpenMR = errors.New("no open MR for source branch")
 
 // MergeSourceBranchMR merges the first open Gongfeng MR whose source branch is
@@ -60,7 +60,7 @@ func (s *Service) EnsureAndMergeBranchMR(project, sourceBranch, targetBranch, ti
 		}
 		createDesc := strings.TrimSpace(description)
 		if createDesc == "" {
-			createDesc = fmt.Sprintf("定时 SOP 将 `%s` 合入 `%s`。", src, tgt)
+			createDesc = fmt.Sprintf("定时 LOOP 将 `%s` 合入 `%s`。", src, tgt)
 		}
 		_, createErr := client.Clone(30*time.Second).CallTool("create_merge_request", map[string]any{
 			"project_id":    project,
@@ -222,17 +222,18 @@ func (s *Service) FindBranchMRsInto(q domain.BranchMRQuery) ([]domain.DeliveryMR
 // project that binds the repository.
 func (s *Service) gongfengClientForRun(project string, q domain.BranchMRQuery) (*MCPClient, string, error) {
 	local := strings.TrimSpace(q.ProjectID)
-	if local == "" || s.projectAuth == nil {
+	auth := s.projectAuthStore()
+	if local == "" || auth == nil {
 		return s.gongfengClientForRemoteProject(project)
 	}
 	if q.ResponsibleUserID <= 0 {
 		return s.trackerClientForProject("gongfeng", local)
 	}
-	user, ok := s.projectAuth.User(q.ResponsibleUserID)
+	user, ok := auth.User(q.ResponsibleUserID)
 	if !ok {
 		return nil, "none", fmt.Errorf("本轮责任人 %d 不存在", q.ResponsibleUserID)
 	}
-	binding, err := bindProjectUserTrackerMCP("gongfeng", s.cfg.Get(), s.projectAuth.MCPServers(), local, user, "责任人")
+	binding, err := bindProjectUserTrackerMCP("gongfeng", s.cfg.Get(), auth.MCPServers(), local, user, "责任人")
 	if err != nil {
 		return nil, binding.Source, err
 	}

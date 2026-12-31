@@ -29,6 +29,10 @@ type browserView struct {
 	endpoint browserEndpoint
 	client   *cdpClient
 
+	// Protected by browserViews, so acquiring a view and retiring it are atomic.
+	inFlight int
+	lastUsed time.Time
+
 	mu      sync.Mutex
 	targets map[string]*browserTarget
 	active  string
@@ -43,7 +47,6 @@ type browserView struct {
 	contentWidth, contentHeight float64
 	contentAt                   time.Time
 	contentBusy                 bool
-	lastUsed                    time.Time
 	changed                     chan struct{}
 	follow                      bool
 	// frameWidth is the panel's device pixel width; 0 keeps the default cap.
@@ -52,6 +55,9 @@ type browserView struct {
 	// lighter until the input settles (see markMotion).
 	motion    bool
 	motionGen int64
+	// settledFrameSampled, when set (tests only), runs once ensureSettledFrame
+	// has recorded the frame seq it waits on.
+	settledFrameSampled func()
 	// History flags are cached per active page URL: re-reading them on every
 	// frame would add a CDP round trip to each one.
 	historyKey              string
@@ -75,11 +81,16 @@ func HandleBrowser(ctx context.Context, runID string, req domain.BrowserRequest)
 	if req.Operation == "file" {
 		return handleWorkspaceFile(ctx, runID, req.File)
 	}
-	view, err := openBrowserView(ctx, runID)
+	if _, bounded := ctx.Deadline(); !bounded {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, req.ControlTimeout())
+		defer cancel()
+	}
+	view, err := acquireBrowserView(ctx, runID)
 	if err != nil {
 		return domain.BrowserState{Available: false, Reason: err.Error()}, nil
 	}
-	view.touch()
+	defer view.release()
 	switch req.Operation {
 	case "", "status", "start":
 	case "frame":
@@ -171,11 +182,22 @@ func HandleBrowser(ctx context.Context, runID string, req domain.BrowserRequest)
 	return state, nil
 }
 
-func openBrowserView(ctx context.Context, runID string) (*browserView, error) {
-	browserViews.Lock()
+func acquireCachedViewLocked(runID string) *browserView {
 	view := browserViews.items[runID]
+	if view == nil || view.client.closed() {
+		return nil
+	}
+	view.inFlight++
+	return view
+}
+
+// The caller releases the view once the entire operation, including any
+// follow-up snapshot, has finished or been cancelled.
+func acquireBrowserView(ctx context.Context, runID string) (*browserView, error) {
+	browserViews.Lock()
+	view := acquireCachedViewLocked(runID)
 	browserViews.Unlock()
-	if view != nil && !view.client.closed() {
+	if view != nil {
 		return view, nil
 	}
 	endpoint, ok := lookupBrowserEndpoint(ctx, runID)
@@ -188,7 +210,7 @@ func openBrowserView(ctx context.Context, runID string) (*browserView, error) {
 	if err != nil {
 		return nil, err
 	}
-	view = &browserView{runID: runID, endpoint: endpoint, targets: map[string]*browserTarget{}, changed: make(chan struct{}), lastUsed: time.Now()}
+	view = &browserView{runID: runID, endpoint: endpoint, targets: map[string]*browserTarget{}, changed: make(chan struct{}), inFlight: 1}
 	view.client = newCDPClient(transport, view.onEvent)
 	if err := view.client.call(dialCtx, "", "Target.setDiscoverTargets", map[string]any{"discover": true}, nil); err != nil {
 		view.client.close()
@@ -220,8 +242,12 @@ func openBrowserView(ctx context.Context, runID string) (*browserView, error) {
 	view.follow = true
 	view.mu.Unlock()
 	browserViews.Lock()
-	if old := browserViews.items[runID]; old != nil && old != view {
-		old.client.close()
+	// A concurrent first request may have published a live view while we
+	// were dialing. Keep its pending commands and discard our extra socket.
+	if current := acquireCachedViewLocked(runID); current != nil {
+		browserViews.Unlock()
+		view.client.close()
+		return current, nil
 	}
 	browserViews.items[runID] = view
 	browserViews.Unlock()
@@ -237,10 +263,13 @@ type cdpTargetInfo struct {
 	Attached bool   `json:"attached"`
 }
 
-func (v *browserView) touch() {
-	v.mu.Lock()
-	v.lastUsed = time.Now()
-	v.mu.Unlock()
+func (v *browserView) release() {
+	browserViews.Lock()
+	v.inFlight--
+	if v.inFlight == 0 {
+		v.lastUsed = time.Now()
+	}
+	browserViews.Unlock()
 }
 
 // reapWhenIdle stops screencasting once nobody watches, so an unattended run
@@ -252,19 +281,17 @@ func (v *browserView) reapWhenIdle() {
 		select {
 		case <-v.client.done:
 		case <-ticker.C:
-			v.mu.Lock()
-			idle := time.Since(v.lastUsed) > browserViewIdle
-			v.mu.Unlock()
-			if !idle {
-				continue
-			}
-			v.client.close()
 		}
 		browserViews.Lock()
+		if !v.client.closed() && (v.inFlight > 0 || time.Since(v.lastUsed) <= browserViewIdle) {
+			browserViews.Unlock()
+			continue
+		}
 		if browserViews.items[v.runID] == v {
 			delete(browserViews.items, v.runID)
 		}
 		browserViews.Unlock()
+		v.client.close()
 		return
 	}
 }
@@ -485,8 +512,9 @@ var browserMotionSettle = 400 * time.Millisecond
 
 // markMotion switches the screencast to light frames for scrolling and
 // dragging, and back once input has been quiet for browserMotionSettle.
-// Restarting the screencast makes Chromium send the current page again, so
-// the view ends on a sharp frame even when nothing moves afterwards.
+// Restarting the screencast usually makes Chromium send the current page
+// again; ensureSettledFrame covers the times it does not, so the view ends
+// on a sharp frame even when nothing moves afterwards.
 func (v *browserView) markMotion(ctx context.Context) {
 	v.mu.Lock()
 	v.motionGen++
@@ -496,6 +524,7 @@ func (v *browserView) markMotion(ctx context.Context) {
 	if start && session != "" {
 		v.restartScreencast(ctx, session)
 	}
+	frameWait := browserSettledFrameWait
 	time.AfterFunc(browserMotionSettle, func() {
 		v.mu.Lock()
 		if gen != v.motionGen || !v.motion {
@@ -511,7 +540,52 @@ func (v *browserView) markMotion(ctx context.Context) {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		v.restartScreencast(ctx, session)
+		v.ensureSettledFrame(ctx, session, frameWait)
 	})
+}
+
+// browserSettledFrameWait is how long a restarted screencast gets to send the
+// current page before ensureSettledFrame captures it instead.
+var browserSettledFrameWait = 300 * time.Millisecond
+
+// ensureSettledFrame publishes a sharp screenshot when Chromium sends no frame
+// after the screencast returns to sharp. It captures only on repaint and does
+// not always re-send a page that stopped changing, which would leave the panel
+// on its last light frame.
+func (v *browserView) ensureSettledFrame(ctx context.Context, session string, wait time.Duration) {
+	v.mu.Lock()
+	seq, sampled := v.seq, v.settledFrameSampled
+	v.mu.Unlock()
+	if sampled != nil {
+		sampled()
+	}
+	select {
+	case <-time.After(wait):
+	case <-ctx.Done():
+		return
+	}
+	stale := func() bool {
+		return v.session == session && v.seq == seq && !v.motion
+	}
+	v.mu.Lock()
+	ok := stale()
+	v.mu.Unlock()
+	if !ok {
+		return
+	}
+	var shot struct {
+		Data string `json:"data"`
+	}
+	if v.client.call(ctx, session, "Page.captureScreenshot", map[string]any{"format": "jpeg", "quality": 80}, &shot) != nil || shot.Data == "" {
+		return
+	}
+	v.mu.Lock()
+	if stale() {
+		v.frame = shot.Data
+		v.seq++
+		v.notify()
+	}
+	v.mu.Unlock()
 }
 
 func (v *browserView) restartScreencast(ctx context.Context, session string) {

@@ -17,7 +17,15 @@ func sharedBranchFixture(t *testing.T) (string, string) {
 }
 
 func TestMergeWorkIntoSharedBranchPushesMergeCommit(t *testing.T) {
-	remote, checkout := sharedBranchFixture(t)
+	remote, seed := sharedBranchFixture(t)
+	workBranchGit(t, seed, "checkout", "-q", "main")
+	workBranchGit(t, seed, "commit", "--allow-empty", "-qm", "advance base past the fork")
+	workBranchGit(t, seed, "push", "-q", "origin", "main")
+	checkout := t.TempDir()
+	workBranchGit(t, checkout, "clone", "-q", "--depth=1", "--no-local", "-b", "main", remote, ".")
+	workBranchGit(t, checkout, "checkout", "-qb", "feature/existing")
+	workBranchGit(t, checkout, "config", "user.name", "Test")
+	workBranchGit(t, checkout, "config", "user.email", "test@example.com")
 	if err := os.WriteFile(filepath.Join(checkout, "feature.txt"), []byte("work\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -32,6 +40,9 @@ func TestMergeWorkIntoSharedBranchPushesMergeCommit(t *testing.T) {
 	}
 	if head == "" {
 		t.Fatal("merge must report the pushed commit")
+	}
+	if shallow := workBranchGit(t, checkout, "rev-parse", "--is-shallow-repository"); shallow != "false" {
+		t.Fatalf("direct delivery did not restore history: %s", shallow)
 	}
 	if got := workBranchGit(t, remote, "rev-parse", "refs/heads/preview"); got != head {
 		t.Fatalf("remote preview=%s want %s", got, head)

@@ -143,6 +143,34 @@ func TestAssistantReplyKeepsMarkdownSpacing(t *testing.T) {
 	}
 }
 
+func TestAssistantVisibleReplyPreservesIndentedCode(t *testing.T) {
+	const intro = "Minimal example:"
+	const code = "    first()\n    second()"
+	const final = intro + "\n\n" + code
+	reply, ok := recoverNativeAssistantReply(final, "")
+	if !ok {
+		t.Fatal("native reply was rejected")
+	}
+	if got := assistantVisibleReply(reply.Message, nil); got != final {
+		t.Fatalf("saved reply lost indentation: %q", got)
+	}
+	var activity assistantActivityLog
+	activity.add(assistantStreamEvent{Kind: "answer", Text: "Earlier progress."})
+	activity.add(assistantStreamEvent{Kind: "tool", ID: "t1"})
+	activity.add(assistantStreamEvent{Kind: "answer", Text: intro})
+	if got := assistantVisibleReply(reply.Message, activity.snapshot()); got != "Earlier progress.\n\n"+final {
+		t.Fatalf("appending the unstreamed code altered the reply: %q", got)
+	}
+	activity.add(assistantStreamEvent{Kind: "tool", ID: "t2"})
+	line := `{"type":"assistant","message":{"content":[{"type":"text","text":"    first()\n    second()"}]}}`
+	for _, event := range assistantStreamEvents(line) {
+		activity.add(event)
+	}
+	if got := assistantVisibleReply(reply.Message, activity.snapshot()); got != "Earlier progress.\n\n"+final {
+		t.Fatalf("merging streamed text altered the reply: %q", got)
+	}
+}
+
 func TestStoppedGenerationKeepsPartialTranscript(t *testing.T) {
 	h, user := workbenchFixture(t)
 	started := make(chan struct{})
@@ -164,6 +192,10 @@ func TestStoppedGenerationKeepsPartialTranscript(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("generation never wrote")
 	}
+	pending, ok := h.repo.AssistantSession(user.ID, "partial-chat")
+	if !ok || len(pending.Messages) != 1 {
+		t.Fatal("missing pending question")
+	}
 	g, _ := h.repo.AssistantGeneration(user.ID, "partial-chat")
 	if err := h.repo.CancelAssistantGeneration(user.ID, "partial-chat", g.ID); err != nil {
 		t.Fatal(err)
@@ -173,6 +205,9 @@ func TestStoppedGenerationKeepsPartialTranscript(t *testing.T) {
 		saved, _ := h.repo.AssistantSession(user.ID, "partial-chat")
 		current, _ := h.repo.AssistantGeneration(user.ID, "partial-chat")
 		if current.Status == "cancelled" && len(saved.Messages) == 2 {
+			if !saved.UpdatedAt.After(pending.UpdatedAt) {
+				t.Fatal("a stale receipt can overwrite the stopped reply: transcript version did not advance")
+			}
 			body := saved.Messages[1].Content
 			if !strings.Contains(body, "已经写到这里") || !strings.Contains(body, `"stopped":true`) {
 				t.Fatalf("partial reply: %s", body)
@@ -229,6 +264,9 @@ func TestSteerContinuesFromPartialTranscript(t *testing.T) {
 			if tc.runner {
 				runner := domain.Runner{ID: "steer-runner", OwnerUserID: user.ID, Runtimes: []domain.RunnerRuntime{{Provider: "codex", AuthMode: domain.RuntimeAuthLocal}}}
 				if err := h.repo.PutRunner(runner); err != nil {
+					t.Fatal(err)
+				}
+				if err := h.repo.SetRunnerSharedProjects(runner.ID, user.ID, []string{"workbench"}); err != nil {
 					t.Fatal(err)
 				}
 				target = domain.AssistantExecutionTarget{Pool: domain.ExecutionModeRunner, RunnerID: runner.ID}

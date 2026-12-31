@@ -2,9 +2,11 @@ package runner
 
 import (
 	"context"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -64,5 +66,53 @@ func TestRunnerCloneKeepsItsTotalLimitConfigurable(t *testing.T) {
 	err := cloneRepository(context.Background(), t.TempDir(), &domain.RunnerRepository{Name: "web", CloneURL: "https://git.example.invalid/team/web.git"})
 	if !procwatch.Stopped(err) || !strings.Contains(err.Error(), "超过 500ms 仍未完成") || !strings.Contains(err.Error(), gitwork.CloneTimeoutEnv) {
 		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestRunnerCloneFallsBackWhenDepthIsUnsupported(t *testing.T) {
+	remote := bareRemoteWithBaseline(t)
+	installFakeRunnerClone(t, `    for flag in "$@"; do
+      if [ "$flag" = "--depth=1" ]; then
+        echo "fatal: dumb http transport does not support shallow capabilities" >&2
+        exit 128
+      fi
+    done
+    break`)
+	workspace := t.TempDir()
+	repository := &domain.RunnerRepository{CloneURL: remote, Ref: "master", WorkBranch: "feature/generated", ShallowClone: true}
+	if err := cloneRepository(t.Context(), workspace, repository); err != nil {
+		t.Fatal(err)
+	}
+	if shallow := runGitT(t, workspace, "rev-parse", "--is-shallow-repository"); shallow != "false" {
+		t.Fatalf("fallback checkout should have full history: %s", shallow)
+	}
+}
+
+func TestRunnerRepositoryCacheDoesNotRetryAStoppedTransfer(t *testing.T) {
+	t.Setenv(gitwork.CloneTimeoutEnv, "500ms")
+	installFakeRunnerClone(t, `    exec sleep 60`)
+	// The shared timeout starts before Git is spawned. Count each dispatch
+	// synchronously, since a busy host can kill the shell before its first
+	// write. Keep the actual child process and its original watchdog.
+	var calls [][]string
+	ctx := gitwork.WithWorkspaceExecutor(t.Context(), func(ctx context.Context, dir string, cmd gitwork.WorkspaceCommand) (string, error) {
+		if cmd.Watch == nil {
+			t.Fatalf("unwatched Git command: %v", cmd.Args)
+		}
+		calls = append(calls, cmd.Args)
+		return gitwork.Watch(gitwork.WithWorkspaceExecutor(ctx, nil), dir, *cmd.Watch, cmd.Args...)
+	})
+	ctx = gitwork.WithRepositoryCache(ctx, t.TempDir())
+	repo := &domain.RunnerRepository{RepositoryID: "web", Ref: "main", CloneURL: "https://git.example.invalid/team/web.git"}
+	err := cloneRepository(ctx, t.TempDir(), repo)
+	if !procwatch.Stopped(err) || !strings.Contains(err.Error(), gitwork.CloneTimeoutEnv) {
+		t.Fatalf("want clone timeout, got %v", err)
+	}
+	var exit *exec.ExitError
+	if !errors.As(err, &exit) || exit.ExitCode() != -1 {
+		t.Fatalf("want a terminated clone process, got %v", err)
+	}
+	if len(calls) != 1 || len(calls[0]) == 0 || calls[0][0] != "clone" || !slices.Contains(calls[0], "--bare") {
+		t.Fatalf("want exactly one bare clone, got %v", calls)
 	}
 }

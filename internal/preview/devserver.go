@@ -37,17 +37,20 @@ func RewriteDevServerHTML(body []byte, prefix string, port int) []byte {
 	}
 	prefix = strings.TrimRight(prefix, "/")
 	html := rewriteReferrerMeta(string(body))
+	routed := false
 	html = devServerScriptRe.ReplaceAllStringFunc(html, func(m string) string {
 		parts := devServerScriptRe.FindStringSubmatch(m)
 		if len(parts) != 4 || strings.Contains(parts[1], "data-af-") {
 			return m
 		}
+		// Script-free pages never need the unprefixed router bootstrap.
+		routed = true
 		return parts[1] + rewriteDevServerImports(parts[2], prefix) + parts[3]
 	})
 	html = rewriteRootRelativeRefs(html, prefix)
 	html = rewriteCSSURLs(html, prefix)
 	html = injectDevServerIntercept(html, prefix, port)
-	html = injectPreviewHistory(html, prefix, true)
+	html = injectPreviewHistory(html, prefix, routed)
 	return []byte(html)
 }
 

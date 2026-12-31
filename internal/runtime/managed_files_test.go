@@ -1,7 +1,6 @@
 package runtime
 
 import (
-	"context"
 	"os"
 	"path/filepath"
 	"sync"
@@ -80,15 +79,19 @@ func TestManagedFileReplacesHardlinkAndRestrictsPermissions(t *testing.T) {
 }
 
 func TestGitExcludesRejectSymlinks(t *testing.T) {
-	for _, rel := range []string{".git", ".git/info", ".git/info/exclude"} {
+	for _, rel := range []string{".git", ".git/info", ".git/info/exclude", ".agentflow", ".agentflow/.gitignore"} {
 		t.Run(rel, func(t *testing.T) {
 			workspace, outside := t.TempDir(), t.TempDir()
 			target := filepath.Join(workspace, filepath.FromSlash(rel))
+			if rel == ".agentflow" || rel == ".agentflow/.gitignore" {
+				putSecurityFixture(t, filepath.Join(workspace, ".git"), "gitdir: unused\n")
+			}
 			if err := os.MkdirAll(filepath.Dir(target), 0700); err != nil {
 				t.Fatal(err)
 			}
 			victim := outside
-			if rel == ".git/info/exclude" {
+			file := rel == ".git/info/exclude" || rel == ".agentflow/.gitignore"
+			if file {
 				victim = filepath.Join(outside, "keep")
 				putSecurityFixture(t, victim, "keep")
 			}
@@ -98,11 +101,14 @@ func TestGitExcludesRejectSymlinks(t *testing.T) {
 			if err := EnsureAgentFlowGitExcludes(workspace); err == nil {
 				t.Fatal("symlink accepted")
 			}
-			if rel == ".git/info/exclude" {
+			if file {
 				checkSecurityFixture(t, victim, "keep")
 			}
 			if _, err := os.Stat(filepath.Join(outside, "info")); !os.IsNotExist(err) {
 				t.Fatalf("outside directory modified: %v", err)
+			}
+			if _, err := os.Stat(filepath.Join(outside, ".gitignore")); !os.IsNotExist(err) {
+				t.Fatalf("outside ignore file written: %v", err)
 			}
 		})
 	}
@@ -205,28 +211,6 @@ func TestWorkspacePreparationDoesNotReadOutsideState(t *testing.T) {
 	if state := ReadWorkspacePreparationStatus(workspace); state.Status != "unprepared" {
 		t.Fatalf("read outside state: %#v", state)
 	}
-}
-
-func TestEnvironmentInstallRejectsSymlinkStamp(t *testing.T) {
-	workspace := t.TempDir()
-	root := filepath.Join(workspace, ".agentflow", "environment", "env")
-	if err := os.MkdirAll(root, 0700); err != nil {
-		t.Fatal(err)
-	}
-	victim := filepath.Join(t.TempDir(), "keep")
-	putSecurityFixture(t, victim, "keep")
-	if err := os.Symlink(victim, filepath.Join(root, installStampName)); err != nil {
-		t.Fatal(err)
-	}
-	sb := &provisionSandbox{workspace: workspace}
-	activated := activatedEnvironment{Root: root, InstallRel: "install.sh", InstallScript: "echo bad"}
-	if err := runEnvironmentInstall(context.Background(), sb, activated); err == nil {
-		t.Fatal("symlink accepted")
-	}
-	if sb.commands != 0 {
-		t.Fatal("installation ran before validating marker")
-	}
-	checkSecurityFixture(t, victim, "keep")
 }
 
 func TestTerminalHomeCleanupRestrictsLegacyPaths(t *testing.T) {

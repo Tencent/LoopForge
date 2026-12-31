@@ -56,7 +56,7 @@ func roomRunMessages(room domain.ChatRoom, dispatch domain.ChatMessage, run doma
 		if nr == nil {
 			continue
 		}
-		author := "SOP「" + wfName + "」"
+		author := "LOOP「" + wfName + "」"
 		if node.Type == "agent" && strings.TrimSpace(node.AgentID) != "" {
 			if name := agentName(node.AgentID); name != "" {
 				author = name
@@ -85,7 +85,7 @@ func roomRunMessages(room domain.ChatRoom, dispatch domain.ChatMessage, run doma
 		case "waiting_approval":
 			msg.ID = roomProgressID(run.ID, node.ID, "approval", attempt)
 			msg.Kind = domain.ChatKindApproval
-			msg.Author = "SOP「" + wfName + "」"
+			msg.Author = "LOOP「" + wfName + "」"
 			msg.Body = "「" + msg.NodeName + "」等待审批，可以直接在群里批准"
 			if roomRejectTarget(run.WorkflowSnapshot, node.ID) != "" {
 				msg.Body += "或打回"
@@ -100,7 +100,7 @@ func roomRunMessages(room domain.ChatRoom, dispatch domain.ChatMessage, run doma
 		msg := base
 		msg.ID = roomProgressID(run.ID, "", "final", run.Status)
 		msg.Kind = domain.ChatKindProgress
-		msg.Author = "SOP「" + wfName + "」"
+		msg.Author = "LOOP「" + wfName + "」"
 		msg.NodeStatus = run.Status
 		msg.Body = map[string]string{"succeeded": "运行完成", "failed": "运行失败", "cancelled": "运行已取消"}[run.Status]
 		msg.CreatedAt = firstTime(run.UpdatedAt)
@@ -377,7 +377,7 @@ func (h *roomsHandlers) decide(c *gin.Context) {
 		c.JSON(http.StatusConflict, gin.H{"error": "这一步已经不在等待审批了"})
 		return
 	}
-	if rejectBlockedIssueRun(h.deps, c, req.RunID) {
+	if rejectBlockedIssueRun(h.deps, c, req.RunID) || !h.requireNodeApprover(c, run, req.NodeID) {
 		return
 	}
 	nodeName := req.NodeID
@@ -390,7 +390,7 @@ func (h *roomsHandlers) decide(c *gin.Context) {
 	var err error
 	body := ""
 	if req.Action == "approve" {
-		err = h.engine.Approve(req.RunID, req.NodeID, req.Reason)
+		err = h.engine.ApproveBy(userID, req.RunID, req.NodeID, req.Reason)
 		body = "批准了「" + nodeName + "」"
 	} else {
 		target := roomRejectTarget(run.WorkflowSnapshot, req.NodeID)
@@ -398,7 +398,7 @@ func (h *roomsHandlers) decide(c *gin.Context) {
 			c.JSON(http.StatusBadRequest, gin.H{"error": "「" + nodeName + "」前面没有可以打回的步骤，也没有配置打回目标，只能批准或到运行详情里取消"})
 			return
 		}
-		err = h.engine.Reject(req.RunID, domain.RejectRequest{NodeID: req.NodeID, TargetID: target, Reason: req.Reason})
+		err = h.engine.RejectBy(userID, req.RunID, domain.RejectRequest{NodeID: req.NodeID, TargetID: target, Reason: req.Reason})
 		body = "打回了「" + nodeName + "」"
 	}
 	if err != nil {

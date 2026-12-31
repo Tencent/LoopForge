@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	goruntime "runtime"
 	"sort"
 	"strconv"
 	"strings"
@@ -122,14 +123,10 @@ func conversationGuardPaths(root string) (parents, files []string, err error) {
 // first use. The native HOME remains separate from installer state.
 func resolveNativeConversationBinary(provider string) (string, error) {
 	binary := conversationBinary(provider)
-	override := "AGENTFLOW_" + strings.ToUpper(strings.ReplaceAll(provider, "-", "_")) + "_BIN"
-	if provider == "claude-code" {
-		override = "AGENTFLOW_CLAUDE_BIN"
-	}
 	compatible := func(path string) bool {
 		return fileIsExecutable(path) && (provider != AgentCLIAtomCode || atomCodeProbe(path, true))
 	}
-	if path := strings.TrimSpace(os.Getenv(override)); path != "" && compatible(path) {
+	if path := explicitNativeCLIPath(provider); path != "" && compatible(path) {
 		return path, nil
 	}
 	if root := strings.TrimSpace(os.Getenv("AGENTFLOW_MANAGED_CLI_ROOT")); root != "" {
@@ -207,7 +204,7 @@ exit 127
 `
 }
 
-// ensureDockerCLI prepares a provider in an existing container. SOP and chat
+// ensureDockerCLI prepares a provider in an existing container. LOOP and chat
 // callers hold the execution gate so preparation cannot race recreation.
 func (s *dockerSandbox) ensureDockerCLI(ctx context.Context, provider, home string, requireApproval bool) (string, error) {
 	binary := conversationBinary(provider)
@@ -218,7 +215,7 @@ func (s *dockerSandbox) ensureDockerCLI(ctx context.Context, provider, home stri
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Minute)
 	defer cancel()
 	// npm providers share the same install prefix. Serialize preparation even
-	// when different SOP nodes start different CLIs in the same container.
+	// when different LOOP nodes start different CLIs in the same container.
 	s.cliSetupOnce.Do(func() { s.cliSetupGate = make(chan struct{}, 1) })
 	select {
 	case s.cliSetupGate <- struct{}{}:
@@ -252,6 +249,7 @@ func (s *dockerSandbox) ensureDockerCLI(ctx context.Context, provider, home stri
 	taskArgs := append(append([]string{"exec", "--workdir", "/"}, toolchain...), s.name, "sh", "-lc")
 	taskPathSetup := dockerCLISharedPathSetup + toolchainPathSetup
 	probe, err := exec.CommandContext(ctx, "docker", append(taskArgs, taskPathSetup+dockerCLIProbeFor(provider, requireApproval), "loopforge-cli-available", binary)...).CombinedOutput()
+	verifyBinary := binary
 	installMode := "reuse"
 	if err != nil {
 		if !isDockerCLIMissing(err) {
@@ -261,6 +259,23 @@ func (s *dockerSandbox) ensureDockerCLI(ctx context.Context, provider, home stri
 			return "", fmt.Errorf("对话工作区需要支持 --require-approval-hook 的 AtomCode，请在工作区镜像中预装该构建")
 		}
 		installMode = "install"
+		if provider == AgentCLICursor && goruntime.GOOS == "linux" {
+			shared, err := prepareSharedCursorCLI(ctx, false, nil)
+			// An unavailable shared directory must not block installation
+			// in the container. Probe any shared copy as the task user,
+			// since a different architecture or libc may need the installer.
+			if err == nil && shared != "" && s.probeCLIVersion(ctx, provider, shared) != "" {
+				taskPathSetup += "PATH=$PATH:" + shellSingleQuote(filepath.Dir(shared)) + "\nexport PATH\n"
+				installMode = "reuse"
+			}
+		} else if spec := onDemandCLICatalog()[provider]; goruntime.GOOS == "linux" && spec.Package != "" && !spec.Bundled {
+			// The read-only npm mount can contain a binary whose basename
+			// differs from the command (claude.exe vs claude). Verify the
+			// exact path that ran as the task user, without changing PATH.
+			if path, ok := OnDemandCLIPath(provider); ok && filepath.IsAbs(path) && s.probeCLIVersion(ctx, provider, path) != "" {
+				verifyBinary, installMode = path, "reuse"
+			}
+		}
 	}
 
 	setupArgs := []string{"exec", "--user", "0:0", "--workdir", "/"}
@@ -277,7 +292,7 @@ func (s *dockerSandbox) ensureDockerCLI(ctx context.Context, provider, home stri
 		return "", fmt.Errorf("准备 %s 原生CLI失败（工作区镜像需支持 Node.js/npm 和 Python3）：%w: %s", provider, err, conversationSetupOutput(output))
 	}
 	check := taskPathSetup + "python3 -c 'import os,pwd; pwd.getpwuid(os.geteuid())' || exit\n" + dockerCLIProbeFor(provider, requireApproval)
-	checkArgs := append(taskArgs, check, "loopforge-cli-verify", binary)
+	checkArgs := append(taskArgs, check, "loopforge-cli-verify", verifyBinary)
 	output, err = exec.CommandContext(ctx, "docker", checkArgs...).CombinedOutput()
 	if err != nil {
 		return "", fmt.Errorf("验证工作区执行用户可使用 CLI %s 失败：%w: %s", binary, err, conversationSetupOutput(output))
@@ -303,16 +318,14 @@ func dockerCLISetup(provider, binary string) (string, error) {
 			flags = "--engine-strict=false "
 		}
 		installer = "npm install --no-audit --no-fund " + flags + "--prefix /opt/loopforge/conversation-cli " + shellSingleQuote(spec.Package) + " >&2\nln -sf ../node_modules/.bin/" + shellSingleQuote(binary) + " /opt/loopforge/conversation-cli/bin/" + shellSingleQuote(binary)
+	} else if spec.InstallerURL != "" {
+		installer = "export HOME=/opt/loopforge/conversation-cli\n" + scriptCLIInstaller(spec.InstallerURL)
 	} else {
 		switch provider {
 		case AgentCLIZCode:
 			// The official CLI is shipped with ZCode or built from its source;
 			// it has no standalone npm package. Never install a namesake.
 			installer = "echo 'ZCode CLI 未安装；请在工作区镜像中预装官方 ZCode CLI 并将 zcode 加入 PATH' >&2; exit 1"
-		case AgentCLICursor:
-			installer = conversationScriptInstaller(cursorInstallerURL)
-		case AgentCLIAntigravity:
-			installer = conversationScriptInstaller(agyInstallerURL)
 		default:
 			return "", fmt.Errorf("不支持的会话CLI %s", provider)
 		}
@@ -327,21 +340,6 @@ if ! command -v python3 >/dev/null 2>&1; then
 fi
 ` + conversationCLIIdentitySetup + "if [ \"$4\" = install ]; then\nmkdir -p /opt/loopforge/conversation-cli/bin\n" + installer + "\nfi\n" +
 		"python3 -c 'import json,urllib.request'\n", nil
-}
-
-// Download the complete HTTPS installer before executing it. Retry the transfer
-// once because a TLS connection failure can be transient.
-func conversationScriptInstaller(url string) string {
-	return "installer_url=" + shellSingleQuote(url) + "\n" + `installer_file=$(mktemp)
-trap 'rm -f "$installer_file"' EXIT
-download_installer() {
-  curl -fsSL --proto '=https' --tlsv1.2 --connect-timeout 10 --max-time 45 -o "$installer_file" "$installer_url"
-}
-if ! download_installer; then
-  sleep 1
-  download_installer
-fi
-HOME=/opt/loopforge/conversation-cli bash "$installer_file" >&2`
 }
 
 // Node-based CLIs call getpwuid even when HOME is already set. Numeric

@@ -1,11 +1,15 @@
 import {test,expect} from '@playwright/test';
-import {signInUnconfigured, appReady, switchProject, chat, openHome, fitsFrame} from './helpers.mjs';
+import {signInUnconfigured, appReady, switchProject, chat, openHome, openExecutorSetup, fitsFrame} from './helpers.mjs';
 
 // Default journeys use an account with no model key, joined to the welcome
 // project. New self-registered accounts join it automatically. The real-model
 // question requires explicit AGENTFLOW_E2E_MODEL=1.
 // Do not record the authentication request or settings form in trace artifacts.
 test.use({trace:'off',screenshot:'off'});
+
+function loopStarter(frame){
+  return frame.locator('[data-starter="sop"]').or(frame.locator('.home-starter').filter({hasText:'选用 LOOP 与角色'}));
+}
 
 for(const variant of [
   {name:'desktop',width:1600,height:1000,lang:'zh',theme:'light'},
@@ -58,9 +62,22 @@ test('home starters prepare a question or open quick access without calling a mo
   await signInUnconfigured(page);
   const input=await openHome(page);
   const frame=chat(page);
-  await frame.locator('.home-starter').filter({hasText:'选用 SOP 与角色'}).click();
-  await expect(input).toHaveValue(/SOP/);
+  const starter=loopStarter(frame);
+  await expect(starter).toBeVisible();
+  const requiresProject=await starter.getAttribute('data-starter')==='sop';
+  if(requiresProject){
+    const project=frame.locator('.project-picker');
+    await expect(project).toHaveClass(/is-unset/);
+    await starter.click();
+    await expect(project).toHaveAttribute('aria-expanded','true');
+    await expect(input).toHaveValue('');
+    await frame.getByRole('listbox',{name:'项目'}).getByRole('option',{name:/LoopForge 体验项目/}).click();
+    await expect(project).not.toHaveClass(/is-unset/);
+  }
+  await starter.click();
+  await expect(input).toHaveValue(/LOOP|交付流程/);
   await expect(input).toBeFocused();
+  await expect(frame.locator('.home-starter-guidance')).toHaveCount(0);
   await input.fill('');
   await frame.locator('.home-starter').filter({hasText:'快速接入'}).click();
   const wizard=frame.getByRole('dialog',{name:'快速接入'});
@@ -78,14 +95,21 @@ test('sending without a model key is refused before any request, with a way to c
   const frame=chat(page);
   const text='No key yet: this must be refused before any model runs.';
   await input.fill(text);
-  await frame.locator('.send-button').click();
-  const configure=frame.getByRole('button',{name:'去配置 CodeBuddy API Key'});
-  await expect(configure).toBeVisible();
+  const send=frame.locator('.send-button');
+  const notice=frame.locator('.credential-notice');
+  await expect(notice).toBeVisible();
+  const chooser=await notice.getByRole('button',{name:'新增执行器',exact:true}).isVisible();
+  if(chooser)await expect(send).toBeDisabled();
+  else await send.click();
   await expect(input).toHaveValue(text);
   expect(writes).toBe(0);
-  await configure.click();
-  await expect(page).toHaveURL(/#\/settings/);
-  await expect(page.locator('#credentialWizard .credential-pane:not(.is-leaving) input[name="secret"]')).toBeFocused();
+  if(chooser){
+    await openExecutorSetup(page);
+  }else{
+    await frame.getByRole('button',{name:'去配置 CodeBuddy API Key',exact:true}).click();
+    await expect(page).toHaveURL(/#\/settings/);
+    await expect(page.locator('#credentialWizard .credential-pane:not(.is-leaving) input[name="secret"]')).toBeFocused();
+  }
   await page.keyboard.press('Escape');
 });
 
@@ -103,10 +127,10 @@ test('the home composer asks a real model with one click',async({page})=>{
   const frame=chat(page);
   const sessionId=()=>new URL(page.frames().find(f=>f.url().includes('/chatbot/'))?.url()||'http://x/').searchParams.get('session')||'';
   try{
-    await frame.locator('.home-starter').filter({hasText:'选用 SOP 与角色'}).click();
+    await loopStarter(frame).click();
     await input.press('End');await input.pressSequentially('只介绍，不要创建或修改任何数据。');
     await frame.locator('.send-button').click();
-    await expect(frame.locator('.message.user').last()).toContainText('SOP');
+    await expect(frame.locator('.message.user').last()).toContainText(/LOOP|交付流程/);
     const reply=frame.locator('.message.assistant').last();
     await expect.poll(async()=>(await reply.innerText()).length,{timeout:240_000}).toBeGreaterThan(30);
     await expect.poll(sessionId).not.toBe('');

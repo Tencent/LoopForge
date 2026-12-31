@@ -28,6 +28,80 @@ func clarifyProcessLog(event *domain.TelemetryEvent) {
 	}
 }
 
+func messageUsageKey(sessionID, parentID string) string { return sessionID + "\x00" + parentID }
+
+func applyMessageUsage(run *domain.Run, nr *domain.NodeRun, sessionID, parentID string, snap domain.TokenUsage) {
+	if sessionID == "" {
+		sessionID = nr.SessionID
+	}
+	if nr.UsageStreamCursors == nil {
+		nr.UsageStreamCursors = map[string]domain.TokenUsage{}
+	}
+	if nr.UsagePending == nil {
+		nr.UsagePending = map[string]domain.TokenUsage{}
+	}
+	key := messageUsageKey(sessionID, parentID)
+	cursor := nr.UsageStreamCursors[key]
+	delta := subUsage(snap, cursor)
+	delta.TotalTokens = billedTokens(delta)
+	// Later message deltas may omit input/cache fields from message_start.
+	// Retain each token counter's high-water mark until the next message.
+	addUsage(&cursor, delta)
+	nr.UsageStreamCursors[key] = cursor
+	pending := nr.UsagePending[sessionID]
+	addUsage(&pending, delta)
+	nr.UsagePending[sessionID] = pending
+	addUsage(&run.Usage, delta)
+	addUsage(&nr.Usage, delta)
+}
+
+func applyFinalUsage(run *domain.Run, nr *domain.NodeRun, event domain.TelemetryEvent) {
+	sessionID := event.SessionID
+	if sessionID == "" {
+		sessionID = nr.SessionID
+	}
+	if reported, present := event.Attributes["usageReported"].(bool); present && !reported {
+		// A result without token usage is not an authoritative zero snapshot.
+		// Keep observed tokens and advance only an explicitly reported cost.
+		if event.Usage.CostStatus != "" {
+			snap := nr.UsageCursor
+			if sessionID != nr.UsageSessionID {
+				snap = domain.TokenUsage{}
+			}
+			snap.CostUSD, snap.CostStatus = event.Usage.CostUSD, event.Usage.CostStatus
+			applyUsage(run, nr, sessionID, snap)
+		}
+		return
+	}
+	// Some CLIs identify the session only in the terminal result.
+	if sessionID != "" {
+		settlePendingMessageUsage(run, nr, "")
+	}
+	settlePendingMessageUsage(run, nr, sessionID)
+	applyUsage(run, nr, sessionID, *event.Usage)
+}
+
+func settlePendingMessageUsage(run *domain.Run, nr *domain.NodeRun, sessionID string) {
+	pending, ok := nr.UsagePending[sessionID]
+	if !ok {
+		return
+	}
+	// Older persisted pending messages lack a total. These provisional
+	// streams count only input and output.
+	pending.TotalTokens = billedTokens(pending)
+	for _, usage := range []*domain.TokenUsage{&run.Usage, &nr.Usage} {
+		status := usage.CostStatus
+		*usage = subUsage(*usage, pending)
+		usage.CostStatus = status
+	}
+	delete(nr.UsagePending, sessionID)
+	for key := range nr.UsageStreamCursors {
+		if strings.HasPrefix(key, messageUsageKey(sessionID, "")) {
+			delete(nr.UsageStreamCursors, key)
+		}
+	}
+}
+
 func applyUsage(run *domain.Run, nr *domain.NodeRun, sessionID string, snap domain.TokenUsage) {
 	if run == nil || nr == nil {
 		return
@@ -40,6 +114,13 @@ func applyUsage(run *domain.Run, nr *domain.NodeRun, sessionID string, snap doma
 		nr.UsageCursor = domain.TokenUsage{}
 	}
 	delta := subUsage(snap, nr.UsageCursor)
+	// Pi totals include cache reads and writes outside input. Preserve those
+	// deltas even when the next node uses a cache-inclusive provider.
+	if nr.Provider == "pi" {
+		delta.TotalTokens = clampNonNeg(piTotal(snap) - piTotal(nr.UsageCursor))
+	} else {
+		delta.TotalTokens = billedTokens(delta)
+	}
 	// 成本识别状态与 token 数值变化解耦：跟随最近一次带状态的快照，
 	// 让"真实零成本"与"成本未识别"在 run 级汇总上也可区分。
 	if snap.CostStatus != "" {
@@ -53,8 +134,15 @@ func applyUsage(run *domain.Run, nr *domain.NodeRun, sessionID string, snap doma
 	addUsage(&run.Usage, delta)
 	addUsage(&nr.Usage, delta)
 	nr.UsageCursor = snap
-	run.Usage.TotalTokens = billedTokens(run.Usage)
-	nr.Usage.TotalTokens = billedTokens(nr.Usage)
+}
+
+// Older runners only forwarded input + output. Normalize both sides of
+// the cursor so changing runner versions cannot count a cache hit twice.
+func piTotal(u domain.TokenUsage) int64 {
+	if u.TotalTokens <= billedTokens(u) {
+		return billedTokens(u) + u.CacheReadTokens + u.CacheWriteTokens
+	}
+	return u.TotalTokens
 }
 
 func billedTokens(usage domain.TokenUsage) int64 {
@@ -62,10 +150,11 @@ func billedTokens(usage domain.TokenUsage) int64 {
 }
 
 func usageHasValues(usage domain.TokenUsage) bool {
-	return usage.InputTokens > 0 || usage.OutputTokens > 0 || usage.CacheReadTokens > 0 || usage.CacheWriteTokens > 0 || usage.ReasoningTokens > 0 || usage.CostUSD != 0
+	return usage.TotalTokens > 0 || usage.InputTokens > 0 || usage.OutputTokens > 0 || usage.CacheReadTokens > 0 || usage.CacheWriteTokens > 0 || usage.ReasoningTokens > 0 || usage.CostUSD != 0
 }
 
 func addUsage(dst *domain.TokenUsage, src domain.TokenUsage) {
+	dst.TotalTokens += src.TotalTokens
 	dst.InputTokens += src.InputTokens
 	dst.OutputTokens += src.OutputTokens
 	dst.CacheReadTokens += src.CacheReadTokens
@@ -76,6 +165,7 @@ func addUsage(dst *domain.TokenUsage, src domain.TokenUsage) {
 
 func subUsage(cur, prev domain.TokenUsage) domain.TokenUsage {
 	return domain.TokenUsage{
+		TotalTokens:      clampNonNeg(cur.TotalTokens - prev.TotalTokens),
 		InputTokens:      clampNonNeg(cur.InputTokens - prev.InputTokens),
 		OutputTokens:     clampNonNeg(cur.OutputTokens - prev.OutputTokens),
 		CacheReadTokens:  clampNonNeg(cur.CacheReadTokens - prev.CacheReadTokens),
@@ -203,8 +293,12 @@ func (e *Engine) attachLoopRetro(runID, nodeID, workspace string, iterations int
 		_ = os.MkdirAll(filepath.Join(workspace, ".agentflow"), 0o755)
 		_ = os.WriteFile(filepath.Join(workspace, rel), body, 0o644)
 	}
-	e.updateRun(runID, func(r *domain.Run) {
-		appendArtifact(r, nodeID, attempt, "loop-retro", rel, "text/markdown", body)
-	})
-	e.observe(runID, nodeID, domain.TelemetryEvent{Category: "artifact", Name: "artifact.published", Phase: "finish", Message: "loop-retro", Attributes: map[string]any{"path": rel, "size": len(body)}})
+	artifact := newArtifact(runID, nodeID, attempt, "loop-retro", rel, "text/markdown", body)
+	if !e.updateRunAt(runID, false, func(r *domain.Run) {
+		r.Artifacts = append(r.Artifacts, artifact)
+	}) {
+		return
+	}
+	e.observe(runID, nodeID, domain.TelemetryEvent{Category: "artifact", Name: "artifact.published", Phase: "finish", Message: "loop-retro",
+		Attributes: map[string]any{"artifactId": artifact.ID, "path": rel, "mediaType": artifact.MediaType, "size": artifact.Size}})
 }
