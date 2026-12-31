@@ -3,6 +3,7 @@ package repo
 import (
 	"database/sql"
 	"errors"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -87,9 +88,44 @@ func (r *IssuesRepo) IssueAnalyticsViews() []domain.Issue {
 	return out
 }
 
+// IssueProjectIDs resolves only the requested links. The two columns are
+// written together by issueValues. A lookup error must not turn a private
+// issue into an apparently unlinked task.
+func (r *IssuesRepo) IssueProjectIDs(ids []string) (map[string]string, error) {
+	out := make(map[string]string)
+	seen := make(map[string]bool, len(ids))
+	keys := make([]string, 0, len(ids))
+	for _, id := range ids {
+		if id != "" && !seen[id] {
+			seen[id] = true
+			keys = append(keys, id)
+		}
+	}
+	for batch := range slices.Chunk(keys, 500) {
+		var rows []struct{ ID, ProjectID string }
+		if err := r.DB.Model(&issueRow{}).Select("id", "project_id").Where("id IN ?", batch).Find(&rows).Error; err != nil {
+			return nil, err
+		}
+		for _, row := range rows {
+			out[row.ID] = row.ProjectID
+		}
+	}
+	return out, nil
+}
+
 func (r *IssuesRepo) Issues() []domain.Issue {
+	return r.IssuesForProject("")
+}
+
+// IssuesForProject avoids decoding other projects' descriptions and audit
+// history. The caller still applies visibility and exact filter checks.
+func (r *IssuesRepo) IssuesForProject(projectID string) []domain.Issue {
+	q := r.DB
+	if projectID != "" {
+		q = q.Where("project_id = ?", projectID)
+	}
 	var rows []issueRow
-	if err := r.DB.Find(&rows).Error; err != nil {
+	if err := q.Find(&rows).Error; err != nil {
 		return []domain.Issue{}
 	}
 	out := make([]domain.Issue, 0, len(rows))

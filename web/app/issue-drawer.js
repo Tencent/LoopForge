@@ -6,7 +6,7 @@ let renderedIssueClarifyKey='';
 let submittedClarifyDraft=null;
 function issueClarifying(id){
   if(!!id&&issueClarifyJobs.has(id))return true;
-  const issue=(state.data.issues||[]).find(i=>i.id===id)||state.issueDetailData?.issue;
+  const issue=(issueRenderIndex?issueRenderIndex.byId.get(id):(state.data.issues||[]).find(i=>i.id===id))||state.issueDetailData?.issue;
   return issue?.id===id&&issue?.clarification?.status==='analyzing';
 }
 function closeIssueDrawer(){

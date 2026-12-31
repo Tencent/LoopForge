@@ -2748,6 +2748,9 @@ function renderUserBadge(){
   renderUserProfilePopover();
 }
 function renderDashboard(){
+  return withIssueRenderIndex(renderDashboardContent);
+}
+function renderDashboardContent(){
   const issues=state.data.issues||[];
   const projectIssues=issues.filter(i=>!state.projectFilter||i.projectId===state.projectFilter);
   // One predicate feeds the card, its filter and the list below, so the three always agree.

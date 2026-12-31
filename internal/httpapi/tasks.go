@@ -26,11 +26,26 @@ func (h *tasksHandlers) tasks(c *gin.Context) {
 	projectFilter := strings.TrimSpace(c.Query("projectId"))
 	if allowedProjects, restricted := h.visibleProjectIDSet(c.Request); restricted || projectFilter != "" {
 		user, authenticated := h.requestUser(c.Request, true)
-		issueProjects := map[string]string{}
-		for _, issue := range h.repo.Issues() {
-			issueProjects[issue.ID] = issue.ProjectID
+		issueIDs := make([]string, 0, len(tasks))
+		for _, task := range tasks {
+			issueIDs = append(issueIDs, task.IssueID)
 		}
-		var runHeaders map[string]domain.Run
+		issueProjects, err := h.repo.IssueProjectIDs(issueIDs)
+		if err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "读取关联需求失败"})
+			return
+		}
+		var runIDs []string
+		for _, task := range tasks {
+			if issueProjects[task.IssueID] == "" && task.RunID != "" {
+				runIDs = append(runIDs, task.RunID)
+			}
+		}
+		contexts, err := h.repo.TaskRunContexts(runIDs)
+		if err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "读取关联运行失败"})
+			return
+		}
 		visible := make([]domain.Task, 0, len(tasks))
 		for _, task := range tasks {
 			projectID := issueProjects[task.IssueID]
@@ -39,23 +54,15 @@ func (h *tasksHandlers) tasks(c *gin.Context) {
 					continue
 				}
 			} else if task.RunID != "" {
-				if runHeaders == nil {
-					runHeaders = map[string]domain.Run{}
-					if runs, err := h.repo.RunSummariesFor(domain.AnalyticsFilter{}, ""); err == nil {
-						for _, run := range runs {
-							runHeaders[run.ID] = run
-						}
-					}
-				}
-				run, ok := runHeaders[task.RunID]
-				if !ok || run.ID == "" {
+				ctx, ok := contexts[task.RunID]
+				if !ok {
 					continue
 				}
-				if rp := domain.RunProjectID(run, ""); rp != "" {
+				if rp := strings.TrimSpace(ctx.ProjectID); rp != "" {
 					if (restricted && !allowedProjects[rp]) || (projectFilter != "" && rp != projectFilter) {
 						continue
 					}
-				} else if projectFilter != "" || !authenticated || user.ID <= 0 || run.ExecutionContext.ResponsibleUserID != user.ID {
+				} else if projectFilter != "" || !authenticated || user.ID <= 0 || ctx.ResponsibleUserID != user.ID {
 					continue
 				}
 			} else {
