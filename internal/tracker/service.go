@@ -24,6 +24,7 @@ var ErrSyncInProgress = errors.New("sync already in progress")
 type Service struct {
 	githubAPIBase         string // Tests inject an HTTP server; production uses api.github.com.
 	gitHostAPIBase        string // Tests inject an HTTP server for every Git HTTP credential host.
+	codeupAPIBase         string // Tests inject an HTTP server; production uses openapi-rdc.aliyuncs.com.
 	cfg                   *syncConfigHolder
 	gongfeng              *MCPClient
 	tapd                  *MCPClient

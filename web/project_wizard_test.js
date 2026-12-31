@@ -342,6 +342,35 @@ function assertFooterLayout(step){
   assert.equal(await ctx.closeProjectWizard({force:true}),false,"cannot close while saving");
   release();pending=null;await creating;
   assert.equal(W().step,"repos");
+
+  // 向导、侧栏和需求页都应按已识别的云效 HTTPS 地址提交。
+  const codeupSSH="git@codeup.aliyun.com:org/team/demo.git";
+  const codeupHTTPS="https://codeup.aliyun.com/org/team/demo.git";
+  function assertCodeup(body){
+    assert.equal(body.provider,"codeup");
+    assert.equal(body.gongfengProjectId,"codeup:org/team/demo");
+    assert.equal(body.repoUrl,codeupHTTPS);
+    assert.equal(body.cloneUrl,codeupHTTPS);
+  }
+  W().repo.url=codeupSSH;
+  requests.length=0;
+  assert.equal(await ctx.projectWizardAddRepo(),true);
+  assertCodeup(requests[0].body);
+  const elements=Object.fromEntries(["id","name","gongfengProjectId","webUrl","cloneUrl","localPath","defaultBranch","integrateBranch","workBranchNamingMode","workBranchPrefix","makeDefault"].map(key=>[key,{value:""}]));
+  elements.repoUrl={value:"ssh://git@codeup.aliyun.com:22/org/team/demo.git"};
+  assertCodeup(ctx.repoDrawerPayload({elements},ctx.parseGongfengRepoURL(elements.repoUrl.value)));
+  for(const name of ["fillRepositoryFromLink","saveRepository"])vm.runInContext(extract(fs.readFileSync(issuesPath,"utf8"),name),ctx);
+  ctx.fillRepositoryForm=ctx.renderRepositoryList=ctx.renderIssues=()=>{};
+  ctx.codeupCredentialRecord=()=>null;
+  requests.length=0;
+  await ctx.saveRepository({preventDefault(){},currentTarget:{elements}});
+  assertCodeup(requests.at(-1).body);
+  ctx.state.data.repositories.push({id:"ssh-existing",provider:"ssh",cloneUrl:codeupSSH});
+  elements.repoUrl.value=elements.cloneUrl.value=codeupSSH;
+  elements.id.value="ssh-existing";
+  await ctx.saveRepository({preventDefault(){},currentTarget:{elements}});
+  assert.equal(requests.at(-1).body.provider,"ssh");
+  assert.equal(requests.at(-1).body.repoUrl,codeupSSH);
   await ctx.closeProjectWizard();
   assert.equal(W(),null);
 

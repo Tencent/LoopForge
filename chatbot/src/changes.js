@@ -254,6 +254,9 @@ export function branchCompareUrl(repository) {
     return same
       ? `https://github.com/${github}/tree/${refPath(work)}`
       : `https://github.com/${github}/compare/${refPath(base)}...${refPath(work)}`;
+  const codeup = codeupRepoPath(repository?.cloneUrl);
+  // 云效不同版本的对比页地址有差异，统一链接到工作分支。
+  if (codeup) return `https://codeup.aliyun.com/${codeup}/tree/${refPath(work)}`;
   const address = repository?.webUrl || repository?.cloneUrl;
   let host = "";
   if (repository?.provider === "gongfeng") {
@@ -272,6 +275,12 @@ export function githubRepoPath(remote) {
     /^(?:git@|ssh:\/\/git@)github\.com[:/]([^/]+\/[^/]+?)(?:\.git)?\/?$/.exec(raw) ||
     /^https:\/\/github\.com\/([^/]+\/[^/]+?)(?:\.git)?\/?$/.exec(raw);
   return match ? match[1] : "";
+}
+
+// 与接入向导共用解析规则，保留组织 ID 和嵌套分组。
+export function codeupRepoPath(remote) {
+  const repo = globalThis.LoopForgeCodeupRepo(remote);
+  return repo ? repo.project.slice("codeup:".length) : "";
 }
 
 export function gongfengProjectPath(remote) {

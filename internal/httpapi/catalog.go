@@ -152,9 +152,14 @@ func (h *catalogHandlers) repositories(c *gin.Context) {
 	if sshReference == "" {
 		sshReference = v.CloneURL
 	}
-	// An explicitly supplied SSH clone address keeps SSH transport.
+	// 向导按 Codeup 的 HTTPS 授权接入，只有显式选择 SSH 时才保留 SSH 传输。
+	hosted, knownHost := domain.ParseRepositoryURL(sshReference)
+	codeup := knownHost && strings.HasPrefix(hosted.Project, "codeup:")
+	if codeup && primary == "" && v.Provider != domain.RepositoryProviderSSH {
+		v.CloneURL = hosted.CloneURL
+	}
 	githubShorthand := primary != "" && strings.HasPrefix(strings.TrimPrefix(primary, "git clone "), "github:")
-	if v.Provider == domain.RepositoryProviderSSH || (gitwork.IsSSHReference(sshReference) && !githubShorthand) {
+	if v.Provider == domain.RepositoryProviderSSH || (gitwork.IsSSHReference(sshReference) && !githubShorthand && !codeup) {
 		remote, err := gitwork.ParseSSHRemote(sshReference)
 		if err != nil {
 			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
@@ -187,7 +192,6 @@ func (h *catalogHandlers) repositories(c *gin.Context) {
 	reference, cloneCommand := strings.CutPrefix(sshReference, "git clone ")
 	reference = strings.ToLower(strings.TrimSpace(reference))
 	plainHTTP := strings.HasPrefix(reference, "http://")
-	_, knownHost := domain.ParseRepositoryURL(sshReference)
 	if v.Provider == domain.RepositoryProviderHTTPS || v.Provider == domain.RepositoryProviderHTTP ||
 		plainHTTP && cloneCommand || !knownHost && (plainHTTP || strings.HasPrefix(reference, "https://")) {
 		remote, name, err := gitwork.GitHTTPRepositoryURL(sshReference)
@@ -269,7 +273,7 @@ func (h *catalogHandlers) repositories(c *gin.Context) {
 			if !parsedOK {
 				parsed, parsedOK = info, true
 			}
-		} else if !strings.HasPrefix(v.GongfengProjectID, "github:") && !domain.IsSafeGongfengProjectID(v.GongfengProjectID) {
+		} else if !strings.HasPrefix(v.GongfengProjectID, "github:") && !strings.HasPrefix(v.GongfengProjectID, "codeup:") && !domain.IsSafeGongfengProjectID(v.GongfengProjectID) {
 			c.JSON(400, map[string]string{"error": "仓库链接无法识别：请提供有效的 GitHub 仓库地址"})
 			return
 		}
@@ -309,11 +313,17 @@ func (h *catalogHandlers) repositories(c *gin.Context) {
 			v.DefaultBranch = "main"
 		}
 	}
+	if strings.HasPrefix(v.GongfengProjectID, "codeup:") {
+		v.Provider = domain.RepositoryProviderCodeup
+		if v.DefaultBranch == "" {
+			v.DefaultBranch = "master"
+		}
+	}
 	if v.Provider == "" {
 		v.Provider = "gongfeng"
 	}
-	if v.Provider != "gongfeng" && v.Provider != "github" {
-		c.JSON(400, map[string]string{"error": "provider must be github or gongfeng"})
+	if v.Provider != "gongfeng" && v.Provider != "github" && v.Provider != domain.RepositoryProviderCodeup {
+		c.JSON(400, map[string]string{"error": "provider must be github, gongfeng or codeup"})
 		return
 	}
 	if v.DefaultBranch == "" {

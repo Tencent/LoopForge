@@ -12,7 +12,7 @@ func TestConversationAssetDirectoryOnlyWalksAssetAncestors(t *testing.T) {
 		"home/.claude/skills/review/projects", "home/.agents/skills/sessions/tmp",
 		"attachments", "attachments/a",
 		// Ancestors of generated config files are walked so the file is reached.
-		"home/.cursor", "home/.zcode/cli", "home/.gemini/config",
+		"home/.cursor", "home/.zcode/cli", "home/.gemini/config", "home/.qoder-cn",
 	} {
 		if !ConversationAssetDirectory(rel) {
 			t.Errorf("asset directory %q skipped", rel)
@@ -21,6 +21,7 @@ func TestConversationAssetDirectoryOnlyWalksAssetAncestors(t *testing.T) {
 	for _, rel := range []string{
 		"home/.claude/projects", "home/.codex/sessions", "home/.cache", "tmp",
 		"home/.claude/skillset", "attachmentsx", "home/.zcode/cli/logs", "home/.cursor/chats",
+		"home/.qoder-cn/sessions",
 		// A name prefix of a generated file is not its ancestor.
 		"current", "home/.cursor/mc",
 	} {
@@ -39,11 +40,13 @@ func TestConversationAssetFilesAndRewrites(t *testing.T) {
 		{"attachments/a/source.pdf", true, false},
 		{"current-mcp.json", true, true},
 		{"home/.zcode/cli/config.json", true, true},
+		{"home/.qoder-cn/settings.json", true, true},
 		{"codebuddy-system.md", true, true},
 		{"nested/codebuddy-system.md", false, false},
 		{"home/.claude/skills", false, false},
 		{"home/.claude/projects/journal.jsonl", false, false},
 		{"home/.zcode/cli/credentials.json", false, false},
+		{"home/.qoder-cn/credentials.json", false, false},
 		{"attachments", false, false},
 	} {
 		allowed, rewrite := ConversationAsset(c.rel)

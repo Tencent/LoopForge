@@ -1,6 +1,9 @@
-const GIT_HTTP_PLATFORMS = [['github', 'GitHub / GitHub Enterprise'], ['gitlab', 'GitLab'], ['other', '其他平台']];
+const GIT_HTTP_PLATFORMS = [['github', 'GitHub / GitHub Enterprise'], ['gitlab', 'GitLab'], ['codeup', '云效 Codeup'], ['other', '其他平台']];
 
 function gitHTTPDefaultUsername(platform) {
+  // Codeup authenticates with the personal HTTPS clone account; there is no
+  // shared placeholder username like x-access-token / oauth2.
+  if (platform === 'codeup') return '';
   return platform === 'gitlab' ? 'oauth2' : 'x-access-token';
 }
 
@@ -48,7 +51,7 @@ function openGitHTTPCredentials(options = {}) {
             ${GIT_HTTP_PLATFORMS.map(([value, label]) => `<option value="${value}">${escapeHTML(label)}</option>`).join('')}
           </select>
         </div>
-        <small id="gitHTTPCredentialPlatformHint">GitHub 和 GitLab 支持 gh / glab 认证和 PR/MR 合并状态同步。其他平台也可由 Agent 创建 PR/MR，合并状态请到托管平台查看。</small>
+        <small id="gitHTTPCredentialPlatformHint">GitHub 和 GitLab 支持 gh / glab 认证和 PR/MR 合并状态同步。云效 Codeup 使用个人访问令牌（PAT）与 HTTPS 克隆账号。其他平台也可由 Agent 创建 PR/MR，合并状态请到托管平台查看。</small>
       </label>
       ${credentialFieldHTML({label:'名称', name:'name', type:'text', placeholder:'例如 公司 GitLab', hint:null})}
       ${credentialFieldHTML({label:'个人访问令牌', name:'token', placeholder:'粘贴个人访问令牌', hint:'保存后不再显示；编辑时留空保留现有令牌。'})}
@@ -89,6 +92,16 @@ function openGitHTTPCredentials(options = {}) {
     status.textContent = message;
     status.classList.toggle('is-error', error);
     status.hidden = !message;
+  }
+
+  // Codeup names its two secrets differently: the HTTPS clone account and the PAT.
+  function syncPlatformLabels() {
+    const codeup = platform.value === 'codeup';
+    const labelOf = input => input.closest('.credential-field')?.querySelector('span');
+    const usernameLabel = labelOf(username), tokenLabel = labelOf(token);
+    if (usernameLabel) usernameLabel.textContent = codeup ? 'HTTPS 克隆账号' : 'Git 认证用户名（选填）';
+    if (tokenLabel) tokenLabel.textContent = codeup ? '个人访问令牌 PAT' : '个人访问令牌';
+    username.placeholder = codeup ? '云效「个人设置 → HTTPS 密码」中的克隆账号' : gitHTTPDefaultUsername(platform.value);
   }
 
   function credentialSummary(cred) {
@@ -135,7 +148,7 @@ function openGitHTTPCredentials(options = {}) {
     name.value = cred?.name || '';
     name.placeholder = '例如 公司 GitLab';
     username.value = cred?.username || '';
-    username.placeholder = gitHTTPDefaultUsername(platform.value);
+    syncPlatformLabels();
     token.required = !cred;
     token.placeholder = cred ? '留空保留现有令牌' : '粘贴个人访问令牌';
     (cred ? name : instanceField.hidden ? host : instance).focus();
@@ -144,7 +157,12 @@ function openGitHTTPCredentials(options = {}) {
   function updateInstanceFields() {
     const manual = instanceField.hidden || instance.value === '@manual';
     manualFields.forEach(label => { label.hidden = !manual; });
-    if (!manual && instance.value.startsWith('http://')) username.closest('.credential-field').hidden = false;
+    if (!manual) {
+      const selected = instances.find(item => item.host === instance.value);
+      if (selected?.host === 'codeup.aliyun.com' || instance.value.startsWith('http://')) username.closest('.credential-field').hidden = false;
+      if (selected) platform.value = selected.host === 'codeup.aliyun.com' ? 'codeup' : selected.platform;
+    }
+    syncPlatformLabels();
     host.required = manual;
     instance.required = !instanceField.hidden;
     submit.disabled = busy || (!manual && !instance.value);
@@ -170,11 +188,18 @@ function openGitHTTPCredentials(options = {}) {
     setBusy(true);
     setStatus(method === 'PUT' ? '正在保存…' : '正在删除…');
     try {
+      if (method === 'PUT' && body.platform === 'codeup' && body.token) {
+        setStatus('正在校验令牌…');
+        const result = await verifyCodeupToken(body.token, body.username);
+        if (!result.valid) return setStatus(result.error, true);
+        if (user.id !== state.currentUser?.id) return setStatus(lfT('登录账号已切换，请刷新页面', 'Your account changed. Refresh the page.'), true);
+        setStatus('正在保存…');
+      }
       creds = await api(id ? `${endpoint}/${encodeURIComponent(id)}` : endpoint, {
         method, silent:true, ...(body ? {body:JSON.stringify(body)} : {}),
       });
-      rememberCredentialGitHosts(creds);
-      storeCredentialUser({...credentialUser(), id:user.id, gitHttpCredentialsConfigured:creds.length > 0, gitHubCredentialConfigured:creds.some(credential=>credential.host==='github.com')});
+      if (body?.platform === 'codeup') state.codeupVerify = null;
+      storeCredentialUser({...rememberCodeupCredential(user,creds), gitHubCredentialConfigured:creds.some(credential=>credential.host==='github.com')});
       renderCredentialGitGroup();
       notifyCredentialsChanged();
       deleting = '';
@@ -255,11 +280,19 @@ function openGitHTTPCredentials(options = {}) {
     if (editing) return;
     const scope = globalThis.LoopForgeGitHTTPSHost(host.value);
     if (scope === 'github.com') platform.value = 'github';
+    else if (scope === 'codeup.aliyun.com') platform.value = 'codeup';
     else if (/(^|\.)gitlab\./.test(scope)) platform.value = 'gitlab';
-    username.placeholder = gitHTTPDefaultUsername(platform.value);
+    syncPlatformLabels();
     name.placeholder = scope || '例如 公司 GitLab';
+    if (!name.value.trim() && platform.value === 'codeup') name.value = '云效 Codeup';
   });
-  platform.addEventListener('change', () => { username.placeholder = gitHTTPDefaultUsername(platform.value); });
+  platform.addEventListener('change', () => {
+    if (!editing && platform.value === 'codeup') {
+      if (!host.value.trim()) host.value = 'codeup.aliyun.com';
+      if (!name.value.trim()) name.value = '云效 Codeup';
+    }
+    syncPlatformLabels();
+  });
   instance.addEventListener('change', updateInstanceFields);
   form.onsubmit = event => {
     event.preventDefault();
@@ -273,6 +306,20 @@ function openGitHTTPCredentials(options = {}) {
       username:username.value.trim() || (editing ? '' : gitHTTPDefaultUsername(platform.value)),
       token:token.value,
     };
+    if (globalThis.LoopForgeGitHTTPSHost(body.host) === 'codeup.aliyun.com') {
+      if (!username.value.trim()) {
+        setStatus('请填写云效 HTTPS 克隆账号', true);
+        username.focus();
+        return;
+      }
+      body.platform = 'codeup';
+      body.username = username.value.trim();
+      body.token = token.value.trim();
+    } else if (body.platform === 'codeup') {
+      setStatus(lfT('云效 Codeup 的主机必须是 codeup.aliyun.com', 'The Codeup host must be codeup.aliyun.com.'), true);
+      host.focus();
+      return;
+    }
     if (editing) body.id = editing.id;
     return request('PUT', body);
   };

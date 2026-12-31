@@ -35,9 +35,8 @@ type pushedWork struct {
 // merged MR whose head is the tip. An earlier MR merged before this run's
 // pushes does not count.
 //
-// The lookup runs in the run's execution context: its project and gitToken,
-// the credential the run pushed with.
-func (e *Engine) verifyRunMRs(run domain.Run, gitToken string, pending func(domain.RepositoryContext) (pushedWork, error)) error {
+// 同一轮可能操作多个平台，只能传递当前仓库主机的推送凭据。
+func (e *Engine) verifyRunMRs(run domain.Run, credentials map[string]domain.GitHTTPExecutionCredential, pending func(domain.RepositoryContext) (pushedWork, error)) error {
 	var problems []string
 	unverifiable := false
 	for _, rc := range run.RepositoryContexts() {
@@ -63,6 +62,13 @@ func (e *Engine) verifyRunMRs(run domain.Run, gitToken string, pending func(doma
 			problems = append(problems, fmt.Sprintf("%s：托管平台不支持自动核验 MR，请人工确认已创建 %s → %s 的 MR", label, work, base))
 			unverifiable = true
 			continue
+		}
+		var gitToken string
+		switch {
+		case strings.HasPrefix(project, "github:"):
+			gitToken = credentials["github.com"].Token
+		case strings.HasPrefix(project, "codeup:"):
+			gitToken = credentials[domain.CodeupRepoHost].Token
 		}
 		mrs, err := e.FindBranchMRsInto(domain.BranchMRQuery{ProjectID: run.ExecutionContext.ProjectID, RemoteProject: project, SourceBranch: work, TargetBranch: base, GitToken: gitToken, ResponsibleUserID: run.ExecutionContext.ResponsibleUserID})
 		if err != nil {
