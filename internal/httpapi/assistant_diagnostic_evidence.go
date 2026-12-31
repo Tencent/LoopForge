@@ -14,8 +14,9 @@ import (
 )
 
 const (
-	diagnosticTimelineLimit     = 160
-	diagnosticProtocolLineLimit = 256 << 10
+	diagnosticToolFailureWithoutDetails = "工具返回失败标记，未提供错误详情"
+	diagnosticTimelineLimit             = 160
+	diagnosticProtocolLineLimit         = 256 << 10
 )
 
 // Keep the beginning and tail. Repeated warnings must not evict the first
@@ -284,7 +285,7 @@ func (d *assistantDiagnosticsCollector) toolEnd(source, id, attemptID, status, m
 		if status == "failed" {
 			t.Error = sanitizeAssistantDiagnostic(message, user, 1024)
 			if t.Error == "" {
-				t.Error = "工具返回失败标记，未提供错误详情"
+				t.Error = diagnosticToolFailureWithoutDetails
 			}
 			e.Message = t.Error
 			diagnosticTextMetadata(&e)

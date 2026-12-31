@@ -285,6 +285,56 @@ func TestAssistantDiagnosticDownloadChecksSessionAndOwner(t *testing.T) {
 	}
 }
 
+func TestAssistantDiagnosticLocalizesToolFailureWithoutDetails(t *testing.T) {
+	h, owner := workbenchFixture(t)
+	if err := h.repo.PutAssistantSession(owner.ID, domain.AssistantSession{ID: "tool-diag", ProjectID: "workbench"}); err != nil {
+		t.Fatal(err)
+	}
+	g := domain.AssistantGeneration{ID: "tool-failure", SessionID: "tool-diag", UserID: owner.ID, Status: "running", StartedAt: time.Now().UTC()}
+	if err := h.repo.BeginAssistantGeneration(g); err != nil {
+		t.Fatal(err)
+	}
+	d := newAssistantDiagnosticsCollector(g)
+	const supplied = "工具自己的错误详情"
+	for _, tool := range []struct{ source, id, message string }{
+		{"cli", "empty", ""},
+		{"gateway", "detailed", supplied},
+	} {
+		d.toolStart(tool.source, tool.id, "test-tool", "", "", owner)
+		d.toolEnd(tool.source, tool.id, "", "failed", tool.message, nil, owner)
+	}
+	if err := h.repo.CheckpointAssistantGeneration(g, d.snapshot(g)); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct{ lang, want string }{
+		{"en", "The tool reported a failure without providing details."},
+		{"zh", diagnosticToolFailureWithoutDetails},
+	} {
+		t.Run(tc.lang, func(t *testing.T) {
+			c, w := workbenchContext(owner, "GET", "/diagnostics?download=1", bytes.NewBuffer(nil))
+			c.Request.Header.Set("X-LoopForge-Language", tc.lang)
+			c.Params = gin.Params{{Key: "id", Value: g.SessionID}, {Key: "generationId", Value: g.ID}}
+			h.generationDiagnostics(c)
+			var report domain.AssistantDiagnostics
+			if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &report) != nil {
+				t.Fatalf("diagnostics: %d %s", w.Code, w.Body)
+			}
+			if len(report.Tools) != 2 || report.Tools[0].Error != tc.want || report.Tools[1].Error != supplied {
+				t.Fatalf("unexpected tool errors: %+v", report.Tools)
+			}
+			messages := map[string]string{}
+			for _, event := range report.Timeline {
+				if event.Kind == "tool.failed" {
+					messages[event.ToolID] = event.Message
+				}
+			}
+			if messages["empty"] != tc.want || messages["detailed"] != supplied {
+				t.Fatalf("unexpected timeline messages: %v", messages)
+			}
+		})
+	}
+}
+
 func TestAssistantDiagnosticClassifiesProviderMetadataBeforeTranslation(t *testing.T) {
 	g := domain.AssistantGeneration{ID: "native", Status: "running"}
 	d := newAssistantDiagnosticsCollector(g)
