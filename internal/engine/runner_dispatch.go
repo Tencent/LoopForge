@@ -116,6 +116,15 @@ func safeRunnerPath(v string) string {
 	return b.String()
 }
 
+func allowRepositoryPreparationFallback(run domain.Run, node domain.WorkflowNode) bool {
+	for _, repository := range run.RepositoryContexts() {
+		if repository.ExplicitBaseBranch {
+			return false
+		}
+	}
+	return firstRepositoryAgent(run.WorkflowSnapshot, node)
+}
+
 // requireRunnerRepositoryCapabilities checks repository transport and branch
 // requirements before work is sent to the selected runner.
 func (e *Engine) requireRunnerRepositoryCapabilities(runnerID string, repositories []domain.RepositoryContext) error {
@@ -133,6 +142,9 @@ func runnerRepositoryCapabilityError(runner domain.Runner, repositories []domain
 		}
 		if repository.Provider == domain.RepositoryProviderHTTP && !runner.SupportsGitPlainHTTP() {
 			return errors.New(domain.RunnerGitPlainHTTPUpgradeMessage)
+		}
+		if repository.ExplicitBaseBranch && !runner.SupportsExplicitBaseBranch() {
+			return fmt.Errorf("指定仓库基线分支需要执行机器升级至 %s 或更新版本，请先更新 Runner", domain.RunnerVersionExplicitBaseBranch)
 		}
 		if repository.CreateNewWorkBranch {
 			if !runner.SupportsCreateNewWorkBranch() {
@@ -237,7 +249,7 @@ func (e *Engine) dispatchRunnerTask(ctx context.Context, runnerID string, run do
 		CredentialSource:              authMode,
 		GateResultPath:                options.GateResultPath,
 		DisableBrowser:                options.DisableBrowser || run.ExecutionContext.IsEvolutionReplay(),
-		RepositoryPreparationFallback: firstRepositoryAgent(run.WorkflowSnapshot, node),
+		RepositoryPreparationFallback: allowRepositoryPreparationFallback(run, node),
 	}
 	if strings.TrimSpace(options.GateResultPath) != "" {
 		invocation.Artifacts = append(invocation.Artifacts, gateResultContract(options.GateResultPath))
@@ -336,7 +348,8 @@ func (e *Engine) dispatchRunnerTask(ctx context.Context, runnerID string, run do
 			Attributes: map[string]any{"provider": ex.Kind, "runnerId": runnerID, "taskId": task.ID},
 		})
 	}
-	final, err := e.awaitDispatchedRunnerTask(ctx, task, sink)
+	var resumeDiagnostic string
+	final, err := e.awaitDispatchedRunnerTask(ctx, task, runnerResumeSink(invocation, sink, &resumeDiagnostic))
 	if err != nil {
 		return "", err
 	}
@@ -378,11 +391,37 @@ func (e *Engine) dispatchRunnerTask(ctx context.Context, runnerID string, run do
 		if final.ExitCode != nil {
 			msg = fmt.Sprintf("%s (exit %d)", msg, *final.ExitCode)
 		}
-		return "", explainGitAuthFailure(runnerNodeError(final.Outputs, msg), strings.TrimSpace(sb.credentialSnapshot().GitHTTPCredentials["github.com"].Token) != "")
+		return resumeDiagnostic, explainGitAuthFailure(runnerNodeError(final.Outputs, msg), strings.TrimSpace(sb.credentialSnapshot().GitHTTPCredentials["github.com"].Token) != "")
 	case domain.RunnerTaskCanceled:
 		return "", errors.New("runner task canceled")
 	default:
 		return "", fmt.Errorf("runner task ended in unexpected state %q", final.Status)
+	}
+}
+
+// Failed runner tasks can report just an exit status. Their stderr travels
+// separately as observations. Retain only the diagnostic for this resume.
+func runnerResumeSink(inv *domain.RunnerInvocation, next runtime.EventSink, diagnostic *string) runtime.EventSink {
+	if inv.Executor.Kind != runtime.AgentCLIDeepSeek {
+		return next
+	}
+	return dshResumeSink(inv.ResumeSessionID, next, diagnostic)
+}
+
+func dshResumeSink(sessionID string, next runtime.EventSink, diagnostic *string) runtime.EventSink {
+	if sessionID == "" {
+		return next
+	}
+	return func(event domain.TelemetryEvent) {
+		if event.Name == "process.stderr" {
+			line := strings.TrimSpace(event.Message)
+			if m := missingDSHSession.FindStringSubmatch(line); m != nil && m[0] == line && m[1] == sessionID {
+				*diagnostic = line
+			}
+		}
+		if next != nil {
+			next(event)
+		}
 	}
 }
 
@@ -429,6 +468,7 @@ func bindRunnerRepositories(invocation *domain.RunnerInvocation, run domain.Run,
 			Name:                      run.Repository.Name,
 			CloneURL:                  run.Repository.CloneURL,
 			Ref:                       repositoryBaseBranch(run.Repository),
+			ExplicitBaseBranch:        run.Repository.ExplicitBaseBranch,
 			IntegrateBranch:           strings.TrimSpace(run.Repository.IntegrateBranch),
 			WorkBranch:                run.Repository.WorkBranch,
 			RequireExistingWorkBranch: run.Repository.RequireExistingWorkBranch,
@@ -447,6 +487,7 @@ func bindRunnerRepositories(invocation *domain.RunnerInvocation, run domain.Run,
 			Name:                      rc.Name,
 			CloneURL:                  rc.CloneURL,
 			Ref:                       repositoryBaseBranch(rc),
+			ExplicitBaseBranch:        rc.ExplicitBaseBranch,
 			IntegrateBranch:           strings.TrimSpace(rc.IntegrateBranch),
 			WorkBranch:                rc.WorkBranch,
 			RequireExistingWorkBranch: rc.RequireExistingWorkBranch,

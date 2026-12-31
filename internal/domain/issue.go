@@ -42,6 +42,8 @@ type Issue struct {
 	// RepositoryBranches selects existing work branches by repository ID. When
 	// provided, it replaces BaseBranch; an unlisted repository creates a new branch.
 	RepositoryBranches map[string]string `json:"repositoryBranches,omitempty"`
+	// RepositoryBaseBranches selects the starting and delivery branch for new work, by repository ID.
+	RepositoryBaseBranches map[string]string `json:"repositoryBaseBranches,omitempty"`
 	// ExecutionRunnerID runs this requirement's LOOPs on a project-shared
 	// machine, ahead of step and role bindings. Empty follows them.
 	ExecutionRunnerID string `json:"executionRunnerId,omitempty"`
@@ -154,6 +156,9 @@ func (i *Issue) AppendOperation(op IssueOperation) {
 
 // IssueDispatchRepositoryRequiredCode identifies a dispatch blocked by a missing repository binding.
 const IssueDispatchRepositoryRequiredCode = "issue_dispatch_repository_required"
+
+// IssueDispatchBaseBranchMissingCode identifies a confirmed missing remote branch.
+const IssueDispatchBaseBranchMissingCode = "issue_dispatch_base_branch_missing"
 
 // EffectiveRepositoryIDs returns the deduplicated, non-empty list of
 // repositories bound to the issue. RepositoryIDs is authoritative;

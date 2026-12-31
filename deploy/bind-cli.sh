@@ -22,7 +22,7 @@
 #   --no-start             只安装配置，不立即启动
 #   --no-auto-update       禁止从平台自动更新（自定义二进制默认禁用）
 #   --upgrade              原地升级已绑定的 runner，保留配置、机器绑定和工作区
-#   --uninstall            卸载：通知平台注销机器、停止服务、删除 Runner 安装目录
+#   --uninstall            卸载：通知平台注销机器、停止服务、移除本机绑定，保留非空工作区
 #
 # 默认直接从平台下载对应 OS/架构的二进制（由服务端 /runners/agentflow-runner 分发）。
 # 脚本安装 agentflow-runner 和跨沙箱 Git/MCP、Gate MCP helper、写配置并启动
@@ -36,6 +36,7 @@ NAME=""
 CONCURRENCY=""
 WORKSPACE_ROOT=""
 BIN_DIR="${HOME}/.local/bin"
+BIN_DIR_SET=0
 LOCAL_BINARY=""
 DOWNLOAD_URL=""
 SOURCE_DIR=""
@@ -58,7 +59,7 @@ while [[ $# -gt 0 ]]; do
         exit 1
       fi
       WORKSPACE_ROOT="$2"; shift 2 ;;
-    --bin-dir) BIN_DIR="${2:-}"; shift 2 ;;
+    --bin-dir) BIN_DIR="${2:-}"; BIN_DIR_SET=1; shift 2 ;;
     --from) LOCAL_BINARY="${2:-}"; shift 2 ;;
     --download-url) DOWNLOAD_URL="${2:-}"; shift 2 ;;
     --source) SOURCE_DIR="${2:-}"; shift 2 ;;
@@ -420,6 +421,15 @@ macos_runner_arches() {
 RUNNER_HOME="${HOME}/.agentflow-runner"
 ENV_FILE="${RUNNER_HOME}/env"
 STATE_FILE="${RUNNER_HOME}/state.json"
+# Older installs already recorded the gate helper next to the Runner.
+if [[ ( "$UNINSTALL" == 1 || "$UPGRADE" == 1 ) && "$BIN_DIR_SET" == 0 && -f "$ENV_FILE" ]]; then
+  helper=$(sed -n 's/^AGENTFLOW_GATE_MCP_BINARY=//p' "$ENV_FILE") || fail "无法读取安装目录，请指定 --bin-dir"
+  if [[ -n "$helper" ]]; then
+    [[ "$helper" == /*/agentflow-gate-mcp-"{os}-{arch}" && "$helper" != *[[:cntrl:]]* ]] ||
+      fail "无法确认安装目录，请指定 --bin-dir"
+    BIN_DIR=${helper%/*}
+  fi
+fi
 BINARY="${BIN_DIR}/agentflow-runner"
 GATE_BINARY_PATTERN="${BIN_DIR}/agentflow-gate-mcp-{os}-{arch}"
 PLIST="${HOME}/Library/LaunchAgents/com.agentflow.runner.plist"
@@ -430,6 +440,101 @@ BACKGROUND_PID="${RUNNER_HOME}/service.pid"
 if [[ -n "$WORKSPACE_ROOT" && ( "$UPGRADE" == "1" || "$UNINSTALL" == "1" ) ]]; then
   fail "--workspace 用于接入执行机器"
 fi
+
+# A foreground Runner has no unit or service.pid. Stop only this installation's
+# command. An upgrade can replace the executable while the old process runs.
+stop_installed_runner() {
+  local proc pid args i image state workspace=""
+  local -a argv=()
+  [[ -x "$BINARY" && -d "$RUNNER_HOME" ]] || return 0
+  if [[ "$OS" == linux && -d /proc ]]; then
+    for proc in /proc/[0-9]*; do
+      [[ -O "$proc" ]] || continue
+      [[ "$proc/exe" -ef "$BINARY" || "$(<"$proc/comm")" == agentflow-runne* ]] || continue
+      image=$(readlink "$proc/exe" 2>/dev/null) || continue
+      [[ "$proc/exe" -ef "$BINARY" || "$image" == "$BINARY (deleted)" ]] || continue
+      mapfile -d '' -t argv 2>/dev/null < "$proc/cmdline" || continue
+      state=""
+      for ((i=3; i+1<${#argv[@]}; i++)); do
+        if [[ "${argv[i]}" == -state ]]; then state="${argv[i+1]}"; fi
+      done
+      if [[ "${argv[0]:-}" != "$BINARY" || "${argv[1]:-}" != -server || "$state" != "$STATE_FILE" ]]; then
+        keep_binaries=1
+        continue
+      fi
+      [[ "$(readlink "$proc/exe" 2>/dev/null)" == "$image" ]] && kill -TERM "${proc##*/}" 2>/dev/null || true
+    done
+  elif [[ "$OS" == darwin ]]; then
+    # ps joins argv with spaces. Match only the suffixes the installer emits,
+    # so a second state path ending in e.g. "state.json other" does not match.
+    if [[ -f "$ENV_FILE" ]]; then
+      workspace=$(sed -n 's/^AGENTFLOW_RUNNER_WORKSPACE=//p' "$ENV_FILE") || fail "无法读取工作区配置"
+    fi
+    while IFS= read -r pid; do
+      [[ "$pid" =~ ^[1-9][0-9]*$ ]] || continue
+      args=$(ps -ww -p "$pid" -o args= 2>/dev/null) || continue
+      [[ "$args" == "$BINARY "* ]] || continue
+      state=${args##* -state }
+      state=${state% -auto-update=false}
+      if [[ -n "$workspace" ]]; then state=${state%" --workspace $workspace"}; fi
+      if [[ "$args" == "$BINARY -server "*" -state "* ]] &&
+          { [[ "$state" == "$STATE_FILE" ]] ||
+            [[ "$state" == "$STATE_FILE -concurrency "* && "${state#"$STATE_FILE -concurrency "}" =~ ^[0-9]+$ ]]; }; then
+        kill -TERM "$pid" 2>/dev/null || true
+      else
+        keep_binaries=1
+      fi
+    done < <(pgrep -u "$EUID" -x agentflow-runner 2>/dev/null || true)
+  fi
+}
+
+# Runner pins each runs/<owner> checkout when its workspace root changes.
+# Sharing a workspace prefix is not proof of ownership. Leave legacy tasks
+# without an owner record for manual review.
+owns_runner_mount() {
+  local source="$1" root="$2" base owner binding
+  [[ "$source" == /* && "$source" != *[[:cntrl:]]* ]] || return 1
+  [[ "$source" == */runs/* ]] || return 1
+  base=${source%/runs/*}
+  owner=${source##*/runs/}
+  owner=${owner%%/*}
+  [[ "$owner" =~ ^[a-zA-Z0-9._-]+$ && "$owner" != . && "$owner" != .. ]] || return 1
+  binding="$STATE_FILE.workspaces/bindings/$owner.root"
+  [[ ! -L "$STATE_FILE.workspaces" && ! -L "$STATE_FILE.workspaces/bindings" ]] || return 1
+  [[ -f "$binding" && ! -L "$binding" ]] || return 1
+  if [[ -s "$binding" ]]; then
+    root=$(cat "$binding") || return 1
+  elif [[ -e "$STATE_FILE.workspaces/roots.json" ]]; then
+    # An empty binding now refers to the saved legacy root, which may
+    # no longer be the installation's startup directory.
+    return 1
+  fi
+  [[ -n "$root" && "$root" != / && "$base" == "$root" ]]
+}
+
+# Use the /workspace bind to identify orphaned task containers, as the
+# Runner does during normal reclamation. Image names alone are not ownership.
+clean_installed_sandboxes() {
+  local workspace="" root container source image
+  command -v docker >/dev/null 2>&1 || return 0
+  if [[ -f "$ENV_FILE" ]]; then
+    workspace=$(sed -n 's/^AGENTFLOW_RUNNER_WORKSPACE=//p' "$ENV_FILE") || return 0
+  fi
+  workspace=${workspace:-"$RUNNER_HOME/workspace"}
+  [[ "$workspace" == /* && "$workspace" != *[[:cntrl:]]* ]] || return 0
+  root=$(cd -P -- "$workspace" 2>/dev/null && pwd -P) || return 0
+  [[ -n "$root" && "$root" != / ]] || return 0
+  while IFS= read -r container; do
+    [[ "$container" =~ ^[a-f0-9]+$ ]] || continue
+    source=$(docker inspect -f '{{range .Mounts}}{{if and (eq .Type "bind") (eq .Destination "/workspace")}}{{.Source}}{{end}}{{end}}' "$container" 2>/dev/null) || continue
+    owns_runner_mount "$source" "$root" || continue
+    image=$(docker inspect -f '{{.Config.Image}}' "$container" 2>/dev/null) || continue
+    docker rm -f -v "$container" >/dev/null 2>&1 || continue
+    if [[ "$image" == agentflow-tmp-rt-* ]]; then
+      docker rmi "$image" >/dev/null 2>&1 || true
+    fi
+  done < <(docker ps -aq --no-trunc --filter 'name=^/agentflow-rt-' 2>/dev/null || true)
+}
 
 # ---------- 卸载 ----------
 if [[ "$UNINSTALL" == "1" ]]; then
@@ -452,7 +557,7 @@ if [[ "$UNINSTALL" == "1" ]]; then
         [[ -z "$entry" ]] || fail "自定义工作区仍有本地快照。请先迁移快照或删除对应运行，等待清理完成后再卸载。"
       fi
     fi
-    # A custom workspace can be nested anywhere inside the tree removed below.
+    # A custom workspace can be nested anywhere inside the installation.
     entry=$(find "$RUNNER_HOME" -path '*/.loopforge-checkpoints/*.tgz*' -print -quit) ||
       fail "无法检查本地快照，已保留配置和数据。"
     if [[ -n "$entry" ]]; then
@@ -468,10 +573,13 @@ if [[ "$UNINSTALL" == "1" ]]; then
     [[ -f "$PLIST" ]] && launchctl unload "$PLIST" >/dev/null 2>&1 || true
   else
     stop_background_runner
-    ensure_systemd_user_bus quiet || true
-    systemctl --user stop agentflow-runner.service >/dev/null 2>&1 || true
+    if [[ -f "$UNIT" ]]; then
+      ensure_systemd_user_bus quiet || true
+      systemctl --user stop agentflow-runner.service >/dev/null 2>&1 || true
+    fi
   fi
-  pkill -f 'agentflow-runner -server' >/dev/null 2>&1 || true
+  keep_binaries=0
+  stop_installed_runner
 
   protect_runner_checkpoints
   # 先从 state.json 读取 server URL 和 session token，直接调 API 注销机器。
@@ -518,33 +626,41 @@ if [[ "$UNINSTALL" == "1" ]]; then
       info "已移除 systemd 服务"
     fi
   fi
-  # 回收异常退出时可能遗留的 runner 专属容器和临时镜像。名称严格
-  # 限定为 agentflow-rt-*，不会碰同机控制面或用户自己的容器。
-  if command -v docker >/dev/null 2>&1; then
-    while IFS= read -r container; do
-      [[ -n "$container" ]] || continue
-      docker rm -f "$container" >/dev/null 2>&1 || true
-    done < <(docker ps -aq --filter 'name=^/agentflow-rt-' 2>/dev/null || true)
-    while IFS= read -r image; do
-      [[ -n "$image" ]] || continue
-      docker rmi -f "$image" >/dev/null 2>&1 || true
-    done < <(docker images --format '{{.Repository}}' 2>/dev/null | awk '/^agentflow-tmp-rt-/' || true)
-    info "已清理 runner Docker 沙箱和临时镜像"
+  clean_installed_sandboxes
+  if [[ "$keep_binaries" == 1 ]]; then
+    warn "另一个 Runner 仍在使用此安装目录，已保留可执行文件。"
+  else
+    if [[ "$OS" == "darwin" ]]; then
+      read -r -a runner_arches <<< "$(macos_runner_arches "$BINARY")"
+      for runner_arch in "${runner_arches[@]}"; do
+        rm -f "${BIN_DIR}/agentflow-runner-linux-${runner_arch}"
+      done
+    fi
+    rm -f "$BINARY"
+    rm -f "${BIN_DIR}"/agentflow-gate-mcp-darwin-amd64 \
+      "${BIN_DIR}"/agentflow-gate-mcp-darwin-arm64 \
+      "${BIN_DIR}"/agentflow-gate-mcp-linux-amd64 \
+      "${BIN_DIR}"/agentflow-gate-mcp-linux-arm64
+    info "已删除二进制 ${BINARY}"
   fi
-  if [[ "$OS" == "darwin" ]]; then
-    read -r -a runner_arches <<< "$(macos_runner_arches "$BINARY")"
-    for runner_arch in "${runner_arches[@]}"; do
-      rm -f "${BIN_DIR}/agentflow-runner-linux-${runner_arch}"
-    done
+  # A second Runner may store its own state and worktrees under this HOME,
+  # even if it is offline. Only unlink this installation's known files.
+  rm -f "$ENV_FILE" "$STATE_FILE" "$BACKGROUND_PID" "$RUNNER_HOME/runner.log"
+  bindings="$STATE_FILE.workspaces"
+  if [[ -d "$bindings" && ! -L "$bindings" ]]; then
+    rm -f "$bindings/roots.json"
+    if [[ -d "$bindings/bindings" && ! -L "$bindings/bindings" ]]; then
+      for binding in "$bindings/bindings/"*.root; do
+        if [[ -f "$binding" ]]; then rm -f "$binding"; fi
+      done
+      rmdir "$bindings/bindings" 2>/dev/null || true
+    fi
+    rmdir "$bindings" 2>/dev/null || true
   fi
-  rm -f "$BINARY"
-  rm -f "${BIN_DIR}"/agentflow-gate-mcp-darwin-amd64 \
-    "${BIN_DIR}"/agentflow-gate-mcp-darwin-arm64 \
-    "${BIN_DIR}"/agentflow-gate-mcp-linux-amd64 \
-    "${BIN_DIR}"/agentflow-gate-mcp-linux-arm64
-  rm -rf "$RUNNER_HOME"
-  info "已删除二进制 ${BINARY}"
-  info "已删除配置目录 ${RUNNER_HOME}"
+  rmdir "$RUNNER_HOME/workspace" "$RUNNER_HOME" 2>/dev/null || true
+  if [[ -d "$RUNNER_HOME" ]]; then
+    warn "已保留工作区或其他文件，请核对归属后清理：${RUNNER_HOME}"
+  fi
   info "卸载完成。"
   exit 0
 fi

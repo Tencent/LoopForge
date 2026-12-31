@@ -1807,6 +1807,27 @@ describe("conversation hooks", () => {
     if (resume) expect(starts[0][1].expectedSessionUpdatedAt).toBe("v4");
   });
 
+  test("a reviewed rerun executes once and records its receipt without rewriting the shared draft", async () => {
+    const draft = { tool: "issues_dispatch", path: { id: "i1" }, body: { workflowId: "w1" } };
+    const stored = { id: "s1", projectId: "p1", shared: true, updatedAt: "v1", messages: [
+      { role: "assistant", content: JSON.stringify({ drafts: [draft] }) },
+    ] };
+    const result = await openDraft(stored);
+    const task = { id: "task-2", runId: "run-2", dispatchMode: "rerun" };
+    apiMock.mockResolvedValueOnce(stored).mockResolvedValueOnce({ result: { structuredContent: { data: task } } });
+    const review = { expected: draft, bodyPatch: { rerun: true } };
+    await act(async () => {
+      const first = result.current.applyDraft(0, 0, review);
+      await expect(result.current.applyDraft(0, 0, review)).rejects.toThrow("正在执行");
+      await first;
+    });
+    const calls = apiMock.mock.calls.filter(([path]) => path === "/mcp");
+    expect(calls).toHaveLength(1);
+    expect(JSON.parse(calls[0][1].body).params.arguments).toEqual({ path: draft.path, body: { ...draft.body, rerun: true } });
+    const receipt = writeMock.mock.calls.find(([, , method]) => method === "PUT")[1];
+    expect(JSON.parse(receipt.messages[0].content).drafts[0]).toEqual({ ...draft, saved: true, savedResult: task });
+  });
+
   test.each(["append", "edit", "title", "title after append"])("receipt conflict only retries an unchanged message (%s)", async (change) => {
     const original = { role: "assistant", content: JSON.stringify({ drafts: [{ tool: "issues_save", body: { title: "需求" } }] }) };
     const stored = { id: "s1", projectId: "p1", updatedAt: "v1", messages: [original] };

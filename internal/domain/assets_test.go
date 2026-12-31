@@ -29,10 +29,23 @@ func TestValidateSandboxAssets(t *testing.T) {
 		{"docker storage overflow", SandboxProfile{Driver: SandboxDriverDocker, Dockerfile: &SandboxDockerfile{Content: "FROM debian"}, StorageMiB: DockerSandboxMaxStorageMiB + 1}, false},
 		{"local", SandboxProfile{Driver: SandboxDriverLocal}, false},
 		{"unknown driver", SandboxProfile{Driver: "vm"}, false},
+		{"native writable paths", SandboxProfile{Driver: SandboxDriverNative, NativeWritablePaths: []string{"/opt/build-cache", "/srv/output"}}, true},
+		{"native relative writable path", SandboxProfile{Driver: SandboxDriverNative, NativeWritablePaths: []string{"build-cache"}}, false},
+		{"native writable path with newline", SandboxProfile{Driver: SandboxDriverNative, NativeWritablePaths: []string{"/srv/a\n/srv/b"}}, false},
 	} {
 		if err := ValidateSandboxAssets(tc.profile); (err == nil) != tc.valid {
 			t.Errorf("%s: err = %v, want valid %v", tc.name, err, tc.valid)
 		}
+	}
+}
+
+func TestNormalizeNativeWritablePathsDropsBlanksAndRepeats(t *testing.T) {
+	got := NormalizeNativeWritablePaths([]string{" /opt/cache ", "", "/srv/out", "/opt/cache", "   "})
+	if want := []string{"/opt/cache", "/srv/out"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("normalized = %q, want %q", got, want)
+	}
+	if got := NormalizeNativeWritablePaths(nil); got != nil {
+		t.Fatalf("nil stays nil, got %q", got)
 	}
 }
 

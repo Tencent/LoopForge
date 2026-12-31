@@ -152,6 +152,11 @@ func (e *Engine) Pause(runID string) error {
 }
 
 func (e *Engine) Approve(runID, nodeID, humanContext string, expected ...NodeExpectation) error {
+	return e.ApproveBy(0, runID, nodeID, humanContext, expected...)
+}
+
+// ApproveBy accepts an actor from the caller's identity, never the submitted form.
+func (e *Engine) ApproveBy(actorUserID int64, runID, nodeID, humanContext string, expected ...NodeExpectation) error {
 	e.stateMu.Lock()
 	defer e.stateMu.Unlock()
 	r, ok := e.repo.RunState(runID)
@@ -215,8 +220,7 @@ func (e *Engine) Approve(runID, nodeID, humanContext string, expected ...NodeExp
 	}
 	appendArtifact(&r, nodeID, n.Attempt, "decision", "decision.md", "text/markdown", []byte(decision))
 	approvedMsg := lang.Text("人工门禁已通过", "Human approval passed")
-	e.event(&r, nodeID, "gate.approved", approvedMsg)
-	appendControlTelemetry(&r, nodeID, "gate.approved", approvedMsg)
+	e.recordGateDecision(&r, nodeID, "gate.approved", approvedMsg, actorUserID)
 	if routeDecision != nil {
 		e.event(&r, nodeID, "route.decided", fmt.Sprintf(lang.Text("人工批准路由：%v", "Approved route: %v"), routeDecision.Values))
 	}
@@ -324,11 +328,25 @@ func (e *Engine) pass(runID, nodeID, humanContext string, expected ...NodeExpect
 }
 
 func (e *Engine) Reject(runID string, req domain.RejectRequest, expected ...NodeExpectation) error {
+	return e.RejectBy(0, runID, req, expected...)
+}
+
+// RejectBy records the account returning work for revision.
+func (e *Engine) RejectBy(actorUserID int64, runID string, req domain.RejectRequest, expected ...NodeExpectation) error {
+	return e.rejectBy(actorUserID, runID, req, false, expected...)
+}
+
+func (e *Engine) rejectBy(actorUserID int64, runID string, req domain.RejectRequest, unlessCancelled bool, expected ...NodeExpectation) error {
 	e.stateMu.Lock()
 	defer e.stateMu.Unlock()
 	r, ok := e.repo.RunState(runID)
 	if !ok {
 		return fmt.Errorf("run not found")
+	}
+	// An SOP failure and its automatic rejection are separate writes.
+	// Do not reclaim a cancelled parent or clear its cancellation request.
+	if unlessCancelled && sopParentCancelled(&r) {
+		return nil
 	}
 	if e.executes() && e.workspaceBlocked(r) {
 		return fmt.Errorf("run %s 的工作区绑定在 %s:%s，请在绑定实例上打回（或清理该 run 的 workspace 绑定后重试）", runID, r.WorkspaceHost, r.WorkspaceRoot)
@@ -338,6 +356,11 @@ func (e *Engine) Reject(runID string, req domain.RejectRequest, expected ...Node
 		r, err = e.acquireLease(r)
 		if err != nil {
 			return err
+		}
+		// acquireLease reloads the run. The revision guard below covers
+		// cancellation after this last read.
+		if unlessCancelled && sopParentCancelled(&r) {
+			return nil
 		}
 	}
 	if err := checkNodeExpectation(r, expected); err != nil {
@@ -410,8 +433,7 @@ func (e *Engine) Reject(runID string, req domain.RejectRequest, expected ...Node
 			}
 		}
 	}
-	e.event(&r, req.NodeID, "gate.rejected", fmt.Sprintf("打回到 %s：%s", target, req.Reason))
-	appendControlTelemetry(&r, req.NodeID, "gate.rejected", fmt.Sprintf("打回到 %s：%s", target, req.Reason))
+	e.recordGateDecision(&r, req.NodeID, "gate.rejected", fmt.Sprintf("打回到 %s：%s", target, req.Reason), actorUserID)
 	r.Status = "running"
 	e.cancelLiveChildRuns(stale)
 	if err := e.persistControlDecision(runID, r, len(expected) > 0); err != nil {
@@ -666,6 +688,7 @@ func (e *Engine) retryContext(ctx context.Context, runID, nodeID, reason, humanC
 			nr.Error = ""
 			nr.Output = ""
 			nr.ChildRunID = ""
+			nr.SOPBindingFailed = false
 			if id == nodeID {
 				nr.ChildRunID = keepChildRunID
 			}
@@ -738,40 +761,97 @@ func (e *Engine) ResumePaused(runID, humanContext string, expected ...NodeExpect
 
 // ResumePausedContext retains workspace ownership while restoring a paused LOOP.
 func (e *Engine) ResumePausedContext(ctx context.Context, runID, humanContext string, expected ...NodeExpectation) error {
-	r, ok := e.repo.RunState(runID)
+	r, ok := readSOPState(ctx, runID, e.repo.RunState)
 	if !ok {
 		return fmt.Errorf("run not found")
 	}
 	if err := checkNodeExpectation(r, expected); err != nil {
 		return err
 	}
-	if r.Status == "waiting" && r.PauseRequested {
-		for _, nr := range r.Nodes {
-			if !isUserPausedNode(nr) || nr.ChildRunID == "" {
-				continue
-			}
-			child, ok := e.repo.RunState(nr.ChildRunID)
-			if !ok || !child.PauseRequested {
-				continue
-			}
-			switch child.Status {
-			case "running":
-				return fmt.Errorf("子 LOOP %s 仍在停止当前任务，请稍后再继续", child.ID)
-			case "waiting":
-				if !resumeChildrenAfterAdmission(r) {
-					if err := e.ResumePausedContext(ctx, child.ID, humanContext); err != nil {
-						return fmt.Errorf("继续子 LOOP %s：%w", child.ID, err)
-					}
-				}
-			}
-		}
-	}
-	if !e.ShouldDeferRestoreUntilAdmitted(r) {
-		if err := e.RestoreConversationWorkspaceIfNeeded(ctx, runID); err != nil {
+	var children []domain.Run
+	if r.Status == "waiting" && r.PauseRequested && len(childRunIDs(r)) > 0 {
+		var err error
+		children, err = e.pausedSOPChildren(ctx, r, make(map[string]bool))
+		if err != nil {
 			return err
 		}
 	}
+	for _, child := range children {
+		if err := e.preparePausedWorkspace(ctx, child); err != nil {
+			return fmt.Errorf("继续子 LOOP %s：%w", child.ID, err)
+		}
+	}
+	if err := e.preparePausedWorkspace(ctx, r); err != nil {
+		return err
+	}
+	for _, child := range children {
+		if err := e.resumePaused(child.ID, humanContext); err != nil {
+			return fmt.Errorf("继续子 LOOP %s：%w", child.ID, err)
+		}
+	}
 	return e.resumePaused(runID, humanContext, expected...)
+}
+
+// resumePaused needs the whole aggregate, including events and artifacts.
+// Discover unreadable branches before releasing any descendant to its worker.
+func (e *Engine) preparePausedWorkspace(ctx context.Context, paused domain.Run) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	current, ok := readSOPState(ctx, paused.ID, e.repo.RunState)
+	if !ok {
+		return fmt.Errorf("读取暂停的 LOOP %s 失败", paused.ID)
+	}
+	if current.Generation != paused.Generation || current.Status != paused.Status || current.PauseRequested != paused.PauseRequested {
+		return repo.ErrRunDecisionStale
+	}
+	if e.ShouldDeferRestoreUntilAdmitted(current) {
+		return nil
+	}
+	return e.restoreConversationWorkspace(ctx, current)
+}
+
+// Paused branches share one checkout. Check the entire tree for old writers
+// before resuming any branch. Children whose parent must first be admitted
+// are checked too, but executeSOPNode will resume them after admission.
+func (e *Engine) pausedSOPChildren(ctx context.Context, run domain.Run, seen map[string]bool) ([]domain.Run, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if seen[run.ID] {
+		return nil, fmt.Errorf("子 LOOP %s 被重复引用", run.ID)
+	}
+	seen[run.ID] = true
+	if err := e.checkPausedRunnerTasks(run); err != nil {
+		return nil, err
+	}
+	var children []domain.Run
+	for _, nr := range run.Nodes {
+		if !isUserPausedNode(nr) || nr.ChildRunID == "" {
+			continue
+		}
+		child, err := e.repo.RunWithNodes(nr.ChildRunID)
+		if err != nil {
+			return nil, fmt.Errorf("读取子 LOOP %s：%w", nr.ChildRunID, err)
+		}
+		if !child.PauseRequested {
+			continue
+		}
+		switch child.Status {
+		case "running":
+			return nil, fmt.Errorf("子 LOOP %s 仍在停止当前任务，请稍后再继续", child.ID)
+		case "waiting":
+			nested, err := e.pausedSOPChildren(ctx, child, seen)
+			if err != nil {
+				return nil, fmt.Errorf("继续子 LOOP %s：%w", child.ID, err)
+			}
+			if !resumeChildrenAfterAdmission(run) {
+				children = append(children, nested...)
+				children = append(children, child)
+			}
+		}
+	}
+	return children, nil
 }
 
 func resumeChildrenAfterAdmission(run domain.Run) bool {
@@ -800,6 +880,33 @@ func childRunIDs(r domain.Run) []string {
 	return ids
 }
 
+func (e *Engine) checkPausedRunnerTasks(r domain.Run) error {
+	activeRunnerTasks, err := e.repo.ActiveRunnerTasksForRun(r.ID)
+	if err != nil {
+		return fmt.Errorf("check runner tasks: %w", err)
+	}
+	if len(activeRunnerTasks) > 0 {
+		return fmt.Errorf("执行机器仍在停止当前任务，请等待远端进程退出后再继续")
+	}
+	// A terminal task can still own the session writer. Check the paused
+	// attempts before clearing their activity and reusing the session IDs.
+	starts := make(map[string]time.Time)
+	for id, nr := range r.Nodes {
+		if isUserPausedNode(nr) {
+			starts[id] = nr.StartedAt
+		}
+	}
+	uncertain, err := e.repo.UnconfirmedRunnerExits(r.ID, starts)
+	if err != nil {
+		return fmt.Errorf("check paused runner exits: %w", err)
+	}
+	if len(uncertain) > 0 {
+		task := uncertain[0]
+		return fmt.Errorf("%w。请在运行详情中选中节点 %s，点击“从这里重跑”", runnerExitError(task), task.NodeID)
+	}
+	return nil
+}
+
 func (e *Engine) resumePaused(runID, humanContext string, expected ...NodeExpectation) error {
 	e.stateMu.Lock()
 	defer e.stateMu.Unlock()
@@ -816,12 +923,8 @@ func (e *Engine) resumePaused(runID, humanContext string, expected ...NodeExpect
 	if e.executes() && e.workspaceBlocked(r) {
 		return fmt.Errorf("run %s 的工作区绑定在 %s:%s，请在绑定实例上继续", runID, r.WorkspaceHost, r.WorkspaceRoot)
 	}
-	activeRunnerTasks, err := e.repo.ActiveRunnerTasksForRun(runID)
-	if err != nil {
-		return fmt.Errorf("check runner tasks: %w", err)
-	}
-	if len(activeRunnerTasks) > 0 {
-		return fmt.Errorf("执行机器仍在停止当前任务，请等待远端进程退出后再继续")
+	if err := e.checkPausedRunnerTasks(r); err != nil {
+		return err
 	}
 	paused := pauseCheckpoints(r)
 	if len(paused) == 0 {

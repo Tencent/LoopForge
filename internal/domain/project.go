@@ -214,7 +214,9 @@ type RepositoryContext struct {
 	WebURL            string `json:"webUrl,omitempty"`
 	CloneURL          string `json:"cloneUrl,omitempty"`
 	BaseBranch        string `json:"baseBranch"`
-	WorkBranch        string `json:"workBranch,omitempty"`
+	// ExplicitBaseBranch requires a named Git branch when setting up the checkout.
+	ExplicitBaseBranch bool   `json:"explicitBaseBranch,omitempty"`
+	WorkBranch         string `json:"workBranch,omitempty"`
 	// RequireExistingWorkBranch resumes the named remote branch and forbids
 	// creating a replacement when that branch is missing.
 	RequireExistingWorkBranch bool   `json:"requireExistingWorkBranch,omitempty"`

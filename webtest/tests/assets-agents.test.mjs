@@ -71,6 +71,15 @@ test('sandbox form saves Docker limits and privilege and clears them when omitte
   assert.equal(form.elements.privileged.disabled, true);
   assert.match(nativeFields.textContent, /系统轻量隔离直接使用执行机器上已安装的语言和工具/);
   assert.equal(form.elements.installScript, undefined);
+  assert.equal(form.elements.nativeWritablePaths.disabled, false);
+  assert.equal(form.elements.nativeWritablePaths.closest('[data-sandbox-drivers]'), nativeFields);
+  const nativeAdvanced = form.elements.nativeWritablePaths.closest('details.sandbox-advanced');
+  assert.equal(nativeAdvanced?.querySelector('summary').textContent.trim(), '高级设置', 'extra writable directories sit in advanced settings');
+  assert.equal(nativeAdvanced.open, false, 'advanced settings start collapsed without saved paths');
+  assert.deepEqual([...nativeFields.querySelectorAll('.sandbox-default-paths li')].map(li => li.firstElementChild.textContent.replace(/\s+/g, ' ')),
+    ['本次运行的工作区', '/tmp', '/private/var/folders'], 'fixed locations are listed as paths');
+  form.querySelector('.field-help[aria-label="额外可写目录说明"]').click();
+  assert.match(app.document.querySelector('#huiTooltip:not([hidden])')?.textContent ?? '', /Agent 写入不受限制/);
   chooseOption(form.elements.driver, 'docker');
   assert.deepEqual([dockerFields.hidden, nativeFields.hidden], [false, true]);
   assert.equal(form.elements.cpuCores.disabled, false);
@@ -171,14 +180,27 @@ test('sandbox form saves Docker limits and privilege and clears them when omitte
   form.elements.privileged.checked = true;
   chooseOption(form.elements.driver, 'native');
   assert.equal(form.querySelector('[data-sandbox-drivers="native"]').hidden, false);
+  assert.equal(form.elements.nativeWritablePaths.disabled, false);
   form.elements.id.value = 'native-new';
   form.elements.name.value = 'Node tools';
   form.elements.environment.value = '{"JAVA_HOME":"/opt/jdk"}';
+  form.elements.nativeWritablePaths.value = '  /opt/build-cache  \n\n/srv/output\n/opt/build-cache\n';
   form.dispatchEvent(new app.window.Event('submit', { bubbles: true, cancelable: true }));
   await settle(2);
   const native = app.router.calls.filter((c) => c.path === '/api/sandboxes' && c.method === 'PUT').at(-1).body;
   assert.equal(native.driver, 'native');
   assert.deepEqual(native.environment, { JAVA_HOME: '/opt/jdk' });
+  assert.deepEqual(native.nativeWritablePaths, ['/opt/build-cache', '/srv/output'], 'paths are trimmed and de-duplicated');
+
+  const writesBeforeRelative = app.router.calls.filter((c) => c.path === '/api/sandboxes' && c.method === 'PUT').length;
+  form.elements.nativeWritablePaths.value = '/opt/build-cache\nbuild-cache';
+  form.dispatchEvent(new app.window.Event('submit', { bubbles: true, cancelable: true }));
+  await settle(2);
+  assert.equal(app.router.calls.filter((c) => c.path === '/api/sandboxes' && c.method === 'PUT').length, writesBeforeRelative, 'a relative path is not saved');
+  form.elements.nativeWritablePaths.value = '';
+  form.dispatchEvent(new app.window.Event('submit', { bubbles: true, cancelable: true }));
+  await settle(2);
+  assert.equal(app.router.calls.filter((c) => c.path === '/api/sandboxes' && c.method === 'PUT').at(-1).body.nativeWritablePaths, undefined, 'an empty list is omitted');
   assert.equal(native.install, undefined);
   assert.equal(native.dockerfile, undefined);
   assert.equal(native.cpuMillicores, undefined);
@@ -509,4 +531,52 @@ test('platform roles are read-only for project members and can be copied', async
   app.evaluate(`state.currentUser.isPlatformAdmin=true;openAgentWizard(state.data.agents[0])`);
   await settle();
   assert.equal(app.document.querySelector('#agentSave').hidden, false);
+});
+
+test('saving and reopening a Python gate keeps its language and indented script', async t => {
+  const app = await loadApp();
+  t.after(app.close);
+  app.evaluate(`selectAgent({...clone(state.data.agents[0]),verification:[]}); renderAgentGovernance(state.agentDraft)`);
+  const find = selector => app.document.querySelector(selector);
+  find('#agentAddGate').click();
+  const open = () => find('button[data-editor-agent-gate="0"]').click();
+  open();
+  assert.equal(find('#codeEditorLang').value, 'shell');
+  const script = "if True:\n    print('ok')\n\n    assert 1\n";
+  find('#codeEditorLang').value = 'python';
+  find('#codeEditorTextarea').value = script;
+  find('#codeEditorSave').click();
+  app.evaluate(`state.agentDraft.verification=JSON.parse(JSON.stringify(agentGatesForSave(state.agentDraft.verification)));renderAgentGateEditors(state.agentDraft)`);
+  open();
+  assert.equal(find('#codeEditorLang').value, 'python');
+  assert.equal(find('#codeEditorTextarea').value, script);
+  find('#codeEditorLang').value = 'shell';
+  find('#codeEditorTextarea').value = 'echo ok';
+  find('#codeEditorSave').click();
+  const gate = app.evaluate('agentGatesForSave(state.agentDraft.verification)[0]');
+  assert.equal(gate.scriptLanguage, undefined);
+  assert.deepEqual([...gate.commands], ['echo ok']);
+});
+
+test('role editor preserves literal shell content and existing command boundaries', async t => {
+  const app = await loadApp();
+  t.after(app.close);
+  app.evaluate("selectAgent({...clone(state.data.agents[0]), verification:[]}); renderAgentGovernance(state.agentDraft)");
+  const get = selector => app.document.querySelector(selector);
+  const save = () => {
+    get('#codeEditorSave').click();
+    return [...app.evaluate('agentGatesForSave(state.agentDraft.verification)[0].commands')];
+  };
+  const script = "cat <<'TXT'\n  keep\n\n  grep PASS  \nTXT\n";
+  get('#agentAddGate').click();
+  const open = () => get('button[data-editor-agent-gate="0"]').click();
+  for (const existing of [['grep -q PASS','test yes = yes'], [script], script.split('\n')]) {
+    app.evaluate("state.agentDraft.verification[0].commands=" + JSON.stringify(existing) + ";renderAgentGateEditors(state.agentDraft)");
+    open();
+    assert.deepEqual(save(), existing);
+    await settle(3);
+  }
+  open();
+  get('#codeEditorTextarea').value = script + 'echo done\n';
+  assert.equal(save().join('\n'), script + 'echo done\n');
 });

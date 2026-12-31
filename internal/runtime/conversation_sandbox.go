@@ -221,6 +221,7 @@ func (s *dockerSandbox) ensureDockerCLI(ctx context.Context, provider, home stri
 	taskArgs := append(append([]string{"exec", "--workdir", "/"}, toolchain...), s.name, "sh", "-lc")
 	taskPathSetup := dockerCLISharedPathSetup + toolchainPathSetup
 	probe, err := exec.CommandContext(ctx, "docker", append(taskArgs, taskPathSetup+dockerCLIProbe, "loopforge-cli-available", binary)...).CombinedOutput()
+	verifyBinary := binary
 	installMode := "reuse"
 	if err != nil {
 		if !isDockerCLIMissing(err) {
@@ -235,6 +236,13 @@ func (s *dockerSandbox) ensureDockerCLI(ctx context.Context, provider, home stri
 			if err == nil && shared != "" && s.probeCLIVersion(ctx, provider, shared) != "" {
 				taskPathSetup += "PATH=$PATH:" + shellSingleQuote(filepath.Dir(shared)) + "\nexport PATH\n"
 				installMode = "reuse"
+			}
+		} else if spec := onDemandCLICatalog()[provider]; goruntime.GOOS == "linux" && spec.Package != "" && !spec.Bundled {
+			// The read-only npm mount can contain a binary whose basename
+			// differs from the command (claude.exe vs claude). Verify the
+			// exact path that ran as the task user, without changing PATH.
+			if path, ok := OnDemandCLIPath(provider); ok && filepath.IsAbs(path) && s.probeCLIVersion(ctx, provider, path) != "" {
+				verifyBinary, installMode = path, "reuse"
 			}
 		}
 	}
@@ -253,7 +261,7 @@ func (s *dockerSandbox) ensureDockerCLI(ctx context.Context, provider, home stri
 		return "", fmt.Errorf("准备 %s 原生CLI失败（工作区镜像需支持 Node.js/npm 和 Python3）：%w: %s", provider, err, conversationSetupOutput(output))
 	}
 	check := taskPathSetup + "python3 -c 'import os,pwd; pwd.getpwuid(os.geteuid())' || exit\n" + dockerCLIProbe
-	checkArgs := append(taskArgs, check, "loopforge-cli-verify", binary)
+	checkArgs := append(taskArgs, check, "loopforge-cli-verify", verifyBinary)
 	output, err = exec.CommandContext(ctx, "docker", checkArgs...).CombinedOutput()
 	if err != nil {
 		return "", fmt.Errorf("验证工作区执行用户可使用 CLI %s 失败：%w: %s", binary, err, conversationSetupOutput(output))

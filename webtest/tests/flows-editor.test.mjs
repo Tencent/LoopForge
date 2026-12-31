@@ -1,6 +1,22 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { loadApp } from '../lib/load-app.mjs';
+import { loadApp, sampleBootstrap } from '../lib/load-app.mjs';
+
+test('a single-step template copied with null edges can be restored and edited', async t => {
+  const shell = sampleBootstrap();
+  const [workflow] = shell.workflows;
+  workflow.nodes = workflow.nodes.slice(0, 1);
+  workflow.edges = null;
+  const app = await loadApp({ hash: '/agents', routes: [{ path: '/api/bootstrap', body: shell }] });
+  t.after(app.close);
+  assert.equal(app.evaluate('state.currentView'), 'agents');
+  assert.equal(app.evaluate('state.workflow.edges.length'), 0);
+  assert.equal(app.evaluate('state.workflowDirty'), false);
+  app.evaluate("switchView('flow'); addNode('approval', { at: { x: 420, y: 100 } })");
+  assert.equal(app.evaluate('connect(state.workflow.nodes[0].id, state.workflow.nodes[1].id)'), true);
+  assert.equal(app.document.querySelectorAll('#edges [data-edge]').length, 1);
+  assert.equal(app.evaluate('state.data.workflows[0].edges'), null);
+});
 
 test('designer configures routing conditions and join behavior', async (t) => {
   const app = await loadApp(); t.after(app.close);

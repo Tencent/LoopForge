@@ -164,3 +164,34 @@ func TestCannotDisableTheLastActiveAdmin(t *testing.T) {
 		t.Fatal("the last active admin was disabled")
 	}
 }
+
+func TestConcurrentAdminDisablesKeepOneActive(t *testing.T) {
+	t.Setenv("AGENTFLOW_PLATFORM_ADMINS", "")
+	s, client, owner, _ := platformSettingsFixture(t)
+	if _, err := s.CreateLocalAccount("ops", "ops-password", true); err != nil {
+		t.Fatal(err)
+	}
+	ops := client.signIn("ops", "ops-password")
+	a, _ := s.UserByLoginName("owner")
+	b, _ := s.UserByLoginName("ops")
+	start := make(chan struct{})
+	results := make(chan int, 2)
+	disable := func(actor *http.Cookie, target int64) {
+		<-start
+		results <- client.call(actor, "PUT", "/api/platform/accounts/"+itoa(target)+"/disabled", "http://localhost", `{"disabled":true}`).Code
+	}
+	go disable(owner, b.ID)
+	go disable(ops, a.ID)
+	close(start)
+	first, second := <-results, <-results
+	a, okA := s.User(a.ID)
+	b, okB := s.User(b.ID)
+	if !okA || !okB || a.Disabled() == b.Disabled() || (first == 200) == (second == 200) {
+		t.Fatalf("responses %d/%d, disabled owner=%t ops=%t", first, second, a.Disabled(), b.Disabled())
+	}
+	for _, code := range []int{first, second} {
+		if code != 200 && code != 400 && code != 401 && code != 403 {
+			t.Fatalf("unexpected response %d", code)
+		}
+	}
+}

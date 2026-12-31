@@ -43,6 +43,23 @@ func (e *Engine) saveConversationWorkspace(ctx context.Context, run domain.Run, 
 		if err != nil || exported == nil {
 			return err
 		}
+		// Only a terminal reclaim may reuse a saved generation after the
+		// Runner loses its checkout. A failed transfer or a plain 404 is
+		// insufficient, and the previous generation must still be readable.
+		if previous != nil && !run.IsWorkspace() && (run.Status == "cancelled" || run.Status == "succeeded") &&
+			exported.Status == http.StatusNotFound && exported.Code == domain.WorkspaceErrorMissing {
+			probe, probeErr := e.runnerCheckpointStatus(ctx, run)
+			if probeErr != nil {
+				return probeErr
+			}
+			if probe.Status == http.StatusNotFound && probe.Code == domain.WorkspaceErrorMissing {
+				return e.reuseWorkspaceCheckpoint(ctx, run.ID, token, previous)
+			}
+			if probeErr = workspaceCheckpointResponseError(probe); probeErr != nil {
+				return probeErr
+			}
+			return workspaceCheckpointResponseError(*exported)
+		}
 	}
 	file, err := os.CreateTemp("", "agentflow-checkpoint-save-")
 	if err != nil {
@@ -148,6 +165,14 @@ func (e *Engine) reuseWorkspaceCheckpoint(ctx context.Context, runID, token stri
 	return nil
 }
 
+// An export can also fail on a missing file inside an existing checkout.
+// Only the Runner's direct probe can confirm that the root is absent.
+func (e *Engine) runnerCheckpointStatus(ctx context.Context, run domain.Run) (domain.RunnerWorkspaceResponse, error) {
+	return e.requestWorkspaceCheckpoint(ctx, run, domain.RunnerWorkspaceRequest{
+		RunID: run.ID, WorkspaceLayout: run.ExecutionContext.RunnerWorkspaceLayout, Operation: domain.RunnerWorkspaceOperationCheckpointStatus,
+	})
+}
+
 func (e *Engine) workerWorkspaceMissing(ctx context.Context, run domain.Run, token string) bool {
 	probeCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
@@ -233,15 +258,13 @@ func (e *Engine) receiveConversationCheckpoint(ctx context.Context, run domain.R
 	if err = workspaceCheckpointResponseError(response); err != nil {
 		if errors.Is(err, os.ErrNotExist) && e.defaultExecutionRunner(run) != "" &&
 			(idleSOPStatus(run) || !run.IsWorkspace() && (run.Status == "cancelled" || run.Status == "succeeded")) {
-			// Export may also report a missing file inside the checkout. Only
-			// the Runner's direct probe can confirm that the root is absent.
 			meta, _ := e.repo.WorkspaceCheckpoint(run.ID)
 			if meta.SavedAt == nil {
-				probe, probeErr := e.requestWorkspaceCheckpoint(ctx, run, domain.RunnerWorkspaceRequest{RunID: run.ID, WorkspaceLayout: run.ExecutionContext.RunnerWorkspaceLayout, Operation: domain.RunnerWorkspaceOperationCheckpointStatus})
+				probe, probeErr := e.runnerCheckpointStatus(ctx, run)
 				if probeErr != nil {
 					return probeErr
 				}
-				if probe.Status == 404 && probe.Code == domain.WorkspaceErrorMissing {
+				if probe.Status == http.StatusNotFound && probe.Code == domain.WorkspaceErrorMissing {
 					_, err = destination.Write(runtime.EmptyWorkspaceCheckpoint())
 				}
 			}

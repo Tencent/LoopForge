@@ -50,6 +50,9 @@
 
 /* ---------- List & empty state ---------- */
 #approvalsView .approval-list { display: flex; flex-direction: column; gap: 12px; }
+#approvalsView .ap-history { color: var(--hui-muted); font-size: 13px; overflow-wrap: anywhere; }
+#approvalsView .ap-history summary { cursor: pointer; }
+#approvalsView .ap-history button { margin: 6px 6px 0 0; max-width: 100%; white-space: normal; height: auto; }
 #approvalsView .approval-empty {
   box-sizing: border-box;
   padding: 48px 20px;

@@ -210,7 +210,18 @@ type StoppedError struct {
 	err    error
 }
 
-func (e *StoppedError) Error() string { return e.reason + ": " + e.err.Error() }
+// RemoteStoppedError retains a remote watchdog's full diagnostic when the
+// original process error is unavailable on this host.
+func RemoteStoppedError(message string) *StoppedError {
+	return &StoppedError{reason: message}
+}
+
+func (e *StoppedError) Error() string {
+	if e.err == nil {
+		return e.reason
+	}
+	return e.reason + ": " + e.err.Error()
+}
 func (e *StoppedError) Unwrap() error { return e.err }
 
 // Stopped reports whether err comes from a command Run killed for a stall or

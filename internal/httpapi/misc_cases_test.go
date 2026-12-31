@@ -122,22 +122,21 @@ func TestMiscScheduleRemainingHelpersAndHTTP(t *testing.T) {
 	if err := h.dispatchScheduled(domain.ScheduleJob{ID: "j", WorkflowID: "cvb-misc-wf"}, domain.Issue{ID: "missing"}, "schedule"); err == nil {
 		t.Fatal("dispatchScheduled missing issue returned nil error")
 	}
-	if got, ok := h.issueRepository(domain.Issue{ProjectID: "missing"}); ok || got.ID != "" {
-		t.Fatalf("unexpected repository: %+v", got)
-	}
-	if got, ok := h.issueRepository(domain.Issue{ProjectID: "cvb-misc-project"}); ok || got.ID != "" {
-		t.Fatalf("project without default repository resolved: %+v", got)
-	}
 	project, _ := f.s.Project("cvb-misc-project")
+	issue := domain.Issue{ProjectID: project.ID}
+	if _, err := issueDispatchRepositories(h.deps, issue, project, true, ""); err == nil {
+		t.Fatal("project without default repository resolved")
+	}
 	project.DefaultRepositoryID = "cvb-misc-repo"
 	if err := f.s.PutProject(project); err != nil {
 		t.Fatal(err)
 	}
-	gotRepo, ok := h.issueRepository(domain.Issue{ProjectID: project.ID})
-	if !ok || gotRepo.ID != "cvb-misc-repo" {
-		t.Fatalf("default repository = %+v, %v", gotRepo, ok)
+	contexts, err := issueDispatchRepositories(h.deps, issue, project, true, "")
+	if err != nil || len(contexts) != 1 || contexts[0].RepositoryID != project.DefaultRepositoryID {
+		t.Fatalf("default repositories = %+v, %v", contexts, err)
 	}
-	if _, ok := h.issueRepository(domain.Issue{ProjectID: "platform", RepositoryID: gotRepo.ID}); ok {
+	gotRepo, _ := f.s.Repository(project.DefaultRepositoryID)
+	if _, err := issueDispatchRepositories(h.deps, domain.Issue{ProjectID: "platform", RepositoryID: gotRepo.ID}, domain.Project{ID: "platform"}, true, ""); err == nil {
 		t.Fatal("cross-project repository accepted")
 	}
 	ctx := scheduledRepositoryContext(gotRepo)
@@ -207,14 +206,14 @@ func TestMiscScheduleRemainingHelpersAndHTTP(t *testing.T) {
 	}
 	if err := f.s.PutRepository(domain.Repository{
 		ID: "cvb-no-owner-repo", ProjectID: noOwner.ID, Name: "no owner repo",
-		DefaultBranch: "main", IntegrateBranch: "main",
+		DefaultBranch: "main", IntegrateBranch: "develop",
 	}); err != nil {
 		t.Fatal(err)
 	}
 	blocked, err := h.guardScheduledBaseline(domain.ScheduleJob{}, []domain.Issue{
-		{ProjectID: "missing"}, {ProjectID: noOwner.ID}, {ProjectID: noOwner.ID},
+		{ProjectID: "missing"}, {ID: "no-owner", ProjectID: noOwner.ID}, {ID: "also-no-owner", ProjectID: noOwner.ID},
 	})
-	if err != nil || blocked["cvb-no-owner-repo"].Reason == "" {
+	if err != nil || blocked.Blockers["cvb-no-owner-repo"].Reason == "" || !blocked.BlockedIssues["no-owner"] || !blocked.BlockedIssues["also-no-owner"] {
 		t.Fatalf("baseline guard = %+v, %v", blocked, err)
 	}
 	gotRepo.IntegrateBranch = gotRepo.DefaultBranch
@@ -224,7 +223,7 @@ func TestMiscScheduleRemainingHelpersAndHTTP(t *testing.T) {
 	blocked, err = h.guardScheduledBaseline(domain.ScheduleJob{}, []domain.Issue{{
 		ProjectID: project.ID, RepositoryID: gotRepo.ID,
 	}})
-	if err != nil || len(blocked) != 0 {
+	if err != nil || len(blocked.Blockers) != 0 {
 		t.Fatalf("no-op baseline guard = %+v, %v", blocked, err)
 	}
 

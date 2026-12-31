@@ -81,6 +81,15 @@ func (e *Engine) assignSOPWorkBranches(ctx context.Context, ec domain.TelemetryC
 		repository.CreateNewWorkBranch = naming.Mode == domain.WorkBranchNamingAI || naming.Prefix != domain.DefaultWorkBranchPrefix
 	}
 	assignWorkBranches(repositories, generateDefault)
+	for i := range repositories {
+		repository := &repositories[i]
+		if repository.ExplicitBaseBranch {
+			if !existingDevelopmentBranch(*repository) {
+				return fmt.Errorf("仓库 %s 的工作分支 %q 与基线冲突", repository.Name, repository.WorkBranch)
+			}
+			repository.CreateNewWorkBranch = true
+		}
+	}
 	return nil
 }
 
@@ -91,20 +100,9 @@ func (e *Engine) checkSOPWorkBranchCollision(ctx context.Context, userID int64, 
 	}
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	ctx = withRepositoryGit(ctx, repository)
-	if gitwork.UsesSSH(ctx) {
-		ctx = gitwork.WithSSHKeys(e.withSSHKnownHosts(ctx), e.repo.GitSSHKeysForRemotes(userID, []string{remote}))
-	} else if endpoint, ok := gitwork.GitHTTPRemoteEndpoint(remote); ok {
-		if endpoint.Scheme == "http" {
-			if allowed, err := e.repo.PlatformGitHTTPHostAuthorized(ctx, endpoint.Authority); err != nil || !allowed {
-				return nil
-			}
-		}
-		if credential, ok := e.repo.GitHTTPCredentialForHost(ctx, userID, endpoint.Scope()); ok {
-			ctx = gitwork.WithHTTPCredentials(ctx, map[string]gitwork.HTTPCredential{
-				endpoint.Scope(): {Username: credential.GitUsername(), Token: credential.Token},
-			})
-		}
+	ctx, allowed := e.sopRepositoryProbeContext(ctx, userID, repository, remote)
+	if !allowed {
+		return nil
 	}
 	err := gitwork.RequireNewWorkBranchOnRemote(ctx, remote, branch)
 	if errors.Is(err, gitwork.ErrWorkBranchExists) {
@@ -113,6 +111,25 @@ func (e *Engine) checkSOPWorkBranchCollision(ctx context.Context, userID int64, 
 	// A remote may only be reachable from the execution machine. Checkout
 	// still enforces new-branch semantics using that machine's connection.
 	return nil
+}
+
+func (e *Engine) sopRepositoryProbeContext(ctx context.Context, userID int64, repository domain.RepositoryContext, remote string) (context.Context, bool) {
+	ctx = withRepositoryGit(ctx, repository)
+	if gitwork.UsesSSH(ctx) {
+		ctx = gitwork.WithSSHKeys(e.withSSHKnownHosts(ctx), e.repo.GitSSHKeysForRemotes(userID, []string{remote}))
+	} else if endpoint, ok := gitwork.GitHTTPRemoteEndpoint(remote); ok {
+		if endpoint.Scheme == "http" {
+			if allowed, err := e.repo.PlatformGitHTTPHostAuthorized(ctx, endpoint.Authority); err != nil || !allowed {
+				return ctx, false
+			}
+		}
+		if credential, ok := e.repo.GitHTTPCredentialForHost(ctx, userID, endpoint.Scope()); ok {
+			ctx = gitwork.WithHTTPCredentials(ctx, map[string]gitwork.HTTPCredential{
+				endpoint.Scope(): {Username: credential.GitUsername(), Token: credential.Token},
+			})
+		}
+	}
+	return ctx, true
 }
 
 func (e *Engine) sopWorkBranchExecution(ec domain.TelemetryContext, candidates []autoAssignCandidate, executor string) domain.TelemetryContext {

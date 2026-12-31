@@ -313,7 +313,7 @@ func (e *Engine) ensureConversationWorkspace(ctx context.Context, id, token stri
 	}
 	var err error
 	if runner != "" {
-		if err := e.cancelQueuedRunnerWorkspaceCleanup(id); err != nil {
+		if err := e.cancelQueuedRunnerWorkspaceCleanup(ctx, id); err != nil {
 			return err
 		}
 		if err = e.restoreOrReuseRemoteConversationCheckpoint(ctx, run); err != nil {
@@ -558,7 +558,11 @@ func idleSOPStatus(run domain.Run) bool {
 
 func (e *Engine) restoreCheckpointBeforeExecution(ctx context.Context, run domain.Run) error {
 	if sharesWorkspace(run) {
-		return e.RestoreConversationWorkspaceIfNeeded(ctx, workspaceRunID(run))
+		owner, ok := e.repo.RunState(workspaceRunID(run))
+		if !ok || owner.WorkspaceCleanedAt.IsZero() {
+			return nil
+		}
+		return e.restoreCheckpointBeforeExecution(ctx, owner)
 	}
 	checkpoint, _ := e.repo.WorkspaceCheckpoint(run.ID)
 	// A Main Bot turn or IDE heartbeat also creates this metadata row. Old
@@ -570,7 +574,7 @@ func (e *Engine) restoreCheckpointBeforeExecution(ctx context.Context, run domai
 			return repo.ErrWorkspaceInUse
 		}
 		if !run.WorkspaceCleanedAt.IsZero() && e.defaultExecutionRunner(run) != "" {
-			return e.cancelQueuedRunnerWorkspaceCleanup(run.ID)
+			return e.cancelQueuedRunnerWorkspaceCleanup(ctx, run.ID)
 		}
 		return nil
 	}
@@ -589,20 +593,56 @@ func (e *Engine) restoreCheckpointBeforeExecution(ctx context.Context, run domai
 	return e.EnsureConversationWorkspace(ctx, run.ID, token)
 }
 
-func (e *Engine) cancelQueuedRunnerWorkspaceCleanup(runID string) error {
-	task, _ := e.repo.RunnerTask("rt-cleanup-" + safeRunnerPath(runID))
-	if task.Status == domain.RunnerTaskQueued {
-		if err := e.repo.CancelRunnerTask(task.ID, time.Now().UTC()); err != nil {
+var errRunnerCleanupActive = fmt.Errorf("工作区尚在回收，请稍后恢复：%w", repo.ErrWorkspaceInUse)
+
+func (e *Engine) cancelQueuedRunnerWorkspaceCleanup(ctx context.Context, runID string) error {
+	id := "rt-cleanup-" + safeRunnerPath(runID)
+	status, err := e.repo.ReadRunnerTaskStatus(ctx, id)
+	if err != nil {
+		return err
+	}
+	if status == domain.RunnerTaskQueued {
+		if err := e.repo.CancelRunnerTask(id, time.Now().UTC()); err != nil {
 			return err
 		}
 		// Cancellation may only have requested a stop if the Runner took the
 		// task in the meantime. Wait for that cleanup to settle before use.
-		task, _ = e.repo.RunnerTask(task.ID)
+		status, err = e.repo.ReadRunnerTaskStatus(ctx, id)
+		if err != nil {
+			return err
+		}
 	}
-	if task.Status == domain.RunnerTaskLeased || task.Status == domain.RunnerTaskRunning {
-		return fmt.Errorf("工作区尚在回收，请稍后恢复：%w", repo.ErrWorkspaceInUse)
+	if status == domain.RunnerTaskLeased || status == domain.RunnerTaskRunning {
+		return errRunnerCleanupActive
 	}
 	return nil
+}
+
+// A Runner may still be deleting its checkout after the worker released
+// the checkpoint lease. Wait outside the run lock and workspace lease.
+func (e *Engine) waitForRunnerCleanup(ctx context.Context, runID string) error {
+	wait, cancel := context.WithTimeoutCause(ctx, 5*time.Second, errRunnerCleanupActive)
+	defer cancel()
+	ticker := time.NewTicker(100 * time.Millisecond)
+	defer ticker.Stop()
+	id := "rt-cleanup-" + safeRunnerPath(runID)
+	for {
+		select {
+		case <-wait.Done():
+			return context.Cause(wait)
+		case <-ticker.C:
+		}
+		status, err := e.repo.ReadRunnerTaskStatus(wait, id)
+		if wait.Err() != nil {
+			return context.Cause(wait)
+		}
+		if err != nil {
+			return err
+		}
+		if status != domain.RunnerTaskLeased && status != domain.RunnerTaskRunning {
+			return nil
+		}
+	}
 }
 
 // restoreCheckpointForExecution waits for a concurrent workspace operation at
@@ -634,14 +674,37 @@ func (e *Engine) restoreCheckpointForExecution(ctx context.Context, run domain.R
 // RestoreConversationWorkspaceIfNeeded is called before activation changes a
 // task's status or revision. A generation may reuse its existing workspace lease.
 func (e *Engine) RestoreConversationWorkspaceIfNeeded(ctx context.Context, id string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	run, ok := e.repo.RunState(id)
 	if !ok {
 		return nil // normal activation validation reports the missing run
 	}
+	return e.restoreConversationWorkspace(ctx, run)
+}
+
+func (e *Engine) restoreConversationWorkspace(ctx context.Context, run domain.Run) error {
 	if run.WorkspaceCleanedAt.IsZero() {
 		return nil
 	}
-	return e.restoreCheckpointBeforeExecution(ctx, run)
+	if err := e.restoreCheckpointBeforeExecution(ctx, run); !errors.Is(err, errRunnerCleanupActive) {
+		return err
+	}
+	if err := e.waitForRunnerCleanup(ctx, workspaceRunID(run)); err != nil {
+		return err
+	}
+	// Releasing the admission slot can advance the revision during cleanup.
+	// Recheck the latest snapshot before retrying only workspace preparation.
+	current, ok := e.repo.RunState(run.ID)
+	if !ok || current.Generation != run.Generation || current.Status != run.Status ||
+		workspaceRunID(current) != workspaceRunID(run) || !current.WorkspaceCleanedAt.Equal(run.WorkspaceCleanedAt) {
+		return repo.ErrRunDecisionStale
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	return e.restoreCheckpointBeforeExecution(ctx, current)
 }
 
 func (e *Engine) beginWorkspaceUseAfterCleanup(ctx context.Context, id string) (string, error) {

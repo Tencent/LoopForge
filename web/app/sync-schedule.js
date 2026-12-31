@@ -1088,11 +1088,49 @@ function startScheduleJobPoll(){
     finally{startScheduleJobPoll.checking=false}
   },2000);
 }
+const scheduleRunPreviews=new Set();
+async function confirmScheduleDispatch(job){
+  if(scheduleRunPreviews.has(job.id))return false;
+  scheduleRunPreviews.add(job.id);
+  try{
+    const preview=await api(`/api/schedule-jobs/${encodeURIComponent(job.id)}/preflight`);
+    return await afOpenDialog(modal=>{
+      $('#confirmTitle').textContent=lfT('定时派发预览','Scheduled dispatch preview');
+      const message=$('#confirmMessage');
+      message.textContent=job.name;
+      message.setAttribute('data-i18n-data','');
+      const start=$('#confirmOkBtn'),cancel=$('#confirmCancelBtn');
+      start.className='button primary';
+      start.textContent=lfT('确认运行','Run now');
+      cancel.textContent=lfT('取消','Cancel');
+      setConfirmIcon('info','workflow');
+      const host=document.createElement('section');
+      host.setAttribute('data-workflow-readiness','');
+      host.innerHTML=preview.issues.length
+        ?`<p>${escapeHTML(lfT(`本次最多启动 ${preview.dispatchLimit} 条需求，候选以执行时为准。`,`Starts up to ${preview.dispatchLimit} issues. Candidates are reevaluated when the job runs.`))}</p>
+          <dl>${preview.issues.map(issue=>`<div><dt data-i18n-data>${escapeHTML(issue.issueTitle||issue.issueId)}</dt><dd data-i18n-data>${issue.blocker
+            ?escapeHTML(issue.blocker)
+            :issue.repositories.map(repo=>escapeHTML(`${repo.name} · ${sopRepositoryBranchLabel(repo)}`)).join('<br>')}${(issue.warnings||[]).map(warning=>`<br><small>${escapeHTML(warning)}</small>`).join('')}</dd></div>`).join('')}</dl>`
+        :`<p>${lfT('当前没有可派发的需求。','No eligible issues right now.')}</p>`;
+      modal.querySelector('.confirm-modal-footer').before(host);
+      return {focus:cancel,value:confirmed=>{host.remove();return confirmed}};
+    });
+  }catch(err){
+    toast(err.message,'err');
+    return false;
+  }finally{
+    scheduleRunPreviews.delete(job.id);
+  }
+}
+
 async function runScheduleJob(id,{openAfterRun=false,stayInModal=false}={}){
   const jobs=state.data.scheduleJobs||[];
-  const idx=jobs.findIndex(j=>j.id===id);
+  const job=jobs.find(j=>j.id===id);
+  if(job&&!job.skipDispatch&&!await confirmScheduleDispatch(job))return;
+  const currentJobs=state.data.scheduleJobs||[];
+  const idx=currentJobs.findIndex(j=>j.id===id);
   if(idx>=0){
-    jobs[idx]={...jobs[idx], lastStatus:'running', lastError:'', lastRunAt:new Date().toISOString()};
+    currentJobs[idx]={...currentJobs[idx], lastStatus:'running', lastError:'', lastRunAt:new Date().toISOString()};
     renderScheduleJobs();
   }
   startScheduleJobPoll();

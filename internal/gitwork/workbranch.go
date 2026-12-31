@@ -8,12 +8,47 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
-	"time"
 
 	"agentflow/internal/procwatch"
 )
 
+var ErrBaseBranchMissing = errors.New("remote base branch does not exist")
+
+// CheckRemoteBaseBranch distinguishes an absent head from an inaccessible remote.
+func CheckRemoteBaseBranch(ctx context.Context, remote, branch string) error {
+	if err := ValidateRemoteURL(remote, true); err != nil {
+		return err
+	}
+	workspace, err := os.MkdirTemp("", "loopforge-base-branch-")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(workspace)
+	ref := "refs/heads/" + branch
+	out, err := C(ctx, workspace, "ls-remote", "--heads", "--", remote, ref)
+	if err != nil {
+		return err
+	}
+	for _, line := range strings.Split(out, "\n") {
+		if _, name, ok := strings.Cut(line, "\t"); ok && strings.TrimSpace(name) == ref {
+			return nil
+		}
+	}
+	return ErrBaseBranchMissing
+}
+
 var ErrWorkBranchExists = errors.New("远端已存在分支")
+
+// CheckoutRemoteBase resumes an interrupted checkout from the exact remote head.
+func CheckoutRemoteBase(ctx context.Context, workspace, branch string) error {
+	if err := FetchBranch(ctx, workspace, branch, "--no-tags"); err != nil {
+		return fmt.Errorf("无法获取基线分支 %q: %w", branch, err)
+	}
+	if _, err := C(ctx, workspace, "checkout", "--quiet", "--detach", "refs/remotes/origin/"+branch); err != nil {
+		return fmt.Errorf("无法检出基线分支 %q: %w", branch, err)
+	}
+	return nil
+}
 
 // RequireNewRemoteWorkBranch prevents checkout from attaching a new run to
 // work already published under the requested name.
@@ -163,18 +198,7 @@ func pushWorkBranch(ctx context.Context, workspace, branch, message string, requ
 		// The exact lease additionally rejects a deleted or moved head.
 		pushArgs = []string{"push", "--force-with-lease=refs/heads/" + branch + ":" + expectedRemote, "origin", "HEAD:refs/heads/" + branch}
 	}
-	var pushErr error
-	for attempt := 0; attempt < 3; attempt++ {
-		if attempt > 0 {
-			select {
-			case <-ctx.Done():
-				return "", ctx.Err()
-			case <-time.After(time.Duration(attempt) * 2 * time.Second):
-			}
-		}
-		if _, pushErr = C(ctx, workspace, pushArgs...); pushErr == nil {
-			break
-		}
+	if pushErr := pushBranch(ctx, workspace, workspace, pushArgs); pushErr != nil {
 		message := strings.ToLower(pushErr.Error())
 		if IsNonFastForward(pushErr) || (requireExisting && (strings.Contains(message, "stale info") || strings.Contains(message, "remote rejected"))) {
 			if requireExisting {
@@ -182,8 +206,6 @@ func pushWorkBranch(ctx context.Context, workspace, branch, message string, requ
 			}
 			return "", fmt.Errorf("远程工作分支 %s 有本机没有的提交，拒绝覆盖（请检查是否有人手动推送过该分支）: %w", branch, pushErr)
 		}
-	}
-	if pushErr != nil {
 		return "", fmt.Errorf("push work branch %s: %w", branch, pushErr)
 	}
 	_, _ = C(ctx, workspace, "update-ref", trackingRef, head)

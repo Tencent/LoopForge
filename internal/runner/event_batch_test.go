@@ -102,6 +102,18 @@ func TestEventFlushKeepsMovingAfterOneImpossibleEvent(t *testing.T) {
 	}
 }
 
+func TestRunnerTailStartsAtAFullCharacter(t *testing.T) {
+	b := newEventBatcher(domain.RunnerTask{}, nil)
+	suffix := strings.Repeat("x", resultTailBytes-1)
+	b.add("stdout", "你好"+suffix)
+	if got := b.result(); got != suffix {
+		t.Fatalf("ring kept a partial character at %.3q", got)
+	}
+	if got := b.taskResult("🚀" + suffix); got != suffix {
+		t.Fatal("fallback kept a partial character")
+	}
+}
+
 func TestRunnerTailRetainsExactJoinedSuffix(t *testing.T) {
 	b := newEventBatcher(domain.RunnerTask{}, nil)
 	var old []string

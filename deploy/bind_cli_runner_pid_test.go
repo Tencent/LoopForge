@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"syscall"
@@ -16,12 +17,18 @@ const runnerPIDNoCrontab = "#!/bin/sh\nif [ \"${1:-}\" = -l ]; then echo \"no cr
 
 // runnerProcessAlive reports whether pid is a live, non-zombie process.
 func runnerProcessAlive(pid int) bool {
+	if runtime.GOOS != "linux" {
+		state, err := exec.Command("ps", "-p", strconv.Itoa(pid), "-o", "stat=").Output()
+		status := strings.TrimSpace(string(state))
+		return err == nil && status != "" && !strings.HasPrefix(status, "Z")
+	}
 	state, err := os.ReadFile(fmt.Sprintf("/proc/%d/stat", pid))
 	if err != nil {
 		return false
 	}
-	fields := strings.Fields(string(state))
-	return len(fields) > 2 && fields[2] != "Z"
+	// The comm field can contain spaces and closing parentheses.
+	fields := strings.Fields(string(state)[strings.LastIndexByte(string(state), ')')+1:])
+	return len(fields) > 0 && fields[0] != "Z"
 }
 
 func waitRunnerProcessGone(t *testing.T, pid int, what string) {
@@ -147,6 +154,9 @@ func TestBindCLIRunnerScriptStartedDirectlyRecordsItsOwnPID(t *testing.T) {
 // so uninstall finds and stops it through /proc even though service.pid does
 // not name it.
 func TestBindCLIUninstallStopsARunnerWhoseArgv0IsTheScript(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("finding a runner with no PID file uses Linux /proc")
+	}
 	_, home, env := installBindCLIWithoutSystemd(t, runnerPIDNoCrontab)
 	script := filepath.Join(home, ".agentflow-runner", "run-service.sh")
 

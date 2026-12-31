@@ -20,7 +20,8 @@ function context(currentUser) {
   vm.createContext(ctx);
   for (const name of ['userById', 'userDisplay', 'approverRoleOptions', 'approverUserIds', 'approverRoles', 'approversDesignated',
     'approversText', 'approversAllow', 'waitingNodeId', 'runWriteProjectId', 'runDecisionBlock', 'canDecideRun', 'nodeApprovers',
-    'nodeDecisionBlock', 'nodeApproversHTML', 'runReadOnlyHTML', 'approvalItems', 'approvalQuestionHTML',
+    'nodeDecisionBlock', 'nodeApproversHTML', 'runReadOnlyHTML', 'approvalFailureReason', 'approvalQuestionHTML',
+    'approvalKey', 'runIssueLink', 'approvalWaitingRuns', 'approvalGroups', 'approvalItems',
     'flowApproverCandidates']) vm.runInContext(source(name), ctx);
   return ctx;
 }
@@ -80,7 +81,7 @@ const runs = [assigned, run('mine-open'), run('assigned-to-dev', [3]), run('othe
 for (const [user, ids] of [[1, ['mine-open']], [2, ['assigned', 'run-owner']], [3, ['assigned-to-dev', 'other-open', 'maintainers']]]) {
   const ctx = context({id: user});
   ctx.state.data.runs = runs;
-  assert.deepEqual(ctx.approvalItems().map(r => r.id), ids, `approval items for user ${user}`);
+  assert.deepEqual([...ctx.approvalItems()].map(r => r.id), ids, `approval items for user ${user}`);
 }
 
 assert.deepEqual(owner.flowApproverCandidates().map(u => u.id), [1, 2, 3], 'read-only members are not offered as approvers');

@@ -11,17 +11,19 @@ function source(name) {
 }
 function badgeContext(api) {
   const badge = {hidden: true, textContent: ''};
-  const context = {badge, state: {currentUser: null, data: {runs: []}}, $: sel => sel === '#approvalNavBadge' ? badge : null, scopedRuns: r => r, api};
+  const context = {badge, issueSnapshotIssued: 0, issueSnapshotApplied: 0, approvalSnapshotApplied: 0,
+    state: {currentUser: null, data: {runs: []}}, $: sel => sel === '#approvalNavBadge' ? badge : null, scopedRuns: r => r, api};
   vm.createContext(context);
-  for (const name of ['approvalItems', 'updateApprovalBadge', 'preloadApprovalBadge']) vm.runInContext(source(name), context);
+  for (const name of ['issueSnapshotTicket', 'applyApprovalSnapshot', 'waitingNodeId', 'approvalKey', 'runIssueLink', 'approvalWaitingRuns', 'approvalGroups',
+    'approvalItems', 'updateApprovalBadge', 'preloadApprovalBadge']) vm.runInContext(source(name), context);
   return context;
 }
 const waitingRun = {id: 'r1', status: 'waiting', workflowId: 'wf', nodes: {n: {status: 'waiting_approval'}}};
 async function main() {
   const calls = [];
-  const pending = badgeContext(async (path, opts) => { calls.push([path, opts]); return [waitingRun, {id: 'r2', status: 'running'}]; });
+  const pending = badgeContext(async (path, opts) => { calls.push([path, opts]); return path === '/api/tasks' ? [] : [waitingRun, {id: 'r2', status: 'running'}]; });
   await pending.preloadApprovalBadge();
-  assert.equal(JSON.stringify(calls), JSON.stringify([['/api/runs', {silent: true}]]));
+  assert.equal(JSON.stringify(calls), JSON.stringify([['/api/runs', {silent: true}], ['/api/tasks', {silent: true}]]));
   assert.equal(pending.state.data.runs.length, 2);
   assert.equal(pending.badge.hidden, false);
   assert.equal(pending.badge.textContent, 1);
@@ -32,11 +34,21 @@ async function main() {
   assert.equal(none.badge.hidden, true);
   assert.equal(none.badge.textContent, '');
 
-  const failed = badgeContext(async () => { throw new Error('network down'); });
+  const failed = badgeContext(async path => {
+    if (path === '/api/tasks') throw new Error('network down');
+    return [];
+  });
   failed.state.data.runs = [waitingRun];
   await failed.preloadApprovalBadge();
   assert.equal(failed.badge.hidden, true, 'failed preload leaves the badge untouched');
   assert.equal(failed.state.data.runs[0], waitingRun, 'failed preload keeps existing runs');
+
+  const stale = badgeContext(async () => []);
+  const loading = stale.preloadApprovalBadge();
+  stale.issueSnapshotApplied = stale.issueSnapshotTicket();
+  stale.state.data.runs = [waitingRun];
+  await loading;
+  assert.equal(stale.state.data.runs[0], waitingRun, 'a late preload must not overwrite a newer requirement snapshot');
 
   const metrics = badgeContext(async path => path === '/api/runs' ? [waitingRun] : []);
   Object.assign(metrics, {projectQuery: () => '', renderSOPCatalog: () => {}, toast: m => { throw new Error(m); }});

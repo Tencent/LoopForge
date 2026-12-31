@@ -991,7 +991,15 @@ func (p *piStream) translate(s *ClaudeStream, raw map[string]any) []string {
 			return nil
 		}
 		usage, _ := message["usage"].(map[string]any)
-		s.AddUsage(int64Value(usage["input"]), int64Value(usage["output"]), int64Value(usage["cacheRead"]), int64Value(usage["cacheWrite"]), int64Value(usage["reasoning"]))
+		input, output := int64Value(usage["input"]), int64Value(usage["output"])
+		read, write := int64Value(usage["cacheRead"]), int64Value(usage["cacheWrite"])
+		s.AddUsage(input, output, read, write, int64Value(usage["reasoning"]))
+		// Pi reports uncached input separately. Older messages may omit the total.
+		total := int64Value(usage["totalTokens"])
+		if total <= 0 {
+			total = input + output + read + write
+		}
+		s.usage["total_tokens"] += total
 		if stringValue(message["stopReason"]) == "error" {
 			p.failure = stringValue(message["errorMessage"])
 		}
@@ -1115,6 +1123,9 @@ func (d *dshStream) translate(s *ClaudeStream, raw map[string]any) []string {
 	case "error":
 		d.failure = errorText(raw)
 	case "final":
+		if s.Finished() {
+			return nil
+		}
 		if session := stringValue(raw["sessionId"]); session != "" {
 			s.SessionID = session
 		}
@@ -1128,7 +1139,12 @@ func (d *dshStream) translate(s *ClaudeStream, raw map[string]any) []string {
 			}
 			out = append(out, s.Text(held)...)
 		}
-		if failed && text == "" {
+		if failed {
+			// A failed final can repeat the last assistant message or carry
+			// progress that has not yet streamed. Keep prose out of errors.
+			if text != "" && text != s.LastText && text != d.failure {
+				out = append(out, s.Text(text)...)
+			}
 			if text = d.failure; text == "" {
 				text = "DeepSeek Harness 运行结束：" + stringValue(reason["kind"])
 			}

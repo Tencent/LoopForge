@@ -612,6 +612,17 @@ func (r *RunnersRepo) RunnerTask(id string) (domain.RunnerTask, bool) {
 	return runnerTaskFromRow(row), true
 }
 
+// ReadRunnerTaskStatus lets workspace activation poll a cleanup without
+// loading its payload or treating a failed read as a missing task.
+func (r *RunnersRepo) ReadRunnerTaskStatus(ctx context.Context, id string) (string, error) {
+	var row runnerTaskRow
+	err := r.DB.WithContext(ctx).Select("status").Where("id = ?", id).Take(&row).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return "", nil
+	}
+	return row.Status, err
+}
+
 // RunnerTaskControl reads only the lease and state polled by active runners.
 // Prompt, invocation, results and artifact bodies are not needed by this API.
 func (r *RunnersRepo) RunnerTaskControl(id string) (domain.RunnerTask, bool) {

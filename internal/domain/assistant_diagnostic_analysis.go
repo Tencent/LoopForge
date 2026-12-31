@@ -3,6 +3,7 @@ package domain
 import (
 	"agentflow/internal/locale"
 	"fmt"
+	"slices"
 	"strings"
 )
 
@@ -48,6 +49,13 @@ func AnalyzeAssistantDiagnostics(d *AssistantDiagnostics, languages ...locale.La
 				traceIDs[attempt.FirstError.TraceID] = true
 			}
 			a.Evidence = append(a.Evidence, fmt.Sprintf(lang.Text("调用 %s 首次捕获异常事件：%s", "First captured error event in attempt %s: %s"), attempt.ID, desc))
+		}
+		// Older exports only have stderr for this rejection. Earlier
+		// attempts may have recovered before the final one failed.
+		if d.Status == "failed" && i == len(d.Attempts)-1 && attempt.Status == "failed" &&
+			attempt.FirstError == nil && slices.ContainsFunc(attempt.FirstStderr, attempt.IsDSHInvalidRequest) {
+			a.Outcome = "failure_observed"
+			a.Evidence = append(a.Evidence, lang.Text("dsh 首批 stderr 记录到模型服务拒绝请求（HTTP 400，INVALID_REQUEST）", "Initial dsh stderr recorded a rejected provider request (HTTP 400, INVALID_REQUEST)."))
 		}
 		if p := attempt.Process; p != nil {
 			if p.State == "start_failed" {
@@ -186,4 +194,15 @@ func appendUniqueDiagnostic(items []string, value string) []string {
 		}
 	}
 	return append(items, value)
+}
+
+// IsDSHInvalidRequest recognizes an explicit provider rejection in dsh stderr.
+// Version banners, durations and unrelated warnings do not establish a cause.
+func (a *AssistantCLIAttempt) IsDSHInvalidRequest(line string) bool {
+	if a.Engine != "dsh" {
+		return false
+	}
+	line = strings.ToLower(strings.TrimSpace(line))
+	return strings.HasPrefix(line, "400 invalid_request:") ||
+		(strings.HasPrefix(line, "dsh: invalid_request:") && strings.Contains(line, "api error (400)"))
 }
