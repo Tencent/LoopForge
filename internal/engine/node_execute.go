@@ -458,7 +458,7 @@ func (e *Engine) bindDockerWorkspace(ctx context.Context, runID, nodeID string, 
 			Message:    fmt.Sprintf("首次运行：正在构建沙箱镜像（%s），通常需要数分钟，完成后才会开始执行", dockerImageBuildLabel(snap)),
 			Attributes: map[string]any{"dockerfileId": dockerfileID(snap)},
 		})
-		e.flushAllObservations()
+		e.flushRunObservations(runID)
 	}
 	started := time.Now()
 	if sb.activeExecutions.Load() == 0 {
@@ -477,7 +477,7 @@ func (e *Engine) bindDockerWorkspace(ctx context.Context, runID, nodeID string, 
 			Message:    fmt.Sprintf("沙箱镜像已就绪，耗时 %s", formatElapsedCN(time.Since(started))),
 			Attributes: map[string]any{"durationMs": time.Since(started).Milliseconds(), "dockerfileId": dockerfileID(snap)},
 		})
-		e.flushAllObservations()
+		e.flushRunObservations(runID)
 	}
 	return nil
 }
@@ -1311,7 +1311,7 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 						_ = clearGateResult(sb.Workspace(), submitPath)
 					}
 				}
-				e.flushAllObservations()
+				e.flushRunObservations(runID)
 				resumable, _ := e.repo.RunProgress(runID)
 				sessionID := ""
 				if nr := resumable.Nodes[node.ID]; nr != nil {

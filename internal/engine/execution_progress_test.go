@@ -61,6 +61,9 @@ func TestExecutionProgressBatch(t *testing.T) {
 		t.Fatalf("per-event lookup: %v", reads)
 	}
 	e.flushAllObservations()
+	if reads["run_events"] != 0 || reads["run_artifacts"] != 0 || writes["run_nodes"] != 1 {
+		t.Fatalf("observation flush touched unrelated history or nodes: reads %v, writes %v", reads, writes)
+	}
 	if reads["tasks"] != 1 || reads["run_logs"] != 0 || reads["run_telemetry"] != 0 || writes["run_logs"] != 3 || writes["run_telemetry"] != 3 {
 		t.Fatalf("reads %v, writes %v", reads, writes)
 	}
@@ -178,5 +181,37 @@ func TestExecutionProgressConcurrentBurstAndSubscription(t *testing.T) {
 		}
 	case <-time.After(time.Second):
 		t.Fatal("no subscription update")
+	}
+}
+
+func TestObservationReadFailureRestoresFrozenBatch(t *testing.T) {
+	t.Parallel()
+	e, s, r := observationEngine(t)
+	r.Events = []domain.RunEvent{{ID: "history", Type: "run.started", Message: "keep"}}
+	if err := s.PutRun(r); err != nil {
+		t.Fatal(err)
+	}
+	a := e.executionSink(r.ID, "a", r.Generation, 2)
+	b := e.executionSink(r.ID, "b", r.Generation, 1)
+	first := true
+	if err := s.DB.Callback().Query().Before("gorm:query").Register("test:fail-node-read", func(tx *gorm.DB) {
+		if first && tx.Statement.Table == "run_nodes" {
+			first = false
+			b(domain.TelemetryEvent{Category: "process", Name: "process.stdout", Message: "two"})
+			tx.AddError(fmt.Errorf("read failed"))
+		}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	a(domain.TelemetryEvent{Category: "process", Name: "process.stdout", Message: "one"})
+	e.flushRunObservations(r.ID)
+	if first || e.obsLoad[r.ID].count != 2 {
+		t.Fatal("lost pending data on a failed read")
+	}
+	e.flushRunObservations(r.ID)
+	got, ok := s.Run(r.ID)
+	if !ok || len(got.Logs) != 2 || got.Logs[0].Body != "one" || got.Logs[1].Body != "two" ||
+		got.Logs[1].Context.SandboxID != "two" || len(got.Events) != 1 || got.Events[0].Message != "keep" {
+		t.Fatal("flush lost history or changed batch order")
 	}
 }

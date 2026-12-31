@@ -29,6 +29,7 @@ func (e *Engine) observe(runID, nodeID string, observation domain.TelemetryEvent
 
 func (e *Engine) IngestOTLPTraces(events []domain.TelemetryEvent) int {
 	accepted := 0
+	touched := make(map[string]struct{})
 	for _, event := range events {
 		runID := strings.TrimSpace(event.RunID)
 		if runID == "" {
@@ -49,9 +50,12 @@ func (e *Engine) IngestOTLPTraces(events []domain.TelemetryEvent) int {
 			event.Provider, event.Source.Provider = node.Provider, node.Provider
 		}
 		e.observe(runID, nodeID, event)
+		touched[runID] = struct{}{}
 		accepted++
 	}
-	e.flushAllObservations()
+	for id := range touched {
+		e.flushRunObservations(id)
+	}
 	return accepted
 }
 
@@ -83,7 +87,7 @@ func (e *Engine) IngestWorkerEnvelope(runID string, envelope domain.WorkerEnvelo
 			}
 		}
 		e.observe(runID, nodeID, *envelope.Observation)
-		e.flushAllObservations()
+		e.flushRunObservations(runID)
 		return nil
 	case "log":
 		if envelope.Log == nil {
