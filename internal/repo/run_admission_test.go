@@ -931,3 +931,28 @@ func checkConversationWorkspaces(t *testing.T, s *Store, project, prefix string)
 	}
 	return ids
 }
+
+func TestQueuedRunKeepsStartedEventForRetry(t *testing.T) {
+	s, err := OpenTest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(s.Close)
+	for i := range ProjectRunLimit {
+		if err := s.PutRun(admissionRun(fmt.Sprintf("holder-%d", i), "proj")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	run := admissionRun("fresh", "proj")
+	run.Events = []domain.RunEvent{{ID: "start", Type: "run.started", Message: "started"}}
+	if err := s.PutRun(run); err != nil {
+		t.Fatal(err)
+	}
+	saved, ok := s.RunState(run.ID)
+	if !ok || saved.Status != "queued" || len(saved.Events) != 1 || saved.Events[0].Type != "run.queued" {
+		t.Fatal("the queued snapshot must contain the queue event")
+	}
+	if run.Events[0].Type != "run.started" || run.Events[0].Message != "started" {
+		t.Fatal("admission modified the snapshot used by a deadlock retry")
+	}
+}

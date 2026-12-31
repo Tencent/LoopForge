@@ -426,10 +426,15 @@ func (r *RunsRepo) prepareRunAdmission(tx *gorm.DB, run *domain.Run, current run
 	}
 	if queued {
 		markRunQueued(run, time.Now().UTC())
-		for i := range run.Events {
-			if run.Events[i].Type == "run.started" && !exists {
-				run.Events[i].Type = "run.queued"
-				run.Events[i].Message = queuedMessage(key)
+		if !exists && len(run.Events) > 0 {
+			// A rollback may retry the original run after a slot becomes free.
+			// Do not relabel the caller's start event on an uncommitted attempt.
+			run.Events = append([]domain.RunEvent(nil), run.Events...)
+			for i := range run.Events {
+				if run.Events[i].Type == "run.started" {
+					run.Events[i].Type = "run.queued"
+					run.Events[i].Message = queuedMessage(key)
+				}
 			}
 		}
 	}
