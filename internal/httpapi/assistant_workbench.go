@@ -435,14 +435,9 @@ func (h *assistantHandlers) buildWorkbenchContext(c *gin.Context, req *assistant
 		}
 		context.WriteString(req.language.Text("继续同一角色的工作时，优先用当前 CLI 支持的方式复用已有子 Agent 的上下文。任务无关、需要并行、用户要求新开或复用失败时，派发新的子 Agent。\n", "For follow-up work by the same role, reuse the existing subagent's context when the CLI supports it. Start a new subagent for unrelated or parallel work, when requested, or when reuse fails.\n"))
 	}
-	hasSOP := false
-	for _, wf := range h.repo.Workflows() {
-		if req.ProjectID != "" && wf.ProjectID == req.ProjectID {
-			hasSOP = true
-			break
-		}
-	}
-	context.WriteString(delegationContext(req, prefs, normalizeAssistantApprovalMode(req.ApprovalMode), hasSOP))
+	mode := normalizeAssistantApprovalMode(req.ApprovalMode)
+	hasSOP := mode != AssistantApprovalAuto && h.repo.HasProjectWorkflow(req.ProjectID)
+	context.WriteString(delegationContext(req, prefs, mode, hasSOP))
 	context.WriteString(assistantInstructionsContext(prefs, req.language))
 	var boundSkills []domain.SkillDefinition
 	for _, id := range prefs.Skills {
