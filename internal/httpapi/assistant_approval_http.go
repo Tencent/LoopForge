@@ -26,6 +26,9 @@ import (
 // even when they are non-public (for example an internal model gateway).
 const approvalEgressAllowCIDRsEnv = "AGENTFLOW_APPROVAL_EGRESS_ALLOW_CIDRS"
 
+// assistantApprovalMaxResponseBytes caps the approval HTTP review response body.
+const assistantApprovalMaxResponseBytes = 512 << 10
+
 var approvalNonPublicPrefixes = []netip.Prefix{
 	netip.MustParsePrefix("0.0.0.0/8"),
 	netip.MustParsePrefix("100::/64"),
@@ -514,13 +517,13 @@ func postApprovalHTTP(ctx context.Context, client *http.Client, target approvalH
 			resp.Body.Close()
 			return nil, resp.StatusCode, errApprovalPolicyBlocked{msg: fmt.Sprintf("审查接口返回重定向 HTTP %d，已拒绝跟随跳转", resp.StatusCode)}
 		}
-		raw, readErr := io.ReadAll(io.LimitReader(resp.Body, 512<<10+1))
+		raw, readErr := io.ReadAll(io.LimitReader(resp.Body, assistantApprovalMaxResponseBytes+1))
 		resp.Body.Close()
 		if readErr != nil {
 			return nil, resp.StatusCode, readErr
 		}
-		if len(raw) > 512<<10 {
-			return nil, resp.StatusCode, fmt.Errorf("审查接口响应超过 %d KB 上限", 512)
+		if len(raw) > assistantApprovalMaxResponseBytes {
+			return nil, resp.StatusCode, fmt.Errorf("审查接口响应超过 %d KB 上限", assistantApprovalMaxResponseBytes>>10)
 		}
 		if resp.StatusCode >= 200 && resp.StatusCode < 300 {
 			return raw, resp.StatusCode, nil

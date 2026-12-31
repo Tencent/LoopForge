@@ -169,6 +169,9 @@ func approvalReviewInput(req assistantRequest, user domain.User) assistantApprov
 	input.Truncated = start > 0
 	for _, message := range actorMessages[start:] {
 		trimmed := strings.TrimSpace(message.Content)
+		if trimmed == "" {
+			continue
+		}
 		content := truncateRunes(trimmed, assistantApprovalMaxMessageRunes)
 		input.Truncated = input.Truncated || utf8.RuneCountInString(trimmed) > assistantApprovalMaxMessageRunes
 		authorID := message.AuthorID
@@ -298,9 +301,16 @@ func (h *assistantHandlers) approvalReviewPreferences(userID int64) domain.Assis
 // messages, tool arguments, rationale text, credentials or URLs. It is the
 // audit trail for why an operation proceeded, was denied, or stayed blocked.
 func logApprovalReviewDecision(ctx context.Context, req assistantRequest, user domain.User, tool string, result assistantApprovalReview) {
+	logApprovalDecision(req.SessionID, req.RunID, user.ID, approvalActionSourceFrom(ctx), tool, result)
+}
+
+// logApprovalDecision writes the audit envelope shared by AI review and
+// built-in rule denials. It must never include messages, arguments, rationale
+// text, credentials or URLs.
+func logApprovalDecision(sessionID, runID string, actorID int64, source approvalActionSource, tool string, result assistantApprovalReview) {
 	tool = truncateRunes(strings.TrimSpace(tool), 120)
 	log.Printf("assistant approval review session=%q run=%q actor=%d source=%s tool=%q model=%q outcome=%s risk=%s authorization=%s",
-		req.SessionID, req.RunID, user.ID, approvalActionSourceFrom(ctx), tool, result.Model, result.Outcome, result.RiskLevel, result.UserAuthorization)
+		sessionID, runID, actorID, source, tool, result.Model, result.Outcome, result.RiskLevel, result.UserAuthorization)
 }
 
 func (h *assistantHandlers) approvalReviewer(req assistantRequest, user domain.User, notify func(assistantStreamEvent)) assistantApprovalReviewer {

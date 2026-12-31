@@ -149,7 +149,7 @@ func TestPrepareMCPServersDropsMissingCredentialWhenOptional(t *testing.T) {
 	if err != nil {
 		t.Fatalf("PrepareMCPServers: %v", err)
 	}
-	if len(warnings) != 1 || !strings.Contains(warnings[0], "needs-cred") {
+	if len(warnings) != 1 || !strings.Contains(warnings[0], "无法绑定凭证，已跳过") || !strings.Contains(warnings[0], "needs-cred") {
 		t.Fatalf("warnings = %v, want one naming needs-cred", warnings)
 	}
 	if len(out.MCPServers) != 1 || out.MCPServers[0].Name != "has-cred" {
@@ -228,14 +228,43 @@ func TestBindCredentialMCPHeadersRequiresAllowedHost(t *testing.T) {
 		t.Fatal("wildcard must not match its own root host")
 	}
 	t.Setenv(CredentialMCPHostsEnv, "corp-gateway=gateway.example")
-	server.URL = "http://gateway.example/mcp"
+	server.URL = "https://gateway.example/mcp"
 	assets.MCPServers = []domain.MCPServerDefinition{server}
 	if _, _, err := BindCredentialMCPHeaders(assets, extra, true); err != nil {
-		t.Fatalf("allowed http host should bind: %v", err)
+		t.Fatalf("allowed https host should bind: %v", err)
 	}
-	server.URL = "ftp://gateway.example/mcp"
-	assets.MCPServers = []domain.MCPServerDefinition{server}
+	for _, raw := range []string{"http://gateway.example/mcp", "ftp://gateway.example/mcp"} {
+		server.URL = raw
+		assets.MCPServers = []domain.MCPServerDefinition{server}
+		if _, _, err := BindCredentialMCPHeaders(assets, extra, true); err == nil {
+			t.Fatalf("non-https URL must be rejected: %s", raw)
+		}
+	}
+}
+
+func TestBindCredentialMCPHeadersDropsDisallowedHostWhenOptional(t *testing.T) {
+	assets := domain.AgentAssetBundle{MCPServers: []domain.MCPServerDefinition{
+		credentialServer("gateway", "corp-gateway", nil), // https://gateway.example, not allowed below
+		credentialServer("has-cred", "corp-gateway", nil),
+	}}
+	assets.MCPServers[1].URL = "https://has-cred.example"
+	t.Setenv(CredentialMCPHostsEnv, "corp-gateway=has-cred.example")
+	extra := map[string]string{"corp-gateway": "tok-policy"}
+
+	out, dropped, err := BindCredentialMCPHeaders(assets, extra, false)
+	if err != nil {
+		t.Fatalf("optional binding must not fail: %v", err)
+	}
+	if len(dropped) != 1 || dropped[0] != "gateway" {
+		t.Fatalf("dropped = %v, want [gateway]", dropped)
+	}
+	if len(out.MCPServers) != 1 || out.MCPServers[0].Name != "has-cred" {
+		t.Fatalf("surviving servers = %+v", out.MCPServers)
+	}
+	if got := out.MCPServers[0].Headers["Authorization"]; got != "Bearer tok-policy" {
+		t.Fatalf("has-cred Authorization: got %q", got)
+	}
 	if _, _, err := BindCredentialMCPHeaders(assets, extra, true); err == nil {
-		t.Fatal("non-http URL must be rejected")
+		t.Fatal("disallowed host must fail when required")
 	}
 }

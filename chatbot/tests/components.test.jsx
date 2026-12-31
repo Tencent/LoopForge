@@ -46,6 +46,7 @@ vi.mock("../src/presentation.js", async (original) => ({
   exportPresentation: vi.fn(async () => {}),
 }));
 
+import ActivityTrace from "../src/ActivityTrace.jsx";
 import ArtifactPanel from "../src/ArtifactPanel.jsx";
 import IssueContext from "../src/IssueContext.jsx";
 import {
@@ -105,6 +106,19 @@ const run = {
 };
 
 describe("content and panels", () => {
+  test("renders live status detail in the execution step target", () => {
+    const detail = "正在连接模型服务";
+    render(
+      <ActivityTrace
+        live
+        startedAt="2026-01-01T00:00:00Z"
+        steps={[{ kind: "status", text: "准备中", detail }]}
+      />,
+    );
+    const target = document.querySelector(".execution-step-target");
+    expect(target).toHaveTextContent(detail);
+    expect(target).toHaveAttribute("title", detail);
+  });
   const indentedCode = "    first()\n    second()";
 
   test.each([

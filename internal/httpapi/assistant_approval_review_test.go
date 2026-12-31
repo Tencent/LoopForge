@@ -1,9 +1,11 @@
 package httpapi
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
+	"log"
 	"net/http"
 	"os"
 	"reflect"
@@ -314,6 +316,41 @@ func TestAssistantApprovalFastPathSavesTokens(t *testing.T) {
 	}
 }
 
+func TestAssistantApprovalFastPathNegationAndWordBoundaries(t *testing.T) {
+	h := &assistantHandlers{}
+	platformCtx := withApprovalActionSource(context.Background(), approvalSourceBuiltinPlatform)
+	user := domain.User{ID: 1}
+	args := map[string]any{"path": map[string]any{"id": "i1"}, "body": map[string]any{"body": "progress update"}}
+	fast := func(message string) bool {
+		input := assistantApprovalInput{Messages: []assistantApprovalMessage{{Role: "user", AuthorID: 1, Content: message}}}
+		_, ok := h.evaluateApprovalFastPath(platformCtx, user, "issues_comments_add", args, input)
+		return ok
+	}
+	for _, msg := range []string{
+		"取消评论 i1", "停止评论 i1", "不许评论 i1", "撤回评论 i1",
+		"别评论 i1", "请别评论 i1", "先别评论 i1", "千万别评论 i1",
+		"拒绝评论 i1", "终止评论 i1", "放弃评论 i1",
+		"please do not comment i1", "don't reply i1", "never cancel i1", "stop comment i1",
+	} {
+		if fast(msg) {
+			t.Fatalf("negated message must go through AI review: %q", msg)
+		}
+	}
+	for _, msg := range []string{
+		"请评论 i1", "特别评论 i1", "区别 i1 并评论", "note i1", "comment i1",
+	} {
+		if !fast(msg) {
+			t.Fatalf("non-negated message should stay on fast path: %q", msg)
+		}
+	}
+	if approvalCommentIntentPresent("notebook i1") {
+		t.Fatal("note must not match inside notebook")
+	}
+	if approvalCommentNegated("note the notebook i1") {
+		t.Fatal("english negation must respect word boundaries")
+	}
+}
+
 func TestAssistantApprovalDenialDedupAndCircuitBreaker(t *testing.T) {
 	llmCalls := 0
 	returnErr := false
@@ -382,6 +419,42 @@ func TestAssistantApprovalDenialDedupAndCircuitBreaker(t *testing.T) {
 	tripped := review(platformCtx, "rules_save", "保存", map[string]any{"body": map[string]any{"id": "r4"}})
 	if tripped.allows() || tripped.Model != assistantApprovalPolicyModel || llmCalls != assistantApprovalMaxConsecutiveDenies {
 		t.Fatalf("circuit breaker failed (fast-path may have reset count): calls=%d tripped=%+v", llmCalls, tripped)
+	}
+}
+
+func TestAssistantApprovalWarningDenyLogsAuditDecision(t *testing.T) {
+	st, err := repo.OpenTest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { st.Close() })
+	h := &assistantHandlers{deps: &deps{repo: st}}
+
+	var buf bytes.Buffer
+	prev := log.Writer()
+	prevFlags := log.Flags()
+	log.SetOutput(&buf)
+	log.SetFlags(0)
+	defer func() {
+		log.SetOutput(prev)
+		log.SetFlags(prevFlags)
+	}()
+
+	out := h.resolveAssistantDrafts(context.Background(), domain.User{ID: 3}, "p",
+		[]assistantDraft{{Tool: "agents_delete", Path: map[string]any{"id": "ghost"}}}, AssistantApprovalAssisted)
+	if len(out) != 1 || out[0].Review == nil || out[0].Review.Outcome != "deny" {
+		t.Fatalf("expected warning deny receipt: %#v", out)
+	}
+	line := buf.String()
+	for _, want := range []string{`actor=3`, `source=builtin_platform`, `tool="agents_delete"`, `model="rule"`, `outcome=deny`} {
+		if !strings.Contains(line, want) {
+			t.Fatalf("audit log missing %q: %q", want, line)
+		}
+	}
+	for _, leak := range []string{"ghost", "缺少", "消息", "http://", "https://"} {
+		if strings.Contains(line, leak) {
+			t.Fatalf("audit log leaked %q: %q", leak, line)
+		}
 	}
 }
 

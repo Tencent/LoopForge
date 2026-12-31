@@ -31,27 +31,31 @@ var nativeExternalWrites = []struct {
 
 // nativeScriptCommand matches interpreter invocations and script paths at a
 // command position: start of a line or after &&, ||, ;, |, newline or '('.
-// Leading VAR=val assignments are skipped. The label is deliberately generic
-// because the command can do anything once it is interpreted.
-var nativeScriptCommand = regexp.MustCompile(`(?m)(?:^|&&|\|\||[;|&(\n\x60])[ \t]*(?:[A-Za-z_][A-Za-z0-9_]*=(?:"[^"]*"|'[^']*'|[^\s;|&()]*)[ \t]+)*(?:\.|(?:\./[^\s;|&()]*|[^\s;|&()]*\.(?:sh|py|js|ts|rb|pl)|(?:[^\s;|&()]*/)?(?i:sh|bash|zsh|python(?:\d+(?:\.\d+)?)?|node|ruby|perl|make|npm|yarn|pnpm|npx|bun|bunx|deno|tsx|ts-node|php|php\d+|lua|luajit|julia|rscript|pwsh|powershell|osascript|busybox|source|eval|go|docker|kubectl|sudo|doas|env|nohup|timeout|xargs|nice|command|exec|watch)))(?:[\s;|&)\x60]|$)`)
+// Leading VAR=val assignments are skipped. Script paths are either `.`,
+// `./...`, a recognized script extension, or a command-position token
+// containing `/` (for example `scripts/deploy`, `bin/run`,
+// `/opt/scripts/deploy`). The label is deliberately generic because the
+// command can do anything once it is interpreted.
+const (
+	// Command boundary: start of line or shell separators/operators.
+	nativeScriptCommandBoundary = `(?:^|&&|\|\||[;|&(\n\x60])`
+	// Leading VAR=val assignments before the actual command.
+	nativeScriptVarAssignments = `(?:[A-Za-z_][A-Za-z0-9_]*=(?:"[^"]*"|'[^']*'|[^\s;|&()]*)[ \t]+)*`
+	// Script paths: `.`, `./...`, known extensions, or any token with `/`.
+	nativeScriptScriptPaths = `(?:\.|\./[^\s;|&()]*|[^\s;|&()]*\.(?:sh|py|js|ts|rb|pl)|[^\s;|&()]*/[^\s;|&()]+)`
+	// Interpreter names, optionally prefixed by a path.
+	nativeScriptInterpreters = `(?:[^\s;|&()]*/)?(?i:sh|bash|zsh|python(?:\d+(?:\.\d+)?)?|node|ruby|perl|make|npm|yarn|pnpm|npx|bun|bunx|deno|tsx|ts-node|php|php\d+|lua|luajit|julia|rscript|pwsh|powershell|osascript|busybox|source|eval|go|docker|kubectl|sudo|doas|env|nohup|timeout|xargs|nice|command|exec|watch)`
+	// End boundary: whitespace, shell separators, `)` or backtick.
+	nativeScriptCommandEnd = `(?:[\s;|&)\x60]|$)`
+)
+
+var nativeScriptCommand = regexp.MustCompile(`(?m)` + nativeScriptCommandBoundary + `[ \t]*` + nativeScriptVarAssignments + `(?:` + nativeScriptScriptPaths + `|` + nativeScriptInterpreters + `)` + nativeScriptCommandEnd)
 
 // nativeExternalWrite reports whether a native tool call runs a command that
 // writes outside the sandbox, and names the kind of write. Any tool counts
 // when its input carries a command, so CLI-specific tool names do not matter.
 func nativeExternalWrite(input json.RawMessage) (string, bool) {
-	text := nativeExternalCommandText(input)
-	if text == "" {
-		return "", false
-	}
-	for _, rule := range nativeExternalWrites {
-		if rule.re.MatchString(text) {
-			return rule.label, true
-		}
-	}
-	if nativeScriptCommand.MatchString(text) {
-		return "工作区命令（脚本/解释器）", true
-	}
-	return "", false
+	return matchNativeExternalText(input, true)
 }
 
 // nativeExplicitExternalWrite checks only the named external-write patterns
@@ -60,10 +64,24 @@ func nativeExternalWrite(input json.RawMessage) (string, bool) {
 // interpreters (for example `npm run dev`); its sandbox is the boundary, while
 // the pattern check still keeps obvious pushes and API writes out.
 func nativeExplicitExternalWrite(input json.RawMessage) (string, bool) {
+	return matchNativeExternalText(input, false)
+}
+
+func matchNativeExternalText(input json.RawMessage, includeScripts bool) (string, bool) {
 	text := nativeExternalCommandText(input)
 	if text == "" {
 		return "", false
 	}
+	if label, ok := matchNativeExternalPatterns(text); ok {
+		return label, true
+	}
+	if includeScripts && nativeScriptCommand.MatchString(text) {
+		return "工作区命令（脚本/解释器）", true
+	}
+	return "", false
+}
+
+func matchNativeExternalPatterns(text string) (string, bool) {
 	for _, rule := range nativeExternalWrites {
 		if rule.re.MatchString(text) {
 			return rule.label, true

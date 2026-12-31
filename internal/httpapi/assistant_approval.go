@@ -91,6 +91,7 @@ func (h *assistantHandlers) resolveAssistantDrafts(ctx context.Context, user dom
 					Model:             assistantApprovalRuleModel,
 					Rationale:         truncateRunes(strings.Join(draft.Warnings, "；"), 120),
 				}
+				logApprovalDecision("", "", user.ID, approvalSourceBuiltinPlatform, draft.Tool, *draft.Review)
 				draft.Decision = domain.AssistantDraftRejected
 				out = append(out, draft)
 				continue

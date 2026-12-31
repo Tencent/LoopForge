@@ -60,7 +60,7 @@ func credentialMCPAllowedHost(kind, rawURL string, policy map[string][]string) (
 		return "", false
 	}
 	parsed, err := url.Parse(strings.TrimSpace(rawURL))
-	if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") {
+	if err != nil || parsed.Scheme != "https" {
 		return "", false
 	}
 	host := strings.ToLower(strings.TrimSuffix(parsed.Hostname(), "."))
@@ -121,7 +121,11 @@ func BindCredentialMCPHeaders(assets domain.AgentAssetBundle, extra map[string]s
 			continue
 		}
 		if host, allowed := credentialMCPAllowedHost(kind, server.URL, hostPolicy); !allowed {
-			return out, nil, fmt.Errorf("MCP %s requires the saved credential %q, but its host %q is not allowed by %s", server.Name, kind, host, CredentialMCPHostsEnv)
+			if required {
+				return out, nil, fmt.Errorf("MCP %s requires the saved credential %q, but its host %q is not allowed by %s", server.Name, kind, host, CredentialMCPHostsEnv)
+			}
+			dropped = append(dropped, server.Name)
+			continue
 		}
 		server.Headers = cloneHeaders(server.Headers)
 		for key := range server.Headers {

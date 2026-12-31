@@ -71,6 +71,32 @@ func TestApprovalReviewInputWhitespaceNotMarkedTruncated(t *testing.T) {
 	}
 }
 
+func TestApprovalReviewInputSkipsBlankUserMessages(t *testing.T) {
+	input := approvalReviewInput(assistantRequest{Messages: []assistantMessage{
+		{Role: "user", AuthorID: 7, Content: "请评论 i1"},
+		{Role: "user", AuthorID: 7, Content: "  \n\t "},
+	}}, domain.User{ID: 7})
+	if len(input.Messages) != 1 || input.Messages[0].Content != "请评论 i1" {
+		t.Fatalf("blank message must not occupy the latest slot: %+v", input.Messages)
+	}
+	fitted, ok := fitApprovalReviewBudget(assistantApprovalInput{
+		Tool: "issues_comments_add",
+		Messages: []assistantApprovalMessage{
+			{Role: "user", AuthorID: 7, Content: "请评论 i1"},
+			{Role: "user", AuthorID: 7, Content: strings.Repeat("x", assistantApprovalMaxPayloadBytes)},
+		},
+	}, assistantApprovalMaxPayloadBytes)
+	if ok {
+		t.Fatalf("oversized last message should fail closed: %+v", fitted)
+	}
+	allBlank := approvalReviewInput(assistantRequest{Messages: []assistantMessage{
+		{Role: "user", AuthorID: 7, Content: " \n "},
+	}}, domain.User{ID: 7})
+	if len(allBlank.Messages) != 0 {
+		t.Fatalf("all-blank messages should be skipped: %+v", allBlank.Messages)
+	}
+}
+
 func TestApprovalReviewInputExcludesOtherUsersAndAssistantAndRedacts(t *testing.T) {
 	user := domain.User{ID: 10, CodeBuddyAPIKey: "private-test-key"}
 	// In multi-participant threads, AuthorID==0 user messages are treated as

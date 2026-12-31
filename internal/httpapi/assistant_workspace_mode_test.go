@@ -547,6 +547,11 @@ func TestNativeExternalWriteClassifier(t *testing.T) {
 		`{"command":"env FOO=1 npx tsx script.ts"}`:                       "工作区命令（脚本/解释器）",
 		"{\"command\":\"echo `python3 script.py`\"}":                      "工作区命令（脚本/解释器）",
 		`{"command":"source ./env.sh"}`:                                   "工作区命令（脚本/解释器）",
+		`{"command":"scripts/deploy --prod"}`:                             "工作区命令（脚本/解释器）",
+		`{"command":"bin/run"}`:                                           "工作区命令（脚本/解释器）",
+		`{"command":"/opt/scripts/deploy"}`:                               "工作区命令（脚本/解释器）",
+		`{"command":"git status"}`:                                        "",
+		`{"command":"echo foo/bar"}`:                                      "",
 		`{"path":"notes.md","content":"git push origin main"}`:            "",
 		`{"path":"notes.md","content":"python script.py"}`:                "",
 	} {
