@@ -22,12 +22,32 @@ function closeIssueDrawer(){
   const d=$('#issueDetailDrawer');if(d){d.classList.remove('open');d.setAttribute('aria-hidden','true')}
   if(running)toast('澄清继续在后台进行');
 }
+function reconcileIssueDetail(issue){
+  const rows=state.data.issues||[],index=rows.findIndex(row=>row.id===issue.id);
+  if(index<0)return issue;
+  const local=rows[index];
+  // Only the same revision can carry optimistic edits. Permissions and the
+  // full audit trail come from detail, even when updatedAt has not changed.
+  if(local.updatedAt&&local.updatedAt===issue.updatedAt){
+    const {deletionAllowed,deletionRequiresForce,deletionBlock,closureAllowed,operations}=issue;
+    Object.assign(local,{deletionAllowed,deletionRequiresForce,deletionBlock,closureAllowed,operations});
+    return {...issue,...local};
+  }
+  // A newer local save or list response may have overtaken this request.
+  if(Date.parse(local.updatedAt)>Date.parse(issue.updatedAt))return {...local};
+  // Replacing the row also clears omitted fields such as closeSource on reopen.
+  rows[index]={...issue};
+  invalidateIssueSnapshots();
+  if(state.currentView==='issues')renderIssues();
+  return issue;
+}
 async function openIssueDetail(id,tab,{scrollTop=0,saved=false}={}){
   if(!id)return;
   const issueId=String(id);
   if(state.currentView==='issues'){
     const url=new URL(location.href);
     if(url.searchParams.get('issueId')!==issueId){
+      if(state.projectFilter)url.searchParams.set('projectId',state.projectFilter);
       url.searchParams.set('issueId',issueId);
       history.replaceState(history.state,'',url);
     }
@@ -43,11 +63,9 @@ async function openIssueDetail(id,tab,{scrollTop=0,saved=false}={}){
   if(feedback)feedback.textContent=saved?lfT('需求已保存','Requirement saved'):'';
   body.innerHTML='<div class="detail-empty">正在加载需求详情…</div>';
   try{
-    const detail=await api(`/api/issues/${encodeURIComponent(issueId)}`);const issue=detail.issue;const comments=detail.comments||[];
-    const localIssue=(state.data.issues||[]).find(i=>i.id===issueId);
-    // Keep local view state, but deletion feedback must come from this fresh detail response.
-    const permissions={deletionAllowed:issue.deletionAllowed,deletionRequiresForce:issue.deletionRequiresForce,deletionBlock:issue.deletionBlock,closureAllowed:issue.closureAllowed,operations:issue.operations};
-    if(localIssue){Object.assign(issue,localIssue,permissions);Object.assign(localIssue,permissions)}
+    const detail=await api(`/api/issues/${encodeURIComponent(issueId)}`);
+    if(request!==issueDetailRequest)return;
+    const issue=reconcileIssueDetail(detail.issue),comments=detail.comments||[];
     const task=latestIssueTask(issue);
     const runId=task?.runId||latestIssueRun(issue, task)?.id;
     let requirement=null;
