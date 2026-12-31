@@ -35,7 +35,9 @@ export function stripMarkdownForPreview(source = "") {
     .replace(/!\[[^\]]*\]\([^)]*\)/g, "")
     .replace(/!\[[^\]]*\]\)/g, "")
     .replace(/```[^\n]*\n?([\s\S]*?)```/g, (_, body) => ` ${body} `)
-    .replace(/\[([^\]]+)\]\((?:[^()\s]+|\([^)]*\))*\)/g, "$1")
+    // Each repeat starts at "(", so the target splits only one way and an unclosed
+    // target fails in linear time; (?:[^()\s]+|...)* backtracked exponentially.
+    .replace(/\[([^\]]+)\]\([^()\s]*(?:\([^)]*\)[^()\s]*)*\)/g, "$1")
     .replace(/^#{1,6}\s+/gm, "")
     .replace(/^\s{0,3}>\s?/gm, "")
     .replace(/^\s*(?:[-*+]|\d+\.)\s+/gm, "")
