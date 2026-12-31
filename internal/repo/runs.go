@@ -1386,7 +1386,14 @@ func (r *RunsRepo) PutRun(v domain.Run) error {
 	return r.writeRun(v)
 }
 
+// CreateRun admits and inserts a new run. A start must never turn into an
+// update of an existing run, even when both have the same lease generation.
+func (r *RunsRepo) CreateRun(v domain.Run) error {
+	return r.putGuardedRun(v, runWriteGuard{createOnly: true})
+}
+
 type runWriteGuard struct {
+	createOnly      bool
 	revision        int
 	clearControls   bool
 	unlessCancelled bool
@@ -1456,6 +1463,9 @@ func (r *RunsRepo) writeRunOnce(run domain.Run, lockKey string, ancestors []stri
 		}
 		current, err := r.takeRunForUpdate(tx, run.ID)
 		if err == nil {
+			if len(guard) > 0 && guard[0].createOnly {
+				return ErrRunIDConflict
+			}
 			if len(guard) > 0 && guard[0].stale(&current) {
 				return ErrRunDecisionStale
 			}
@@ -1483,7 +1493,7 @@ func (r *RunsRepo) writeRunOnce(run domain.Run, lockKey string, ancestors []stri
 				return err
 			}
 		}
-		if len(guard) > 0 {
+		if len(guard) > 0 && !guard[0].createOnly {
 			if err != nil {
 				return ErrRunDecisionStale
 			}
@@ -1541,6 +1551,11 @@ func (r *RunsRepo) persistRun(tx *gorm.DB, run domain.Run, current runRow) error
 	var err error
 	if current.ID == "" {
 		err = tx.Table("runs").Create(runRowValues(run)).Error
+		// Under READ COMMITTED another writer can insert between the
+		// missing-row read and this INSERT. Only retry a run key collision.
+		if errors.Is(err, gorm.ErrDuplicatedKey) {
+			return ErrRunIDConflict
+		}
 	} else {
 		err = upsertColumns(tx, "runs", runRowValues(run), []string{
 			"kind", "workflow_id", "status", "revision", "input", "human_context", "sandbox_id", "repository", "repositories", "snapshot",

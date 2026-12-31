@@ -2,6 +2,7 @@ package repo
 
 import (
 	"crypto/rand"
+	"errors"
 	"fmt"
 	"os"
 	"slices"
@@ -115,6 +116,32 @@ func admissionMySQLPromoteConcurrently(t *testing.T, stores [2]*Store, ids []str
 		promoted = append(promoted, result.ids...)
 	}
 	return promoted
+}
+
+func TestMySQLCreateRunConflictingStartsAcrossStores(t *testing.T) {
+	stores, prefix := admissionMySQLStores(t)
+	id := prefix + "-same"
+	admissionMySQLCleanup(t, stores[0], []string{id})
+	start := make(chan struct{})
+	result := make(chan error, len(stores))
+	for i, store := range stores {
+		go func() {
+			run := admissionMySQLRun(id, prefix)
+			run.Input = fmt.Sprintf("request-%d", i)
+			run.ExecutionContext.ResponsibleUserID = int64(i + 1)
+			<-start
+			result <- store.CreateRun(run)
+		}()
+	}
+	close(start)
+	a, b := <-result, <-result
+	if !((a == nil && errors.Is(b, ErrRunIDConflict)) || (b == nil && errors.Is(a, ErrRunIDConflict))) {
+		t.Fatalf("expected one insert and one conflict, got %v and %v", a, b)
+	}
+	r, ok := stores[0].Run(id)
+	if !ok || r.Revision != 1 || r.Input != fmt.Sprintf("request-%d", r.ExecutionContext.ResponsibleUserID-1) {
+		t.Fatalf("conflicting insert changed the first run")
+	}
 }
 
 func TestMySQLPlatformRunAdmissionConcurrentAcrossStores(t *testing.T) {
