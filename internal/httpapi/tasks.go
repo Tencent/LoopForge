@@ -2,7 +2,9 @@ package httpapi
 
 import (
 	"errors"
+	"maps"
 	"net/http"
+	"slices"
 	"strings"
 	stdsync "sync"
 	"time"
@@ -217,7 +219,11 @@ func (h *tasksHandlers) syncIssuesToLatestTask(latest map[string]domain.Task) {
 	if len(latest) == 0 {
 		return
 	}
-	for _, issue := range h.repo.Issues() {
+	issues, err := h.repo.IssuesByIDs(slices.Sorted(maps.Keys(latest)))
+	if err != nil {
+		return
+	}
+	for _, issue := range issues {
 		task, ok := latest[issue.ID]
 		if !ok {
 			continue

@@ -92,11 +92,7 @@ func (r *IssuesRepo) issueAnalyticsViews(projectID string, projectIDs []string) 
 	return out
 }
 
-// IssueProjectIDs resolves only the requested links. The two columns are
-// written together by issueValues. A lookup error must not turn a private
-// issue into an apparently unlinked task.
-func (r *IssuesRepo) IssueProjectIDs(ids []string) (map[string]string, error) {
-	out := make(map[string]string)
+func issueLookupIDs(ids []string) []string {
 	seen := make(map[string]bool, len(ids))
 	keys := make([]string, 0, len(ids))
 	for _, id := range ids {
@@ -105,7 +101,15 @@ func (r *IssuesRepo) IssueProjectIDs(ids []string) (map[string]string, error) {
 			keys = append(keys, id)
 		}
 	}
-	for batch := range slices.Chunk(keys, 500) {
+	return keys
+}
+
+// IssueProjectIDs resolves only the requested links. The two columns are
+// written together by issueValues. A lookup error must not turn a private
+// issue into an apparently unlinked task.
+func (r *IssuesRepo) IssueProjectIDs(ids []string) (map[string]string, error) {
+	out := make(map[string]string)
+	for batch := range slices.Chunk(issueLookupIDs(ids), 500) {
 		var rows []struct{ ID, ProjectID string }
 		if err := r.DB.Model(&issueRow{}).Select("id", "project_id").Where("id IN ?", batch).Find(&rows).Error; err != nil {
 			return nil, err
@@ -149,6 +153,24 @@ func (r *IssuesRepo) issuesForProjects(projectID string, projectIDs []string) []
 	if err := q.Find(&rows).Error; err != nil {
 		return []domain.Issue{}
 	}
+	return issuesFromRows(rows)
+}
+
+// IssuesByIDs keeps task reconciliation proportional to the linked issues.
+// Resolve every batch before returning so an error cannot apply a partial sync.
+func (r *IssuesRepo) IssuesByIDs(ids []string) ([]domain.Issue, error) {
+	var rows []issueRow
+	for batch := range slices.Chunk(issueLookupIDs(ids), 500) {
+		var part []issueRow
+		if err := r.DB.Select("payload", "assignee_user_id").Where("id IN ?", batch).Find(&part).Error; err != nil {
+			return nil, err
+		}
+		rows = append(rows, part...)
+	}
+	return issuesFromRows(rows), nil
+}
+
+func issuesFromRows(rows []issueRow) []domain.Issue {
 	out := make([]domain.Issue, 0, len(rows))
 	for _, row := range rows {
 		var issue domain.Issue
