@@ -12,9 +12,9 @@ import (
 	"sort"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	"agentflow/internal/domain"
+	"agentflow/internal/textclip"
 )
 
 // Preparation receipts describe environment reconstruction only. They are not
@@ -247,18 +247,8 @@ func preparationFailureDetail(output string) string {
 	return output
 }
 
-// tailAtRuneBoundary returns at most the last limit bytes of s. When the cut
-// falls inside a multi-byte UTF-8 sequence it moves forward to the next rune
-// start, so the result never begins with a partial character.
 func tailAtRuneBoundary(s string, limit int) string {
-	if len(s) <= limit {
-		return s
-	}
-	start := len(s) - limit
-	for start < len(s) && !utf8.RuneStart(s[start]) {
-		start++
-	}
-	return s[start:]
+	return textclip.Suffix(s, limit)
 }
 
 func preparationCommand(node domain.WorkflowNode, repo *domain.RepositoryContext) string {

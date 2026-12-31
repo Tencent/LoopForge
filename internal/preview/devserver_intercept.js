@@ -7,7 +7,24 @@
   var port = String(__AF_PORT__);
   var loc = window.location;
   if (window.__AGENTFLOW_DEV_SERVER__) return;
-  window.__AGENTFLOW_DEV_SERVER__ = { prefix: root, port: Number(port) };
+  var dev = window.__AGENTFLOW_DEV_SERVER__ = { prefix: root, port: Number(port) };
+  // An optional script may fail while a working router is still starting.
+  // Only the gateway's size marker ends that wait. Watch from the start of
+  // <head> through dynamic imports, which can finish after window.load.
+  if (window.PerformanceObserver) {
+    var scripts = new window.PerformanceObserver(function (list) {
+      var oversized = list.getEntries().some(function (entry) {
+        return entry.initiatorType === "script" && entry.serverTiming && entry.serverTiming.some(function (metric) {
+          return metric.name === "af-preview-too-large";
+        });
+      });
+      if (!oversized) return;
+      scripts.disconnect();
+      dev.oversizedScript = true;
+      window.dispatchEvent(new Event("af-preview-oversized-script"));
+    });
+    scripts.observe({ entryTypes: ["resource"] });
+  }
   var localHosts = { localhost: 1, "127.0.0.1": 1, "0.0.0.0": 1, "[::1]": 1 };
   function inside(path) {
     return path === root || path.indexOf(root + "/") === 0;

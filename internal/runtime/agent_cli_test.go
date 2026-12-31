@@ -660,3 +660,18 @@ func TestOpenAgentCLIHomeTrustsBase(t *testing.T) {
 		}
 	}
 }
+
+func TestAgentCLITranslatorPiMixedUsage(t *testing.T) {
+	translate := NewAgentCLITranslator(AgentCLIPi)
+	translate(`{"type":"message_end","message":{"role":"assistant","usage":{"input":2,"output":3,"cacheRead":10,"totalTokens":15}}}`)
+	translate(`{"type":"message_end","message":{"role":"assistant","usage":{"input":1,"output":3,"cacheRead":30,"cacheWrite":5}}}`)
+	lines := translate(`{"type":"agent_end"}`)
+	var result struct{ Usage map[string]any }
+	if len(lines) != 1 || json.Unmarshal([]byte(lines[0]), &result) != nil {
+		t.Fatalf("unexpected Pi result: %v", lines)
+	}
+	u := ParseTokenUsage(result.Usage)
+	if u.TotalTokens != 54 || u.InputTokens != 3 || u.OutputTokens != 6 || u.CacheReadTokens != 40 || u.CacheWriteTokens != 5 {
+		t.Fatalf("Pi usage = %+v", u)
+	}
+}

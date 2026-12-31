@@ -8,12 +8,47 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
-	"time"
 
 	"agentflow/internal/procwatch"
 )
 
+var ErrBaseBranchMissing = errors.New("remote base branch does not exist")
+
+// CheckRemoteBaseBranch distinguishes an absent head from an inaccessible remote.
+func CheckRemoteBaseBranch(ctx context.Context, remote, branch string) error {
+	if err := ValidateRemoteURL(remote, true); err != nil {
+		return err
+	}
+	workspace, err := os.MkdirTemp("", "loopforge-base-branch-")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(workspace)
+	ref := "refs/heads/" + branch
+	out, err := C(ctx, workspace, "ls-remote", "--heads", "--", remote, ref)
+	if err != nil {
+		return err
+	}
+	for _, line := range strings.Split(out, "\n") {
+		if _, name, ok := strings.Cut(line, "\t"); ok && strings.TrimSpace(name) == ref {
+			return nil
+		}
+	}
+	return ErrBaseBranchMissing
+}
+
 var ErrWorkBranchExists = errors.New("远端已存在分支")
+
+// CheckoutRemoteBase resumes an interrupted checkout from the exact remote head.
+func CheckoutRemoteBase(ctx context.Context, workspace, branch string) error {
+	if err := FetchBranch(ctx, workspace, branch, "--no-tags"); err != nil {
+		return fmt.Errorf("无法获取基线分支 %q: %w", branch, err)
+	}
+	if _, err := C(ctx, workspace, "checkout", "--quiet", "--detach", "refs/remotes/origin/"+branch); err != nil {
+		return fmt.Errorf("无法检出基线分支 %q: %w", branch, err)
+	}
+	return nil
+}
 
 // RequireNewRemoteWorkBranch prevents checkout from attaching a new run to
 // work already published under the requested name.
@@ -163,18 +198,7 @@ func pushWorkBranch(ctx context.Context, workspace, branch, message string, requ
 		// The exact lease additionally rejects a deleted or moved head.
 		pushArgs = []string{"push", "--force-with-lease=refs/heads/" + branch + ":" + expectedRemote, "origin", "HEAD:refs/heads/" + branch}
 	}
-	var pushErr error
-	for attempt := 0; attempt < 3; attempt++ {
-		if attempt > 0 {
-			select {
-			case <-ctx.Done():
-				return "", ctx.Err()
-			case <-time.After(time.Duration(attempt) * 2 * time.Second):
-			}
-		}
-		if _, pushErr = C(ctx, workspace, pushArgs...); pushErr == nil {
-			break
-		}
+	if pushErr := pushBranch(ctx, workspace, workspace, pushArgs); pushErr != nil {
 		message := strings.ToLower(pushErr.Error())
 		if IsNonFastForward(pushErr) || (requireExisting && (strings.Contains(message, "stale info") || strings.Contains(message, "remote rejected"))) {
 			if requireExisting {
@@ -182,59 +206,10 @@ func pushWorkBranch(ctx context.Context, workspace, branch, message string, requ
 			}
 			return "", fmt.Errorf("远程工作分支 %s 有本机没有的提交，拒绝覆盖（请检查是否有人手动推送过该分支）: %w", branch, pushErr)
 		}
-		if !isRetryablePushError(pushErr) {
-			break
-		}
-	}
-	if pushErr != nil {
-		return "", fmt.Errorf("push work branch %s [%s]: %w", branch, classifyPushError(pushErr), pushErr)
+		return "", fmt.Errorf("push work branch %s [%s]: %w", branch, pushClassification(pushErr), pushErr)
 	}
 	_, _ = C(ctx, workspace, "update-ref", trackingRef, head)
 	return head, nil
-}
-
-func classifyPushError(err error) string {
-	if err == nil {
-		return ""
-	}
-	if IsNonFastForward(err) {
-		return "non_fast_forward"
-	}
-	msg := strings.ToLower(err.Error())
-	switch {
-	case strings.Contains(msg, "context canceled"):
-		return "canceled"
-	case strings.Contains(msg, "deadline exceeded"), strings.Contains(msg, "timed out"), strings.Contains(msg, "timeout"), strings.Contains(msg, "low speed limit"):
-		return "timeout"
-	case strings.Contains(msg, "authentication failed"),
-		strings.Contains(msg, "permission denied"),
-		strings.Contains(msg, "could not read username"),
-		strings.Contains(msg, "could not read password"),
-		strings.Contains(msg, "invalid username or token"),
-		strings.Contains(msg, "access denied"),
-		strings.Contains(msg, "returned error: 401"),
-		strings.Contains(msg, "returned error: 403"):
-		return "auth"
-	case strings.Contains(msg, "could not resolve host"),
-		strings.Contains(msg, "connection reset"),
-		strings.Contains(msg, "connection refused"),
-		strings.Contains(msg, "network is unreachable"),
-		strings.Contains(msg, "broken pipe"),
-		strings.Contains(msg, "tls"),
-		strings.Contains(msg, "ssl"),
-		strings.Contains(msg, "kex_exchange_identification"),
-		strings.Contains(msg, "early eof"),
-		strings.Contains(msg, "unexpected disconnect"),
-		strings.Contains(msg, "remote end hung up"):
-		return "network"
-	default:
-		return "unknown"
-	}
-}
-
-func isRetryablePushError(err error) bool {
-	kind := classifyPushError(err)
-	return kind == "timeout" || kind == "network"
 }
 
 // HasWork reports whether a checkout differs from its base branch: uncommitted

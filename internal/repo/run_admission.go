@@ -558,7 +558,7 @@ func appendAdmissionRunEvent(tx *gorm.DB, runID, eventType, message string, now 
 		return err
 	}
 	ev := domain.RunEvent{ID: fmt.Sprintf("adm-%d-%d", now.UnixNano(), seq), RunID: runID, Type: eventType, Message: message, Timestamp: now}
-	return tx.Create(&runEventRow{RunID: runID, Seq: seq, EventID: ev.ID, Type: ev.Type, Message: ev.Message, Payload: jsonBytes(ev), Ts: &now}).Error
+	return tx.Create(&runEventRow{RunID: runID, Seq: seq, EventID: ev.ID, Type: ev.Type, Message: eventMessageColumn(ev.Message), Payload: jsonBytes(ev), Ts: &now}).Error
 }
 
 func (r *RunsRepo) checkParentAdmission(tx *gorm.DB, run *domain.Run) error {

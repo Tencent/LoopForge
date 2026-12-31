@@ -404,6 +404,7 @@ func (a *protocolAdapter) handleClaudeStream(raw map[string]any) {
 		}
 		if !a.Finished() {
 			message := firstNonEmpty(stringValue(raw["error"]), stringValue(raw["message"]), "CodeBuddy reported a stream error")
+			message = stream.failureText(message, nil)
 			a.recordResult(message, true)
 			a.emit(domain.TelemetryEvent{Category: "lifecycle", Name: "agent.completed", Phase: "finish", Level: "error", Message: message, SessionID: sessionID})
 		}
@@ -416,6 +417,9 @@ func (a *protocolAdapter) handleClaudeStream(raw map[string]any) {
 		}
 		result := stringValue(raw["result"])
 		failed, _ := raw["is_error"].(bool)
+		if stream := a.codeBuddyStream; stream != nil && failed {
+			result = stream.failureText(result, raw)
+		}
 		a.recordResult(result, failed)
 		usage := tokenUsage(raw["usage"])
 		usage.CostUSD = float64Value(raw["total_cost_usd"])

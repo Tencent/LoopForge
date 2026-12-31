@@ -138,6 +138,38 @@ describe("SopDesigner", () => {
     fireEvent.click(screen.getByLabelText("发送编排要求"));
     await waitFor(() => expect(send).toHaveBeenCalled());
     expect(send.mock.calls[0][1]).toMatchObject({ model: "codex:local-model", executionTarget: target, approvalMode: "confirm" });
+    await waitFor(() => expect(screen.getByLabelText("描述要编排的流程").value).toBe(""));
+    expect(screen.getByText("生成一个验收步骤")).toBeTruthy();
+  });
+
+  test("starting over takes precedence over a late history lookup", async () => {
+    const common = read.getMockImplementation();
+    let resolveList;
+    read.mockImplementation((path) => path.startsWith("/api/assistant/sessions?")
+      ? new Promise((resolve) => { resolveList = resolve; })
+      : common(path));
+    render(<SopDesigner search="?surface=sop-designer&projectId=p1&workflowId=sop-a" canvas={canvas} />);
+    await waitFor(() => expect(resolveList).toBeDefined());
+    reply({ type: NEW_CONVERSATION });
+    stored = { id: "old", projectId: "p1", workflowId: "sop-a", messages: [{ role: "user", content: "旧的编排要求" }] };
+    await act(async () => resolveList([stored]));
+    expect(read).not.toHaveBeenCalledWith("/api/assistant/sessions/old");
+    expect(screen.queryByText("旧的编排要求")).toBeNull();
+  });
+
+  test("a delayed send cannot reopen a discarded conversation", async () => {
+    let finish;
+    send.mockImplementation(() => new Promise((resolve) => { finish = resolve; }));
+    render(<SopDesigner search="?surface=sop-designer&projectId=p1&workflowId=sop-a" canvas={canvas} />);
+    fireEvent.change(await screen.findByLabelText("描述要编排的流程"), { target: { value: "即将丢弃的编排" } });
+    fireEvent.click(screen.getByLabelText("发送编排要求"));
+    await waitFor(() => expect(finish).toBeDefined());
+    reply({ type: NEW_CONVERSATION });
+    const { sessionId } = send.mock.calls[0][1];
+    await act(async () => finish({ id: "old", sessionId, status: "running" }));
+    expect(read).not.toHaveBeenCalledWith("/api/assistant/sessions/" + sessionId);
+    expect(screen.getByLabelText("发送编排要求").disabled).toBe(false);
+    expect(screen.getByLabelText("描述要编排的流程").value).toBe("即将丢弃的编排");
   });
 
   test("a turn asks the canvas for its graph, streams the draft to it and hands over the reply", async () => {
@@ -308,6 +340,9 @@ describe("SopDesigner", () => {
     const request = send.mock.calls[0][1];
     expect(request.model).toBe("codex:gpt");
     expect(request.sessionId).not.toBe("chat-old");
+    await waitFor(() => expect(read).toHaveBeenCalledWith("/api/assistant/sessions/" + request.sessionId));
+    expect(screen.queryByText("搭一条流程")).toBeNull();
+    expect(screen.getByText("再加一步")).toBeTruthy();
   });
 
   test("the composer disables a CLI after its credential is removed even if its models remain", async () => {

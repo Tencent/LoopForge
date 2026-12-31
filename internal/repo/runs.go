@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -18,6 +19,7 @@ import (
 
 	"agentflow/internal/domain"
 	"agentflow/internal/observability"
+	"agentflow/internal/textclip"
 
 	"github.com/go-sql-driver/mysql"
 	"gorm.io/gorm"
@@ -224,8 +226,18 @@ func (r *RunsRepo) RunSummariesWithEventsFor(filter domain.AnalyticsFilter, issu
 }
 
 func (r *RunsRepo) runSummariesFor(filter domain.AnalyticsFilter, issueID string) ([]domain.Run, map[string][]domain.RunEvent, error) {
+	headers, err := r.RunSummaryHeadersFor(filter, issueID)
+	if err != nil {
+		return nil, nil, err
+	}
+	return r.HydrateRunSummaries(headers)
+}
+
+// RunSummaryHeadersFor filters and orders the run records before reading any
+// related nodes, artifact counts or timing events.
+func (r *RunsRepo) RunSummaryHeadersFor(filter domain.AnalyticsFilter, issueID string) ([]domain.Run, error) {
 	if filter.ProjectIDs != nil && len(filter.ProjectIDs) == 0 && filter.PersonalOwnerID <= 0 {
-		return []domain.Run{}, nil, nil
+		return []domain.Run{}, nil
 	}
 	q := r.DB
 	if filter.ProjectIDs != nil {
@@ -273,7 +285,7 @@ func (r *RunsRepo) runSummariesFor(filter domain.AnalyticsFilter, issueID string
 	// preserves newest-first ordering and its ID tie-breaker without a
 	// MySQL filesort over JSON/TEXT columns or a second header fetch.
 	if err := q.Select("id", "kind", "workflow_id", "status", "admission_state", "queue_entered_at", "quota_exempt", "cancel_requested", "pause_requested", "human_context", "revision", "SUBSTR(input, 1, 500) AS input", "repository", "repositories", snapshotExpr, "execution_context", "usage_json", "tool_calls", "telemetry_sequence", "log_sequence", "owner_instance_id", "lease_until", "execution_generation", "workspace_host", "workspace_root", "workspace_cleaned_at", "created_at", "updated_at").Find(&rows).Error; err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	candidates := make([]domain.Run, 0, len(rows))
 	for _, row := range rows {
@@ -299,15 +311,26 @@ func (r *RunsRepo) runSummariesFor(filter domain.AnalyticsFilter, issueID string
 	if strings.TrimSpace(filter.UserID) != "" {
 		candidates = r.filterRunsByResponsibleUser(candidates, filter.UserID)
 	}
+	sort.Slice(candidates, func(i, j int) bool {
+		if candidates[i].CreatedAt.Equal(candidates[j].CreatedAt) {
+			return candidates[i].ID > candidates[j].ID
+		}
+		return candidates[i].CreatedAt.After(candidates[j].CreatedAt)
+	})
+	if len(candidates) == 0 && strings.TrimSpace(filter.ProjectID) == "" {
+		return nil, nil
+	}
+	return candidates, nil
+}
+
+// HydrateRunSummaries attaches list-safe details to runs in their input order.
+func (r *RunsRepo) HydrateRunSummaries(candidates []domain.Run) ([]domain.Run, map[string][]domain.RunEvent, error) {
+	if len(candidates) == 0 {
+		return candidates, nil, nil
+	}
 	ids := make([]string, 0, len(candidates))
 	for _, run := range candidates {
 		ids = append(ids, run.ID)
-	}
-	if len(ids) == 0 {
-		if strings.TrimSpace(filter.ProjectID) != "" {
-			return []domain.Run{}, nil, nil
-		}
-		return nil, nil, nil
 	}
 	nodes, err := r.runNodeSummaries(ids)
 	if err != nil {
@@ -342,32 +365,25 @@ func (r *RunsRepo) runSummariesFor(filter domain.AnalyticsFilter, issueID string
 		timing := domain.ComputeRunTiming(*run, timingEvents[run.ID], now)
 		run.Timing = &timing
 	}
-	sort.Slice(out, func(i, j int) bool {
-		if out[i].CreatedAt.Equal(out[j].CreatedAt) {
-			return out[i].ID > out[j].ID
-		}
-		return out[i].CreatedAt.After(out[j].CreatedAt)
-	})
-	if len(out) == 0 {
-		// 与 master 的 database/sql 实现保持同一 wire 行为：空结果序列化为
-		// null 而非 []（nil slice 语义）。
-		return nil, nil, nil
-	}
 	return out, timingEvents, nil
 }
 
-// RunStatuses returns only the fields needed to reconcile task state. It keeps
-// list endpoints away from Run events, telemetry, logs, artifacts and nodes.
+// RunStatuses returns the status of every run without loading run bodies.
 func (r *RunsRepo) RunStatuses() map[string]string {
-	var rows []runRow
-	if err := r.DB.Select("id", "status").Find(&rows).Error; err != nil {
-		return map[string]string{}
+	out := map[string]string{}
+	_ = loadRunStatuses(r.DB, out)
+	return out
+}
+
+func loadRunStatuses(db *gorm.DB, out map[string]string) error {
+	var rows []struct{ ID, Status string }
+	if err := db.Model(&runRow{}).Select("id", "status").Find(&rows).Error; err != nil {
+		return err
 	}
-	out := make(map[string]string, len(rows))
 	for _, row := range rows {
 		out[row.ID] = row.Status
 	}
-	return out
+	return nil
 }
 
 // ReadRunStatus reads a single run without loading its graph or event history.
@@ -380,20 +396,94 @@ func (r *RunsRepo) ReadRunStatus(ctx context.Context, id string) (status string,
 	return row.Status, err == nil, err
 }
 
+// ReadChildRunWait checks both runs in one snapshot without loading their graphs,
+// events or artifacts. A missing parent does not imply explicit cancellation.
+func (r *RunsRepo) ReadChildRunWait(ctx context.Context, parentID, childID string) (parentCancelled bool, childStatus string, childFound bool, err error) {
+	var rows []struct {
+		ID              string
+		Status          string
+		CancelRequested bool
+	}
+	err = r.DB.WithContext(ctx).Model(&runRow{}).
+		Select("id", "status", "cancel_requested").
+		Where("id IN ?", []string{parentID, childID}).Find(&rows).Error
+	if err != nil {
+		return false, "", false, err
+	}
+	for _, row := range rows {
+		if row.ID == parentID {
+			parentCancelled = row.CancelRequested || row.Status == "cancelled"
+		}
+		if row.ID == childID {
+			childStatus, childFound = row.Status, true
+		}
+	}
+	return parentCancelled, childStatus, childFound, nil
+}
+
+// ReadChildRunHandoff rechecks the child after polling. Only successful runs
+// need their workflow snapshot and artifact bodies for the SOP handoff.
+func (r *RunsRepo) ReadChildRunHandoff(ctx context.Context, id string) (domain.Run, error) {
+	var row runRow
+	db := r.DB.WithContext(ctx)
+	err := db.Select("id", "status", "snapshot").Where("id = ?", id).Take(&row).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return domain.Run{}, nil
+	}
+	if err != nil {
+		return domain.Run{}, err
+	}
+	child := runFromRow(row)
+	if child.Status == "succeeded" {
+		if err := r.loadArtifactContentsFrom(db, &child); err != nil {
+			return domain.Run{}, err
+		}
+	}
+	return child, nil
+}
+
 // RunsWithActiveNodes reports runs that still have running or pending_input nodes.
-// Used by task reconciliation without hydrating full run views.
 func (r *RunsRepo) RunsWithActiveNodes() map[string]bool {
+	out := map[string]bool{}
+	_ = loadRunsWithActiveNodes(r.DB, out)
+	return out
+}
+
+func loadRunsWithActiveNodes(db *gorm.DB, out map[string]bool) error {
 	var ids []string
-	if err := r.DB.Table("run_nodes").Distinct().
+	if err := db.Table("run_nodes").Distinct().
 		Where("status IN ?", []string{"running", "pending_input"}).
 		Pluck("run_id", &ids).Error; err != nil {
-		return map[string]bool{}
+		return err
 	}
-	out := make(map[string]bool, len(ids))
 	for _, id := range ids {
 		out[id] = true
 	}
-	return out
+	return nil
+}
+
+// RunStatesForTasks reads only linked runs. Failed and cancelled runs need
+// an extra check for nodes still working before their tasks can settle.
+func (r *RunsRepo) RunStatesForTasks(ids []string) (map[string]string, map[string]bool, error) {
+	statuses := make(map[string]string, len(ids))
+	for batch := range slices.Chunk(ids, 500) {
+		if err := loadRunStatuses(r.DB.Where("id IN ?", batch), statuses); err != nil {
+			return nil, nil, err
+		}
+	}
+	var check []string
+	for id, status := range statuses {
+		if status == "failed" || status == "cancelled" {
+			check = append(check, id)
+		}
+	}
+	active := make(map[string]bool)
+	for batch := range slices.Chunk(check, 500) {
+		if err := loadRunsWithActiveNodes(r.DB.Where("run_id IN ?", batch), active); err != nil {
+			return nil, nil, err
+		}
+	}
+	return statuses, active, nil
 }
 
 func (r *RunsRepo) Run(id string) (domain.Run, bool) {
@@ -421,6 +511,21 @@ func (r *RunsRepo) RunHeader(id string) (domain.Run, error) {
 		return domain.Run{}, nil
 	}
 	return runFromRow(row), err
+}
+
+// ReadChildRunBinding returns only what a parent needs to reattach a LOOP
+// node after a pause or lease change. Only a confirmed miss has no ID or error.
+func (r *RunsRepo) ReadChildRunBinding(ctx context.Context, id string) (domain.Run, error) {
+	var row runRow
+	err := r.DB.WithContext(ctx).Select("id", "workflow_id", "status", "pause_requested").
+		Where("id = ?", id).Take(&row).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return domain.Run{}, nil
+	}
+	if err != nil {
+		return domain.Run{}, err
+	}
+	return runFromRow(row), nil
 }
 
 // RunWorkflowProjectID reads the frozen project association without loading
@@ -1014,8 +1119,12 @@ func (r *RunsRepo) loadArtifactMeta(run *domain.Run) error {
 }
 
 func (r *RunsRepo) loadArtifactContents(run *domain.Run) error {
+	return r.loadArtifactContentsFrom(r.DB, run)
+}
+
+func (r *RunsRepo) loadArtifactContentsFrom(db *gorm.DB, run *domain.Run) error {
 	var rows []runArtifactRow
-	if err := r.DB.Where("run_id = ?", run.ID).Find(&rows).Error; err != nil {
+	if err := db.Where("run_id = ?", run.ID).Find(&rows).Error; err != nil {
 		return err
 	}
 	for _, row := range rows {
@@ -1268,8 +1377,16 @@ func (r *RunsRepo) PutRun(v domain.Run) error {
 }
 
 type runWriteGuard struct {
-	revision      int
-	clearControls bool
+	revision        int
+	clearControls   bool
+	unlessCancelled bool
+}
+
+func (g runWriteGuard) stale(current *runRow) bool {
+	if g.unlessCancelled {
+		return current.CancelRequested || current.Status == "cancelled"
+	}
+	return current.Revision != g.revision
 }
 
 // writeRun persists the run header plus whatever telemetry/logs/events arrived
@@ -1311,7 +1428,7 @@ func (r *RunsRepo) writeRunOnce(run domain.Run, lockKey string, guard ...runWrit
 		}
 		current, err := r.takeRunForUpdate(tx, run.ID)
 		if err == nil {
-			if len(guard) > 0 && current.Revision != guard[0].revision {
+			if len(guard) > 0 && guard[0].stale(&current) {
 				return ErrRunDecisionStale
 			}
 			if run.Generation != current.Generation {
@@ -1431,7 +1548,7 @@ func (r *RunsRepo) persistRun(tx *gorm.DB, run domain.Run, current runRow) error
 			}
 			if err := upsert(tx, "run_events", map[string]any{
 				"run_id": run.ID, "seq": i, "event_id": ev.ID, "node_id": ev.NodeID,
-				"type": ev.Type, "message": ev.Message, "payload": mustJSON(ev), "ts": timePtr(ev.Timestamp),
+				"type": ev.Type, "message": eventMessageColumn(ev.Message), "payload": mustJSON(ev), "ts": timePtr(ev.Timestamp),
 			}); err != nil {
 				return err
 			}
@@ -1478,10 +1595,10 @@ func writeRunArtifacts(tx *gorm.DB, run domain.Run) error {
 
 func writeRunArtifact(tx *gorm.DB, runID, id string, art domain.Artifact) error {
 	values := map[string]any{
-		"id": id, "run_id": runID, "node_id": clipUTF8Column(art.NodeID, 64), "attempt": art.Attempt,
-		"name": clipUTF8Column(art.Name, 128), "path": clipUTF8Column(art.Path, 512), "media_type": clipUTF8Column(art.MediaType, 128),
-		"size_bytes": art.Size, "sha256": clipUTF8Column(art.SHA256, 64), "repository_dir": clipUTF8Column(art.RepositoryDir, 128),
-		"content": "", "blob_id": clipUTF8Column(art.BlobID, 64), "created_at": timePtr(art.CreatedAt),
+		"id": id, "run_id": runID, "node_id": textclip.Prefix(art.NodeID, 64), "attempt": art.Attempt,
+		"name": textclip.Prefix(art.Name, 128), "path": textclip.Prefix(art.Path, 512), "media_type": textclip.Prefix(art.MediaType, 128),
+		"size_bytes": art.Size, "sha256": textclip.Prefix(art.SHA256, 64), "repository_dir": textclip.Prefix(art.RepositoryDir, 128),
+		"content": "", "blob_id": textclip.Prefix(art.BlobID, 64), "created_at": timePtr(art.CreatedAt),
 	}
 	if art.BlobID != "" {
 		return upsert(tx, "run_artifacts", values)
@@ -1519,15 +1636,11 @@ func normalizeArtifactID(id, runID, nodeID string, attempt int, name string) str
 	return "art-" + hex.EncodeToString(sum[:20])
 }
 
-func clipUTF8Column(s string, maxBytes int) string {
-	if len(s) <= maxBytes {
-		return s
-	}
-	cut := maxBytes
-	for cut > 0 && !utf8.RuneStart(s[cut]) {
-		cut--
-	}
-	return s[:cut]
+// run_events.message is a bounded TEXT projection. Keep the entire event
+// in payload for timeline reads, including when a legacy Runner sends a
+// message that exceeds the projection or ends with a partial character.
+func eventMessageColumn(message string) string {
+	return textclip.Prefix(strings.ToValidUTF8(message, "\uFFFD"), 65535)
 }
 
 // DeleteRun removes a settled run together with all of its children (nodes,
@@ -2141,8 +2254,13 @@ func (r *RunsRepo) QueryRunTelemetry(runID, nodeID, adapter string, after, befor
 	}
 	if r.isMySQL() {
 		nodeWhere, nodeArgs := r.nodeIDFilter("$.nodeId", nodeID)
-		adapterFilter := adapterSQLFilter(adapter)
-		raws, hasMore, err := r.queryJSONSeqPage("run_telemetry", runID, nodeWhere, nodeArgs, adapterFilter, after, before, afterSet, beforeSet, limit)
+		page := func(filter sqlFilter) ([][]byte, bool, error) {
+			return r.queryJSONSeqPage("run_telemetry", runID, nodeWhere, nodeArgs, filter, after, before, afterSet, beforeSet, limit)
+		}
+		raws, hasMore, err := page(adapterSQLFilter(adapter))
+		if missingObservationColumn(err) {
+			raws, hasMore, err = page(adapterFilterFor(adapter, payloadAdapterSQL))
+		}
 		if err != nil {
 			return TelemetryPage{}, err
 		}
@@ -2175,19 +2293,37 @@ type sqlFilter struct {
 	args   []any
 }
 
+// Keep these expressions in sync with migrations/001_run_obs_generated_columns.sql.
+// A missing generated column must not force callers to fetch full event payloads.
+const (
+	payloadAdapterSQL = "COALESCE(NULLIF(JSON_UNQUOTE(JSON_EXTRACT(payload, '$.source.adapter')), ''), 'unknown')"
+	payloadLevelSQL   = "COALESCE(NULLIF(JSON_UNQUOTE(JSON_EXTRACT(payload, '$.level')), ''), 'info')"
+)
+
+func missingObservationColumn(err error) bool {
+	var e *mysql.MySQLError
+	return err != nil && errors.As(err, &e) && e.Number == 1054 &&
+		(strings.Contains(e.Message, "'adapter'") || strings.Contains(e.Message, "'level'"))
+}
+
 // adapterSQLFilter filters on the MySQL generated `adapter` column.
 func adapterSQLFilter(adapter string) sqlFilter {
+	return adapterFilterFor(adapter, "adapter")
+}
+
+// Use only fixed SQL expressions for the field; values remain parameters.
+func adapterFilterFor(adapter, field string) sqlFilter {
 	switch strings.TrimSpace(adapter) {
 	case "", "all":
 		return sqlFilter{}
 	case "hooks":
-		return sqlFilter{clause: " AND adapter IN (?, ?)", args: []any{observability.AdapterHooks, observability.AdapterLegacyHooks}}
+		return sqlFilter{clause: " AND " + field + " IN (?, ?)", args: []any{observability.AdapterHooks, observability.AdapterLegacyHooks}}
 	case "otel":
-		return sqlFilter{clause: " AND adapter IN (?, ?)", args: []any{observability.AdapterOTEL, observability.AdapterLegacyOTEL}}
+		return sqlFilter{clause: " AND " + field + " IN (?, ?)", args: []any{observability.AdapterOTEL, observability.AdapterLegacyOTEL}}
 	case "live":
-		return sqlFilter{clause: " AND adapter NOT IN (?, ?, ?, ?)", args: []any{observability.AdapterHooks, observability.AdapterLegacyHooks, observability.AdapterOTEL, observability.AdapterLegacyOTEL}}
+		return sqlFilter{clause: " AND " + field + " NOT IN (?, ?, ?, ?)", args: []any{observability.AdapterHooks, observability.AdapterLegacyHooks, observability.AdapterOTEL, observability.AdapterLegacyOTEL}}
 	default:
-		return sqlFilter{clause: " AND adapter=?", args: []any{strings.TrimSpace(adapter)}}
+		return sqlFilter{clause: " AND " + field + "=?", args: []any{strings.TrimSpace(adapter)}}
 	}
 }
 
@@ -2473,6 +2609,12 @@ func (r *RunsRepo) PutRunAtRevision(v domain.Run, revision int) error {
 // while preserving any durable control flags.
 func (r *RunsRepo) PutRunSettlement(v domain.Run) error {
 	return r.putGuardedRun(v, runWriteGuard{revision: v.Revision})
+}
+
+// PutRunSOPOutcome fences child results against cancellation of their parent.
+// Unrelated revision changes must not discard the outcome of an active node.
+func (r *RunsRepo) PutRunSOPOutcome(v domain.Run) error {
+	return r.putGuardedRun(v, runWriteGuard{unlessCancelled: true})
 }
 
 func (r *RunsRepo) putGuardedRun(v domain.Run, guard runWriteGuard) error {

@@ -211,8 +211,17 @@ export function DraftCard({
       : selectedRepositories
     : null;
   const ids = selection ?? repositoryIds(draft.body);
-  const bodyPatch =
-    selection === null ? null : { repositoryIds: ids, repositoryId: "" };
+  const [rerunFor, setRerunFor] = useState(null);
+  const dispatchKey = draft.tool === "issues_dispatch" && onApply &&
+    !draft.inherited && !draft.resolved && !draft.saved && !declined
+    ? JSON.stringify([context.projectId, artifact.id, artifact.messageIndex, artifact.draftIndex, draft.path, draft.query, draft.body])
+    : "";
+  useEffect(() => setRerunFor(null), [dispatchKey]);
+  const rerun = dispatchKey === rerunFor;
+  const savedRerun = draft.tool === "issues_dispatch" && draft.saved && draft.savedResult?.dispatchMode === "rerun";
+  const bodyPatch = rerun || savedRerun
+    ? { rerun: true }
+    : selection === null ? null : { repositoryIds: ids, repositoryId: "" };
   const reviewed = bodyPatch
     ? { ...draft, body: { ...draft.body, ...bodyPatch } }
     : draft;
@@ -226,7 +235,9 @@ export function DraftCard({
     ...context,
     references: [...repositories, ...named, ...(context.references || [])],
   });
-  const validation = operationValidation(reviewed);
+  const validation = dispatchKey && draft.body?.rerun === true && !rerun
+    ? uiText("此操作会创建新的运行，请先勾选重新运行。", "Select Rerun to confirm that this action will start a new run.")
+    : operationValidation(reviewed);
   const savedIssue =
     draft.saved && ["issues_save", "issues_import_tapd"].includes(draft.tool)
       ? draft.savedResult?.data || draft.savedResult
@@ -306,6 +317,19 @@ export function DraftCard({
               </React.Fragment>
             ))}
           </dl>
+        ) : null}
+        {dispatchKey ? (
+          <div className="operation-repositories">
+            <label>
+              <input
+                type="checkbox"
+                disabled={busy || uncertain}
+                checked={rerun}
+                onChange={(event) => setRerunFor(event.target.checked ? dispatchKey : null)}
+              />
+              {uiText("重新运行这条 LOOP", "Rerun this LOOP")}
+            </label>
+          </div>
         ) : null}
         {isImport ? (
           <fieldset className="operation-repositories">
@@ -415,6 +439,8 @@ export function DraftCard({
             </>
           ) : busy ? (
             "执行中…"
+          ) : dispatchKey && reviewed.body?.rerun === true ? (
+            uiText("确认重新运行 LOOP", "Confirm LOOP rerun")
           ) : draft.proposal ? (
             draft.tool === "issues_save" ? "建需求并走 LOOP" : "走 LOOP"
           ) : (

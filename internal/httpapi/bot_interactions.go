@@ -295,7 +295,7 @@ func (h *assistantHandlers) handleBotCardAction(ctx context.Context, bot domain.
 	note := botChannelName(bot) + "操作，平台账号：" + user.LoginName + "，发送者：" + h.botSenderNote(bot, item)
 	switch item.Action {
 	case "approve":
-		err = h.engine.Approve(delivery.RunID, delivery.NodeID, note, expected)
+		err = h.engine.ApproveBy(user.ID, delivery.RunID, delivery.NodeID, note, expected)
 	case "retry":
 		err = h.engine.Retry(delivery.RunID, delivery.NodeID, note, note, expected)
 	case "pass":
@@ -305,7 +305,7 @@ func (h *assistantHandlers) handleBotCardAction(ctx context.Context, bot domain.
 	case "resume":
 		err = h.engine.ResumePaused(delivery.RunID, note, expected)
 	case "reject":
-		err = h.engine.Reject(delivery.RunID, domain.RejectRequest{NodeID: delivery.NodeID, Reason: note}, expected)
+		err = h.engine.RejectBy(user.ID, delivery.RunID, domain.RejectRequest{NodeID: delivery.NodeID, Reason: note}, expected)
 	default:
 		return "此按钮已处理，请查看最新消息。", nil
 	}

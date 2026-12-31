@@ -24,3 +24,11 @@ assert.deepEqual(saved, [
   {id: 'gate-4', name: 'legacy', stage: 'after_execution', required: true, onFailure: 'loop', mode: 'command', commands: ['test -f a.md'], executionScope: 'repositories'},
 ]);
 assert.deepEqual(JSON.parse(JSON.stringify(context.agentGatesForSave(undefined))), []);
+for (const commands of [
+  ["cat <<'DATA'", '  a', '', ' b  ', 'DATA', ''],
+  ['printf %s end\\ '],
+  ['echo one\necho two\n'],
+]) {
+  const [gate] = context.agentGatesForSave([{commands}]);
+  assert.deepEqual([...gate.commands], commands);
+}

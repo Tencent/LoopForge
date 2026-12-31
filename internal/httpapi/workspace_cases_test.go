@@ -230,6 +230,13 @@ func TestWorkspaceMoreRemoteProxyMatrix(t *testing.T) {
 		for message := range conn.send {
 			request := message.WorkspaceRequest
 			switch request.Query {
+			case "media":
+				if !request.MediaPreview || request.Operation != domain.RunnerWorkspaceOperationFile || request.Path != "clip.webm" {
+					t.Errorf("unexpected media request: %+v", request)
+				}
+				payload, _ := json.Marshal([]byte("\x1a\x45\xdf\xa3\x00\xff"))
+				hub.resolveWorkspace(conn, message.RequestID, domain.RunnerWorkspaceResponse{Payload: payload})
+				continue
 			case "shared-child":
 				if request.RunID != "shared-runner-owner" || request.WorkspaceLayout != domain.RunnerWorkspaceLayoutShared {
 					t.Errorf("shared child request was not addressed to the owner: %+v", request)
@@ -272,6 +279,21 @@ func TestWorkspaceMoreRemoteProxyMatrix(t *testing.T) {
 		router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, strings.Replace(fullPath, ":id", run.ID, 1)+"?path=a&repository=one&id=abcdef0&q=needle", nil))
 		if rec.Code != http.StatusOK {
 			t.Errorf("%s = %d: %s", fullPath, rec.Code, rec.Body.String())
+		}
+	}
+	mediaRouter := gin.New()
+	mediaRouter.GET(paths[2], h.runWorkspace)
+	for _, mode := range []string{"media", "legacy"} {
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodGet, "/api/runs/"+run.ID+"/workspace/file?path=clip.webm&media=1&q="+mode, nil)
+		req.Header.Set("Range", "bytes=3-")
+		mediaRouter.ServeHTTP(rec, authedRequest(t, req, f.user))
+		if mode == "legacy" {
+			if rec.Code != http.StatusBadGateway {
+				t.Fatalf("unexpected legacy response: %d", rec.Code)
+			}
+		} else if rec.Code != http.StatusPartialContent || rec.Header().Get("Content-Type") != "video/webm" || rec.Body.String() != "\xa3\x00\xff" {
+			t.Fatalf("media range: %d %s %x", rec.Code, rec.Header().Get("Content-Type"), rec.Body.Bytes())
 		}
 	}
 	for _, tc := range []struct {

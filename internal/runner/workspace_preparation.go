@@ -2,6 +2,7 @@ package runner
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log"
 	"os"
@@ -11,6 +12,8 @@ import (
 	"time"
 
 	"agentflow/internal/domain"
+	"agentflow/internal/gitwork"
+	"agentflow/internal/procwatch"
 	"agentflow/internal/runtime"
 )
 
@@ -99,7 +102,20 @@ func (d *Daemon) prepareRunnerWorkspace(ctx context.Context, root string, reques
 	defer release()
 	checkoutCtx := taskRepositoryContext(ctx, task, sb, request.PreparationInvocation)
 	if err := checkoutInvocationRepositories(checkoutCtx, root, request.PreparationInvocation, request.RefreshCleanRepositories); err != nil {
-		return runnerWorkspaceError(fmt.Errorf("prepare workspace repositories: %w", err))
+		response := runnerWorkspaceError(fmt.Errorf("prepare workspace repositories: %w", err))
+		switch {
+		case procwatch.Stopped(err):
+			response.Code = domain.WorkspaceErrorCheckoutStopped
+		case errors.Is(err, context.Canceled):
+			response.Code = domain.WorkspaceErrorCheckoutCanceled
+		case errors.Is(err, context.DeadlineExceeded):
+			response.Code = domain.WorkspaceErrorCheckoutDeadline
+		case errors.Is(err, gitwork.ErrWorkBranchExists):
+			response.Code = domain.WorkspaceErrorWorkBranchExists
+		case errors.Is(err, gitwork.ErrSSHKeyRequired):
+			response.Code = domain.WorkspaceErrorSSHKeyRequired
+		}
+		return response
 	}
 	execution, err := d.workspaceExecutionSandbox(ctx, sb, request)
 	if err != nil {

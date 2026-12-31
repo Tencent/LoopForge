@@ -2239,6 +2239,7 @@ func applyExistingIssue(dst *domain.Issue, existing domain.Issue) {
 		dst.BaseBranch = existing.BaseBranch
 	}
 	dst.RepositoryBranches = maps.Clone(existing.RepositoryBranches)
+	dst.RepositoryBaseBranches = maps.Clone(existing.RepositoryBaseBranches)
 	dst.ExecutionRunnerID = existing.ExecutionRunnerID
 }
 

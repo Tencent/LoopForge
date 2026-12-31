@@ -97,3 +97,26 @@ func TestIssueSaveContractOffersSOPMode(t *testing.T) {
 		t.Fatal("undocumented sopMode accepted")
 	}
 }
+
+func TestWorkflowSaveContractOffersProjectID(t *testing.T) {
+	for _, op := range application.PublicOperations() {
+		if op.Name != "workflows_save" {
+			continue
+		}
+		body := contractObject(contractObject(ToolInputSchema(op)["properties"])["body"])
+		project := contractObject(contractObject(body["properties"])["projectId"])
+		if project["type"] != "string" {
+			t.Fatalf("workflows_save must advertise body.projectId as a string, got %v", project)
+		}
+		workflow := map[string]any{"id": "wf", "name": "Workflow", "nodes": []any{}, "edges": []any{}, "projectId": "p"}
+		if err := ValidateToolInput(op, map[string]any{"body": workflow}); err != nil {
+			t.Fatalf("project workflow: %v", err)
+		}
+		delete(workflow, "projectId")
+		if err := ValidateToolInput(op, map[string]any{"body": workflow}); err != nil {
+			t.Fatalf("legacy update without projectId: %v", err)
+		}
+		return
+	}
+	t.Fatal("workflows_save is missing")
+}

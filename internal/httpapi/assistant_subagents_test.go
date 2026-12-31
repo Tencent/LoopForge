@@ -19,6 +19,7 @@ import (
 	"agentflow/internal/repo"
 
 	"github.com/pelletier/go-toml/v2"
+	"gorm.io/gorm"
 )
 
 func TestPersonalConversationRunsInItsOwnRootWithProjectSkills(t *testing.T) {
@@ -155,6 +156,70 @@ func TestProjectConversationIsolatesReferencesAndOffersProjectRoles(t *testing.T
 	}
 	if _, err := prepare("", domain.AssistantReference{Type: "issue", ID: "other-issue"}); err != nil {
 		t.Fatal("a personal conversation lost cross-project references", err)
+	}
+}
+
+func TestProjectChatOffersRolesWithoutLoadingMCPPackages(t *testing.T) {
+	h, user := workbenchFixture(t)
+	h.deps.engine = engine.New(h.repo, runtime.NewManager(t.TempDir()))
+	const project = "workbench"
+	for _, server := range []domain.MCPServerDefinition{
+		{ID: "local", Name: "Local", Scope: "project", ProjectID: project, Transport: "stdio", Command: "unused"},
+		{ID: "web", Name: "Web", Scope: "project", ProjectID: project, Transport: "http", URL: "https://example.invalid/mcp"},
+		{ID: "private", Name: "Private", Scope: "personal", OwnerUserID: user.ID + 1, Transport: "http", URL: "https://example.invalid/private"},
+	} {
+		if err := h.repo.PutMCPServer(server); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := h.repo.PutMCPFiles("local", []repo.SkillFileInput{{Path: "tool.txt", Content: []byte("fixture")}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.repo.PutRule(domain.RuleDefinition{ID: "review-rule", Name: "Evidence", ProjectID: project, Content: "Cite sources."}); err != nil {
+		t.Fatal(err)
+	}
+	bindings := []string{"local", "web", "private"}
+	for _, id := range []string{"dev", "review"} {
+		role := domain.AgentDefinition{ID: id, Name: id, ProjectID: project, Rules: []string{"review-rule"}, MCPServers: bindings, PlatformMCP: true}
+		if err := h.repo.PutAgent(role); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	queries := h.repo.DB.Callback().Query()
+	const hook = "test:chat-role-mcp"
+	reads := 0
+	if err := queries.Before("gorm:query").Register(hook, func(tx *gorm.DB) {
+		if tx.Statement.Table == "mcp_servers" || tx.Statement.Table == "mcp_files" {
+			reads++
+		}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	ctx, _ := workbenchContext(user, "POST", "/", bytes.NewBuffer(nil))
+	req := assistantRequest{ProjectID: project, Messages: []assistantMessage{{Role: "user", Content: "Hello"}}}
+	err := h.prepareWorkbenchContext(ctx, &req, user)
+	queries.Remove(hook)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if reads != 0 {
+		t.Errorf("chat loaded MCP assets %d times while preparing unmentioned roles", reads)
+	}
+	if len(req.roles) != 2 {
+		t.Fatalf("offered %d roles, want 2", len(req.roles))
+	}
+	for _, item := range req.roles {
+		if !slices.Equal(item.Role.MCPServers, bindings) || !item.Role.PlatformMCP || len(item.Rules) != 1 || item.Rules[0].ID != "review-rule" {
+			t.Fatalf("role bindings changed: %+v", item)
+		}
+	}
+	if tools := h.assistantHTTPMCPs(project, user.ID); len(tools) != 1 || tools[0].ID != "web" {
+		t.Fatalf("unexpected chat gateway tools: %+v", tools)
+	}
+	assets := h.engine.RoleAssets(req.roles[0].Role, project, user.ID)
+	if string(assets.MCPFiles["local"]["tool.txt"]) != "fixture" {
+		t.Fatal("the LOOP role lost its MCP package")
 	}
 }
 
