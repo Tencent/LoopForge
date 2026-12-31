@@ -18,6 +18,10 @@ import (
 // IssueAnalyticsViews loads the columns analytics needs without hydrating the
 // full issue payload (clarification, comments, and delivery lock blobs).
 func (r *IssuesRepo) IssueAnalyticsViews() []domain.Issue {
+	return r.issueAnalyticsViews("", nil)
+}
+
+func (r *IssuesRepo) issueAnalyticsViews(projectID string, projectIDs []string) []domain.Issue {
 	type liteRow struct {
 		ID                     string    `gorm:"column:id"`
 		ProjectID              string    `gorm:"column:project_id"`
@@ -38,7 +42,7 @@ func (r *IssuesRepo) IssueAnalyticsViews() []domain.Issue {
 		DeliveryMRs            string    `gorm:"column:delivery_mrs"`
 	}
 	var rows []liteRow
-	if err := r.DB.Table("issues").Select(
+	if err := r.issueProjectQuery(projectID, projectIDs).Table("issues").Select(
 		"id", "project_id", "title", "status", "kind", "source", "workflow_id", "assignee_user_id", "external_id", "created_at",
 		r.sqlPayloadJSONText("externalRef.externalUrl")+" AS external_url",
 		r.sqlPayloadJSONText("tapdId")+" AS tapd_id",
@@ -120,10 +124,27 @@ func (r *IssuesRepo) Issues() []domain.Issue {
 // IssuesForProject avoids decoding other projects' descriptions and audit
 // history. The caller still applies visibility and exact filter checks.
 func (r *IssuesRepo) IssuesForProject(projectID string) []domain.Issue {
+	return r.issuesForProjects(projectID, nil)
+}
+
+// Match AnalyticsFilter.MatchesProject before reading any issue payloads.
+// A nil allowlist is unrestricted. An explicit empty list matches nothing.
+func (r *IssuesRepo) issueProjectQuery(projectID string, projectIDs []string) *gorm.DB {
 	q := r.DB
 	if projectID != "" {
 		q = q.Where("project_id = ?", projectID)
 	}
+	if projectIDs != nil {
+		if len(projectIDs) == 0 {
+			return q.Where("1 = 0")
+		}
+		q = q.Where("project_id IN ?", projectIDs)
+	}
+	return q
+}
+
+func (r *IssuesRepo) issuesForProjects(projectID string, projectIDs []string) []domain.Issue {
+	q := r.issueProjectQuery(projectID, projectIDs)
 	var rows []issueRow
 	if err := q.Find(&rows).Error; err != nil {
 		return []domain.Issue{}

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"reflect"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"agentflow/internal/domain"
@@ -124,5 +125,52 @@ func TestTaskContextsAndRunScopeUseOnlyAccessibleLinks(t *testing.T) {
 	}
 	if got, err = s.RunSummaryHeadersFor(f, ""); !errors.Is(err, fault) || got != nil {
 		t.Fatalf("scope failure should be reported, got %d %v", len(got), err)
+	}
+}
+
+func TestAnalyticsReadsOnlyIssuesInProjectScope(t *testing.T) {
+	s, err := OpenTest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(s.Close)
+	for _, id := range []string{"alpha", "beta", "gamma"} {
+		if err := s.PutIssue(domain.Issue{ID: "issue-" + id, ProjectID: id, Status: "in_progress", Description: strings.Repeat(id, 4096)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// The final totals alone cannot detect a full-table read followed by
+	// in-memory filtering. Count the issue rows actually returned by SQL.
+	var rows atomic.Int64
+	if err := s.DB.Callback().Query().After("gorm:query").Register("test:analytics-issue-rows", func(q *gorm.DB) {
+		if q.Statement.Table == "issues" {
+			rows.Add(q.RowsAffected)
+		}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range []domain.AnalyticsFilter{
+		{ProjectID: "alpha"},
+		{ProjectID: "empty"},
+		{ProjectIDs: []string{"beta", "gamma"}},
+		{ProjectID: "alpha", ProjectIDs: []string{"gamma"}},
+		{ProjectIDs: []string{}, PersonalOwnerID: 7},
+		{},
+	} {
+		var want int64
+		for _, id := range []string{"alpha", "beta", "gamma"} {
+			if f.MatchesProject(id) {
+				want++
+			}
+		}
+		for _, scope := range []string{"overview", "dashboard", ""} {
+			f.Scope = scope
+			rows.Store(0)
+			snapshot := s.Analytics(f)
+			if n := rows.Load(); n != want || int64(snapshot.Summary.InProgressIssues) != want || len(snapshot.DataErrors) != 0 {
+				t.Errorf("scope=%q project=%q projects=%#v read %d rows, WIP=%d, errors=%v, want %d", f.Scope, f.ProjectID, f.ProjectIDs, n, snapshot.Summary.InProgressIssues, snapshot.DataErrors, want)
+			}
+		}
 	}
 }
