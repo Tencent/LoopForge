@@ -837,6 +837,13 @@ async function persistProject(value,method='PUT'){
   const revision=projectCacheRevisions.get(value.id)||0;
   const body=method==='POST'?{...value,createOnly:true}:value;
   const result=await api('/api/projects',{method,body:JSON.stringify(body)});
+  if(method==='POST'){
+    // All has a separate snapshot. Ignore reads started before creation
+    // and show joined projects until the next directory read completes.
+    projectDirectoryRefresh=null;
+    state.projectDirectory=null;
+    state.projectDirectoryLoadedAt=0;
+  }
   const current=(state.data.projects||[]).find(p=>p.id===value.id);
   // A save response describes the write's snapshot. A roster refresh or
   // another write may already have installed a newer project while it waited.
