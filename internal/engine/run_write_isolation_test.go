@@ -97,3 +97,73 @@ func TestRunnerCompletionLeavesUnrelatedObservationsQueued(t *testing.T) {
 		}
 	}
 }
+
+// Hold run A inside a progress write. Decisions for B must finish before we
+// release A, including when several clients approve the same gate.
+func TestApprovalIsolatedFromUnrelatedRunWrites(t *testing.T) {
+	e, s := cvEEngine(t)
+	e.executeRuns = false
+	cvEPutRun(t, e, domain.Run{ID: "writing", Status: "running", CreatedAt: time.Now().UTC()})
+	cvEPutRun(t, e, gateRaceRun("waiting", "waiting", false))
+
+	entered, release := make(chan struct{}), make(chan struct{})
+	writeDone := make(chan error, 1)
+	go func() {
+		writeDone <- e.updateRunErr("writing", func(r *domain.Run) {
+			close(entered)
+			<-release
+			r.ToolCalls++
+		})
+	}()
+	select {
+	case <-entered:
+	case err := <-writeDone:
+		t.Fatalf("progress write skipped: %v", err)
+	case <-time.After(5 * time.Second):
+		close(release)
+		t.Fatal("progress write did not start")
+	}
+	const clients = 4
+	approvals := make(chan error, clients)
+	for range clients {
+		go func() { approvals <- e.Approve("waiting", "accept", "") }()
+	}
+	timer := time.NewTimer(3 * time.Second)
+	defer timer.Stop()
+	var approved int
+	for i := range clients {
+		select {
+		case err := <-approvals:
+			if err == nil {
+				approved++
+			}
+		case <-timer.C:
+			close(release)
+			<-writeDone
+			for range clients - i {
+				<-approvals
+			}
+			t.Fatal("approval blocked by an unrelated run")
+		}
+	}
+	close(release)
+	if err := <-writeDone; err != nil {
+		t.Fatal(err)
+	}
+	if approved != 1 {
+		t.Fatalf("successful approvals = %d, want 1", approved)
+	}
+	r, ok := s.RunState("waiting")
+	if !ok || r.Status != "running" || r.Nodes["accept"] == nil || r.Nodes["accept"].Status != "succeeded" {
+		t.Fatalf("gate did not resume: %+v", r)
+	}
+	var decisions int
+	for _, event := range r.Events {
+		if event.Type == "gate.approved" {
+			decisions++
+		}
+	}
+	if decisions != 1 {
+		t.Fatalf("gate.approved events = %d, want 1", decisions)
+	}
+}

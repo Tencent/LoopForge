@@ -157,8 +157,9 @@ func (e *Engine) Approve(runID, nodeID, humanContext string, expected ...NodeExp
 
 // ApproveBy accepts an actor from the caller's identity, never the submitted form.
 func (e *Engine) ApproveBy(actorUserID int64, runID, nodeID, humanContext string, expected ...NodeExpectation) error {
-	e.stateMu.Lock()
-	defer e.stateMu.Unlock()
+	// An approval updates only this run. Keep the same lock order as
+	// progress writes and retain the revision guard across instances.
+	defer e.lockRunWrite(runID)()
 	r, ok := e.repo.RunState(runID)
 	if !ok {
 		return fmt.Errorf("run not found")
