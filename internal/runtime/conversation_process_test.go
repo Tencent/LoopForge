@@ -181,6 +181,9 @@ func TestConversationProcessBidirectionalAndRootFence(t *testing.T) {
 		t.Fatal(err)
 	}
 	output := conversationPoll(t, p, ctx, root, r.ID)
+	if p.Active() {
+		t.Fatal("poll reported Done while the process still held its root")
+	}
 	if !strings.Contains(output, filepath.Join(root, "ws/a")) || !strings.Contains(output, "err") {
 		t.Fatalf("duplex output: %s", output)
 	}
@@ -188,7 +191,7 @@ func TestConversationProcessBidirectionalAndRootFence(t *testing.T) {
 		t.Fatalf("stdin EOF after process completion: %v", err)
 	}
 	if _, err = p.Handle(ctx, root, "", nil, ConversationProcessRequest{Operation: "prepare"}, nil); err != nil {
-		t.Fatal("root released before completion:", err)
+		t.Fatal("root still reserved after completion:", err)
 	}
 }
 

@@ -587,18 +587,20 @@ func (p *ConversationProcessPool) start(ctx context.Context, root, workspace str
 				proc.errorCode = domain.WorkspaceErrorConversationSetup
 			}
 		}
-		proc.done = true
-		proc.mu.Unlock()
-		select {
-		case proc.wake <- struct{}{}:
-		default:
-		}
+		// A poll returning Done lets the caller immediately sync assets or
+		// start the next turn. Release the root before publishing that result.
 		p.mu.Lock()
 		if p.roots[root] == id {
 			delete(p.roots, root)
 		}
 		p.reapProcessAfter(id, proc, expires)
 		p.mu.Unlock()
+		proc.done = true
+		proc.mu.Unlock()
+		select {
+		case proc.wake <- struct{}{}:
+		default:
+		}
 		close(proc.finished)
 	}
 	started := false
