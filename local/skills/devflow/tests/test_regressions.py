@@ -107,6 +107,7 @@ python3 -m unittest
 
     def test_review_negated_failures_do_not_override_the_verdict(self):
         accepted = (
+            "Review passed. No failed checks.",
             "Review passed. No pending changes.",
             "Review passed. No failing tests.",
             "建议合入。",
@@ -132,6 +133,14 @@ python3 -m unittest
             "Review passed. No\nfailed tests.",
         )
         rejected = (
+            "不予以批准，无阻断问题。",
+            "不 **建议合入**，无阻断。",
+            "无阻断问题，建议修改后再合入。",
+            "无阻断问题，未满足合入条件。",
+            "Review approved. Needs rework.",
+            "Review passed. Not ready to be merged.",
+            "Review passed. Approval was not granted.",
+            "Never LGTM.",
             "Not LGTM.",
             "No LGTM.",
             "LGTM?",
