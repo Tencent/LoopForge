@@ -471,6 +471,12 @@ SQL file in the deployment's database upgrade step before starting the new binar
 If the Compose migration fails, review `docker compose --profile platform logs
 artifact-migration`, resolve the database error and rerun the upgrade.
 
+### Optional issue list index
+
+Fresh databases use `idx_issues_project_status (project_id, status)` for project issue lists and analytics. Startup preserves existing indexes. Check `SHOW INDEX FROM issues` and the plan for a typical project query. If `status` comes first and the query scans the table, review [062_issue_project_index.sql](../migrations/062_issue_project_index.sql) for MySQL 8 / InnoDB.
+
+Back up first, allow space for the index build and run during a quiet period. Online DDL can still wait for metadata locks. The script only reorders the original index and skips tables that already have a visible B-tree index starting with the full project ID. Check custom status-only queries before switching and verify the plan afterwards. The old binary works with either order.
+
 ### Runner task lease index
 
 Fresh databases use `idx_runner_tasks_lease (status, lease_until)` so active-task lookups can skip finished history. On an existing deployment, check `SHOW INDEX FROM runner_tasks WHERE Key_name = 'idx_runner_tasks_lease'`. Startup preserves an existing index with that name.

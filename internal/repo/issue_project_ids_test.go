@@ -174,3 +174,19 @@ func TestAnalyticsReadsOnlyIssuesInProjectScope(t *testing.T) {
 		}
 	}
 }
+
+// Project-only list and analytics queries need a usable leftmost prefix.
+func TestIssueIndexStartsWithProject(t *testing.T) {
+	s, err := OpenTest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(s.Close)
+	var columns []string
+	if err := s.DB.Raw("SELECT name FROM pragma_index_info('idx_issues_project_status') ORDER BY seqno").Scan(&columns).Error; err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(columns, []string{"project_id", "status"}) {
+		t.Fatalf("issue index = %v, want project_id then status", columns)
+	}
+}
