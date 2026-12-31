@@ -29,6 +29,10 @@ type browserView struct {
 	endpoint browserEndpoint
 	client   *cdpClient
 
+	// Protected by browserViews, so acquiring a view and retiring it are atomic.
+	inFlight int
+	lastUsed time.Time
+
 	mu      sync.Mutex
 	targets map[string]*browserTarget
 	active  string
@@ -43,7 +47,6 @@ type browserView struct {
 	contentWidth, contentHeight float64
 	contentAt                   time.Time
 	contentBusy                 bool
-	lastUsed                    time.Time
 	changed                     chan struct{}
 	follow                      bool
 	// frameWidth is the panel's device pixel width; 0 keeps the default cap.
@@ -78,11 +81,16 @@ func HandleBrowser(ctx context.Context, runID string, req domain.BrowserRequest)
 	if req.Operation == "file" {
 		return handleWorkspaceFile(ctx, runID, req.File)
 	}
-	view, err := openBrowserView(ctx, runID)
+	if _, bounded := ctx.Deadline(); !bounded {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, req.ControlTimeout())
+		defer cancel()
+	}
+	view, err := acquireBrowserView(ctx, runID)
 	if err != nil {
 		return domain.BrowserState{Available: false, Reason: err.Error()}, nil
 	}
-	view.touch()
+	defer view.release()
 	switch req.Operation {
 	case "", "status", "start":
 	case "frame":
@@ -174,11 +182,22 @@ func HandleBrowser(ctx context.Context, runID string, req domain.BrowserRequest)
 	return state, nil
 }
 
-func openBrowserView(ctx context.Context, runID string) (*browserView, error) {
-	browserViews.Lock()
+func acquireCachedViewLocked(runID string) *browserView {
 	view := browserViews.items[runID]
+	if view == nil || view.client.closed() {
+		return nil
+	}
+	view.inFlight++
+	return view
+}
+
+// The caller releases the view once the entire operation, including any
+// follow-up snapshot, has finished or been cancelled.
+func acquireBrowserView(ctx context.Context, runID string) (*browserView, error) {
+	browserViews.Lock()
+	view := acquireCachedViewLocked(runID)
 	browserViews.Unlock()
-	if view != nil && !view.client.closed() {
+	if view != nil {
 		return view, nil
 	}
 	endpoint, ok := lookupBrowserEndpoint(ctx, runID)
@@ -191,7 +210,7 @@ func openBrowserView(ctx context.Context, runID string) (*browserView, error) {
 	if err != nil {
 		return nil, err
 	}
-	view = &browserView{runID: runID, endpoint: endpoint, targets: map[string]*browserTarget{}, changed: make(chan struct{}), lastUsed: time.Now()}
+	view = &browserView{runID: runID, endpoint: endpoint, targets: map[string]*browserTarget{}, changed: make(chan struct{}), inFlight: 1}
 	view.client = newCDPClient(transport, view.onEvent)
 	if err := view.client.call(dialCtx, "", "Target.setDiscoverTargets", map[string]any{"discover": true}, nil); err != nil {
 		view.client.close()
@@ -223,8 +242,12 @@ func openBrowserView(ctx context.Context, runID string) (*browserView, error) {
 	view.follow = true
 	view.mu.Unlock()
 	browserViews.Lock()
-	if old := browserViews.items[runID]; old != nil && old != view {
-		old.client.close()
+	// A concurrent first request may have published a live view while we
+	// were dialing. Keep its pending commands and discard our extra socket.
+	if current := acquireCachedViewLocked(runID); current != nil {
+		browserViews.Unlock()
+		view.client.close()
+		return current, nil
 	}
 	browserViews.items[runID] = view
 	browserViews.Unlock()
@@ -240,10 +263,13 @@ type cdpTargetInfo struct {
 	Attached bool   `json:"attached"`
 }
 
-func (v *browserView) touch() {
-	v.mu.Lock()
-	v.lastUsed = time.Now()
-	v.mu.Unlock()
+func (v *browserView) release() {
+	browserViews.Lock()
+	v.inFlight--
+	if v.inFlight == 0 {
+		v.lastUsed = time.Now()
+	}
+	browserViews.Unlock()
 }
 
 // reapWhenIdle stops screencasting once nobody watches, so an unattended run
@@ -255,19 +281,17 @@ func (v *browserView) reapWhenIdle() {
 		select {
 		case <-v.client.done:
 		case <-ticker.C:
-			v.mu.Lock()
-			idle := time.Since(v.lastUsed) > browserViewIdle
-			v.mu.Unlock()
-			if !idle {
-				continue
-			}
-			v.client.close()
 		}
 		browserViews.Lock()
+		if !v.client.closed() && (v.inFlight > 0 || time.Since(v.lastUsed) <= browserViewIdle) {
+			browserViews.Unlock()
+			continue
+		}
 		if browserViews.items[v.runID] == v {
 			delete(browserViews.items, v.runID)
 		}
 		browserViews.Unlock()
+		v.client.close()
 		return
 	}
 }

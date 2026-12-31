@@ -420,3 +420,55 @@ func TestAssistantDiagnosticRecordsUserCancellationTermination(t *testing.T) {
 		t.Fatalf("expected USER_CANCELLED in persisted diagnostics, got %+v", report)
 	}
 }
+
+func TestAssistantDSHFailedFinalKeepsProgressOutOfDiagnostics(t *testing.T) {
+	g := domain.AssistantGeneration{ID: "turn", Status: "running"}
+	d := newAssistantDiagnosticsCollector(g)
+	ctx := context.WithValue(t.Context(), assistantDiagnosticsKey{}, d)
+	var progress []string
+	_, _, err := runAssistantCLI(ctx, assistantCLIRequest{
+		Executor: runtime.AgentCLIDeepSeek, Model: "default", Native: true, RemoteBinary: true,
+		SessionRoot: t.TempDir(), Prompt: "test",
+		Execute: func(_ context.Context, _ string, _ runtime.CommandSpec, _ runtime.RunCredentials, sink runtime.EventSink) (string, error) {
+			sink(domain.TelemetryEvent{Name: "process.stderr", Message: "Loaded 4 models"})
+			sink(domain.TelemetryEvent{Name: "process.stdout", Message: `{"type":"final","reason":{"kind":"error"},"text":"private partial answer"}`})
+			sink(domain.TelemetryEvent{Name: "process.stderr", Message: "dsh: INVALID_REQUEST: provider API error (400) (request_id: req-1234)"})
+			return "", errors.New("exit status 1")
+		},
+	}, domain.User{}, func(ev assistantStreamEvent) {
+		if ev.Kind == "answer" {
+			progress = append(progress, ev.Text)
+		}
+	})
+	if err == nil {
+		t.Fatal("failed final was accepted as a successful answer")
+	}
+	if len(progress) != 1 || progress[0] != "private partial answer" {
+		t.Errorf("progress = %q", progress)
+	}
+	failure := d.fail(ctx, err, domain.User{})
+	g.Failure, g.Status = &failure, "failed"
+	report := d.snapshot(g)
+	if failure.StatusCode != 400 || failure.Code != "PROVIDER_HTTP_ERROR" || report.Assessment.Outcome != "failure_observed" {
+		t.Errorf("failure=%+v assessment=%+v", failure, report.Assessment)
+	}
+	if first := report.Attempts[0].FirstError; first == nil || first.RequestID != "req-1234" {
+		t.Errorf("first error = %+v", first)
+	}
+	if raw, _ := json.Marshal(report); bytes.Contains(raw, []byte("private partial answer")) {
+		t.Error("model output was copied into diagnostics")
+	}
+}
+
+func TestAssistantDSHPreviousRejectionDoesNotExplainRetry(t *testing.T) {
+	d := newAssistantDiagnosticsCollector(domain.AssistantGeneration{ID: "turn", Status: "running"})
+	first := d.begin(runtime.AgentCLIDeepSeek, "default", true, domain.User{})
+	first.stderr("400 invalid_request: request rejected")
+	first.finish(errors.New("exit status 1"))
+	retry := d.begin(runtime.AgentCLIDeepSeek, "default", false, domain.User{})
+	retry.stderr("Loaded 4 models")
+	retry.finish(errors.New("exit status 1"))
+	if f := d.fail(t.Context(), errors.New("exit status 1"), domain.User{}); f.Code != "CLI_EXIT_NONZERO" {
+		t.Fatalf("stale provider rejection affected retry: %+v", f)
+	}
+}

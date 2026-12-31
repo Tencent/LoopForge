@@ -150,6 +150,9 @@ type SandboxProfile struct {
 	MemoryMiB       int64             `json:"memoryMiB,omitempty"`
 	StorageMiB      int64             `json:"storageMiB,omitempty"`
 	Environment     map[string]string `json:"environment,omitempty"`
+	// NativeWritablePaths lists extra host directories a native sandbox may
+	// write, in addition to the run workspace and the other built-in paths.
+	NativeWritablePaths []string `json:"nativeWritablePaths,omitempty"`
 	// Dockerfile is the image recipe of a docker sandbox.
 	Dockerfile *SandboxDockerfile `json:"dockerfile,omitempty"`
 	// DockerfileID names the recipe in runner specs (see RunnerSandbox);
@@ -235,7 +238,39 @@ func ValidateSandboxAssets(v SandboxProfile) error {
 			return fmt.Errorf("构建上下文：%w", err)
 		}
 	}
+	if !docker {
+		if err := ValidateNativeWritablePaths(v.NativeWritablePaths); err != nil {
+			return err
+		}
+	}
 	return ValidateEnvironmentVariables(v.Environment)
+}
+
+// NormalizeNativeWritablePaths trims each entry and drops blank and repeated
+// ones, keeping the first occurrence and the original order.
+func NormalizeNativeWritablePaths(paths []string) []string {
+	var normalized []string
+	seen := make(map[string]bool, len(paths))
+	for _, path := range paths {
+		path = strings.TrimSpace(path)
+		if path == "" || seen[path] {
+			continue
+		}
+		seen[path] = true
+		normalized = append(normalized, path)
+	}
+	return normalized
+}
+
+// ValidateNativeWritablePaths only requires absolute paths without NUL or line
+// breaks. Which directories to open is the sandbox owner's decision.
+func ValidateNativeWritablePaths(paths []string) error {
+	for _, path := range paths {
+		if !strings.HasPrefix(path, "/") || strings.ContainsAny(path, "\x00\r\n") {
+			return fmt.Errorf("额外可写目录必须是执行机器上的绝对路径：%q", path)
+		}
+	}
+	return nil
 }
 
 // RunnerSandbox is the runner spec of a stored profile: its Dockerfile

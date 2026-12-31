@@ -320,6 +320,25 @@ const settle = () => new Promise(resolve => setTimeout(resolve, 0));
   idle.elapse();
   assert.equal(idle.location.pathname, prefix + '/skills', 'a router that never starts gives the address back');
 
+  const devPrefix = '/devpreview/test/8000';
+  const dev = open(devPrefix + '/route?q#top', {idx: 4}, routedCode.replace(prefix, devPrefix));
+  assert.equal(dev.location.pathname, '/route');
+  dev.window.__AGENTFLOW_DEV_SERVER__ = {prefix: devPrefix, oversizedScript: true};
+  await dev.fire('load');
+  await settle();
+  assert.equal(dev.location.href, origin + devPrefix + '/route?q#top', 'failed dev bundle restores the preview address');
+  assert.deepEqual(dev.history.state, {idx: 4});
+
+  const importing = open(devPrefix + '/late', null, routedCode.replace(prefix, devPrefix));
+  importing.window.__AGENTFLOW_DEV_SERVER__ = {prefix: devPrefix};
+  await importing.fire('load');
+  await settle();
+  assert.equal(importing.location.pathname, '/late', 'a delayed app reads its own route');
+  importing.window.__AGENTFLOW_DEV_SERVER__.oversizedScript = true;
+  await importing.fire('af-preview-oversized-script');
+  await settle();
+  assert.equal(importing.location.pathname, devPrefix + '/late', 'a failed dynamic import restores the preview address');
+
   const page = open(prefix + '/about?x=1', null, staticCode);
   assert.equal(page.location.pathname, prefix + '/about', 'pages without a router keep their address');
   await page.fire('load');

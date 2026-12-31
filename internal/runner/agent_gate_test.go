@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -14,6 +15,90 @@ import (
 	"agentflow/internal/domain"
 	flowruntime "agentflow/internal/runtime"
 )
+
+func TestTaskCompletionHonorsPendingTimeout(t *testing.T) {
+	for _, first := range []string{"timeout", "drain", "exit"} {
+		t.Run(first, func(t *testing.T) {
+			gate := make(chan flowruntime.AgentStop, 1)
+			gate <- flowruntime.AgentStop{Err: flowruntime.ErrAgentTimeout}
+			b := newEventBatcher(domain.RunnerTask{}, nil)
+			c := taskCompletion{gate: gate, drain: make(chan struct{})}
+			stop := func() bool { return false } // The process has also exited.
+			switch first {
+			case "timeout":
+				reason := <-gate
+				c.requestStop(b, &reason, false, stop)
+			case "drain":
+				c.requestStop(b, nil, false, stop)
+			}
+			if err := c.processError(b, nil, false); !errors.Is(err, flowruntime.ErrAgentTimeout) {
+				t.Fatalf("lost timeout when %s was selected first: %v", first, err)
+			}
+			if c.reclaimed || c.gate != nil || c.drain != nil || len(b.buf) != 1 || !strings.Contains(b.buf[0].Data, flowruntime.AgentTimeoutEvent) {
+				t.Fatalf("expected a single timeout report, got %+v", b.buf)
+			}
+		})
+	}
+}
+
+func TestTaskCompletionKeepsNaturalFailureAndCancellation(t *testing.T) {
+	b := newEventBatcher(domain.RunnerTask{}, nil)
+	gate := make(chan flowruntime.AgentStop, 1)
+	gate <- flowruntime.AgentStop{}
+	c := taskCompletion{gate: gate}
+	failure := errors.New("unexpected process exit")
+	if err := c.processError(b, failure, false); !errors.Is(err, failure) {
+		t.Fatalf("natural failure masked by a concurrent gate: %v", err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	done := make(chan struct{})
+	stop := func() bool { return cancelSandboxProcess(done, cancel) }
+	c = taskCompletion{gate: gate}
+	c.requestStop(b, nil, true, stop)
+	if ctx.Err() != nil || c.reclaimed || c.gate != nil {
+		t.Fatal("drain reclaimed an interrupted task")
+	}
+	c = taskCompletion{gate: gate}
+	c.requestStop(b, nil, false, stop)
+	if ctx.Err() != context.Canceled || !c.reclaimed || c.processError(b, ctx.Err(), false) != nil {
+		t.Fatal("normal protocol drain was reported as failure")
+	}
+}
+
+func TestTaskCompletionKeepsPublishedFailure(t *testing.T) {
+	for _, driver := range []string{"host", "sandbox"} {
+		for _, first := range []string{"gate", "drain", "drain-with-gate", "exit"} {
+			t.Run(driver+"/"+first, func(t *testing.T) {
+				b := newEventBatcher(domain.RunnerTask{}, nil)
+				gate := make(chan flowruntime.AgentStop, 1)
+				if first != "drain" {
+					gate <- flowruntime.AgentStop{}
+				}
+				done := make(chan struct{})
+				close(done)
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				stop := func() bool { return cancelSandboxProcess(done, cancel) }
+				if driver == "host" {
+					stop = func() bool { return terminateProcessGroup(&exec.Cmd{}, done) }
+				}
+				c := taskCompletion{gate: gate}
+				switch first {
+				case "gate":
+					reason := <-gate
+					c.requestStop(b, &reason, false, stop)
+				case "drain", "drain-with-gate":
+					c.requestStop(b, nil, false, stop)
+				}
+				failure := errors.New("unexpected process exit")
+				if err := c.processError(b, failure, false); !errors.Is(err, failure) || c.reclaimed || ctx.Err() != nil {
+					t.Fatalf("published failure lost: err=%v reclaimed=%v context=%v", err, c.reclaimed, ctx.Err())
+				}
+			})
+		}
+	}
+}
 
 func TestRunnerGateStopHostAndDocker(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) }))

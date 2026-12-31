@@ -260,7 +260,7 @@ func cardReason(run domain.Run, item domain.NotificationDelivery, content string
 	if strings.TrimSpace(reason) == "" {
 		for _, line := range strings.Split(content, "\n") {
 			line = strings.TrimSpace(line)
-			if line == "" || strings.HasPrefix(line, "#") || strings.HasPrefix(line, "需求：") || strings.HasPrefix(line, "LOOP：") || strings.HasPrefix(line, "SOP：") || strings.HasPrefix(line, "节点：") || strings.HasPrefix(line, "查看详情：") {
+			if line == "" || strings.HasPrefix(line, "#") || notificationCardHeader(line) {
 				continue
 			}
 			reason = line
@@ -276,10 +276,22 @@ func cardReason(run domain.Run, item domain.NotificationDelivery, content string
 	}
 	return reason, required
 }
+
+func notificationCardHeader(line string) bool {
+	for _, prefix := range []string{"需求：", "LOOP：", "SOP：", "节点：", "查看详情：", "Requirement:", "LOOP:", "SOP:", "Node:", "View details:"} {
+		if strings.HasPrefix(line, prefix) {
+			return true
+		}
+	}
+	return false
+}
+
 func notificationCardIssue(content string) string {
 	for _, line := range strings.Split(content, "\n") {
-		if issue, ok := strings.CutPrefix(strings.TrimSpace(line), "需求："); ok && strings.TrimSpace(issue) != "" {
-			return strings.TrimSpace(issue)
+		for _, prefix := range []string{"需求：", "Requirement:"} {
+			if issue, ok := strings.CutPrefix(strings.TrimSpace(line), prefix); ok && strings.TrimSpace(issue) != "" {
+				return strings.TrimSpace(issue)
+			}
 		}
 	}
 	return "未关联需求"

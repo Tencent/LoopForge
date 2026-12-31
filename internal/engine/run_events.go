@@ -3,6 +3,7 @@ package engine
 import (
 	"agentflow/internal/domain"
 	"agentflow/internal/observability"
+	"agentflow/internal/textclip"
 	"context"
 	"fmt"
 	"strings"
@@ -209,7 +210,7 @@ func boundedLogBody(value string) string {
 	if len(value) <= limit {
 		return value
 	}
-	return value[:limit] + " … [log truncated]"
+	return textclip.Prefix(value, limit) + " … [log truncated]"
 }
 
 func (e *Engine) observationContext(run domain.Run, nodeID string, nr *domain.NodeRun, event domain.TelemetryEvent) domain.TelemetryContext {
@@ -282,10 +283,18 @@ func compactProgressText(value string) string {
 	return string(runes[:half]) + "\n…[stream truncated]…\n" + string(runes[len(runes)-half:])
 }
 
-func appendControlTelemetry(r *domain.Run, nodeID, name, message string) {
+func appendControlTelemetry(r *domain.Run, nodeID, name, message string) *domain.TelemetryEvent {
 	now := time.Now().UTC()
 	r.TelemetrySequence++
 	r.Telemetry = append(r.Telemetry, domain.TelemetryEvent{ID: fmt.Sprintf("obs-%d", now.UnixNano()), RunID: r.ID, NodeID: nodeID, Sequence: r.TelemetrySequence, Timestamp: now, Category: "verification", Name: name, Phase: "finish", Level: "info", Message: message})
+	return &r.Telemetry[len(r.Telemetry)-1]
+}
+
+// Store the actor on the decision trace in the same write as the node change.
+// Keep it out of the operator's note and downstream agent inputs.
+func (e *Engine) recordGateDecision(r *domain.Run, nodeID, name, message string, actorUserID int64) {
+	e.event(r, nodeID, name, message)
+	appendControlTelemetry(r, nodeID, name, message).ActorUserID = actorUserID
 }
 
 func (e *Engine) NodeKnowledgeReads(runID, nodeID string, attempt int) []domain.KnowledgeRead {

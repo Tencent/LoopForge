@@ -369,6 +369,21 @@ function assetFieldLabel(text,help,forId=''){return `<div class="asset-field-lab
 function sandboxContextFileHTML(path='',content=''){
   return `<div class="sandbox-context-file" data-context-file><div><input class="asset-input is-mono" data-context-path aria-label="${lfT('相对路径','Relative path')}" value="${escapeHTML(path)}" placeholder="packages.txt" spellcheck="false"><button class="button ghost small" type="button" data-context-remove>${lfT('移除文件','Remove file')}</button></div><textarea class="asset-editor is-compact" rows="3" data-context-content aria-label="${lfT('文件内容','File contents')}" spellcheck="false">\n${escapeHTML(content)}</textarea></div>`;
 }
+function sandboxNativeWritablePaths(form){
+  const input=form.elements.nativeWritablePaths;
+  const paths=[],seen=new Set();
+  for(const line of (input?.value||'').split('\n')){
+    const path=line.trim();
+    if(!path||seen.has(path))continue;
+    if(!path.startsWith('/')){
+      input.focus();
+      throw new Error(lfT(`额外可写目录「${path}」必须是执行机器上的绝对路径。`,`Extra writable directory "${path}" must be an absolute path on the execution machine.`));
+    }
+    seen.add(path);
+    paths.push(path);
+  }
+  return paths;
+}
 function sandboxContextFiles(form){
   const files=new Map();
   for(const row of form.querySelectorAll('[data-context-file]')){
@@ -463,9 +478,23 @@ function sandboxSetupHTML(a){
       <span class="sandbox-native-icon" aria-hidden="true">${huiIcon('server')}</span>
       <div>
         <b>系统轻量隔离</b>
-        <p>系统轻量隔离直接使用执行机器上已安装的语言和工具，系统目录只读，只有工作区可写。需要的设置（如 JAVA_HOME、代理）写进下面的环境变量。仓库从执行机器的仓库缓存共享克隆，不重复下载。</p>
+        <p>系统轻量隔离直接使用执行机器上已安装的语言和工具，系统目录只读，默认可写的只有工作区等固定目录。需要的设置（如 JAVA_HOME、代理）写进下面的环境变量。仓库从执行机器的仓库缓存共享克隆，不重复下载。</p>
       </div>
     </div>
+    <details class="sandbox-advanced"${(a.nativeWritablePaths||[]).length?' open':''}>
+      <summary>${lfT('高级设置','Advanced settings')}</summary>
+      <div class="sandbox-advanced-body">
+        <div class="sandbox-field sandbox-native-paths">
+          ${assetFieldLabel('额外可写目录','每行一个执行机器上的绝对路径，追加到下面列出的默认可写目录之后。放开的目录里 Agent 写入不受限制，请只填写确实需要写入的目录。','assetSandboxWritablePaths')}
+          <ul class="sandbox-default-paths" aria-label="默认可写目录">
+            <li><span>本次运行的工作区</span><small>默认，不可修改</small></li>
+            <li><code>/tmp</code><small>默认，不可修改</small></li>
+            <li><code>/private/var/folders</code><small>仅 macOS</small></li>
+          </ul>
+          <textarea id="assetSandboxWritablePaths" name="nativeWritablePaths" class="asset-editor is-compact" rows="3" spellcheck="false" placeholder="/opt/build-cache&#10;/Users/me/Library/Caches/example">${escapeHTML((a.nativeWritablePaths||[]).join('\n'))}</textarea>
+        </div>
+      </div>
+    </details>
   </section>
   <section class="sandbox-card">
     <div class="sandbox-field">
@@ -529,8 +558,7 @@ function renderAssetForm(a){
   if(state.assetType==='sandboxes'){
     f.elements.driver.onchange=()=>syncSandboxDriverFields(f.elements.driver);
     syncSandboxDriverFields(f.elements.driver);
-    const advanced=f.querySelector('.sandbox-advanced');
-    advanced?.addEventListener('invalid',()=>{advanced.open=true},true);
+    f.querySelectorAll('.sandbox-advanced').forEach(advanced=>advanced.addEventListener('invalid',()=>{advanced.open=true},true));
     f.querySelectorAll('.field-help').forEach(button=>button.addEventListener('click',event=>window.HuiTooltip?.show(event.currentTarget)));
     const cache=f.elements.dependencyCache;
     if(cache){
@@ -911,6 +939,10 @@ async function saveAsset(e){e.preventDefault();const f=e.currentTarget,items=sta
   if(state.assetType==='sandboxes'){
     const driver=f.elements.driver.value;
     const sandbox={driver,toolchain:f.elements.toolchain.value.trim(),environment:JSON.parse(f.elements.environment.value||'{}')};
+    if(driver==='native'){
+      const paths=sandboxNativeWritablePaths(f);
+      if(paths.length)sandbox.nativeWritablePaths=paths;
+    }
     if(driver==='docker'){
       sandbox.dockerfile={content:f.elements.dockerfileContent.value,files:sandboxContextFiles(f)};
       sandbox.readOnlyRootFS=f.elements.readOnlyRootFS.checked;

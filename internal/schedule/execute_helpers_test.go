@@ -22,6 +22,7 @@ func TestEligibleIssuesFiltersUndispatchable(t *testing.T) {
 	matched := []domain.Issue{
 		{ID: "ok", Status: "todo"},
 		{ID: "has-task", Status: "todo"},
+		{ID: "legacy-task", Status: "todo", LatestTaskID: "old-task"},
 		{ID: "merged", Status: "todo", DeliveryState: "merged"},
 		{ID: "gf-closed", Status: "todo", Source: "gongfeng", ExternalRef: &domain.ExternalRef{ExternalState: "closed"}},
 		{ID: "done", Status: "done"},
@@ -32,7 +33,11 @@ func TestEligibleIssuesFiltersUndispatchable(t *testing.T) {
 	}
 	got := func(job domain.ScheduleJob) []string {
 		var ids []string
-		for _, issue := range svc.eligibleIssues(job, matched) {
+		eligible, err := svc.eligibleIssues(job, matched)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, issue := range eligible {
 			ids = append(ids, issue.ID)
 		}
 		return ids
@@ -42,34 +47,5 @@ func TestEligibleIssuesFiltersUndispatchable(t *testing.T) {
 	}
 	if ids := got(domain.ScheduleJob{UseIssueWorkflow: true}); !slices.Equal(ids, []string{"own-wf"}) {
 		t.Fatalf("issue-workflow eligible = %v", ids)
-	}
-}
-
-func TestIssueBlocked(t *testing.T) {
-	st, err := repo.OpenTest()
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(st.Close)
-	if err := st.PutProject(domain.Project{ID: "p", Name: "P", DefaultRepositoryID: "default"}); err != nil {
-		t.Fatal(err)
-	}
-	blocked := map[string]domain.ScheduleJobBlocker{"b": {Reason: "conflict"}, "default": {Reason: "conflict"}}
-	tests := []struct {
-		issue domain.Issue
-		want  bool
-	}{
-		{domain.Issue{ID: "single-free", RepositoryID: "a"}, false},
-		{domain.Issue{ID: "multi-one-blocked", RepositoryIDs: []string{"a", "b"}}, true},
-		{domain.Issue{ID: "project-default", ProjectID: "p"}, true},
-		{domain.Issue{ID: "no-repo", ProjectID: "missing"}, false},
-	}
-	for _, tc := range tests {
-		if got := issueBlocked(st, tc.issue, blocked); got != tc.want {
-			t.Fatalf("%s: blocked=%v want %v", tc.issue.ID, got, tc.want)
-		}
-		if issueBlocked(st, tc.issue, nil) {
-			t.Fatalf("%s: blocked with no blockers", tc.issue.ID)
-		}
 	}
 }

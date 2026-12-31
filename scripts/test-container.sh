@@ -45,6 +45,26 @@ for attempt in $(seq 1 60); do
   sleep 1
 done
 if [[ "$TASK_READY" != '1' ]]; then echo 'Container did not become ready' >&2; exit 1; fi
+# Older prebuilt images may not include an init process.
+if [[ "${LOOPFORGE_CONTAINER_SKIP_BUILD:-0}" != '1' && -z "${LOOPFORGE_CONTAINER_TEST_IMAGE:-}" ]]; then
+  "${COMPOSE[@]}" exec -T platform python3 - <<'PY'
+import pathlib, subprocess, time
+# Hold cat open until the shell has exited and PID 1 has adopted it.
+with subprocess.Popen(["sh", "-c", "exec 3<&0; cat <&3 >/dev/null & echo $!"],
+                      stdin=subprocess.PIPE, stdout=subprocess.PIPE) as shell:
+    pid = int(shell.stdout.readline())
+    proc = pathlib.Path(f"/proc/{pid}")
+    if shell.wait(timeout=5) != 0 or not proc.exists():
+        raise SystemExit("Could not create an orphaned helper")
+    shell.stdin.close()
+    for _ in range(100):
+        if not proc.exists():
+            break
+        time.sleep(0.05)
+    else:
+        raise SystemExit(f"Platform PID 1 did not reap orphaned helper {pid}")
+PY
+fi
 # Fresh schema only; keep migrations explicit and outside application startup.
 for sql in migrations/001_run_obs_generated_columns.sql migrations/seed/001_public_catalog.sql migrations/seed/002_welcome_project.sql; do
   "${COMPOSE[@]}" exec -T mysql sh -c 'MYSQL_PWD="$MYSQL_PASSWORD" mysql -u loopforge loopforge' < "$sql"

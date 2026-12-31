@@ -245,6 +245,9 @@
 .agent-browser-foot small[data-tone="error"] {
   color: var(--error, #dc2626);
 }
+.agent-browser.is-native .agent-browser-foot small[data-tone="error"] {
+  white-space: normal;
+}
 .agent-browser-empty {
   display: grid;
   flex: 1;

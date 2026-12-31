@@ -239,3 +239,24 @@ test('skip reasons keep route labels verbatim while naming upstream nodes', asyn
   assert.equal(texts.punctuationId, '上游Build Check 已跳过，因此跳过 Join');
   assert.equal(texts.punctuationPointer, '上游Build Check 的产物 classification 字段 /field；0 已跳过 未匹配条件 true；零点节点 已跳过，因此跳过 Join');
 });
+
+test('a waiting agent with only a failure reason explains it before the decision buttons', async t => {
+  const app = await loadApp();
+  t.after(app.close);
+  const html = app.evaluate(`(() => {
+    const node={id:'check',type:'agent'}, nr={status:'waiting_approval',recoveryState:'none',error:'步骤 <校验> 未通过'};
+    return humanDecisionPanelHTML('r','check',nr,node,[node],{id:'r',status:'waiting',nodes:{check:nr}});
+  })()`);
+  assert.match(html.slice(0, html.indexOf('data-approve')), /步骤 &lt;校验&gt; 未通过/);
+  assert.equal(html.split('步骤 &lt;校验&gt; 未通过').length, 2);
+  assert.doesNotMatch(html, /请核对交付物和依据/);
+  const cause = app.evaluate(`(() => {
+    const node={id:'check',type:'agent'}, nr={status:'waiting_approval',error:'exit status 1'};
+    const bare=approvalFailureReason(nr,node);
+    const long={...nr,error:'🔍'.repeat(241)};
+    return {bare,excerpt:approvalFailureReason(long,node),detail:humanGateSectionsHTML(long,node)};
+  })()`);
+  assert.match(cause.bare, /exit status 1.*Worker/);
+  assert.equal(cause.excerpt, '🔍'.repeat(240)+'…');
+  assert.ok(cause.detail.includes('🔍'.repeat(241)));
+});

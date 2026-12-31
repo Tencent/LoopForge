@@ -206,8 +206,8 @@ func TestMySQLBotRetentionPurge(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer s.Close()
-	retentionCase(t, s, time.Now().Format("150405.000000"))
+	t.Cleanup(s.Close)
+	retentionCase(t, rollbackBotFixture(t, s), time.Now().Format("150405.000000"))
 }
 
 func TestBotNativeCleanupSkipsSharedSessions(t *testing.T) {

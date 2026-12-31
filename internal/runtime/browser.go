@@ -361,6 +361,12 @@ func ensureHostBrowser(ctx context.Context, workspace, runID string) (domain.MCP
 		args := []string{"--headless=new", "--remote-debugging-address=127.0.0.1", "--remote-debugging-port=0",
 			"--user-data-dir=" + profile, "--no-first-run", "--no-default-browser-check", "--disable-background-networking",
 			"--window-size=1280,800", "--lang=zh-CN", "--force-device-scale-factor=" + BrowserDeviceScale()}
+		if goruntime.GOOS == "darwin" {
+			// Only the run's disposable automation profile uses this setting.
+			// A headless Mac may open DevTools but stall the first navigation
+			// waiting for the login keychain. Keep one shared context for all tabs.
+			args = append(args, "--use-mock-keychain")
+		}
 		if goruntime.GOOS == "linux" && os.Geteuid() == 0 {
 			args = append(args, "--no-sandbox", "--disable-dev-shm-usage")
 		}

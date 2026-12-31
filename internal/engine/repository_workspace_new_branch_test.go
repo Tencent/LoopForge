@@ -217,3 +217,72 @@ func TestPrepareRepositoryFreshCloneUsesFetchedBaseline(t *testing.T) {
 		t.Fatalf("unexpected checkout baseline: ref=%q HEAD=%q frozen=%q error=%v", base, head, baseline, err)
 	}
 }
+
+func TestFreshNativeCheckoutSkipsOnlyTheInitialMountCheck(t *testing.T) {
+	remote := newBranchRemote(t)
+	bin := t.TempDir()
+	logPath := filepath.Join(bin, "inspect")
+	if err := os.WriteFile(filepath.Join(bin, "docker"), []byte("#!/bin/sh\necho \"$*\" >> \"$INSPECT_LOG\"\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	t.Setenv("INSPECT_LOG", logPath)
+
+	for _, tc := range []struct {
+		name                          string
+		native, existing, retry, skip bool
+	}{
+		{name: "new native", native: true, skip: true},
+		{name: "existing native", native: true, existing: true},
+		{name: "unknown driver"},
+		{name: "retry after failed clone", native: true, retry: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			dir := filepath.Join(root, "repo")
+			if tc.existing {
+				if err := os.Mkdir(dir, 0700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(filepath.Join(dir, "draft"), []byte("keep"), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			ctx := t.Context()
+			if tc.native {
+				ctx = context.WithValue(ctx, nativeCheckoutRootKey{}, root)
+			}
+			rc := domain.RepositoryContext{RepositoryID: "repo", WorkspaceDir: "repo", CloneURL: remote, BaseBranch: "master", ExplicitBaseBranch: true}
+			if tc.retry {
+				rc.BaseBranch = "missing"
+			}
+			if err := os.WriteFile(logPath, nil, 0600); err != nil {
+				t.Fatal(err)
+			}
+			err := prepareRepository(ctx, dir, rc)
+			if tc.retry || tc.existing {
+				if err == nil {
+					t.Fatal("unexpectedly cloned a missing branch or an occupied mount")
+				}
+			} else if err != nil {
+				t.Fatal(err)
+			}
+			if tc.existing {
+				if data, err := os.ReadFile(filepath.Join(dir, "draft")); err != nil || string(data) != "keep" {
+					t.Fatalf("mounted checkout changed: %q, %v", data, err)
+				}
+			}
+			got, err := os.ReadFile(logPath)
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := "inspect agentflow-repo\n"
+			if tc.skip {
+				want = ""
+			}
+			if string(got) != want {
+				t.Fatalf("Docker commands = %q, want %q", got, want)
+			}
+		})
+	}
+}

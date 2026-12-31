@@ -186,3 +186,48 @@ func TestAssistantParticipantBackfillForLegacyRows(t *testing.T) {
 		t.Fatalf("unexpected backfill: %+v", meta)
 	}
 }
+
+func TestRunAssistantSessionMergesLargeTranscriptsInCreationOrder(t *testing.T) {
+	s := queryTestStore(t)
+	runID := fmt.Sprintf("session-merge-%d", time.Now().UnixNano())
+	ids := []string{runID + "-a", runID + "-b", RunAssistantSessionID(runID)}
+	t.Cleanup(func() { s.DB.Where("id IN ?", ids).Delete(&assistantSessionRow{}) })
+
+	// Creation order differs from both insertion and ID order. One payload
+	// alone exceeds MySQL's default 256 KiB sort buffer.
+	now := time.Now().UTC()
+	large := strings.Repeat("x", 460*1024)
+	for _, item := range []domain.AssistantSession{
+		{ID: ids[0], UserID: 91, CreatedAt: now, Messages: []domain.AssistantMessage{{Role: "user", Content: large}}},
+		{ID: ids[1], UserID: 92, CreatedAt: now.Add(-time.Minute), Messages: []domain.AssistantMessage{{Role: "user", Content: "first"}}},
+	} {
+		item.ProjectID, item.RunID = runID, runID
+		if err := s.PutAssistantSession(item.UserID, item); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	queries := 0
+	if err := s.DB.Callback().Query().After("gorm:query").Register(runID, func(tx *gorm.DB) {
+		if _, ok := tx.Statement.Dest.(*[]assistantSessionRow); ok {
+			queries++
+			if strings.Contains(tx.Statement.SQL.String(), "ORDER BY") {
+				t.Error("legacy transcript query sorts full payloads in the database")
+			}
+		}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { s.DB.Callback().Query().Remove(runID) })
+	got, err := s.EnsureRunAssistantSession(runID, runID, "merged", 91)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if queries != 1 || len(got.Messages) != 2 {
+		t.Fatalf("legacy transcript queries=%d messages=%d", queries, len(got.Messages))
+	}
+	if got.Messages[0].Content != "first" || got.Messages[0].AuthorID != 92 ||
+		got.Messages[1].Content != large || got.Messages[1].AuthorID != 91 {
+		t.Fatal("merged transcript lost creation order, content or authorship")
+	}
+}

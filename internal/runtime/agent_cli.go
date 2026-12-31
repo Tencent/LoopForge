@@ -328,7 +328,8 @@ type AgentCLIHome struct {
 	Base string
 	// Rel is a local path below Base; every component must be a real
 	// directory and is created when missing.
-	Rel string
+	Rel       string
+	workspace bool // Private role HOME, prepared on the executing machine.
 }
 
 // HostAgentCLIHome is a HOME the control plane chose itself. Its parent is
@@ -341,7 +342,7 @@ func HostAgentCLIHome(home string) AgentCLIHome {
 // WorkspaceAgentCLIHome is the private HOME name below
 // <workspace>/.agentflow/private-home.
 func WorkspaceAgentCLIHome(workspace, name string) AgentCLIHome {
-	return AgentCLIHome{Base: workspace, Rel: filepath.Join(".agentflow", "private-home", name)}
+	return AgentCLIHome{Base: workspace, workspace: true, Rel: filepath.Join(".agentflow", "private-home", name)}
 }
 
 // Path is the HOME as a host path.
@@ -433,6 +434,11 @@ func ApplyAgentCLICredential(kind string, cred ProviderCredential, options Agent
 	}
 	switch kind {
 	case AgentCLIOpenCode:
+		if home.workspace {
+			if err := seedOpenCodePluginDependencies(home); err != nil {
+				return nil, nil, err
+			}
+		}
 		npm := map[string]string{AgentCLIProtocolChat: "@ai-sdk/openai-compatible", AgentCLIProtocolResponses: "@ai-sdk/openai", AgentCLIProtocolMessages: "@ai-sdk/anthropic"}[protocol]
 		endpoint := baseURL
 		if protocol == AgentCLIProtocolMessages && !strings.HasSuffix(endpoint, "/v1") {
@@ -552,6 +558,7 @@ func ApplyAgentCLICredential(kind string, cred ProviderCredential, options Agent
 		env["KIMI_DISABLE_TELEMETRY"] = "1"
 	case AgentCLIPi:
 		api := agentCLIPiAPI(protocol)
+		baseURL = piGatewayBaseURL(baseURL, protocol)
 		modelConfig := map[string]any{"id": model, "reasoning": true}
 		if options.ImageInput {
 			modelConfig["input"] = []string{"text", "image"}
@@ -573,6 +580,20 @@ func ApplyAgentCLICredential(kind string, cred ProviderCredential, options Agent
 		return nil, nil, fmt.Errorf("unknown agent CLI %q", kind)
 	}
 	return argv, env, nil
+}
+
+// Pi's Anthropic client appends /v1/messages itself. Keep any gateway prefix.
+func piGatewayBaseURL(baseURL, protocol string) string {
+	if protocol != AgentCLIProtocolMessages {
+		return baseURL
+	}
+	u, err := url.Parse(baseURL)
+	if err != nil || !strings.HasSuffix(u.EscapedPath(), "/v1") {
+		return baseURL
+	}
+	u.Path = strings.TrimSuffix(u.Path, "/v1")
+	u.RawPath = strings.TrimSuffix(u.RawPath, "/v1")
+	return u.String()
 }
 
 // agentCLIPiAPI maps a wire protocol to the pi-ai api name shared by Pi and
@@ -692,6 +713,7 @@ func applyDeepSeekCredential(home AgentCLIHome, homeEnv, key, baseURL, protocol,
 		}
 	} else {
 		api := agentCLIPiAPI(protocol)
+		baseURL = piGatewayBaseURL(baseURL, protocol)
 		env[agentCLIKeyEnv] = key
 		provider := "agentflow"
 		modelConfig := map[string]any{"id": model}

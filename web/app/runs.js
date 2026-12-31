@@ -187,16 +187,22 @@ async function refreshRuns(background=false,runsView=false){
   if(refreshRunsPending)return refreshRunsPending;
   refreshRunsPending=(async()=>{
     try{
-      const opt=background?{silent:true}:{};
-      const list=sortRunsDescending(await api('/api/runs',opt));
-      state.data.runs=list;
-      updateApprovalBadge();
-      renderRuns();
-      if(runsView||!background){
+      if(background&&!runsView){
+        // Most background callers already requested both runs and tasks via refreshIssues.
+        await (refreshIssuesPending||preloadApprovalBadge());
+        renderRuns();
+      }else{
+        const opt=background?{silent:true}:{},ticket=issueSnapshotTicket();
+        const list=sortRunsDescending(await api('/api/runs',opt));
+        if(ticket<issueSnapshotApplied)return;
+        if(ticket>=approvalSnapshotApplied){
+          state.data.runs=list;
+          renderRuns();
+        }
         const contextOpt=runsView?{silent:true}:opt;
         const [tasks,issues]=await Promise.all([api('/api/tasks',contextOpt),api('/api/issues',contextOpt)]);
-        state.data.tasks=tasks;
-        state.data.issues=issues;
+        if(!applyIssueSnapshot(ticket,{runs:list,tasks,issues}))return;
+        updateApprovalBadge();
         const showingRuns=activeViewName()==='runs';
         if(!runsView||showingRuns)renderRuns();
         // A direct run link can finish loading before its requirement metadata.
@@ -207,7 +213,7 @@ async function refreshRuns(background=false,runsView=false){
         }
       }
       if(!state.selectedRun)return;
-      const summary=list.find(x=>x.id===state.selectedRun);
+      const summary=(state.data.runs||[]).find(x=>x.id===state.selectedRun);
       if(!summary){
         if($('#runsDetailSection')?.hidden===false)return;
         state.selectedRun=null;state.activeRun=null;renderRunDetail(null);
@@ -248,8 +254,9 @@ function runTimingTitle(r){const t=runTiming(r);return `执行 ${duration(t.exec
 function runWallNote(r){const t=runTiming(r);return t.waiting>=60000?` · 端到端 ${duration(t.wall)}（等待 ${duration(t.waiting)}）`:''}
 function relativeTime(value){const seconds=Math.max(0,Math.floor((Date.now()-new Date(value))/1000));if(seconds<60)return '刚刚';if(seconds<3600)return `${Math.floor(seconds/60)} 分钟前`;if(seconds<86400)return `${Math.floor(seconds/3600)} 小时前`;return `${Math.floor(seconds/86400)} 天前`}
 function runContext(r){
-  const issueId=r?.executionContext?.issueId||(state.data.tasks||[]).find(t=>t.runId===r?.id)?.issueId;
-  const task=(state.data.tasks||[]).find(t=>t.runId===r?.id)||(issueId?(state.data.tasks||[]).find(t=>t.issueId===issueId):null)||null;
+  const ownTask=(state.data.tasks||[]).find(t=>t.runId===r?.id);
+  const issueId=r?.executionContext?.issueId||ownTask?.issueId||(r?.executionContext?.parentRunId&&issueIdForRun(r.id,r));
+  const task=ownTask||(issueId?(state.data.tasks||[]).find(t=>t.issueId===issueId):null)||null;
   const issue=issueId&&(state.data.issues||[]).find(i=>i.id===issueId);
   const project=issue&&(state.data.projects||[]).find(p=>p.id===issue.projectId);
   return {task,issue,project}
@@ -959,9 +966,9 @@ function formatRunTextForCopy(text,summary,hasReads){
   });
   return `${formatted}\n\n${tr('参考来源','References')}:\n${lines.join('\n')}`;
 }
-function renderMarkdownWithKnowledgeCitations(content,summary,hasReads){
+function renderMarkdownWithKnowledgeCitations(content,summary,hasReads,options){
   const raw=hasReads?collapseRunAdjacentDuplicateCitations(content,summary):String(content||'');
-  if(!hasReads||!raw.includes('[[knowledge:'))return renderMarkdown(raw);
+  if(!hasReads||!raw.includes('[[knowledge:'))return renderMarkdown(raw,options);
   let prefix='LFKBCITETOKEN';
   while(raw.includes(prefix))prefix+='X';
   const tokens=[];
@@ -970,7 +977,7 @@ function renderMarkdownWithKnowledgeCitations(content,summary,hasReads){
     tokens.push({full,id});
     return `${prefix}${idx}END`;
   });
-  const html=renderMarkdown(masked);
+  const html=renderMarkdown(masked,options);
   const skipRe=/(<pre\b[^>]*>[\s\S]*?<\/pre>|<code\b[^>]*>[\s\S]*?<\/code>|<a\b[^>]*>[\s\S]*?<\/a>|<[^>]+>)/gi;
   const tokRe=new RegExp(`${prefix}(\\d+)END`,'g');
   let out='',last=0,seg;
@@ -1156,6 +1163,11 @@ function telemetryTitle(e){
   if(!label)label=Object.hasOwn(RUN_TRACE_CATEGORIES,e.category)?RUN_TRACE_CATEGORIES[e.category]:['运行事件','Run event'];
   return lfT(label[0],label[1]);
 }
+function gateDecisionActor(e){
+  if(e.category!=='verification'||!['gate.approved','gate.rejected'].includes(e.name)||!Number.isSafeInteger(e.actorUserId)||e.actorUserId<=0)return '';
+  const name=userDisplay(userById(e.actorUserId))||`#${e.actorUserId}`;
+  return lfT('操作人','Reviewed by')+' '+name;
+}
 function telemetryItemHTML(e){
   const details=Boolean(state.runTelemetryDetails);
   const hook=isHookAdapter(e.source?.adapter),tag=hook?'Hook':isOTLPAdapter(e.source?.adapter)?'OTEL':'';
@@ -1165,7 +1177,7 @@ function telemetryItemHTML(e){
   const code=details?[e.name,e.phase,e.toolCallId].filter(Boolean).join(' · '):'';
   const note=String(e.message||'').trim();
   const message=details||['output','reasoning'].includes(e.category)?note:note.split('\n')[0].slice(0,320);
-  return `<article class="telemetry-event ${escapeHTML(e.category||'')}"><time>${new Date(e.timestamp).toLocaleTimeString()}</time><span class="telemetry-category">${escapeHTML(telemetryLabel(e))}${tag?`<em class="adapter-tag">${tag}</em>`:''}</span><div><b data-i18n-data>${escapeHTML(title)}</b>${message?`<p class="msg" data-i18n-data>${escapeHTML(message)}</p>`:''}${traceArtifactPreviewHTML(e)}${knowledgeArtifactCitations(e)}${details&&hook?hookTraceDetails(e):''}<small data-i18n-data>${[node,repository,hook&&e.source?.provider,e.model].filter(Boolean).map(escapeHTML).join(' · ')}</small>${code?`<small class="telemetry-event-code"><code>${escapeHTML(code)}</code></small>`:''}</div></article>`;
+  return `<article class="telemetry-event ${escapeHTML(e.category||'')}"><time>${new Date(e.timestamp).toLocaleTimeString()}</time><span class="telemetry-category">${escapeHTML(telemetryLabel(e))}${tag?`<em class="adapter-tag">${tag}</em>`:''}</span><div><b data-i18n-data>${escapeHTML(title)}</b>${message?`<p class="msg" data-i18n-data>${escapeHTML(message)}</p>`:''}${traceArtifactPreviewHTML(e)}${knowledgeArtifactCitations(e)}${details&&hook?hookTraceDetails(e):''}<small data-i18n-data>${[node,gateDecisionActor(e),repository,hook&&e.source?.provider,e.model].filter(Boolean).map(escapeHTML).join(' · ')}</small>${code?`<small class="telemetry-event-code"><code>${escapeHTML(code)}</code></small>`:''}</div></article>`;
 }
 function traceArtifactPreviewHTML(event){
   if(event.category!=='artifact'||event.name!=='artifact.published')return '';
@@ -3918,9 +3930,14 @@ function attachRunEvalStream(runId,evalId){
   source.addEventListener('error',event=>{
     if(!current())return;
     if(event.data){
-      let error;
-      try{error=JSON.parse(event.data)?.error}catch{}
-      finish({...state.runEval,status:'failed',error});
+      let payload;
+      try{payload=JSON.parse(event.data)}catch{}
+      if(payload?.evalId!=null&&payload.evalId!==evalId){
+        stopRunEvalStream();
+        loadRunEval(runId);
+        return;
+      }
+      finish({...state.runEval,status:'failed',error:payload?.error});
       return;
     }
     stream.reconnecting=true;
@@ -4127,6 +4144,36 @@ function downloadArtifactFile(url,artifact){
   a.click();
   a.remove();
 }
+// Resolve only names in this run's artifact manifest. Never fetch workspace paths.
+function artifactLinkResolver(run,source){
+  const files=new Map();
+  const normalize=path=>{
+    const parts=[];
+    for(const part of path.replace(/\\/g,'/').split('/')){
+      if(!part||part==='.')continue;
+      if(part==='..'){
+        if(!parts.length)return null;
+        parts.pop();
+      }else parts.push(part);
+    }
+    return parts.join('/');
+  };
+  for(const file of run.artifacts||[]){
+    if(!file.id||!file.path||file.nodeId!==source.nodeId||
+      (file.attempt||0)!==(source.attempt||0)||(file.repositoryDir||'')!==(source.repositoryDir||''))continue;
+    const path=normalize(file.path);
+    if(path)files.set(path,files.has(path)?null:file.id);
+  }
+  const base=String(source.path||'').replace(/\\/g,'/').split('/').slice(0,-1).join('/');
+  return href=>{
+    if(/^(?:[a-z][a-z0-9+.-]*:|[/?#])/i.test(href))return href;
+    const [path]=href.split(/[?#]/,1);
+    let decoded;
+    try{decoded=decodeURIComponent(path.replace(/&amp;/g,'&'))}catch{return null}
+    const id=files.get(normalize(base+'/'+decoded));
+    return id?runArtifactURL(run.id,id)+(href.includes('#')?href.slice(href.indexOf('#')):''):null;
+  };
+}
 async function previewArtifact(run,artifactId,opener){
   const artifact=(run.artifacts||[]).find(a=>a.id===artifactId);
   if(!artifact)return;
@@ -4175,6 +4222,7 @@ async function previewArtifact(run,artifactId,opener){
     const isHtml=declaredHtml||isHTMLArtifact(artifact, content);
     const isMd=!isHtml&&isMarkdownArtifact(artifact, content);
     const canPreview=isHtml||isMd;
+    const mdOptions=isMd?{resolveLink:artifactLinkResolver(run,artifact)}:undefined;
     const artReads=isMd?artifactKnowledgeReads(run, artifact):[];
     const artSummary=artReads.length?summarizeRunKnowledgeReads(artReads,[],[{name:artifact.name,path:artifact.path,content}],{scopeToTexts:true}):null;
     const iconEl=$('#artifactPreviewHeading .artifact-preview-icon');
@@ -4186,7 +4234,7 @@ async function previewArtifact(run,artifactId,opener){
     let viewport='desktop';
 
     function renderModal(){
-      const previewHTML=isMd?(artReads.length?renderMarkdownWithKnowledgeCitations(content,artSummary,true):renderMarkdown(content)):'';
+      const previewHTML=isMd?(artReads.length?renderMarkdownWithKnowledgeCitations(content,artSummary,true,mdOptions):renderMarkdown(content,mdOptions)):'';
       const footerHTML=isMd&&artReads.length?artifactKnowledgeFooterHTML(artReads,artSummary):'';
       const modeSwitchHTML=canPreview?`
         <div class="artifact-view-mode">

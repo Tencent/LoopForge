@@ -34,9 +34,10 @@ func TestMySQLChatOriginsAndClarifySessions(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer s.Close()
-	testRunOrigins(t, s)
-	testClarifySessions(t, s)
+	t.Cleanup(s.Close)
+	fixture := rollbackBotFixture(t, s)
+	testRunOrigins(t, fixture)
+	testClarifySessions(t, fixture)
 }
 
 func testRunOrigins(t *testing.T, s *Store) {

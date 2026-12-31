@@ -189,7 +189,7 @@ async function save(type, existing, values) {
   const base = { name: 'N', description: 'D' };
   const sandboxFields = [
     'cpuCores', 'dependencyCache', 'description', 'dockerfileContent', 'driver',
-    'environment', 'id', 'memoryMiB', 'name', 'privileged', 'readOnlyRootFS', 'storageMiB', 'toolchain',
+    'environment', 'id', 'memoryMiB', 'name', 'nativeWritablePaths', 'privileged', 'readOnlyRootFS', 'storageMiB', 'toolchain',
   ];
   const cases = [
     ['rules', { id: 'r', projectId: 'p1', shared: true, priority: 100, content: 'x' },
