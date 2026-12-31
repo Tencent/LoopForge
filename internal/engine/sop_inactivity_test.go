@@ -1,6 +1,9 @@
 package engine
 
 import (
+	"context"
+	"errors"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -26,7 +29,10 @@ func TestLocalScriptAndVerificationStopOnSilence(t *testing.T) {
 				node.ScriptLanguage, node.Script = "shell", quiet
 			} else {
 				node.AgentID, node.ExecutorID = "review", "mock"
-				putGateTestAgent(t, st, node.AgentID, []domain.VerificationGate{{ID: "check", Name: "check", Mode: "command", Required: true, Commands: []string{quiet}, ExecutionScope: domain.ExecutionScopeRun}})
+				// A partial log from an earlier operation must survive the timeout
+				// without turning a failed check into an unbounded resume.
+				gateCmd := "printf 'prior RPC: context %s' canceled; " + quiet
+				putGateTestAgent(t, st, node.AgentID, []domain.VerificationGate{{ID: "check", Name: "check", Mode: "command", Required: true, Commands: []string{gateCmd}, ExecutionScope: domain.ExecutionScopeRun}})
 			}
 			wf := domain.WorkflowDefinition{ID: "wf-silent", SandboxProfileID: repo.TestNativeSandboxID, Nodes: []domain.WorkflowNode{node}}
 			run := domain.Run{ID: "silent", Status: "running", WorkflowID: wf.ID, WorkflowSnapshot: wf, Nodes: map[string]*domain.NodeRun{node.ID: {NodeID: node.ID, Status: "pending"}}}
@@ -42,9 +48,33 @@ func TestLocalScriptAndVerificationStopOnSilence(t *testing.T) {
 			if nr.Status != "failed" || !strings.Contains(nr.Error, "stall timeout") {
 				t.Fatalf("silent %s: status=%s, err=%s", kind, nr.Status, nr.Error)
 			}
+			if kind == "agent" && !strings.Contains(nr.Error, "prior RPC: context canceled") {
+				t.Fatalf("missing partial gate output: %s", nr.Error)
+			}
 			if kind == "agent" && (nr.GateResult == nil || nr.GateResult.Decision != "pass") {
 				t.Fatal("expected successful mock agent before stalled command")
 			}
 		})
+	}
+}
+
+func TestVerificationCommandInterruptUsesCause(t *testing.T) {
+	for _, tc := range []struct {
+		cause error
+		want  bool
+	}{
+		{errors.New("exit status 1"), false},
+		{errors.New("executor produced no output for 30m (stall timeout)"), false},
+		{runtime.ErrAgentExitUnconfirmed, false},
+		{errors.Join(runtime.ErrAgentExitUnconfirmed, context.Canceled), false},
+		{context.Canceled, true},
+		{errors.New("signal: killed"), true},
+		{errors.New("no such container"), true},
+	} {
+		gate := &verificationCommandError{gate: "check", command: "grep 'signal: killed' log", detail: "prior RPC: context canceled", cause: tc.cause}
+		err := fmt.Errorf("wrapped: %w", gate)
+		if !errors.Is(err, tc.cause) || nodeSandboxInterrupted(err) != tc.want {
+			t.Errorf("%v: expected interrupt=%t and preserved cause", err, tc.want)
+		}
 	}
 }
