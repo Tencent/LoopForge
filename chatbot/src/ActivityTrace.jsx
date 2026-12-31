@@ -499,6 +499,8 @@ export default function ActivityTrace({
     // A pending external write pauses the turn: the header says who is being
     // waited on instead of claiming the model is still working.
     const waiting = approvals.length;
+    const slowStartup = !waiting && !blocks.length && seconds >= 300 &&
+      status?.text === "执行器已启动，正在等待模型响应…" && steps.every((step) => step.kind === "status");
     const { badges, unmatched } = matchApprovalSteps(steps, approvals);
     const waitingTitle = english
       ? waiting
@@ -558,8 +560,11 @@ export default function ActivityTrace({
           ) : (
             <span className="execution-current" data-kind="status">
               <LoaderCircle size={15} strokeWidth={1.7} aria-hidden="true" />
-              <span className="execution-current-text">
+              <span className={slowStartup ? undefined : "execution-current-text"}>
                 {status ? activityFace(status, english).busy : uiText("正在处理…", "Processing…")}
+                {slowStartup && (
+                  <span>{uiText(" 本轮已用时至少 5 分钟，可以继续等待或停止本轮。", " This turn has taken at least 5 minutes. You can keep waiting or stop it.")}</span>
+                )}
               </span>
             </span>
           )}

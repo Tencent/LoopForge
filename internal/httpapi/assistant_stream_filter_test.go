@@ -108,3 +108,15 @@ func TestAssistantStreamFilterForwardsEachSubagentModelOnce(t *testing.T) {
 		}
 	}
 }
+
+func TestAssistantStartupStatusDoesNotClaimModelActivity(t *testing.T) {
+	for frame, want := range map[string]string{
+		`{"type":"system","subtype":"init"}`:      "执行器已启动，正在等待模型响应…",
+		`{"type":"system","subtype":"api_retry"}`: "执行器正在重试模型请求…",
+	} {
+		events := assistantLineEvents(frame)
+		if len(events) != 1 || events[0].Kind != "status" || events[0].Text != want {
+			t.Fatalf("status for %s: %#v", frame, events)
+		}
+	}
+}
