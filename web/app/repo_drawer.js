@@ -150,7 +150,8 @@ function openRepoDrawer(repoId=''){
     f.elements.defaultBranch.value=repository.default_branch||'main';
     syncRepoDrawerDetect();
   });
-  setTimeout(()=>f.elements.repoUrl.focus(),120);
+  // Focus while opening so a later click or Tab into another field wins.
+  f.elements.repoUrl.focus({preventScroll:true});
 }
 function closeRepoDrawer(opt){
   const drawer=$('#repoDrawer');if(!drawer||!drawer.classList.contains('open'))return;

@@ -1397,9 +1397,17 @@ async function renderIssueConversations(issue,host){
     const rows=await api('/api/issues/'+encodeURIComponent(key)+'/conversations',{silent:true});
     if(state.issueDetailData?.issue?.id!==key||state.issueDetailTab!=='conversations')return;
     host.replaceChildren();
-    const intro=document.createElement('p');intro.className='muted';intro.textContent='仅展示你有权限访问的会话。私人会话仍仅自己可见。';host.append(intro);
+    const intro=document.createElement('p');intro.className='muted';intro.textContent=lfT('仅展示你有权限访问的会话。项目会话对项目成员可见。','Only conversations you can access are shown. Project members can view project conversations.');host.append(intro);
     const start=document.createElement('a');start.className='btn btn-primary';start.href=link('');start.target='_blank';start.rel='noopener';start.textContent='围绕此需求新建会话';host.append(start);
     if(!rows.length){const empty=document.createElement('p');empty.className='detail-empty';empty.textContent='还没有可见的关联会话';host.append(empty)}
-    rows.forEach(s=>{const a=document.createElement('a');a.href=link(s.id);a.target='_blank';a.rel='noopener';a.className='issue-conversation-link';a.style.cssText='display:block;padding:12px 0;border-bottom:1px solid var(--border,#eee)';const name=document.createElement('strong');name.textContent=s.title||'新对话';const meta=document.createElement('small');meta.style.cssText='display:block;color:var(--muted)';meta.textContent=(s.shared?'共享运行会话':'私人会话')+' · '+(s.participants||[]).length+' 人发过言';a.append(name,meta);host.append(a)});
+    rows.forEach(s=>{
+      const a=document.createElement('a');a.href=link(s.id);a.target='_blank';a.rel='noopener';a.className='issue-conversation-link';a.style.cssText='display:block;padding:12px 0;border-bottom:1px solid var(--border,#eee)';
+      const name=document.createElement('strong');name.textContent=s.title||lfT('新对话','New chat');
+      const meta=document.createElement('small');meta.style.cssText='display:block;color:var(--muted)';
+      const scope=s.shared?lfT('共享运行会话','Shared run conversation'):s.projectVisible?lfT('项目可见','Visible to project members'):'';
+      const count=(s.participants||[]).length;
+      meta.textContent=[scope,lfT(count+' 人发过言',count+(count===1?' participant':' participants'))].filter(Boolean).join(' · ');
+      a.append(name,meta);host.append(a);
+    });
   }catch(e){if(state.issueDetailData?.issue?.id===key&&state.issueDetailTab==='conversations')host.textContent='加载关联会话失败：'+e.message}
 }
