@@ -1510,9 +1510,7 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 			return
 		}
 		commitWaiting := func(mutate func(*domain.Run)) bool {
-			writeErr := repo.RetryDeadlock(func() error {
-				return e.updateRunErr(runID, mutate)
-			})
+			writeErr := e.updateRunErr(runID, mutate)
 			if writeErr == nil || errors.Is(writeErr, repo.ErrRunLeaseLost) || errors.Is(writeErr, repo.ErrRunLeaseHeld) {
 				return true
 			}

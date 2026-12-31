@@ -95,14 +95,15 @@ func (e *Engine) nodeFailedAt(runID string, node domain.WorkflowNode, attempt, g
 		}
 	}
 	// Every attempt reloads the run and checks the lease, generation and attempt.
+	// PutRun already retries MySQL deadlocks (1213) via RetryDeadlock.
 	writeFailure := func() error {
 		rejectFrom = NodeExpectation{}
 		return e.updateNodeOutcome(runID, node, storeFailure)
 	}
-	writeErr := repo.RetryDeadlock(writeFailure)
+	writeErr := writeFailure()
 	if runWriteLockErrorCode(writeErr) == mysqlLockWaitTimeout {
 		// PutRun rolls back the transaction on a lock wait timeout.
-		writeErr = repo.RetryDeadlock(writeFailure)
+		writeErr = writeFailure()
 	}
 	if errors.Is(writeErr, repo.ErrRunDecisionStale) || errors.Is(writeErr, repo.ErrRunLeaseLost) || errors.Is(writeErr, repo.ErrRunLeaseHeld) {
 		// Cancellation or a new owner takes precedence over automatic rejection.

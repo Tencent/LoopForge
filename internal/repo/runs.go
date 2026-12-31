@@ -3,7 +3,6 @@ package repo
 import (
 	"context"
 	"crypto/sha256"
-	"database/sql"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -1407,35 +1406,53 @@ func (g runWriteGuard) stale(current *runRow) bool {
 // Most writes keep or release a slot and take no admission lock. A write that
 // turns out to claim one (new running run, restart of a released/unstarted
 // run) is rolled back and retried with its bucket locked first, so a bucket
-// lock is never awaited while a run row is held.
+// lock is never awaited while a run row is held. Child writes lock their
+// ancestor chain top-down before locking the child row, and transient MySQL
+// deadlocks (error 1213) are retried on the rolled-back transaction.
 func (r *RunsRepo) writeRun(run domain.Run, guard ...runWriteGuard) error {
 	lockKey := ""
-	for attempt := 0; ; attempt++ {
-		err := r.writeRunOnce(run, lockKey, guard...)
-		var need *admissionLockRequired
-		if errors.As(err, &need) && attempt < 3 {
-			lockKey = need.key
-			continue
-		}
-		return err
+	var ancestors []string
+	if runNeedsParentAdmissionLock(run) {
+		ancestors = []string{strings.TrimSpace(run.ExecutionContext.ParentRunID)}
 	}
+	return RetryDeadlock(func() error {
+		for attempt := 0; ; attempt++ {
+			err := r.writeRunOnce(run, lockKey, ancestors, guard...)
+			var need *admissionLockRequired
+			if errors.As(err, &need) && attempt < 3 {
+				lockKey = need.key
+				continue
+			}
+			var needParents *parentLockRequired
+			if errors.As(err, &needParents) && attempt < 3 {
+				resolved, resolveErr := r.resolveAncestorRunIDs(run.ID, needParents.parentID)
+				if resolveErr != nil {
+					return resolveErr
+				}
+				ancestors = resolved
+				continue
+			}
+			return err
+		}
+	})
 }
 
-func (r *RunsRepo) writeRunOnce(run domain.Run, lockKey string, guard ...runWriteGuard) error {
+func (r *RunsRepo) writeRunOnce(run domain.Run, lockKey string, ancestors []string, guard ...runWriteGuard) error {
 	workspaceAdmission := run.UsesConversationWorkspace() && run.ExecutionContext.ParentRunID == "" &&
 		(run.Status == "running" || run.Status == "queued")
-	var opts []*sql.TxOptions
-	// Under MySQL REPEATABLE READ, a missing run ID takes a gap lock.
-	// A dispatch waiting on the workspace owner could then block the holder's
-	// insert. READ COMMITTED lets the owner row serialize these dispatches.
-	if lockKey != "" || workspaceAdmission {
-		opts = r.admissionTxOptions()
-	}
+	// Under MySQL REPEATABLE READ, a missing run ID takes a gap lock on runs,
+	// so concurrent inserts (child LOOPs, workspaces, or queued dispatches)
+	// can deadlock against each other. READ COMMITTED avoids those gap locks
+	// and lets admission and ancestor checks observe every prior commit.
 	return r.DB.Transaction(func(tx *gorm.DB) error {
 		if lockKey != "" {
 			if err := lockAdmissionGate(r.deps, tx, lockKey); err != nil {
 				return err
 			}
+		}
+		lockedParents, parentErrs, err := r.lockParentRunsForUpdate(tx, run.ID, ancestors)
+		if err != nil {
+			return err
 		}
 		current, err := r.takeRunForUpdate(tx, run.ID)
 		if err == nil {
@@ -1479,7 +1496,7 @@ func (r *RunsRepo) writeRunOnce(run domain.Run, lockKey string, guard ...runWrit
 				}
 			}
 		}
-		if err := r.prepareRunAdmission(tx, &run, current, err == nil, lockKey); err != nil {
+		if err := r.prepareRunAdmission(tx, &run, current, err == nil, lockKey, lockedParents, parentErrs); err != nil {
 			return err
 		}
 		if run.Status == "queued" {
@@ -1488,7 +1505,7 @@ func (r *RunsRepo) writeRunOnce(run domain.Run, lockKey string, guard ...runWrit
 			}
 		}
 		return r.persistRun(tx, run, current)
-	}, opts...)
+	}, r.admissionTxOptions()...)
 }
 
 func (r *RunsRepo) persistRun(tx *gorm.DB, run domain.Run, current runRow) error {
