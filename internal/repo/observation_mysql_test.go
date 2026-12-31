@@ -76,4 +76,5 @@ func checkMySQLObservationColumns(t *testing.T, s *Store) {
 	check("missing level")
 	exec(`ALTER TABLE run_logs ADD COLUMN level VARCHAR(32) GENERATED ALWAYS AS (COALESCE(NULLIF(JSON_UNQUOTE(JSON_EXTRACT(payload,'$.level')),''),'info')) STORED`)
 	check("both installed")
+	checkAnalyticsToolSignals(t, s)
 }
