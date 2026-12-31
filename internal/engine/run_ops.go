@@ -168,7 +168,7 @@ func pendingApprovalNode(r domain.Run, nodeID string) (*domain.NodeRun, error) {
 }
 
 // ApproveBy accepts an actor from the caller's identity, never the submitted form.
-func (e *Engine) ApproveBy(actorUserID int64, runID, nodeID, humanContext string, expected ...NodeExpectation) error {
+func (e *Engine) ApproveBy(actorUserID int64, runID, nodeID, humanContext string, expected ...NodeExpectation) (approvalErr error) {
 	// An approval updates only this run. Keep the same lock order as
 	// progress writes and retain the revision guard across instances.
 	defer e.lockRunWrite(runID)()
@@ -189,10 +189,25 @@ func (e *Engine) ApproveBy(actorUserID int64, runID, nodeID, humanContext string
 		if _, err := pendingApprovalNode(r, nodeID); err != nil {
 			return err
 		}
-		var err error
-		r, err = e.acquireLease(r)
+		// A parked gate has no scheduler to return a newly taken lease if
+		// cancellation or another decision wins after the initial read.
+		parked := r.Status == "waiting" && !r.IsWorkspace() && !r.HasActiveNode() &&
+			r.OwnerInstanceID == "" && r.LeaseUntil.IsZero()
+		generation := r.Generation
+		acquired, until, err := e.acquireLeaseWithExpiry(r)
 		if err != nil {
 			return err
+		}
+		r = acquired
+		if parked && r.Generation == generation+1 && e.ownsRun(r) && r.LeaseUntil.Equal(until) &&
+			!r.HasActiveNode() && !r.IsWorkspace() {
+			defer func(lease domain.Run) {
+				if approvalErr != nil {
+					if err := e.repo.ReleaseIdleApprovalLease(lease); err != nil {
+						log.Printf("release rejected approval lease for %s: %v", runID, err)
+					}
+				}
+			}(r)
 		}
 	}
 	if err := checkNodeExpectation(r, expected); err != nil {

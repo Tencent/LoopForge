@@ -353,3 +353,58 @@ func TestSettleRunPauseAtGatePreservesNewerCancellation(t *testing.T) {
 		t.Fatalf("cancel state changed: %+v", current)
 	}
 }
+
+func TestRejectedApprovalKeepsChangedLeases(t *testing.T) {
+	s, err := OpenTest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(s.Close)
+	for _, tc := range []struct {
+		name    string
+		updates map[string]any
+		release bool
+	}{
+		{"waiting", nil, true},
+		{"cancelled", map[string]any{"status": "cancelled"}, true},
+		{"resumed", map[string]any{"status": "running"}, false},
+		{"new owner", map[string]any{"owner_instance_id": "next"}, false},
+		{"new generation", map[string]any{"execution_generation": 7}, false},
+		{"renewed", map[string]any{"lease_until": time.Now().UTC().Add(time.Hour)}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := putLeaseTestRun(t, s, tc.name)
+			r.Status = "waiting"
+			if err := s.PutRun(r); err != nil {
+				t.Fatal(err)
+			}
+			if err := s.TryAcquireRunLease(r.ID, "first", r.Generation, time.Minute); err != nil {
+				t.Fatal(err)
+			}
+			lease, ok := s.RunState(r.ID)
+			if !ok || lease.OwnerInstanceID != "first" {
+				t.Fatal("missing approval lease")
+			}
+			if tc.updates != nil {
+				if err := s.DB.Model(&runRow{}).Where("id = ?", r.ID).UpdateColumns(tc.updates).Error; err != nil {
+					t.Fatal(err)
+				}
+			}
+			before, _ := s.RunState(r.ID)
+			if err := s.ReleaseIdleApprovalLease(lease); err != nil {
+				t.Fatal(err)
+			}
+			now, ok := s.RunState(r.ID)
+			if !ok || now.Status != before.Status || now.Generation != before.Generation || now.Revision != before.Revision {
+				t.Fatal("run changed")
+			}
+			if tc.release {
+				if now.OwnerInstanceID != "" || !now.LeaseUntil.IsZero() {
+					t.Fatal("rejected lease remained")
+				}
+			} else if now.OwnerInstanceID != before.OwnerInstanceID || !now.LeaseUntil.Equal(before.LeaseUntil) {
+				t.Fatal("new lease was lost")
+			}
+		})
+	}
+}

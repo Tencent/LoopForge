@@ -1712,10 +1712,18 @@ func (r *RunsRepo) takeRunForUpdate(tx *gorm.DB, id string) (runRow, error) {
 }
 
 func (r *RunsRepo) TryAcquireRunLease(runID, instanceID string, generation int, ttl time.Duration) error {
+	_, err := r.AcquireRunLease(runID, instanceID, generation, ttl)
+	return err
+}
+
+// AcquireRunLease returns the expiry written by this transaction. Reading
+// it back later can pick up a heartbeat from a different writer.
+func (r *RunsRepo) AcquireRunLease(runID, instanceID string, generation int, ttl time.Duration) (time.Time, error) {
 	if strings.TrimSpace(instanceID) == "" || ttl <= 0 {
-		return ErrRunLeaseLost
+		return time.Time{}, ErrRunLeaseLost
 	}
-	return r.DB.Transaction(func(tx *gorm.DB) error {
+	var until time.Time
+	err := r.DB.Transaction(func(tx *gorm.DB) error {
 		current, err := r.takeRunForUpdate(tx, runID)
 		if err != nil {
 			if err == gorm.ErrRecordNotFound {
@@ -1749,10 +1757,17 @@ func (r *RunsRepo) TryAcquireRunLease(runID, instanceID string, generation int, 
 		} else {
 			newGeneration++
 		}
+		until = now.Add(ttl)
+		// Match MySQL DATETIME(3) exactly for a parked gate. The stamp
+		// must compare identically with and without fractional rounding.
+		if current.Status == "waiting" && current.OwnerInstanceID == "" && ttl >= time.Millisecond && r.isMySQL() {
+			until = until.Truncate(time.Millisecond)
+		}
 		return tx.Model(&runRow{}).Where("id = ?", runID).Updates(map[string]any{
-			"owner_instance_id": instanceID, "lease_until": now.Add(ttl), "execution_generation": newGeneration,
+			"owner_instance_id": instanceID, "lease_until": until, "execution_generation": newGeneration,
 		}).Error
 	})
+	return until, err
 }
 
 func (r *RunsRepo) RenewRunLease(runID, instanceID string, generation int, ttl time.Duration) error {
@@ -1816,6 +1831,19 @@ func (r *RunsRepo) ReleaseRunLease(runID, instanceID string, generation int) err
 		return ErrRunLeaseLost
 	}
 	return nil
+}
+
+// ReleaseIdleApprovalLease returns a lease obtained solely for a rejected
+// approval. Leave a resumed, renewed or transferred lease untouched.
+func (r *RunsRepo) ReleaseIdleApprovalLease(lease domain.Run) error {
+	if lease.Status != "waiting" && lease.Status != "cancelled" {
+		return nil
+	}
+	return r.DB.Model(&runRow{}).
+		Where("id = ? AND owner_instance_id = ? AND execution_generation = ? AND lease_until = ?",
+			lease.ID, lease.OwnerInstanceID, lease.Generation, lease.LeaseUntil).
+		Where("status IN ?", []string{"waiting", "cancelled"}).
+		UpdateColumns(map[string]any{"owner_instance_id": "", "lease_until": nil}).Error
 }
 
 // ParkRunForApproval applies a scheduler's waiting decision only to the
