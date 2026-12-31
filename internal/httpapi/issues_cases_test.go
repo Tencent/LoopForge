@@ -218,6 +218,88 @@ func TestIssuesMoreDirectHelpers(t *testing.T) {
 	}
 }
 
+func TestIssueAuditUsesPersistedAutomationState(t *testing.T) {
+	f := cvBNewHTTPFixture(t)
+	save := func(method string, body map[string]any) domain.Issue {
+		t.Helper()
+		rec := cvBRequest(t, f, method, "/api/issues", body, true)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("%s /api/issues: status %d, body %s", method, rec.Code, rec.Body.String())
+		}
+		var issue domain.Issue
+		if err := json.Unmarshal(rec.Body.Bytes(), &issue); err != nil {
+			t.Fatal(err)
+		}
+		return issue
+	}
+
+	created := save(http.MethodPost, map[string]any{
+		"projectId": "platform", "title": "Done requirement", "status": "done",
+		"kind": "requirement", "automationState": "eligible",
+	})
+	if created.Status != "done" || created.AutomationState != "ignored" {
+		t.Fatalf("done requirement must persist as ignored: %+v", created)
+	}
+	opCount := len(created.Operations)
+
+	// Re-submitting eligible while the requirement is still done must not
+	// claim a change that the repo rule overwrote.
+	same := save(http.MethodPut, map[string]any{
+		"id": created.ID, "projectId": "platform", "title": created.Title,
+		"status": "done", "kind": "requirement", "automationState": "eligible",
+	})
+	if same.AutomationState != "ignored" || len(same.Operations) != opCount {
+		t.Fatalf("overwritten state change must not be audited: automation=%q ops=%+v", same.AutomationState, same.Operations)
+	}
+
+	// Other fields saved in the same request still appear in the audit.
+	edited := save(http.MethodPut, map[string]any{
+		"id": created.ID, "projectId": "platform", "title": "Renamed requirement",
+		"status": "done", "kind": "requirement", "automationState": "eligible",
+	})
+	if edited.AutomationState != "ignored" || len(edited.Operations) != opCount+1 {
+		t.Fatalf("edited issue = %+v", edited)
+	}
+	last := edited.Operations[len(edited.Operations)-1]
+	if !strings.Contains(last.Detail, "标题") || strings.Contains(last.Detail, "定时 LOOP") {
+		t.Fatalf("audit detail = %q", last.Detail)
+	}
+	for _, change := range last.Changes {
+		if change.Field == "定时 LOOP" {
+			t.Fatalf("audit recorded an overwritten automation state: %+v", last)
+		}
+	}
+
+	// The SOP opt-out rule also overrides an explicit eligible request.
+	noSOP := save(http.MethodPost, map[string]any{
+		"projectId": "platform", "title": "No LOOP requirement", "kind": "requirement", "sopMode": "none",
+	})
+	noSOP = save(http.MethodPut, map[string]any{
+		"id": noSOP.ID, "projectId": "platform", "title": "No LOOP requirement renamed",
+		"kind": "requirement", "sopMode": "none", "automationState": "eligible",
+	})
+	if noSOP.AutomationState != "ignored" {
+		t.Fatalf("no-LOOP requirement must stay ignored: %+v", noSOP)
+	}
+	last = noSOP.Operations[len(noSOP.Operations)-1]
+	if strings.Contains(last.Detail, "定时 LOOP") {
+		t.Fatalf("no-LOOP audit recorded an overwritten automation state: %+v", last)
+	}
+
+	// A real automation change is still audited.
+	reopened := save(http.MethodPut, map[string]any{
+		"id": created.ID, "projectId": "platform", "title": "Renamed requirement",
+		"status": "todo", "kind": "requirement", "automationState": "eligible",
+	})
+	if reopened.AutomationState != "eligible" {
+		t.Fatalf("reopened requirement automation = %q", reopened.AutomationState)
+	}
+	last = reopened.Operations[len(reopened.Operations)-1]
+	if !strings.Contains(last.Detail, "定时 LOOP") || !strings.Contains(last.Detail, "不参与 → 参与") {
+		t.Fatalf("real automation change missing from audit: %+v", last)
+	}
+}
+
 func TestIssueAuditDetailStoresChangedMarkdown(t *testing.T) {
 	f := cvBNewHTTPFixture(t)
 	const id = "markdown-audit"

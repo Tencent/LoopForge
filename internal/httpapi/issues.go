@@ -393,11 +393,6 @@ func (h issuesHandlers) issues(c *gin.Context) {
 		if v.ID == "" {
 			v.ID = fmt.Sprintf("issue-%d", time.Now().UnixNano())
 		}
-		if !found {
-			h.recordIssueOperation(c, &v, "create", "创建需求")
-		} else if detail, changes := issueChangeDetail(existing, v); len(changes) != 0 {
-			h.recordIssueOperation(c, &v, "update", detail, changes...)
-		}
 		var images []repo.IssueImage
 		if len(imageFiles) > 0 {
 			if images, ok = readIssueImages(c, imageFiles); !ok {
@@ -410,6 +405,12 @@ func (h issuesHandlers) issues(c *gin.Context) {
 				return
 			}
 		}
+		// Resolve the actor before the repo transaction: the transaction holds
+		// the only SQLite connection in tests, so looking up the request user
+		// inside it would deadlock. The audit entry itself is appended in the
+		// callback below, after repo normalization and relation validation, so
+		// it reflects the values that are actually written.
+		audit := h.issueOperationTemplate(c)
 		var invalid error
 		err := h.repo.PutIssueWithRelations(v, images, attachments, func(v *domain.Issue, projectIssues []domain.Issue) error {
 			stored, found := domain.Issue{}, false
@@ -420,8 +421,19 @@ func (h issuesHandlers) issues(c *gin.Context) {
 				}
 			}
 			applyIssueRelationEdit(v, req, stored, found)
-			invalid = domain.ValidateIssueRelations(*v, projectIssues, locale.Request(c.Request))
-			return invalid
+			if invalid = domain.ValidateIssueRelations(*v, projectIssues, locale.Request(c.Request)); invalid != nil {
+				return invalid
+			}
+			if !found {
+				op := audit
+				op.Action, op.Detail = "create", "创建需求"
+				v.AppendOperation(op)
+			} else if detail, changes := issueChangeDetail(stored, *v); len(changes) != 0 {
+				op := audit
+				op.Action, op.Detail, op.Changes = "update", detail, changes
+				v.AppendOperation(op)
+			}
+			return nil
 		})
 		if invalid != nil {
 			c.JSON(400, map[string]string{"error": invalid.Error()})
@@ -602,19 +614,26 @@ func actorLabel(user *auth.User) (string, int64) {
 	}
 }
 
-// recordIssueOperation appends one audit entry. Actor is always the platform
-// account whose permissions were used; a call made for a chat turn also
-// records the IM sender that asked for it (see botChatActor).
+// issueOperationTemplate resolves who is making an issue write. Actor is always
+// the platform account whose permissions were used; a call made for a chat turn
+// also records the IM sender that asked for it (see botChatActor).
+func (h issuesHandlers) issueOperationTemplate(c *gin.Context) domain.IssueOperation {
+	user, _ := h.requestUser(c.Request, true)
+	actor, id := actorLabel(user)
+	op := domain.IssueOperation{Actor: actor, ActorUserID: id}
+	if chat, ok := botChatActorFrom(c.Request.Context()); ok {
+		op.ActorChannel, op.ActorSender, op.ActorSenderName = chat.Channel, chat.SenderID, chat.SenderName
+	}
+	return op
+}
+
+// recordIssueOperation appends one audit entry.
 func (h issuesHandlers) recordIssueOperation(c *gin.Context, issue *domain.Issue, action, detail string, changes ...domain.IssueFieldChange) {
 	if issue == nil {
 		return
 	}
-	user, _ := h.requestUser(c.Request, true)
-	actor, id := actorLabel(user)
-	op := domain.IssueOperation{Actor: actor, ActorUserID: id, Action: action, Detail: detail, Changes: changes}
-	if chat, ok := botChatActorFrom(c.Request.Context()); ok {
-		op.ActorChannel, op.ActorSender, op.ActorSenderName = chat.Channel, chat.SenderID, chat.SenderName
-	}
+	op := h.issueOperationTemplate(c)
+	op.Action, op.Detail, op.Changes = action, detail, changes
 	issue.AppendOperation(op)
 }
 
