@@ -253,6 +253,9 @@ func TestReferencePickerRefusesIncompleteRoster(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { queries.Remove(name) })
+	if len(h.repo.Projects()) != 0 {
+		t.Fatal("partial memberships escaped through the compatibility list")
+	}
 	c, w := workbenchContext(u, "GET", "/api/assistant/references?scope=all&type=sop", bytes.NewBuffer(nil))
 	h.workbenchReferences(c)
 	if w.Code != 503 {

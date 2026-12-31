@@ -47,11 +47,14 @@ func (r *ProjectsRepo) ProjectsWithMemberships() ([]domain.Project, error) {
 	if err := r.DB.Find(&rows).Error; err != nil {
 		return []domain.Project{}, err
 	}
-	var rosterErr error
 	var memberRows []projectMemberRow
 	members := map[string][]domain.ProjectMember{}
 	if len(rows) > 0 {
-		rosterErr = r.DB.Order("user_id").Find(&memberRows).Error
+		if err := r.DB.Order("user_id").Find(&memberRows).Error; err != nil {
+			// Projects also serves callers without an error result. Never turn
+			// a roster outage into a list of apparently open projects.
+			return []domain.Project{}, err
+		}
 		for _, member := range memberRows {
 			members[member.ProjectID] = append(members[member.ProjectID], domain.ProjectMember{UserID: member.UserID, Role: member.Role})
 		}
@@ -79,7 +82,7 @@ func (r *ProjectsRepo) ProjectsWithMemberships() ([]domain.Project, error) {
 		out = append(out, project)
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
-	return out, rosterErr
+	return out, nil
 }
 
 func (r *ProjectsRepo) Project(id string) (domain.Project, bool) {
