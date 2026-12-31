@@ -2653,6 +2653,12 @@ paths:
     get:
       tags: [Tasks]
       operationId: listTasks
+      parameters:
+        - name: projectId
+          in: query
+          required: false
+          schema: {type: string}
+          description: Return execution tasks associated with this project that are readable by the caller. Omit to list all readable tasks.
       responses:
         "200":
           description: Task list
