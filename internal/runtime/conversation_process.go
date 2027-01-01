@@ -452,22 +452,42 @@ func conversationStdoutTerminal(provider, line string) bool {
 }
 
 // watchFirstProcessOutput starts at process.started (not sandbox admission).
-// runCommand serializes start, raw writes and finish. Disarm permanently on
-// either stream's first byte, even without a newline. Once a turn is active
-// it can legitimately spend a long time on tools or waiting for approval.
+// Disarm on either stream's first byte, even without a newline. An active turn
+// can legitimately spend a long time on tools or waiting for approval.
 func watchFirstProcessOutput(cmd CommandSpec, sink EventSink, limit time.Duration, expired func()) (CommandSpec, EventSink) {
+	var mu sync.Mutex
 	var timer *time.Timer
 	stop := func() {
+		mu.Lock()
+		defer mu.Unlock()
 		if timer != nil {
 			timer.Stop()
 			timer = nil
 		}
 	}
+	start := func() {
+		mu.Lock()
+		defer mu.Unlock()
+		if timer != nil {
+			timer.Stop()
+		}
+		var current *time.Timer
+		current = time.AfterFunc(limit, func() {
+			mu.Lock()
+			defer mu.Unlock()
+			// Stop cannot retract a queued callback. Only the timer for the
+			// current process may expire, even if the sandbox retries exec.
+			if timer == current {
+				timer = nil
+				expired()
+			}
+		})
+		timer = current
+	}
 	return WithCommandActivity(cmd, stop), func(ev domain.TelemetryEvent) {
 		switch ev.Name {
 		case "process.started":
-			stop()
-			timer = time.AfterFunc(limit, expired)
+			start()
 		case "process.stdout", "process.stderr", "process.finished":
 			stop()
 		}

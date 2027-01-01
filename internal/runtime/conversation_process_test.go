@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"agentflow/internal/domain"
@@ -833,4 +834,45 @@ func TestConversationCodeBuddySilentStartWhileRelayingInput(t *testing.T) {
 			break
 		}
 	}
+}
+
+func TestFirstProcessOutputConcurrentFinish(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		cmd, sink := watchFirstProcessOutput(CommandSpec{}, func(domain.TelemetryEvent) {}, time.Second, func() {
+			t.Error("startup expired after output and finish")
+		})
+		sink(domain.TelemetryEvent{Name: "process.started"})
+		go cmd.observeOutput("process.stdout", []byte("."))
+		sink(domain.TelemetryEvent{Name: "process.finished"})
+		synctest.Wait()
+		time.Sleep(2 * time.Second)
+	})
+}
+
+func TestFirstProcessOutputDeadline(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		expirations := 0
+		cmd, sink := watchFirstProcessOutput(CommandSpec{}, func(domain.TelemetryEvent) {}, time.Second, func() {
+			expirations++
+		})
+		start := domain.TelemetryEvent{Name: "process.started"}
+		sink(start)
+		time.Sleep(time.Second - time.Nanosecond)
+		cmd.observeOutput("process.stderr", []byte("."))
+		time.Sleep(time.Second)
+		sink(start)
+		time.Sleep(time.Second - time.Nanosecond)
+		sink(domain.TelemetryEvent{Name: "process.finished"})
+		time.Sleep(time.Second)
+		synctest.Wait()
+		if expirations != 0 {
+			t.Fatalf("late timeout after output or finish: %d", expirations)
+		}
+		sink(start)
+		time.Sleep(2 * time.Second)
+		synctest.Wait()
+		if expirations != 1 {
+			t.Fatalf("silent retry timed out %d times", expirations)
+		}
+	})
 }

@@ -120,3 +120,20 @@ func TestAssistantStartupStatusDoesNotClaimModelActivity(t *testing.T) {
 		}
 	}
 }
+
+func TestAssistantStreamFilterKeepsRetryAcrossSystemUpdates(t *testing.T) {
+	var f assistantStreamFilter
+	for _, line := range []string{
+		`{"type":"system","subtype":"init"}`,
+		`{"type":"system","subtype":"api_retry"}`,
+		`{"type":"system","subtype":"usage_update"}`,
+		`{"type":"system","subtype":"status"}`,
+	} {
+		for _, ev := range assistantStreamEvents(line) {
+			f.accept(ev)
+		}
+	}
+	if f.lastStatus != "执行器正在重试模型请求…" {
+		t.Fatalf("system updates replaced retry status with %q", f.lastStatus)
+	}
+}

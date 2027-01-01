@@ -310,16 +310,16 @@ func assistantLineEventsWithTasks(line string, tasks *assistantBackgroundTasks) 
 		return out
 	case "system":
 		switch evt.Subtype {
+		case "init":
+			// CLI initialization is not evidence of a response from the model.
+			return []assistantStreamEvent{{Kind: "status", Text: "执行器已启动，正在等待模型响应…"}}
 		case "api_retry":
 			return []assistantStreamEvent{{Kind: "status", Text: "执行器正在重试模型请求…"}}
 		case "task_started", "task_updated", "task_notification", "task_progress":
 			if event, ok := tasks.notification(evt.assistantTaskEvent); ok {
 				return []assistantStreamEvent{event}
 			}
-			return nil
 		}
-		// CLI initialization is not evidence of a response from the model.
-		return []assistantStreamEvent{{Kind: "status", Text: "执行器已启动，正在等待模型响应…"}}
 	}
 	return nil
 }

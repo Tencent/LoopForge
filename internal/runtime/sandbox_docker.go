@@ -264,13 +264,16 @@ func (s *dockerSandbox) execOnce(ctx context.Context, command CommandSpec, sink 
 			stopCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 			defer cancel()
 			stopArgs := append(append(append([]string{"exec"}, toolchain...), s.name), dockerConversationStopArgv(processFile)...)
-			if stopErr := exec.CommandContext(stopCtx, "docker", stopArgs...).Run(); stopErr != nil {
+			stopOut, stopErr := exec.CommandContext(stopCtx, "docker", stopArgs...).CombinedOutput()
+			// Only the independent stop command can confirm teardown. Leave
+			// the original exec result in charge of whether to resume.
+			if stopErr != nil && stopCtx.Err() == nil && dockerSupervisorContainerGone(s.name, string(stopOut), stopErr) {
+				s.invalidate()
+				stopErr = nil
+			}
+			recordDockerExit(command.runnerDockerExit, stopErr)
+			if stopErr != nil {
 				err = errors.Join(err, fmt.Errorf("停止 CLI 子进程失败: %w", stopErr))
-				if command.runnerDockerExit != nil {
-					*command.runnerDockerExit = domain.RunnerDockerExitUnconfirmed
-				}
-			} else if command.runnerDockerExit != nil {
-				*command.runnerDockerExit = domain.RunnerDockerExitConfirmed
 			}
 		}()
 	}
@@ -283,11 +286,34 @@ func (s *dockerSandbox) execOnce(ctx context.Context, command CommandSpec, sink 
 	return runCommand(cmd, sink, command)
 }
 
+func dockerSupervisorContainerGone(name, output string, err error) bool {
+	if dockerObjectGone(output, err) {
+		return true
+	}
+	message, daemon := strings.CutPrefix(strings.ToLower(strings.TrimSpace(output)), "error response from daemon: ")
+	target, stopped := strings.CutSuffix(message, " is not running")
+	return daemon && stopped && (strings.HasPrefix(target, "container ") || target == strings.ToLower(name))
+}
+
+func recordDockerExit(exit *string, stopErr error) {
+	if exit == nil {
+		return
+	}
+	if stopErr != nil {
+		*exit = domain.RunnerDockerExitUnconfirmed
+	} else {
+		*exit = domain.RunnerDockerExitConfirmed
+	}
+}
+
 // execNetworkIsolated runs a single command (such as an evolution-replay
 // verification gate) inside an ephemeral `--network none` Docker container
 // sharing only the run workspace, without cutting off the main Agent container's
 // model API network connectivity.
 func (s *dockerSandbox) execNetworkIsolated(ctx context.Context, command CommandSpec, sink EventSink) (string, error) {
+	if command.runnerDockerExit != nil {
+		*command.runnerDockerExit = ""
+	}
 	if s.profile.Privileged {
 		return "", fmt.Errorf("%w: 特权 Docker 沙箱不允许执行网络隔离门禁命令", errProcessNotStarted)
 	}
@@ -341,7 +367,14 @@ func (s *dockerSandbox) execNetworkIsolated(ctx context.Context, command Command
 	cmd.Stdin = command.Stdin
 	out, runErr := runCommand(cmd, sink, command)
 	if ctx.Err() != nil && gateName != "" {
-		_ = exec.Command("docker", "rm", "-f", gateName).Run()
+		// Killing docker run does not guarantee the isolated gate stopped.
+		stopCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		stopErr := removeDockerContainer(stopCtx, gateName)
+		recordDockerExit(command.runnerDockerExit, stopErr)
+		if stopErr != nil {
+			runErr = errors.Join(runErr, stopErr)
+		}
 	}
 	return out, runErr
 }

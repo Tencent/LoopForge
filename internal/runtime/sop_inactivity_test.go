@@ -3,6 +3,8 @@ package runtime
 import (
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"testing/synctest"
@@ -97,5 +99,95 @@ func TestSOPDisabledStallKeepsDockerExitConfirmation(t *testing.T) {
 		if !errors.Is(err, want) {
 			t.Fatalf("Docker exit %q: got %v, want %v", exit, err, want)
 		}
+	}
+}
+
+func sopDockerSandbox(t *testing.T, script string) *dockerSandbox {
+	t.Helper()
+	bin := t.TempDir()
+	if err := os.WriteFile(filepath.Join(bin, "docker"), []byte("#!/bin/sh\n"+script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin)
+	return &dockerSandbox{started: true, name: "box", workspace: t.TempDir(), builtImage: "test-image",
+		dockerfile: domain.DockerfileDefinition{Content: IsolatedDockerfile}}
+}
+
+func TestSOPDockerIsolatedGateStallRequiresRemoval(t *testing.T) {
+	t.Setenv("AGENTFLOW_SOP_NODE_STALL_TIMEOUT", "100ms")
+	sb := sopDockerSandbox(t, `
+case "$1" in
+  image) exit 0 ;;
+  run) exec /bin/sleep 30 ;;
+  rm)
+    [ "$2 $3" = "-f -v" ] || exit 2
+    case "$4" in *gate-*) ;; *) exit 2 ;; esac
+    [ -z "$RM_ERROR" ] && exit 0
+    echo "$RM_ERROR" >&2
+    exit 1 ;;
+  *) exit 2 ;;
+esac`)
+	for _, tc := range []struct {
+		name, removeError string
+		unconfirmed       bool
+	}{
+		{"removed", "", false},
+		{"auto-removed", "Error response from daemon: No such container: gate", false},
+		{"daemon unreachable", "Cannot connect to the Docker daemon", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("RM_ERROR", tc.removeError)
+			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+			defer cancel()
+			cmd := CommandSpec{Argv: []string{"true"}, Provider: "verification", NetworkIsolated: true, OwnProcessGroup: true}
+			_, err := ExecSOPCommand(ctx, sb, cmd, nil)
+			if ctx.Err() != nil || err == nil || IsSandboxInterrupt(err) || errors.Is(err, ErrAgentExitUnconfirmed) != tc.unconfirmed ||
+				!tc.unconfirmed && !strings.Contains(err.Error(), "stall timeout") {
+				t.Fatalf("isolated gate: %v, parent: %v", err, ctx.Err())
+			}
+		})
+	}
+}
+
+func TestSOPDockerSupervisorContainerTeardown(t *testing.T) {
+	t.Setenv("AGENTFLOW_SOP_NODE_STALL_TIMEOUT", "0")
+	sb := sopDockerSandbox(t, `
+case "$*" in
+  *"native CLI supervisor did not stop"*) echo "$STOP_ERROR" >&2; exit 1 ;;
+  *"prctl(36,"*) echo "$EXEC_OUTPUT" >&2; exit "$EXEC_STATUS" ;;
+  *) exit 2 ;;
+esac`)
+	const gone = "Error response from daemon: No such container: box"
+	const stopped = "Error response from daemon: Container box is not running"
+	const missing = "Error response from daemon: container not found"
+	for _, tc := range []struct {
+		name, provider, output, status, stopError string
+		interrupt, unconfirmed                    bool
+	}{
+		{"script removed", "script", gone, "1", gone, true, false},
+		{"gate stopped", "verification", stopped, "1", stopped, true, false},
+		{"gate missing", "verification", missing, "1", missing, true, false},
+		{"completed before teardown", "script", "", "0", gone, false, false},
+		{"prior log", "verification", "prior RPC: context canceled", "1", stopped, false, false},
+		{"missing exec only", "script", gone, "1", "Error response from daemon: No such exec instance: abc", false, true},
+		{"supervisor failed", "verification", stopped, "1", "native CLI supervisor did not stop", false, true},
+		{"daemon unavailable", "script", gone, "1", "Cannot connect to the Docker daemon", false, true},
+		{"daemon stopped", "script", gone, "1", "Error response from daemon: Docker daemon is not running", false, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			sb.started = true
+			t.Setenv("EXEC_OUTPUT", tc.output)
+			t.Setenv("EXEC_STATUS", tc.status)
+			t.Setenv("STOP_ERROR", tc.stopError)
+			cmd := CommandSpec{Argv: []string{"true"}, Provider: tc.provider, OwnProcessGroup: true}
+			_, err := ExecSOPCommand(t.Context(), sb, cmd, nil)
+			if (err == nil) != (tc.status == "0") || IsSandboxInterrupt(err) != tc.interrupt ||
+				errors.Is(err, ErrAgentExitUnconfirmed) != tc.unconfirmed {
+				t.Fatalf("execution after container teardown: %v", err)
+			}
+			if !tc.unconfirmed && sb.started {
+				t.Fatal("removed container still cached as running")
+			}
+		})
 	}
 }
