@@ -26,7 +26,7 @@ func newAgentCLIProvider(kind string) agentCLIProvider {
 }
 
 func (p agentCLIProvider) Materialize(ctx *providerMaterializeContext) error {
-	entries, err := mcpConfigEntries(ctx.MCPServers, ctx.ProjectCredentialEnv)
+	entries, err := mcpConfigEntries(ctx.MCPServers)
 	if err != nil {
 		return err
 	}

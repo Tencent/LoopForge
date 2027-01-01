@@ -3,7 +3,6 @@ package runtime
 import (
 	"context"
 	"encoding/base64"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -2351,42 +2350,14 @@ func TestProjectAgentGitIndexLockWaitStopsOnCancel(t *testing.T) {
 	}
 }
 
-func TestResolveMapWithEnvPrefersProjectCredential(t *testing.T) {
+func TestResolveSecretStringWithEnvPrefersProjectCredential(t *testing.T) {
 	t.Setenv("LOOPFORGE_TEST_PROJECT_SECRET", "platform-value")
-	got := resolveMapWithEnv(map[string]string{
-		"TOKEN":  "${secret:LOOPFORGE_TEST_PROJECT_SECRET}",
-		"STATIC": "plain",
-	}, map[string]string{"LOOPFORGE_TEST_PROJECT_SECRET": "project-value"})
-	if got["TOKEN"] != "project-value" || got["STATIC"] != "plain" {
-		t.Fatalf("resolved = %v, want project credential value", got)
+	got, ok := resolveSecretStringWithEnv("Bearer ${secret:LOOPFORGE_TEST_PROJECT_SECRET}", map[string]string{"LOOPFORGE_TEST_PROJECT_SECRET": "project-value"})
+	if !ok || got != "Bearer project-value" {
+		t.Fatalf("resolved = %q, %v, want project credential value", got, ok)
 	}
-}
-
-func TestMaterializeExpandsStdioMCPProjectCredential(t *testing.T) {
-	dir := t.TempDir()
-	_, err := materializeInvocation(dir, "stdio-project-secret", domain.ExecutorDefinition{Kind: "codebuddy"}, domain.AgentDefinition{ID: "checker", Name: "Checker"}, domain.AgentAssetBundle{
-		MCPServers: []domain.MCPServerDefinition{{
-			ID: "demo", Name: "Demo", Transport: "stdio", Command: "node",
-			Environment: map[string]string{"DEMO_SERVER_TOKEN": "${secret:DEMO_MCP_TOKEN}"},
-		}},
-	}, InvocationOptions{ProjectCredentialEnv: map[string]string{"DEMO_MCP_TOKEN": "project-secret"}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	raw, err := os.ReadFile(filepath.Join(dir, ".agentflow", "checker", "mcp.json"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	var doc struct {
-		MCPServers map[string]struct {
-			Env map[string]string `json:"env"`
-		} `json:"mcpServers"`
-	}
-	if err := json.Unmarshal(raw, &doc); err != nil {
-		t.Fatal(err)
-	}
-	if doc.MCPServers["demo"].Env["DEMO_SERVER_TOKEN"] != "project-secret" {
-		t.Fatalf("mcp.json stdio env = %v, want resolved project credential", doc.MCPServers["demo"].Env)
+	if _, ok := resolveSecretStringWithEnv("${secret:LOOPFORGE_TEST_PROJECT_MISSING}", nil); ok {
+		t.Fatal("unresolved placeholder must not resolve")
 	}
 }
 

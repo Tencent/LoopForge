@@ -202,13 +202,7 @@ func materializeInvocationForDriver(workspace, invocationID string, ex domain.Ex
 		return compiled, err
 	}
 	runtimeMCP := prepareMCPServersForDriver(mergedMCP, driver)
-	// Codex receives stdio MCP environment secrets through env_vars on the
-	// process environment, so its unused mcp.json keeps omitting them.
-	mcpCredentialEnv := options.ProjectCredentialEnv
-	if ex.Kind == "codex" {
-		mcpCredentialEnv = nil
-	}
-	entries, err := mcpConfigEntries(runtimeMCP, mcpCredentialEnv)
+	entries, err := mcpConfigEntries(runtimeMCP)
 	if err != nil {
 		return compiled, err
 	}
@@ -458,7 +452,7 @@ func mcpAliases(m domain.MCPServerDefinition) []string {
 	return out
 }
 
-func mcpConfigEntries(servers []domain.MCPServerDefinition, projectCredentialEnv map[string]string) (map[string]any, error) {
+func mcpConfigEntries(servers []domain.MCPServerDefinition) (map[string]any, error) {
 	out := map[string]any{}
 	for _, m := range servers {
 		if m.ID == "" {
@@ -484,7 +478,7 @@ func mcpConfigEntries(servers []domain.MCPServerDefinition, projectCredentialEnv
 			if cwd := MCPRuntimeWorkingDirectory(m); cwd != "" {
 				entry["cwd"] = cwd
 			}
-			if env := resolveMapWithEnv(m.Environment, projectCredentialEnv); len(env) > 0 {
+			if env := resolveMap(m.Environment); len(env) > 0 {
 				entry["env"] = env
 			}
 		}
@@ -596,15 +590,9 @@ func mcpDeliveryHint(kind string) string {
 var secretPlaceholder = regexp.MustCompile(`\$\{secret:([^}]+)\}`)
 
 func resolveMap(in map[string]string) map[string]string {
-	return resolveMapWithEnv(in, nil)
-}
-
-// resolveMapWithEnv expands ${secret:NAME} placeholders, preferring the run's
-// project credential environment over the platform process environment.
-func resolveMapWithEnv(in map[string]string, projectCredentialEnv map[string]string) map[string]string {
 	out := map[string]string{}
 	for k, v := range in {
-		resolved, ok := resolveSecretStringWithEnv(v, projectCredentialEnv)
+		resolved, ok := resolveSecretString(v)
 		if !ok {
 			continue
 		}

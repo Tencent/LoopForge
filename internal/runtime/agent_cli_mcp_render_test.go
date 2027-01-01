@@ -126,7 +126,7 @@ func TestWriteAgentCLIMCPConfigStdioArgs(t *testing.T) {
 		{ID: gateMCPServerID, Command: "gate-mcp"},
 		{ID: "empty-args", Command: "tool", Args: []string{}},
 		{ID: "with-args", Command: "node", Args: []string{"server.js", "--stdio"}},
-	}, nil)
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
