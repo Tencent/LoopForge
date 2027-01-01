@@ -252,7 +252,7 @@ func (r *RunsRepo) RunSummaryHeadersFor(filter domain.AnalyticsFilter, issueID s
 	}
 	if projectID := strings.TrimSpace(filter.ProjectID); projectID != "" {
 		expr := r.sqlExecutionContextJSONText("projectId")
-		// Keep legacy rows with an empty project stamp; FilterRunsByProject
+		// Keep legacy rows with an empty project stamp; filterRunsByScope
 		// still resolves those through the linked issue.
 		q = q.Where(expr+" = ? OR "+expr+" IS NULL OR "+expr+" = ''", projectID)
 	}
@@ -303,9 +303,13 @@ func (r *RunsRepo) RunSummaryHeadersFor(filter domain.AnalyticsFilter, issueID s
 		}
 		candidates = append(candidates, run)
 	}
-	candidates = r.FilterRunsByProject(candidates, filter.ProjectID)
-	if filter.ProjectIDs != nil || filter.PersonalOwnerID != 0 {
-		candidates = r.filterRunsByScope(candidates, filter)
+	filter.ProjectID = strings.TrimSpace(filter.ProjectID)
+	if filter.ProjectID != "" || filter.ProjectIDs != nil || filter.PersonalOwnerID != 0 {
+		var err error
+		candidates, err = r.filterRunsByScope(candidates, filter)
+		if err != nil {
+			return nil, err
+		}
 	}
 	if strings.TrimSpace(filter.UserID) != "" {
 		candidates = r.filterRunsByResponsibleUser(candidates, filter.UserID)
@@ -1290,39 +1294,42 @@ func (r *RunsRepo) OpenArtifactContent(ctx context.Context, runID, artifactID st
 	return art, io.NopCloser(strings.NewReader(row.Content)), nil
 }
 
-// FilterRunsByProject keeps runs stamped with projectID, or legacy runs whose
-// linked issue belongs to that project. An empty projectID returns the list
-// unchanged.
-func (r *RunsRepo) FilterRunsByProject(runs []domain.Run, projectID string) []domain.Run {
-	projectID = strings.TrimSpace(projectID)
-	if projectID == "" {
-		return runs
+// TaskRunContexts reads the authorization fields for tasks without a linked
+// project. Match the normal run list by excluding evolution replays.
+func (r *RunsRepo) TaskRunContexts(ids []string) (map[string]domain.TelemetryContext, error) {
+	out := make(map[string]domain.TelemetryContext, len(ids))
+	for batch := range slices.Chunk(ids, 500) {
+		var rows []runRow
+		if err := r.DB.Select("id", "execution_context").Where("id IN ?", batch).Find(&rows).Error; err != nil {
+			return nil, err
+		}
+		for _, row := range rows {
+			var ctx domain.TelemetryContext
+			if err := json.Unmarshal(row.ExecutionContext, &ctx); err != nil || ctx.IsEvolutionReplay() {
+				continue
+			}
+			out[row.ID] = ctx
+		}
 	}
-	return r.filterRunsByProjects(runs, []string{projectID})
+	return out, nil
 }
 
-func (r *RunsRepo) filterRunsByProjects(runs []domain.Run, projectIDs []string) []domain.Run {
-	return r.filterRunsByScope(runs, domain.AnalyticsFilter{ProjectIDs: projectIDs})
-}
-
-func (r *RunsRepo) filterRunsByScope(runs []domain.Run, filter domain.AnalyticsFilter) []domain.Run {
-	issueIDs := map[string]struct{}{}
+// RunIssueProjectIDs is only needed for legacy runs without a stamped
+// project. A list of current runs normally needs no issue query at all.
+func (r *RunsRepo) RunIssueProjectIDs(runs []domain.Run) (map[string]string, error) {
+	var ids []string
 	for _, run := range runs {
-		if strings.TrimSpace(run.ExecutionContext.ProjectID) == "" && run.ExecutionContext.IssueID != "" {
-			issueIDs[run.ExecutionContext.IssueID] = struct{}{}
+		if domain.RunProjectID(run, "") == "" && run.ExecutionContext.IssueID != "" {
+			ids = append(ids, run.ExecutionContext.IssueID)
 		}
 	}
-	ids := make([]string, 0, len(issueIDs))
-	for id := range issueIDs {
-		ids = append(ids, id)
-	}
-	issueProject := make(map[string]string, len(ids))
-	for start := 0; start < len(ids); start += 500 {
-		var issues []issueRow
-		_ = r.DB.Select("id", "project_id").Where("id IN ?", ids[start:min(start+500, len(ids))]).Find(&issues).Error
-		for _, issue := range issues {
-			issueProject[issue.ID] = issue.ProjectID
-		}
+	return r.issues.IssueProjectIDs(ids)
+}
+
+func (r *RunsRepo) filterRunsByScope(runs []domain.Run, filter domain.AnalyticsFilter) ([]domain.Run, error) {
+	issueProject, err := r.RunIssueProjectIDs(runs)
+	if err != nil {
+		return nil, err
 	}
 	out := make([]domain.Run, 0, len(runs))
 	for _, run := range runs {
@@ -1331,7 +1338,7 @@ func (r *RunsRepo) filterRunsByScope(runs []domain.Run, filter domain.AnalyticsF
 			out = append(out, run)
 		}
 	}
-	return out
+	return out, nil
 }
 
 // filterRunsByResponsibleUser keeps runs whose executor or linked issue assignee matches.

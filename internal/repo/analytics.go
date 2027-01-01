@@ -110,7 +110,10 @@ func (r *AnalyticsRepo) analyticsWithRuns(filter domain.AnalyticsFilter, prefetc
 		// 概览用轻量需求列 + 当前 LOOP 目录，避免拉全量 payload / 每条 Run 的冻结快照。
 		_ = parallel(
 			func() error { r, _ := r.runs.RunSummariesFor(filter, ""); runList = r; return nil },
-			func() error { issueList = r.issues.IssueAnalyticsViews(); return nil },
+			func() error {
+				issueList = r.issues.issueAnalyticsViews(filter.ProjectID, filter.ProjectIDs)
+				return nil
+			},
 			func() error { workflowList = r.catalog.Workflows(); return nil },
 		)
 	} else {
@@ -118,7 +121,7 @@ func (r *AnalyticsRepo) analyticsWithRuns(filter domain.AnalyticsFilter, prefetc
 			func() error { agentList = r.catalog.Agents(); return nil },
 			func() error { executorList = r.catalog.Executors(); return nil },
 			func() error { workflowList = r.catalog.Workflows(); return nil },
-			func() error { issueList = r.issues.Issues(); return nil },
+			func() error { issueList = r.issues.issuesForProjects(filter.ProjectID, filter.ProjectIDs); return nil },
 			func() error {
 				if prefetched != nil {
 					// Runs are priced and given snapshots in place below; copy so a

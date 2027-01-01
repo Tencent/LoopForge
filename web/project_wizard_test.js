@@ -398,5 +398,40 @@ function assertFooterLayout(step){
   assert.equal(W().step,"done");
   assert.doesNotMatch(html(),/data-pw-summary="tapd"/);
   await ctx.closeProjectWizard({force:true});
+
+  // An ordinary user can create a project while All still has a fresh,
+  // nonmatching directory and a pre-create refresh is in flight.
+  ctx.isPlatformAdmin=()=>false;
+  Object.assign(ctx.state,{authRequired:true,projectAdminFilter:"all",projectAdminQuery:"new-te",projectJoinLoadedAt:Date.now()});
+  dom["#projectAdminList"]={querySelectorAll:()=>[]};
+  dom["#projectAdminCount"]={};
+  const previous=projects.slice(),save=ctx.api;
+  let reads=0,finishOld;
+  ctx.api=(url,init)=>{
+    if(url!=="/api/projects?scope=all")return save(url,init);
+    if(++reads===2)return new Promise(resolve=>{finishOld=resolve});
+    return projects.slice();
+  };
+  await ctx.loadProjectDirectory();
+  assert.equal(dom["#projectAdminCount"].textContent,0);
+  ctx.openProjectWizard();
+  W().draft.name="New Team";
+  failNext="try again";
+  await ctx.projectWizardNext();
+  ctx.renderProjectList();
+  assert.equal(reads,1,"failed creation keeps the directory cache");
+  const stale=ctx.loadProjectDirectory(true);
+  await ctx.projectWizardNext();
+  assert.equal(W().projectId,"new-team");
+  finishOld(previous);
+  await stale;
+  await ctx.closeProjectWizard({force:true});
+  ctx.renderProjectList();
+  assert.match(dom["#projectAdminList"].innerHTML,/data-project-open="new-team"/,"show the new project immediately under the original search");
+  assert.equal(reads,3,"refresh the directory once after creation");
+  await ctx.loadProjectDirectory();
+  assert.equal(reads,3,"reuse the refreshed directory");
+  assert.equal(ctx.state.projectAdminQuery,"new-te");
+  assert.equal(ctx.state.projectAdminFilter,"all");
   console.log("project wizard passed");
 })().catch(err=>{console.error(err);process.exitCode=1;});

@@ -205,9 +205,10 @@ func (h *runsHandlers) runs(c *gin.Context) {
 		allowedProjects, restricted := h.visibleProjectIDSet(r)
 		var issueProjects map[string]string
 		if restricted {
-			issueProjects = map[string]string{}
-			for _, issue := range h.repo.Issues() {
-				issueProjects[issue.ID] = issue.ProjectID
+			issueProjects, err = h.repo.RunIssueProjectIDs(runs)
+			if err != nil {
+				c.JSON(http.StatusInternalServerError, gin.H{"error": "读取关联需求失败"})
+				return
 			}
 		}
 		visible := runs[:0]

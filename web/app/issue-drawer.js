@@ -6,7 +6,7 @@ let renderedIssueClarifyKey='';
 let submittedClarifyDraft=null;
 function issueClarifying(id){
   if(!!id&&issueClarifyJobs.has(id))return true;
-  const issue=(state.data.issues||[]).find(i=>i.id===id)||state.issueDetailData?.issue;
+  const issue=(issueRenderIndex?issueRenderIndex.byId.get(id):(state.data.issues||[]).find(i=>i.id===id))||state.issueDetailData?.issue;
   return issue?.id===id&&issue?.clarification?.status==='analyzing';
 }
 function closeIssueDrawer(){
@@ -22,12 +22,32 @@ function closeIssueDrawer(){
   const d=$('#issueDetailDrawer');if(d){d.classList.remove('open');d.setAttribute('aria-hidden','true')}
   if(running)toast('澄清继续在后台进行');
 }
+function reconcileIssueDetail(issue){
+  const rows=state.data.issues||[],index=rows.findIndex(row=>row.id===issue.id);
+  if(index<0)return issue;
+  const local=rows[index];
+  // Only the same revision can carry optimistic edits. Permissions and the
+  // full audit trail come from detail, even when updatedAt has not changed.
+  if(local.updatedAt&&local.updatedAt===issue.updatedAt){
+    const {deletionAllowed,deletionRequiresForce,deletionBlock,closureAllowed,operations}=issue;
+    Object.assign(local,{deletionAllowed,deletionRequiresForce,deletionBlock,closureAllowed,operations});
+    return {...issue,...local};
+  }
+  // A newer local save or list response may have overtaken this request.
+  if(Date.parse(local.updatedAt)>Date.parse(issue.updatedAt))return {...local};
+  // Replacing the row also clears omitted fields such as closeSource on reopen.
+  rows[index]={...issue};
+  invalidateIssueSnapshots();
+  if(state.currentView==='issues')renderIssues();
+  return issue;
+}
 async function openIssueDetail(id,tab,{scrollTop=0,saved=false}={}){
   if(!id)return;
   const issueId=String(id);
   if(state.currentView==='issues'){
     const url=new URL(location.href);
     if(url.searchParams.get('issueId')!==issueId){
+      if(state.projectFilter)url.searchParams.set('projectId',state.projectFilter);
       url.searchParams.set('issueId',issueId);
       history.replaceState(history.state,'',url);
     }
@@ -43,11 +63,9 @@ async function openIssueDetail(id,tab,{scrollTop=0,saved=false}={}){
   if(feedback)feedback.textContent=saved?lfT('需求已保存','Requirement saved'):'';
   body.innerHTML='<div class="detail-empty">正在加载需求详情…</div>';
   try{
-    const detail=await api(`/api/issues/${encodeURIComponent(issueId)}`);const issue=detail.issue;const comments=detail.comments||[];
-    const localIssue=(state.data.issues||[]).find(i=>i.id===issueId);
-    // Keep local view state, but deletion feedback must come from this fresh detail response.
-    const permissions={deletionAllowed:issue.deletionAllowed,deletionRequiresForce:issue.deletionRequiresForce,deletionBlock:issue.deletionBlock,closureAllowed:issue.closureAllowed,operations:issue.operations};
-    if(localIssue){Object.assign(issue,localIssue,permissions);Object.assign(localIssue,permissions)}
+    const detail=await api(`/api/issues/${encodeURIComponent(issueId)}`);
+    if(request!==issueDetailRequest)return;
+    const issue=reconcileIssueDetail(detail.issue),comments=detail.comments||[];
     const task=latestIssueTask(issue);
     const runId=task?.runId||latestIssueRun(issue, task)?.id;
     let requirement=null;
@@ -1379,9 +1397,17 @@ async function renderIssueConversations(issue,host){
     const rows=await api('/api/issues/'+encodeURIComponent(key)+'/conversations',{silent:true});
     if(state.issueDetailData?.issue?.id!==key||state.issueDetailTab!=='conversations')return;
     host.replaceChildren();
-    const intro=document.createElement('p');intro.className='muted';intro.textContent='仅展示你有权限访问的会话。私人会话仍仅自己可见。';host.append(intro);
+    const intro=document.createElement('p');intro.className='muted';intro.textContent=lfT('仅展示你有权限访问的会话。项目会话对项目成员可见。','Only conversations you can access are shown. Project members can view project conversations.');host.append(intro);
     const start=document.createElement('a');start.className='btn btn-primary';start.href=link('');start.target='_blank';start.rel='noopener';start.textContent='围绕此需求新建会话';host.append(start);
     if(!rows.length){const empty=document.createElement('p');empty.className='detail-empty';empty.textContent='还没有可见的关联会话';host.append(empty)}
-    rows.forEach(s=>{const a=document.createElement('a');a.href=link(s.id);a.target='_blank';a.rel='noopener';a.className='issue-conversation-link';a.style.cssText='display:block;padding:12px 0;border-bottom:1px solid var(--border,#eee)';const name=document.createElement('strong');name.textContent=s.title||'新对话';const meta=document.createElement('small');meta.style.cssText='display:block;color:var(--muted)';meta.textContent=(s.shared?'共享运行会话':'私人会话')+' · '+(s.participants||[]).length+' 人发过言';a.append(name,meta);host.append(a)});
+    rows.forEach(s=>{
+      const a=document.createElement('a');a.href=link(s.id);a.target='_blank';a.rel='noopener';a.className='issue-conversation-link';a.style.cssText='display:block;padding:12px 0;border-bottom:1px solid var(--border,#eee)';
+      const name=document.createElement('strong');name.textContent=s.title||lfT('新对话','New chat');
+      const meta=document.createElement('small');meta.style.cssText='display:block;color:var(--muted)';
+      const scope=s.shared?lfT('共享运行会话','Shared run conversation'):s.projectVisible?lfT('项目可见','Visible to project members'):'';
+      const count=(s.participants||[]).length;
+      meta.textContent=[scope,lfT(count+' 人发过言',count+(count===1?' participant':' participants'))].filter(Boolean).join(' · ');
+      a.append(name,meta);host.append(a);
+    });
   }catch(e){if(state.issueDetailData?.issue?.id===key&&state.issueDetailTab==='conversations')host.textContent='加载关联会话失败：'+e.message}
 }

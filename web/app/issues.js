@@ -177,7 +177,8 @@ function filteredIssues(){
     issues=issues.filter(i=>issueMatchesQuery(i,projects.find(x=>x.id===i.projectId),state.issueQuery));
   }
   const priority={urgent:0,high:1,medium:2,low:3};
-  return [...issues].sort((a,b)=>issueHealthRank(a)-issueHealthRank(b)||(priority[a.priority]??4)-(priority[b.priority]??4)||(b.number||0)-(a.number||0));
+  const ranks=new Map(issues.map(i=>[i,issueHealthRank(i)]));
+  return issues.sort((a,b)=>ranks.get(a)-ranks.get(b)||(priority[a.priority]??4)-(priority[b.priority]??4)||(b.number||0)-(a.number||0));
 }
 function issueListEmptyState({noProjects,filtered}){
   if(noProjects)return ['暂无已加入的项目','请先在「项目配置」中新建项目，或切换到「全部」申请加入已有项目。',''];
@@ -264,6 +265,9 @@ function renderFirstDeliveryGuide(project,projectIssues,ready){
 }
 
 function renderIssues(){
+  return withIssueRenderIndex(renderIssuesContent);
+}
+function renderIssuesContent(){
   const canCreate=issueProjectWritable(state.projectFilter);
   const newIssue=$('#newIssue');
   if(newIssue)newIssue.disabled=!canCreate;

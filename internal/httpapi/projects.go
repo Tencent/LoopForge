@@ -319,12 +319,12 @@ func (h *projectsHandlers) projectForArchive(c *gin.Context) (domain.Project, in
 
 func (h *projectsHandlers) projectDeleteBlockers(projectID string) []string {
 	var out []string
-	runs, err := h.repo.RunSummariesFor(domain.AnalyticsFilter{ProjectIDs: []string{projectID}}, "")
+	runs, err := h.repo.RunSummaryHeadersFor(domain.AnalyticsFilter{ProjectIDs: []string{projectID}}, "")
 	if err != nil {
 		return []string{"运行记录无法读取"}
 	}
 	active := 0
-	for _, run := range h.repo.FilterRunsByProject(runs, projectID) {
+	for _, run := range runs {
 		if !domain.TerminalRunStatus(run.Status) {
 			active++
 		}

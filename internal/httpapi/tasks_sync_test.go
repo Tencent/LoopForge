@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"errors"
+	"fmt"
 	"testing"
 	"time"
 
@@ -113,5 +114,57 @@ func TestSyncTasksSkipsIssueOnTaskWriteFailure(t *testing.T) {
 	h.syncTasks()
 	if got, _ := s.Issue("issue"); got.Status != "in_review" {
 		t.Errorf("did not converge on retry: %s", got.Status)
+	}
+}
+
+// Task reconciliation runs under the shared list lock. It must not load every
+// unrelated issue, or act on a partial read when a later batch fails.
+func TestSyncIssuesToLatestTaskReadsOnlyLinkedIssues(t *testing.T) {
+	s, err := repo.OpenTest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(s.Close)
+	h := &tasksHandlers{deps: &deps{repo: s}}
+	for _, id := range []string{"a", "other", "z"} {
+		if err := s.PutIssue(domain.Issue{ID: id, ProjectID: "p", Status: "in_progress", LatestTaskID: id}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	latest := map[string]domain.Task{}
+	for _, id := range []string{"a", "z"} {
+		latest[id] = domain.Task{ID: id, IssueID: id, Status: "running"}
+	}
+	for i := 0; i < 500; i++ {
+		id := fmt.Sprintf("missing-%d", i)
+		latest[id] = domain.Task{ID: id, IssueID: id, Status: "running"}
+	}
+	var queries, rows int64
+	var reject bool
+	if err := s.DB.Callback().Query().After("gorm:query").Register("test:sync-linked-issues", func(q *gorm.DB) {
+		if q.Statement.Table == "issues" {
+			queries++
+			rows += q.RowsAffected
+			if reject && queries == 2 {
+				q.AddError(errors.New("issue batch read failed"))
+			}
+		}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	h.syncIssuesToLatestTask(latest)
+	if queries != 2 || rows != 2 {
+		t.Fatalf("read %d queries / %d rows, want two batches and two linked issues", queries, rows)
+	}
+	queries, reject = 0, true
+	for _, id := range []string{"a", "z"} {
+		latest[id] = domain.Task{ID: id, IssueID: id, Status: "completed"}
+	}
+	h.syncIssuesToLatestTask(latest)
+	reject = false
+	for _, id := range []string{"a", "z"} {
+		if got, ok := s.Issue(id); !ok || got.Status != "in_progress" {
+			t.Fatalf("partial read changed %s: %+v", id, got)
+		}
 	}
 }
