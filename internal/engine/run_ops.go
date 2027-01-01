@@ -34,6 +34,10 @@ func (e *Engine) persistControlDecision(runID string, r domain.Run, guardRevisio
 	if err != nil {
 		return err
 	}
+	return e.afterControlDecision(runID, r)
+}
+
+func (e *Engine) afterControlDecision(runID string, r domain.Run) error {
 	e.publish(runID)
 	if current, ok := e.repo.RunState(runID); ok && current.Status == "queued" {
 		e.PromoteQueuedRunsAsync()
@@ -792,6 +796,29 @@ func (e *Engine) ResumePausedContext(ctx context.Context, runID, humanContext st
 	return e.resumePaused(runID, humanContext, expected...)
 }
 
+// Keep the revision used to validate the pause and its checkpoints. Taking
+// a lease separately would reload a newer decision and leave an idle lease
+// behind if readmission failed.
+func (e *Engine) persistResumeDecision(r domain.Run) error {
+	e.mu.Lock()
+	instanceID, ttl, execute := e.instanceID, e.leaseTTL, e.executeRuns && !e.draining
+	e.mu.Unlock()
+	if execute && r.Status == "running" {
+		if err := e.repo.PutWaitingRunWithLease(r, instanceID, ttl, true); err != nil {
+			return err
+		}
+		// afterControlDecision may need to release the new lease if this
+		// worker began draining during the write.
+		r.OwnerInstanceID, r.Generation = instanceID, r.Generation+1
+	} else if err := e.repo.PutRunAtRevision(r, r.Revision); err != nil {
+		return err
+	}
+	if r.Status == "running" {
+		markRunRelationsRunning(e.repo, r)
+	}
+	return e.afterControlDecision(r.ID, r)
+}
+
 // resumePaused needs the whole aggregate, including events and artifacts.
 // Discover unreadable branches before releasing any descendant to its worker.
 func (e *Engine) preparePausedWorkspace(ctx context.Context, paused domain.Run) error {
@@ -954,44 +981,13 @@ func (e *Engine) resumePaused(runID, humanContext string, expected ...NodeExpect
 		if !resumed {
 			return fmt.Errorf("paused node not found")
 		}
-		if e.executes() && r.Status == "running" {
-			r, err = e.acquireLease(r)
-			if err != nil {
-				return err
-			}
-			// Acquiring the lease reloads the persisted run. Apply the
-			// resume decision to that snapshot before saving it.
-			if r.Status != "waiting" || !r.PauseRequested {
-				return fmt.Errorf("run is not paused")
-			}
-			if err := checkNodeExpectation(r, expected); err != nil {
-				return err
-			}
-			resumed, err = resumeUnpausedGraph(&r)
-			if err != nil {
-				return err
-			}
-			if !resumed {
-				return fmt.Errorf("paused node not found")
-			}
-		}
 		message := "人工确认直接继续运行"
 		if r.IsWorkspace() && r.Status == "waiting" {
 			message = "继续自由协作"
 		}
 		e.event(&r, "", "run.resumed", message)
 		appendControlTelemetry(&r, "", "run.resumed", message)
-		if r.Status == "running" {
-			markRunRelationsRunning(e.repo, r)
-		}
-		return e.persistControlDecision(runID, r, len(expected) > 0)
-	}
-	if e.executes() {
-		var err error
-		r, err = e.acquireLease(r)
-		if err != nil {
-			return err
-		}
+		return e.persistResumeDecision(r)
 	}
 	sort.Strings(paused)
 	nodes := make(map[string]domain.WorkflowNode, len(r.WorkflowSnapshot.Nodes))
@@ -1038,8 +1034,7 @@ func (e *Engine) resumePaused(runID, humanContext string, expected ...NodeExpect
 	}
 	e.event(&r, paused[0], "run.resumed", message)
 	appendControlTelemetry(&r, paused[0], "run.resumed", message)
-	markRunRelationsRunning(e.repo, r)
-	return e.persistControlDecision(runID, r, len(expected) > 0)
+	return e.persistResumeDecision(r)
 }
 
 // RefreshRunSOP replaces a stopped Run's frozen graph with the latest
