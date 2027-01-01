@@ -433,7 +433,9 @@ The worker logs `agent.progress.quiet` after 2, 5 and 15 minutes without a new e
 
 The attributes give elapsed time, time since the last milestone and last received event, and time to first observed text output in milliseconds (`firstOutputMs` is -1 while no text has arrived). Times are measured at the worker. No extra output content is included.
 
-The independent process inactivity limit `AGENTFLOW_SOP_NODE_STALL_TIMEOUT` defaults to `30m` and accepts `0` to disable it. It tracks raw process activity, including stderr. Set it on the machine running the executor. Compose configures the platform only. Configure remote Runner services separately. Allow for long-running silent tools before shortening it.
+For CodeBuddy chat, `AGENTFLOW_CODEBUDDY_FIRST_OUTPUT_TIMEOUT` defaults to `5m`. It starts only when the streaming CLI starts and stops on the first byte of stdout or stderr. A completely silent start is stopped without automatic replay. A reply can still take longer, including during tool use and approvals. Increase the limit for slow environments or set `0` to disable the check. Set it on the platform for local chat and on the Runner for remote chat. Older Runners retain their previous behavior.
+
+The independent process inactivity limit `AGENTFLOW_SOP_NODE_STALL_TIMEOUT` defaults to `30m` and accepts `0` to disable it. It applies to SOP agents, scripts and verification commands. Any bytes on stdout or stderr count as activity, even before a newline. Set it on the machine running the executor. Compose configures the platform only. Configure remote Runner services separately. Allow for long-running silent tools before shortening it.
 
 ## Observability schema
 

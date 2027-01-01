@@ -171,3 +171,20 @@ test("a folded dispatch round follows each subagent's own outcome", async () => 
   await user.click(container.querySelector(".execution-trace > summary"));
   expect(screen.getByText("「Alpha」已中断、「Bravo」已完成")).toBeVisible();
 });
+
+test("a slow startup offers a choice only until activity, a retry, or approval", () => {
+  const init = { id: "boot", kind: "status", text: "执行器已启动，正在等待模型响应…" };
+  const recent = new Date().toISOString();
+  const old = new Date(Date.now() - 305000).toISOString();
+  const { rerender } = render(<ReplyTimeline steps={[init]} startedAt={recent} live />);
+  expect(screen.getByText(/正在等待模型响应/)).toBeInTheDocument();
+  expect(screen.queryByText(/继续等待或停止/)).toBeNull();
+  rerender(<ReplyTimeline steps={[init]} startedAt={old} live />);
+  expect(screen.getByText(/继续等待或停止/)).toBeInTheDocument();
+  rerender(<ReplyTimeline steps={[init, tool("a", "pytest")]} startedAt={old} live />);
+  expect(screen.queryByText(/继续等待或停止/)).toBeNull();
+  rerender(<ReplyTimeline steps={[{ ...init, text: "执行器正在重试模型请求…" }]} startedAt={old} live />);
+  expect(screen.queryByText(/继续等待或停止/)).toBeNull();
+  rerender(<ReplyTimeline steps={[init]} startedAt={old} live approvals={[approval("a", "Bash", "git push")]} />);
+  expect(screen.queryByText(/继续等待或停止/)).toBeNull();
+});

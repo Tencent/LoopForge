@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -128,7 +129,9 @@ func TestScheduleAssistantTitleWritesSummary(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(st.Close)
+	var calls atomic.Int32
 	h := &assistantHandlers{deps: &deps{repo: st}, titleSummary: func(context.Context, domain.User, string) (string, error) {
+		calls.Add(1)
 		return "积分商城梳理", nil
 	}}
 	id := "schedule-title"
@@ -137,7 +140,17 @@ func TestScheduleAssistantTitleWritesSummary(t *testing.T) {
 		t.Fatal(err)
 	}
 	old, _ := st.AssistantSession(1, id)
-	h.scheduleAssistantTitle(context.Background(), 1, domain.User{ID: 1}, old, id, []domain.AssistantMessage{{Role: "user", Content: prompt + "，请按模块列出缺口"}}, assistantChatDefaultModel, nil)
+	start := h.prepareAssistantTitle(context.Background(), 1, domain.User{ID: 1}, old, id, []domain.AssistantMessage{{Role: "user", Content: prompt + "，请按模块列出缺口"}}, assistantChatDefaultModel, nil)
+	if start == nil || calls.Load() != 0 {
+		t.Fatal("expected a deferred title")
+	}
+	for _, kind := range []string{"status", "thinking", "answer", "text", "tool"} {
+		if ready := assistantTitleReady("thought", assistantStreamEvent{Kind: kind}); ready != (kind != "status") {
+			t.Fatalf("unexpected title start for %q", kind)
+		}
+	}
+	start()
+	start()
 	deadline := time.Now().Add(2 * time.Second)
 	var got domain.AssistantSession
 	for time.Now().Before(deadline) {
@@ -147,7 +160,7 @@ func TestScheduleAssistantTitleWritesSummary(t *testing.T) {
 		}
 		time.Sleep(15 * time.Millisecond)
 	}
-	if got.Title != "积分商城梳理" || !got.TitleGenerated {
+	if got.Title != "积分商城梳理" || !got.TitleGenerated || calls.Load() != 1 {
 		t.Fatalf("summary not stored: %+v", got)
 	}
 }

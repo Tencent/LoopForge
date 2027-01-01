@@ -281,21 +281,14 @@ func (h *agentToolGateway) buildCatalog(ctx context.Context, session *AgentToolS
 				out[i] = h.workspaceOpenDescriptorFor(session)
 			}
 		}
-		for _, server := range session.MCPServers {
-			if !session.SelectedMCPIDs[server.ID] {
+		for _, upstream := range h.catalogUpstreams(ctx, session) {
+			if upstream.err != nil {
 				continue
 			}
-			kind := classifyClarifyMCP(server)
-			if kind == "agentflow" {
-				continue
-			}
+			server, kind, tools := upstream.server, upstream.kind, upstream.tools
 			prefix := kind
 			if kind == "other" {
 				prefix = sanitizeAgentToolNamespace(server.ID, server.Name)
-			}
-			tools, err := h.listUpstreamTools(ctx, session, server)
-			if err != nil {
-				continue
 			}
 			for _, tool := range tools {
 				out = append(out, agentToolDescriptor{Name: namespaceAgentTool(prefix, tool.Name), Description: tool.Description, InputSchema: defaultToolSchema(tool.InputSchema), OutputSchema: tool.OutputSchema, Annotations: tool.Annotations, Kind: kind, ServerID: server.ID, UpstreamName: tool.Name})
@@ -327,19 +320,18 @@ func (h *agentToolGateway) buildCatalog(ctx context.Context, session *AgentToolS
 		out = append(out, clarifySourceTools...)
 	}
 	seen := map[string]bool{}
-	for _, server := range session.MCPServers {
-		kind := classifyClarifyMCP(server)
+	for _, upstream := range h.catalogUpstreams(ctx, session) {
+		server, kind := upstream.server, upstream.kind
 		prefix := kind
 		if kind == "other" {
 			prefix = sanitizeAgentToolNamespace(server.ID, server.Name)
 		}
-		tools, err := h.listUpstreamTools(ctx, session, server)
-		if err != nil {
+		if err := upstream.err; err != nil {
 			logAgentToolEvent("catalog-hide", "mode="+string(session.Mode), "kind="+kind, "err="+truncateRunes(err.Error(), 120))
 			session.diagnostics().platform("mcp.upstream_catalog_failed", "外部 MCP 服务 "+server.Name+"（"+kind+"）拉取工具列表失败："+err.Error(), session.User)
 			continue
 		}
-		for _, tool := range tools {
+		for _, tool := range upstream.tools {
 			if !agentToolNameAllowed(session.Mode, kind, tool.Name) {
 				continue
 			}
@@ -436,6 +428,47 @@ func (h *agentToolGateway) buildCatalog(ctx context.Context, session *AgentToolS
 	session.catalog = append([]agentToolDescriptor{}, out...)
 	session.mu.Unlock()
 	return out
+}
+
+type catalogUpstream struct {
+	server domain.MCPServerDefinition
+	kind   string
+	tools  []mcpclient.Tool
+	err    error
+}
+
+// Discover independent MCPs concurrently so one slow handshake does not hold
+// up the next. Keep results in server order for tool names shared by two MCPs.
+func (h *agentToolGateway) catalogUpstreams(ctx context.Context, session *AgentToolSession) []catalogUpstream {
+	var entries []catalogUpstream
+	for _, server := range session.MCPServers {
+		kind := classifyClarifyMCP(server)
+		if session.RuntimeMode == domain.AssistantModeWorkspace && (!session.SelectedMCPIDs[server.ID] || kind == "agentflow") {
+			continue
+		}
+		entries = append(entries, catalogUpstream{server: server, kind: kind})
+	}
+	if len(entries) < 2 {
+		if len(entries) == 1 {
+			entries[0].tools, entries[0].err = h.listUpstreamTools(ctx, session, entries[0].server)
+		}
+		return entries
+	}
+	jobs := make(chan *catalogUpstream, len(entries))
+	for i := range entries {
+		jobs <- &entries[i]
+	}
+	close(jobs)
+	var workers sync.WaitGroup
+	for range min(4, len(entries)) {
+		workers.Go(func() {
+			for entry := range jobs {
+				entry.tools, entry.err = h.listUpstreamTools(ctx, session, entry.server)
+			}
+		})
+	}
+	workers.Wait()
+	return entries
 }
 
 func (h *agentToolGateway) listUpstreamTools(ctx context.Context, session *AgentToolSession, server domain.MCPServerDefinition) ([]mcpclient.Tool, error) {

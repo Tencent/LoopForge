@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"slices"
 	"testing"
 	"time"
@@ -318,5 +320,33 @@ func TestCodeBuddyModelDiscoveryRetriesFailuresSoon(t *testing.T) {
 	}
 	if window := cachedFor(); window <= 0 || window > cliModelRetryTTL {
 		t.Fatalf("failed refresh is cached for %s, want at most %s", window, cliModelRetryTTL)
+	}
+}
+
+func TestCodeBuddyModelDiscoveryBoundsInheritedPipes(t *testing.T) {
+	// A child of --help may keep stdout open after the parent is cancelled.
+	bin := filepath.Join(t.TempDir(), "codebuddy")
+	if err := os.WriteFile(bin, []byte("#!/bin/sh\nsleep 6 & wait\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("AGENTFLOW_CODEBUDDY_BIN", bin)
+	ctx, cancel := context.WithTimeout(t.Context(), 500*time.Millisecond)
+	defer cancel()
+	start := time.Now()
+	models := discoverCodeBuddyModels(ctx, "internal", "")
+	if models != nil || ctx.Err() == nil || time.Since(start) > 4*time.Second {
+		t.Fatalf("discovery returned %d models in %s, context: %v", len(models), time.Since(start), ctx.Err())
+	}
+}
+
+func TestCodeBuddyModelDiscoveryKeepsCompleteHelpWithInheritedPipes(t *testing.T) {
+	bin := filepath.Join(t.TempDir(), "codebuddy")
+	script := "#!/bin/sh\necho 'Currently supported: (first-review-model)'\nsleep 4 &\n"
+	if err := os.WriteFile(bin, []byte(script), 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("AGENTFLOW_CODEBUDDY_BIN", bin)
+	if models := discoverCodeBuddyModels(t.Context(), "internal", ""); !slices.Equal(models, []string{"first-review-model"}) {
+		t.Fatalf("lost successful --help result: %v", models)
 	}
 }

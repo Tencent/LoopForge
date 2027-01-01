@@ -137,6 +137,8 @@ test("live and saved traces localize the thinking controls and retain original d
 
 test.each([
   ["已连接模型，开始思考…", "Connected to the model. Thinking…"],
+  ["执行器已启动，正在等待模型响应…", "Executor started. Waiting for the model…"],
+  ["执行器正在重试模型请求…", "The executor is retrying the model request…"],
   ["正在提交回答…", "Submitting the reply…"],
   ["继续执行尚未完成的步骤…", "Continuing the remaining steps…"],
   ["工作区启动失败，已回到平台模式，继续本轮对话。", "The workspace failed to start. This reply is continuing in platform mode."],

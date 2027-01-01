@@ -144,6 +144,7 @@ func (d *Daemon) executeSandboxProcess(ctx context.Context, task domain.RunnerTa
 			batcher.addLine("system", event.Message)
 		}
 	}
+	command = flowruntime.WithCommandActivity(command, batcher.touchActivity)
 	go func() {
 		completed.output, completed.dockerExit, completed.err = flowruntime.ExecRunnerCommand(execCtx, sandbox, command, sink)
 		close(processDone) // Publish the result without consuming it when checking for a late stop.
@@ -574,6 +575,9 @@ func (w *lineStreamWriter) Write(p []byte) (int, error) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	n := len(p)
+	if n > 0 {
+		w.batcher.touchActivity()
+	}
 	for {
 		i := bytes.IndexByte(p, '\n')
 		if i < 0 {

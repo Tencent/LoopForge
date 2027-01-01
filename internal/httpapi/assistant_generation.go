@@ -235,7 +235,7 @@ func (h *assistantHandlers) startGeneration(c *gin.Context) {
 		})
 	}
 	_, sharedModels, _ := h.assistantChatUser(stored)
-	h.scheduleAssistantTitle(h.helperExecutionContext(parent, ownerID, req.ProjectID, req.ExecutionTarget), ownerID, user, old, req.SessionID, req.Messages, req.Model, sharedModels)
+	req.startTitle = h.prepareAssistantTitle(h.helperExecutionContext(parent, ownerID, req.ProjectID, req.ExecutionTarget), ownerID, user, old, req.SessionID, req.Messages, req.Model, sharedModels)
 	done := inflightTasks.Add()
 	go func() {
 		defer done()
@@ -372,11 +372,21 @@ func (h *assistantHandlers) executeGeneration(parent context.Context, req assist
 	}
 	activity := &assistantActivityLog{complete: true}
 	rec.completeActivity = activity
+	// Start the foreground CLI before competing for another process or a
+	// Runner slot. Turns with no streamed content still get their title.
+	startTitle := req.startTitle
+	req.startTitle = nil
+	if startTitle != nil {
+		defer startTitle()
+	}
 	sink := func(kind string, value any) {
 		if event, ok := value.(assistantStreamEvent); kind == "thought" && ok {
 			value = publicAssistantEvent(event, diagUser)
 		}
 		rec.sink(kind, value)
+		if startTitle != nil && assistantTitleReady(kind, value) {
+			startTitle()
+		}
 	}
 	stopped := make(chan struct{})
 	done := make(chan struct{})
