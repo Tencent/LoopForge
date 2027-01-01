@@ -30,6 +30,10 @@ func TestAssistantCLIReportsTerminalFailuresWithoutResult(t *testing.T) {
 		{"structured auth event", `{"type":"error","error":{"message":"Invalid API key: test-private-key"}}`, rejectedCodeBuddyKey},
 		{"auth result", `{"type":"result","is_error":true,"result":"Unauthorized: test-private-key"}`, rejectedCodeBuddyKey},
 		{"missing result", `{"type":"assistant","message":{"content":[{"type":"text","text":"正在检查代码"}]}}`, "未返回完整回答"},
+		{"child auth error then parent outage", `{"type":"error","parent_tool_use_id":"worker","error":"Unauthorized"}
+{"type":"result","is_error":true,"result":"upstream unavailable"}`, "模型服务暂时不可用"},
+		{"structured child auth error then parent outage", `{"type":"error","parent_tool_use_id":"worker","error":{"message":"Unauthorized"}}
+{"type":"result","is_error":true,"result":"upstream unavailable"}`, "模型服务暂时不可用"},
 		{"other event", `{"type":"error","error":"upstream unavailable: test-private-key"}`, "模型服务暂时不可用"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -327,5 +331,12 @@ func TestFailedSharedGenerationSnapshotKeepsCauseAndRetryHistory(t *testing.T) {
 				t.Fatalf("retry overwrote diagnostics: %+v", report)
 			}
 		})
+	}
+}
+
+func TestCodeBuddyStartupTimeoutDiagnostic(t *testing.T) {
+	f := classifyAssistantFailure(t.Context(), errors.New("CodeBuddy first output timeout after 5m0s"))
+	if f.Code != "EXECUTION_TIMEOUT" || f.Phase != "setup" || !strings.Contains(f.Message, "CodeBuddy") {
+		t.Fatalf("startup diagnostic = %+v", f)
 	}
 }

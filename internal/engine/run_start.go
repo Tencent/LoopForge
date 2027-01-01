@@ -2,13 +2,16 @@ package engine
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"agentflow/internal/apperr"
 	"agentflow/internal/domain"
 	"agentflow/internal/locale"
+	"agentflow/internal/repo"
 )
 
 // assignWorkBranches gives every repository without a branch the first
@@ -102,6 +105,7 @@ func (e *Engine) startWorkflowDefinition(ctx context.Context, wf domain.Workflow
 
 // startWorkflowDefinitionSeeded lets seed adjust the new run (node states,
 // artifacts) after every node is initialized and before it is persisted.
+// An ID conflict can rebuild the run. The seed must only modify its argument.
 func (e *Engine) startWorkflowDefinitionSeeded(ctx context.Context, wf domain.WorkflowDefinition, input string, repositories []domain.RepositoryContext, executionContext domain.TelemetryContext, workspace bool, seed func(*domain.Run)) (domain.Run, error) {
 	if executionContext.IsEvolutionReplay() {
 		if err := e.validateEvolutionReplayDefinition(wf, repositories); err != nil {
@@ -114,7 +118,6 @@ func (e *Engine) startWorkflowDefinitionSeeded(ctx context.Context, wf domain.Wo
 	if wf.ID == BaselineAlignWorkflowID {
 		wf = wf.LocalizedTemplate(locale.Language(executionContext.Language))
 	}
-	workflowID := wf.ID
 	repositories = normalizeRepositories(repositories)
 	if executionContext.ParentRunID == "" || !executionContext.ExecutionPinned || executionContext.WorkspaceRunID == "" {
 		domain.AssignRepositoryDirs(repositories)
@@ -263,70 +266,37 @@ func (e *Engine) startWorkflowDefinitionSeeded(ctx context.Context, wf domain.Wo
 			return domain.Run{}, err
 		}
 	}
-	now := time.Now().UTC()
-	id := fmt.Sprintf("run-%d", now.UnixNano())
-	var firstRepository domain.RepositoryContext
-	if len(repositories) > 0 {
-		firstRepository = repositories[0]
-	}
-	executionContext.RunID, executionContext.TraceID, executionContext.WorkflowID, executionContext.WorkflowVersion = id, id, workflowID, wf.Version
 	wf.SandboxSnapshot = sandbox
 	wf.RoutingRoleFingerprints = captureRoutingRoleFingerprints(e.repo, wf)
-	var canaryNames []string
-	if !workspace {
-		executionContext.EvolutionCanaryIDs, canaryNames = e.assignEvolutionCanaries(id, wf, executionContext)
-	}
-	r := domain.Run{
-		ID: id, WorkflowID: workflowID, WorkflowSnapshot: wf, Status: "running", Input: input,
-		Repository: firstRepository, ExecutionContext: executionContext, Nodes: map[string]*domain.NodeRun{},
-		CreatedAt: now, UpdatedAt: now,
-	}
-	if len(repositories) > 0 {
-		r.Repositories = append([]domain.RepositoryContext(nil), repositories...)
-	}
-	for _, n := range wf.Nodes {
-		r.Nodes[n.ID] = &domain.NodeRun{NodeID: n.ID, Status: "pending"}
-	}
-	if parent.ID != "" {
-		if err := inheritSOPHandoff(parent, &r); err != nil {
+	var r domain.Run
+	var executeHere bool
+	// A second API replica can choose the same time-based ID. Retry only a
+	// rejected insert, before publishing or executing anything. Keep the
+	// prepared branches, executor plan and repository checks from above.
+	const maxInsertAttempts = 3
+	for attempt := 1; attempt <= maxInsertAttempts; attempt++ {
+		r, err = e.newWorkflowRun(wf, input, repositories, executionContext, parent, workspace, sandboxSelection, seed)
+		if err != nil {
 			return domain.Run{}, err
 		}
-	}
-	if workspace {
-		r.Kind = domain.RunKindWorkspace
-		r.Status = "waiting"
-	}
-	if workspace {
-		e.event(&r, "", "workspace.created", "对话工作区已创建")
-	} else {
-		e.event(&r, "", "run.started", "流水线开始执行")
-		if sandboxSelection != "" {
-			e.event(&r, "", domain.RunEventSandboxSelected, sandboxSelection)
+		executeHere = executeRuns && !workspace && (!borrowsConversationWorkspace(r) || !e.workspaceBlocked(r))
+		if executeHere {
+			if strings.TrimSpace(instanceID) == "" || ttl <= 0 {
+				return domain.Run{}, ErrExecutionDisabled
+			}
+			r.OwnerInstanceID, r.Generation, r.LeaseUntil = instanceID, 1, time.Now().UTC().Add(ttl)
 		}
-		if borrowsConversationWorkspace(r) {
-			e.event(&r, "", "workspace.shared", "复用对话工作区 "+workspaceRunID(r))
+		// Control plane persists an unowned running row. The worker claims it
+		// through ResumeInterruptedRuns. Combined instances still insert already
+		// leased so another process cannot start a second execute() on the same run.
+		if autoAssign {
+			err = e.submitAutoAssignRun(r, candidates)
+		} else {
+			err = e.repo.CreateRun(r)
 		}
-	}
-	if len(canaryNames) > 0 {
-		e.event(&r, "", "evolution.canary", "本次运行参与进化试用，使用「"+strings.Join(canaryNames, "、")+"」的候选正文")
-	}
-	if seed != nil {
-		seed(&r)
-	}
-	executeHere := executeRuns && !workspace && (!borrowsConversationWorkspace(r) || !e.workspaceBlocked(r))
-	if executeHere {
-		if strings.TrimSpace(instanceID) == "" || ttl <= 0 {
-			return domain.Run{}, ErrExecutionDisabled
+		if !errors.Is(err, repo.ErrRunIDConflict) {
+			break
 		}
-		r.OwnerInstanceID, r.Generation, r.LeaseUntil = instanceID, 1, time.Now().UTC().Add(ttl)
-	}
-	// Control plane persists an unowned running row. The worker claims it
-	// through ResumeInterruptedRuns. Combined instances still insert already
-	// leased so another process cannot start a second execute() on the same run.
-	if autoAssign {
-		err = e.submitAutoAssignRun(r, candidates)
-	} else {
-		err = e.repo.PutRun(r)
 	}
 	if err != nil {
 		return domain.Run{}, err
@@ -345,11 +315,76 @@ func (e *Engine) startWorkflowDefinitionSeeded(ctx context.Context, wf domain.Wo
 		return r, nil
 	}
 	runCtx, cancel := context.WithCancel(context.Background())
-	if !e.claimRunning(id, cancel) {
+	if !e.claimRunning(r.ID, cancel) {
 		cancel()
 		return r, nil
 	}
-	go e.execute(runCtx, id)
+	go e.execute(runCtx, r.ID)
+	return r, nil
+}
+
+var lastRunTimestamp atomic.Int64
+
+// Keep the decimal run-<nanoseconds> format. The wall clock can repeat
+// across goroutines or move backwards, even on a single API server.
+func nextRunID(now time.Time) string {
+	for {
+		prev := lastRunTimestamp.Load()
+		next := max(now.UnixNano(), prev+1)
+		if lastRunTimestamp.CompareAndSwap(prev, next) {
+			return fmt.Sprintf("run-%d", next)
+		}
+	}
+}
+
+// Rebuild all ID-dependent state, including trace, events and replay artifacts.
+func (e *Engine) newWorkflowRun(wf domain.WorkflowDefinition, input string, repositories []domain.RepositoryContext, executionContext domain.TelemetryContext, parent domain.Run, workspace bool, sandboxSelection string, seed func(*domain.Run)) (domain.Run, error) {
+	now := time.Now().UTC()
+	id := nextRunID(now)
+	var firstRepository domain.RepositoryContext
+	if len(repositories) > 0 {
+		firstRepository = repositories[0]
+	}
+	executionContext.RunID, executionContext.TraceID, executionContext.WorkflowID, executionContext.WorkflowVersion = id, id, wf.ID, wf.Version
+	var canaryNames []string
+	if !workspace {
+		executionContext.EvolutionCanaryIDs, canaryNames = e.assignEvolutionCanaries(id, wf, executionContext)
+	}
+	r := domain.Run{
+		ID: id, WorkflowID: wf.ID, WorkflowSnapshot: wf, Status: "running", Input: input,
+		Repository: firstRepository, ExecutionContext: executionContext, Nodes: map[string]*domain.NodeRun{},
+		CreatedAt: now, UpdatedAt: now,
+	}
+	if len(repositories) > 0 {
+		r.Repositories = append([]domain.RepositoryContext(nil), repositories...)
+	}
+	for _, n := range wf.Nodes {
+		r.Nodes[n.ID] = &domain.NodeRun{NodeID: n.ID, Status: "pending"}
+	}
+	if parent.ID != "" {
+		if err := inheritSOPHandoff(parent, &r); err != nil {
+			return domain.Run{}, err
+		}
+	}
+	if workspace {
+		r.Kind = domain.RunKindWorkspace
+		r.Status = "waiting"
+		e.event(&r, "", "workspace.created", "对话工作区已创建")
+	} else {
+		e.event(&r, "", "run.started", "流水线开始执行")
+		if sandboxSelection != "" {
+			e.event(&r, "", domain.RunEventSandboxSelected, sandboxSelection)
+		}
+		if borrowsConversationWorkspace(r) {
+			e.event(&r, "", "workspace.shared", "复用对话工作区 "+workspaceRunID(r))
+		}
+	}
+	if len(canaryNames) > 0 {
+		e.event(&r, "", "evolution.canary", "本次运行参与进化试用，使用「"+strings.Join(canaryNames, "、")+"」的候选正文")
+	}
+	if seed != nil {
+		seed(&r)
+	}
 	return r, nil
 }
 

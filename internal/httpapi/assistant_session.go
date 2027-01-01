@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -771,7 +772,9 @@ func ensureAssistantSessionDirs(userID int64) error {
 }
 
 func newAssistantSessionID() string {
-	return "af" + strconv.FormatInt(time.Now().UnixNano(), 36)
+	// Sessions and generation diagnostics share this ID generator. Wall
+	// clocks can repeat across concurrent requests and API instances.
+	return "af" + strings.ToLower(rand.Text())
 }
 
 func assistantRecordID(id string) string {

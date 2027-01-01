@@ -38,9 +38,11 @@ test('opening a search result keeps its project and requirement in the URL until
   await app.evaluate(`openCommandIssue(${JSON.stringify(issue)})`);
   assert.equal(app.evaluate('state.projectFilter'), 'night');
   assert.equal(app.evaluate('location.hash'), '#/issues');
+  assert.equal(app.evaluate("new URL(location.href).searchParams.get('projectId')"), 'night');
   assert.equal(app.evaluate("new URL(location.href).searchParams.get('issueId')"), 'handoff');
   app.evaluate('closeIssueDrawer()');
   assert.equal(app.evaluate("new URL(location.href).searchParams.has('issueId')"), false);
+  assert.equal(app.evaluate("new URL(location.href).searchParams.get('projectId')"), 'night');
 });
 
 test('token management renders CLI-agnostic MCP prompt, standing setup card, and credential hints', async (t) => {

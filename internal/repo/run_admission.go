@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -61,6 +62,84 @@ func (d *deps) admissionTxOptions() []*sql.TxOptions {
 type admissionLockRequired struct{ key string }
 
 func (e *admissionLockRequired) Error() string { return "admission lock required for " + e.key }
+
+// parentLockRequired aborts a write attempt that turned out to need an
+// ancestor row lock not yet held in top-down order; writeRun resolves the
+// ancestor chain and retries so a parent row is never awaited while a
+// descendant row is held.
+type parentLockRequired struct{ parentID string }
+
+func (e *parentLockRequired) Error() string {
+	return "parent admission lock required for " + e.parentID
+}
+
+func runNeedsParentAdmissionLock(run domain.Run) bool {
+	return run.Status == "running" &&
+		!run.IsWorkspace() &&
+		run.WorkflowID != domain.FreeCollaborationWorkflowID &&
+		!unboundProjectAutoRun(run) &&
+		strings.TrimSpace(run.ExecutionContext.ParentRunID) != ""
+}
+
+func (r *RunsRepo) resolveAncestorRunIDs(childID, parentID string) ([]string, error) {
+	parentID = strings.TrimSpace(parentID)
+	seen := map[string]bool{childID: true}
+	var chain []string
+	for parentID != "" {
+		if seen[parentID] {
+			break
+		}
+		seen[parentID] = true
+		chain = append(chain, parentID)
+		var row runRow
+		err := r.DB.Select("id", "execution_context").Where("id = ?", parentID).Take(&row).Error
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			break
+		}
+		if err != nil {
+			return nil, fmt.Errorf("parent run unavailable: %w", err)
+		}
+		parentID = strings.TrimSpace(runFromRow(row).ExecutionContext.ParentRunID)
+	}
+	slices.Reverse(chain)
+	return chain, nil
+}
+
+func (r *RunsRepo) lockParentRunsForUpdate(tx *gorm.DB, childID string, ancestors []string) (map[string]runRow, map[string]error, error) {
+	if len(ancestors) == 0 {
+		return nil, nil, nil
+	}
+	locked := make(map[string]runRow, len(ancestors))
+	var missing map[string]error
+	for _, id := range ancestors {
+		id = strings.TrimSpace(id)
+		if id == "" || id == childID {
+			continue
+		}
+		if _, ok := locked[id]; ok {
+			continue
+		}
+		if _, ok := missing[id]; ok {
+			continue
+		}
+		// Idle cleanup and slot release lock the ancestor row to fence child
+		// activation against the final activity check. Locking ancestors
+		// top-down before the child row keeps one lock order across runs.
+		parent, err := r.takeRunForUpdate(tx, id)
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			if missing == nil {
+				missing = make(map[string]error, 1)
+			}
+			missing[id] = err
+			continue
+		}
+		if err != nil {
+			return nil, nil, fmt.Errorf("parent run unavailable: %w", err)
+		}
+		locked[id] = parent
+	}
+	return locked, missing, nil
+}
 
 func runnerAdmissionBucketKey(id string) string {
 	return runnerBucketPrefix + strings.TrimSpace(id)
@@ -332,7 +411,7 @@ func queuedMessage(key string) string {
 // prepareRunAdmission freezes the run's quota identity and decides whether a
 // running write claims a slot. lockedKey is the bucket lock held by the
 // caller's transaction ("" for none).
-func (r *RunsRepo) prepareRunAdmission(tx *gorm.DB, run *domain.Run, current runRow, exists bool, lockedKey string) error {
+func (r *RunsRepo) prepareRunAdmission(tx *gorm.DB, run *domain.Run, current runRow, exists bool, lockedKey string, lockedParents map[string]runRow, parentErrs map[string]error) error {
 	s := newAdmissionScope(tx)
 	if exists {
 		cur := runFromRow(current)
@@ -406,11 +485,11 @@ func (r *RunsRepo) prepareRunAdmission(tx *gorm.DB, run *domain.Run, current run
 	}
 	if exists && current.Status != "succeeded" && current.AdmissionState != "unstarted" && current.AdmissionState != "released" {
 		run.AdmissionState = "held"
-		return r.checkParentAdmission(tx, run)
+		return r.checkParentAdmission(run, lockedParents, parentErrs)
 	}
 	run.AdmissionState = "held"
 	if strings.TrimSpace(run.ExecutionContext.ParentRunID) != "" {
-		return r.checkParentAdmission(tx, run)
+		return r.checkParentAdmission(run, lockedParents, parentErrs)
 	}
 	key := runAdmissionBucketKey(*run)
 	if key != lockedKey {
@@ -566,7 +645,7 @@ func appendAdmissionRunEvent(tx *gorm.DB, runID, eventType, message string, now 
 	return tx.Create(&runEventRow{RunID: runID, Seq: seq, EventID: ev.ID, Type: ev.Type, Message: eventMessageColumn(ev.Message), Payload: jsonBytes(ev), Ts: &now}).Error
 }
 
-func (r *RunsRepo) checkParentAdmission(tx *gorm.DB, run *domain.Run) error {
+func (r *RunsRepo) checkParentAdmission(run *domain.Run, lockedParents map[string]runRow, parentErrs map[string]error) error {
 	parentID := strings.TrimSpace(run.ExecutionContext.ParentRunID)
 	seen := map[string]bool{run.ID: true}
 	for parentID != "" {
@@ -574,11 +653,12 @@ func (r *RunsRepo) checkParentAdmission(tx *gorm.DB, run *domain.Run) error {
 			return fmt.Errorf("cyclic parent run")
 		}
 		seen[parentID] = true
-		// Idle cleanup and slot release lock the ancestor row to fence child
-		// activation against the final activity check.
-		parent, err := r.takeRunForUpdate(tx, parentID)
-		if err != nil {
+		if err, missing := parentErrs[parentID]; missing {
 			return fmt.Errorf("parent run unavailable: %w", err)
+		}
+		parent, ok := lockedParents[parentID]
+		if !ok {
+			return &parentLockRequired{parentID: strings.TrimSpace(run.ExecutionContext.ParentRunID)}
 		}
 		if parent.Status == "succeeded" || parent.Status == "queued" || parent.WorkspaceCleaned != nil || parent.AdmissionState == "unstarted" || parent.AdmissionState == "released" {
 			return fmt.Errorf("请从顶层 LOOP 重新运行，父流程尚未获得运行名额")

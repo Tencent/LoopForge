@@ -24,6 +24,27 @@ import (
 	"time"
 )
 
+type verificationCommandError struct {
+	gate, command, detail string
+	cause                 error
+}
+
+func (e *verificationCommandError) Error() string {
+	return fmt.Sprintf("verification %s command %q: %v (%s)", e.gate, e.command, e.cause, e.detail)
+}
+
+func (e *verificationCommandError) Unwrap() error { return e.cause }
+
+// Diagnostic output and the command itself can mention unrelated interrupted
+// processes. Only the execution error can justify resuming the same attempt.
+func nodeSandboxInterrupted(err error) bool {
+	var gate *verificationCommandError
+	if errors.As(err, &gate) {
+		err = gate.cause
+	}
+	return !errors.Is(err, runtime.ErrAgentExitUnconfirmed) && runtime.IsSandboxInterrupt(err)
+}
+
 func scriptRouteFile(run domain.Run, nodeID string, attempt int) string {
 	sum := sha256.Sum256([]byte(nodeControlKey(run, nodeID)))
 	return fmt.Sprintf(".agentflow/routes/%x/attempt-%d.json", sum, attempt)
@@ -257,13 +278,13 @@ func (e *Engine) execute(ctx context.Context, runID string) {
 					})
 					continue
 				}
-				e.stateMu.Lock()
+				unlock := e.lockRunWrite(runID)
 				// A pause flag set just before this park (between the tick's
 				// pause check and here) is superseded by the gate when no
 				// pause checkpoint exists: clear it in the same guarded update
 				// instead of leaving it to block the gate decision.
 				parked, err := e.repo.ParkRunForApproval(r, len(pauseCheckpoints(r)) == 0)
-				e.stateMu.Unlock()
+				unlock()
 				if err != nil {
 					log.Printf("park run %s for approval: %v", runID, err)
 					time.Sleep(80 * time.Millisecond)
@@ -458,7 +479,7 @@ func (e *Engine) bindDockerWorkspace(ctx context.Context, runID, nodeID string, 
 			Message:    fmt.Sprintf("首次运行：正在构建沙箱镜像（%s），通常需要数分钟，完成后才会开始执行", dockerImageBuildLabel(snap)),
 			Attributes: map[string]any{"dockerfileId": dockerfileID(snap)},
 		})
-		e.flushAllObservations()
+		e.flushRunObservations(runID)
 	}
 	started := time.Now()
 	if sb.activeExecutions.Load() == 0 {
@@ -477,7 +498,7 @@ func (e *Engine) bindDockerWorkspace(ctx context.Context, runID, nodeID string, 
 			Message:    fmt.Sprintf("沙箱镜像已就绪，耗时 %s", formatElapsedCN(time.Since(started))),
 			Attributes: map[string]any{"durationMs": time.Since(started).Milliseconds(), "dockerfileId": dockerfileID(snap)},
 		})
-		e.flushAllObservations()
+		e.flushRunObservations(runID)
 	}
 	return nil
 }
@@ -571,7 +592,7 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 		if ctx.Err() != nil {
 			return
 		}
-		if runtime.IsSandboxInterrupt(err) {
+		if nodeSandboxInterrupted(err) {
 			e.requeueInterruptedNode(runID, node.ID, executionAttempt, executionGeneration)
 			return
 		}
@@ -749,7 +770,7 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 		if err != nil {
 			return "", err
 		}
-		return sb.Exec(ctx, spec, gateSink)
+		return runtime.ExecSOPCommand(ctx, sb, spec, gateSink)
 	}
 	current, _ = e.repo.RunProgress(runID)
 	runnerID := e.defaultExecutionRunner(current)
@@ -1012,7 +1033,7 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 				if err != nil {
 					return "", err
 				}
-				return sb.Exec(ctx, scriptSpec, targetSink)
+				return runtime.ExecSOPCommand(ctx, sb, scriptSpec, targetSink)
 			})
 			if execMachine := e.defaultExecutionRunner(current); execMachine != "" {
 				workspace := runnerWorkspaceRel(current, node.ID)
@@ -1317,7 +1338,7 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 						_ = clearGateResult(sb.Workspace(), submitPath)
 					}
 				}
-				e.flushAllObservations()
+				e.flushRunObservations(runID)
 				resumable, _ := e.repo.RunProgress(runID)
 				sessionID := ""
 				if nr := resumable.Nodes[node.ID]; nr != nil {
@@ -1475,7 +1496,7 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 					if detail == "" {
 						detail = "no command output"
 					}
-					err = fmt.Errorf("verification %s command %q: %w (%s)", gate.Name, gateCmd, verifyErr, detail)
+					err = &verificationCommandError{gate: gate.Name, command: gateCmd, cause: verifyErr, detail: detail}
 					failedAction = candidate.onFailure
 					gateRejected = failedAction == "reject"
 				}
@@ -1505,7 +1526,7 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 	e.attachLoopRetro(runID, node.ID, retroWorkspace, lastIteration, err, failedAction)
 	if err != nil {
 		frozen := e.freezeAvailableArtifacts(runID, effectiveNode, executionAttempt, executionGeneration, sb.Workspace(), outputs, output)
-		if ctx.Err() != nil || runtime.IsSandboxInterrupt(err) {
+		if ctx.Err() != nil || nodeSandboxInterrupted(err) {
 			if ctx.Err() == nil {
 				e.requeueInterruptedNode(runID, node.ID, executionAttempt, executionGeneration)
 			}
@@ -1516,9 +1537,7 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 			return
 		}
 		commitWaiting := func(mutate func(*domain.Run)) bool {
-			writeErr := repo.RetryDeadlock(func() error {
-				return e.updateRunErr(runID, mutate)
-			})
+			writeErr := e.updateRunErr(runID, mutate)
 			if writeErr == nil || errors.Is(writeErr, repo.ErrRunLeaseLost) || errors.Is(writeErr, repo.ErrRunLeaseHeld) {
 				return true
 			}

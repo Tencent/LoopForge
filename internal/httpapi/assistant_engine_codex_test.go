@@ -326,7 +326,7 @@ func TestCodexAppServerTurnFailure(t *testing.T) {
 	if got := codexLineTypes(t, out); !slices.Equal(got, []string{"stream_event:content_block_stop", "error"}) {
 		t.Fatalf("failed turn: %v", out)
 	}
-	if err := assistantCLIStreamFailure(out[1]); err == nil || !strings.Contains(err.Error(), "quota exceeded") {
+	if err := assistantCLIStreamFailure(assistantEngineCodex, out[1]); err == nil || !strings.Contains(err.Error(), "quota exceeded") {
 		t.Fatalf("stream failure: %v", err)
 	}
 }

@@ -287,6 +287,8 @@ func dialExecPort(ctx context.Context, name string, args ...string) (net.Conn, e
 	}
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
+	// Bound the drain if a descendant inherits the relay's stderr.
+	cmd.WaitDelay = time.Second
 	if err := cmd.Start(); err != nil {
 		return nil, err
 	}
@@ -303,7 +305,10 @@ func dialExecPort(ctx context.Context, name string, args ...string) (net.Conn, e
 	select {
 	case err := <-ready:
 		if err != nil {
-			_ = conn.Close()
+			// No caller owns this connection yet. Join the stderr copier
+			// before reading its buffer so a refusal is reported in full.
+			conn.stop()
+			_ = cmd.Wait()
 			if msg := strings.TrimSpace(stderr.String()); msg != "" {
 				return nil, errors.New(msg)
 			}
@@ -329,12 +334,16 @@ type execConn struct {
 
 func (c *execConn) Read(p []byte) (int, error)  { return c.stdout.Read(p) }
 func (c *execConn) Write(p []byte) (int, error) { return c.stdin.Write(p) }
+func (c *execConn) stop() {
+	_ = c.stdin.Close()
+	if c.cmd.Process != nil {
+		_ = c.cmd.Process.Kill()
+	}
+}
+
 func (c *execConn) Close() error {
 	c.once.Do(func() {
-		_ = c.stdin.Close()
-		if c.cmd.Process != nil {
-			_ = c.cmd.Process.Kill()
-		}
+		c.stop()
 		go func() { _ = c.cmd.Wait() }()
 	})
 	return nil

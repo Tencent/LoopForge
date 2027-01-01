@@ -23,6 +23,7 @@ import (
 )
 
 var (
+	ErrRunIDConflict     = errors.New("run ID already exists")
 	ErrRunDecisionStale  = errors.New("run changed before the decision was committed")
 	ErrRunLeaseHeld      = errors.New("run lease is held by another instance")
 	ErrRunLeaseLost      = errors.New("run lease ownership or generation changed")

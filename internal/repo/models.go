@@ -308,7 +308,7 @@ func (sharedScheduleVersionRow) TableName() string { return "shared_schedule_ver
 
 type issueRow struct {
 	ID             string     `gorm:"column:id;primaryKey;size:64"`
-	ProjectID      string     `gorm:"column:project_id;index:idx_issues_project_status;size:64"`
+	ProjectID      string     `gorm:"column:project_id;index:idx_issues_project_status,priority:1;size:64"`
 	Number         int        `gorm:"column:number"`
 	Title          string     `gorm:"column:title;size:512"`
 	Status         string     `gorm:"column:status;index:idx_issues_project_status,priority:2;size:32"`

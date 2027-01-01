@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync/atomic"
+	"syscall"
 	"unicode/utf8"
 )
 
@@ -144,6 +145,39 @@ func RemoveArtifactInputs(workspace string, paths []string) error {
 		}
 	}
 	return nil
+}
+
+// ArtifactInputMatches checks an existing handoff against the digest supplied
+// by this invocation. A later node can see the same upstream file, but the
+// workspace is mutable. Never trust just its path, size or timestamps.
+func ArtifactInputMatches(workspace, rel, digest string) bool {
+	if len(digest) != sha256.Size*2 || !domain.SafeWorkspaceRelPath(rel) || !strings.HasPrefix(rel, ".agentflow/inputs/") {
+		return false
+	}
+	root, local, err := openWorkspacePath(workspace, filepath.Join(workspace, filepath.FromSlash(rel)))
+	if err != nil {
+		return false
+	}
+	defer root.Close()
+	before, err := root.Lstat(local)
+	if err != nil || before.Mode() != 0o444 || before.Size() > domain.MaxSOPArtifactBytes {
+		return false
+	}
+	stat, ok := before.Sys().(*syscall.Stat_t)
+	if !ok || stat.Nlink != 1 || int(stat.Uid) != os.Geteuid() {
+		return false
+	}
+	file, err := root.OpenFile(local, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return false
+	}
+	defer file.Close()
+	info, err := file.Stat()
+	if err != nil || !os.SameFile(before, info) || copyArtifact(io.Discard, file, digest) != nil {
+		return false
+	}
+	after, err := root.Lstat(local)
+	return err == nil && os.SameFile(before, after) && artifactChangeTime(before) == artifactChangeTime(after)
 }
 
 // WriteArtifactInput atomically materializes a read-only handoff file under

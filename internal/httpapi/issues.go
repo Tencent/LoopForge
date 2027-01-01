@@ -163,8 +163,9 @@ func (h issuesHandlers) issues(c *gin.Context) {
 	r := c.Request
 	if r.Method == http.MethodGet {
 		h.tasks.syncTasks()
-		items := filterIssues(h.repo.Issues(), issueListQuery{
-			ProjectID: strings.TrimSpace(c.Query("projectId")),
+		projectID := strings.TrimSpace(c.Query("projectId"))
+		items := filterIssues(h.repo.IssuesForProject(projectID), issueListQuery{
+			ProjectID: projectID,
 			Status:    strings.TrimSpace(c.Query("status")),
 			Source:    strings.TrimSpace(c.Query("source")),
 			Q:         strings.TrimSpace(c.Query("q")),

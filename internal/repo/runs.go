@@ -3,7 +3,6 @@ package repo
 import (
 	"context"
 	"crypto/sha256"
-	"database/sql"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -253,7 +252,7 @@ func (r *RunsRepo) RunSummaryHeadersFor(filter domain.AnalyticsFilter, issueID s
 	}
 	if projectID := strings.TrimSpace(filter.ProjectID); projectID != "" {
 		expr := r.sqlExecutionContextJSONText("projectId")
-		// Keep legacy rows with an empty project stamp; FilterRunsByProject
+		// Keep legacy rows with an empty project stamp; filterRunsByScope
 		// still resolves those through the linked issue.
 		q = q.Where(expr+" = ? OR "+expr+" IS NULL OR "+expr+" = ''", projectID)
 	}
@@ -304,9 +303,13 @@ func (r *RunsRepo) RunSummaryHeadersFor(filter domain.AnalyticsFilter, issueID s
 		}
 		candidates = append(candidates, run)
 	}
-	candidates = r.FilterRunsByProject(candidates, filter.ProjectID)
-	if filter.ProjectIDs != nil || filter.PersonalOwnerID != 0 {
-		candidates = r.filterRunsByScope(candidates, filter)
+	filter.ProjectID = strings.TrimSpace(filter.ProjectID)
+	if filter.ProjectID != "" || filter.ProjectIDs != nil || filter.PersonalOwnerID != 0 {
+		var err error
+		candidates, err = r.filterRunsByScope(candidates, filter)
+		if err != nil {
+			return nil, err
+		}
 	}
 	if strings.TrimSpace(filter.UserID) != "" {
 		candidates = r.filterRunsByResponsibleUser(candidates, filter.UserID)
@@ -542,6 +545,17 @@ func (r *RunsRepo) RunWorkflowProjectID(id string) (string, error) {
 
 // RunWithNodes reads only the run header and node state for workspace checks.
 func (r *RunsRepo) RunWithNodes(id string) (domain.Run, error) {
+	return r.runWithNodes(id, r.DB)
+}
+
+// RunObservationState loads only the nodes addressed by a frozen batch.
+// Progress writes upsert those nodes and never delete absent ones. No event
+// history or artifact payload is needed to append logs or update usage.
+func (r *RunsRepo) RunObservationState(id string, nodes []string) (domain.Run, error) {
+	return r.runWithNodes(id, r.DB.Where("node_id IN ?", nodes))
+}
+
+func (r *RunsRepo) runWithNodes(id string, nodes *gorm.DB) (domain.Run, error) {
 	var row runRow
 	err := r.DB.Where("id = ?", id).Take(&row).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
@@ -551,7 +565,7 @@ func (r *RunsRepo) RunWithNodes(id string) (domain.Run, error) {
 		return domain.Run{}, err
 	}
 	run := runFromRow(row)
-	err = r.loadRunNodes(&run)
+	err = r.loadRunNodesFrom(nodes, &run)
 	return run, err
 }
 
@@ -1307,39 +1321,42 @@ func (r *RunsRepo) OpenArtifactContent(ctx context.Context, runID, artifactID st
 	return art, io.NopCloser(strings.NewReader(row.Content)), nil
 }
 
-// FilterRunsByProject keeps runs stamped with projectID, or legacy runs whose
-// linked issue belongs to that project. An empty projectID returns the list
-// unchanged.
-func (r *RunsRepo) FilterRunsByProject(runs []domain.Run, projectID string) []domain.Run {
-	projectID = strings.TrimSpace(projectID)
-	if projectID == "" {
-		return runs
+// TaskRunContexts reads the authorization fields for tasks without a linked
+// project. Match the normal run list by excluding evolution replays.
+func (r *RunsRepo) TaskRunContexts(ids []string) (map[string]domain.TelemetryContext, error) {
+	out := make(map[string]domain.TelemetryContext, len(ids))
+	for batch := range slices.Chunk(ids, 500) {
+		var rows []runRow
+		if err := r.DB.Select("id", "execution_context").Where("id IN ?", batch).Find(&rows).Error; err != nil {
+			return nil, err
+		}
+		for _, row := range rows {
+			var ctx domain.TelemetryContext
+			if err := json.Unmarshal(row.ExecutionContext, &ctx); err != nil || ctx.IsEvolutionReplay() {
+				continue
+			}
+			out[row.ID] = ctx
+		}
 	}
-	return r.filterRunsByProjects(runs, []string{projectID})
+	return out, nil
 }
 
-func (r *RunsRepo) filterRunsByProjects(runs []domain.Run, projectIDs []string) []domain.Run {
-	return r.filterRunsByScope(runs, domain.AnalyticsFilter{ProjectIDs: projectIDs})
-}
-
-func (r *RunsRepo) filterRunsByScope(runs []domain.Run, filter domain.AnalyticsFilter) []domain.Run {
-	issueIDs := map[string]struct{}{}
+// RunIssueProjectIDs is only needed for legacy runs without a stamped
+// project. A list of current runs normally needs no issue query at all.
+func (r *RunsRepo) RunIssueProjectIDs(runs []domain.Run) (map[string]string, error) {
+	var ids []string
 	for _, run := range runs {
-		if strings.TrimSpace(run.ExecutionContext.ProjectID) == "" && run.ExecutionContext.IssueID != "" {
-			issueIDs[run.ExecutionContext.IssueID] = struct{}{}
+		if domain.RunProjectID(run, "") == "" && run.ExecutionContext.IssueID != "" {
+			ids = append(ids, run.ExecutionContext.IssueID)
 		}
 	}
-	ids := make([]string, 0, len(issueIDs))
-	for id := range issueIDs {
-		ids = append(ids, id)
-	}
-	issueProject := make(map[string]string, len(ids))
-	for start := 0; start < len(ids); start += 500 {
-		var issues []issueRow
-		_ = r.DB.Select("id", "project_id").Where("id IN ?", ids[start:min(start+500, len(ids))]).Find(&issues).Error
-		for _, issue := range issues {
-			issueProject[issue.ID] = issue.ProjectID
-		}
+	return r.issues.IssueProjectIDs(ids)
+}
+
+func (r *RunsRepo) filterRunsByScope(runs []domain.Run, filter domain.AnalyticsFilter) ([]domain.Run, error) {
+	issueProject, err := r.RunIssueProjectIDs(runs)
+	if err != nil {
+		return nil, err
 	}
 	out := make([]domain.Run, 0, len(runs))
 	for _, run := range runs {
@@ -1348,7 +1365,7 @@ func (r *RunsRepo) filterRunsByScope(runs []domain.Run, filter domain.AnalyticsF
 			out = append(out, run)
 		}
 	}
-	return out
+	return out, nil
 }
 
 // filterRunsByResponsibleUser keeps runs whose executor or linked issue assignee matches.
@@ -1403,15 +1420,28 @@ func (r *RunsRepo) PutRun(v domain.Run) error {
 	return r.writeRun(v)
 }
 
+// CreateRun admits and inserts a new run. A start must never turn into an
+// update of an existing run, even when both have the same lease generation.
+func (r *RunsRepo) CreateRun(v domain.Run) error {
+	return r.putGuardedRun(v, runWriteGuard{createOnly: true})
+}
+
 type runWriteGuard struct {
+	createOnly      bool
 	revision        int
 	clearControls   bool
 	unlessCancelled bool
+	waitingOwner    string
+	waitingTTL      time.Duration
+	wasPaused       bool
 }
 
 func (g runWriteGuard) stale(current *runRow) bool {
 	if g.unlessCancelled {
 		return current.CancelRequested || current.Status == "cancelled"
+	}
+	if g.waitingOwner != "" && (current.Status != "waiting" || current.PauseRequested != g.wasPaused || current.CancelRequested) {
+		return true
 	}
 	return current.Revision != g.revision
 }
@@ -1423,38 +1453,59 @@ func (g runWriteGuard) stale(current *runRow) bool {
 // Most writes keep or release a slot and take no admission lock. A write that
 // turns out to claim one (new running run, restart of a released/unstarted
 // run) is rolled back and retried with its bucket locked first, so a bucket
-// lock is never awaited while a run row is held.
+// lock is never awaited while a run row is held. Child writes lock their
+// ancestor chain top-down before locking the child row, and transient MySQL
+// deadlocks (error 1213) are retried on the rolled-back transaction.
 func (r *RunsRepo) writeRun(run domain.Run, guard ...runWriteGuard) error {
 	lockKey := ""
-	for attempt := 0; ; attempt++ {
-		err := r.writeRunOnce(run, lockKey, guard...)
-		var need *admissionLockRequired
-		if errors.As(err, &need) && attempt < 3 {
-			lockKey = need.key
-			continue
-		}
-		return err
+	var ancestors []string
+	if runNeedsParentAdmissionLock(run) {
+		ancestors = []string{strings.TrimSpace(run.ExecutionContext.ParentRunID)}
 	}
+	return RetryDeadlock(func() error {
+		for attempt := 0; ; attempt++ {
+			err := r.writeRunOnce(run, lockKey, ancestors, guard...)
+			var need *admissionLockRequired
+			if errors.As(err, &need) && attempt < 3 {
+				lockKey = need.key
+				continue
+			}
+			var needParents *parentLockRequired
+			if errors.As(err, &needParents) && attempt < 3 {
+				resolved, resolveErr := r.resolveAncestorRunIDs(run.ID, needParents.parentID)
+				if resolveErr != nil {
+					return resolveErr
+				}
+				ancestors = resolved
+				continue
+			}
+			return err
+		}
+	})
 }
 
-func (r *RunsRepo) writeRunOnce(run domain.Run, lockKey string, guard ...runWriteGuard) error {
+func (r *RunsRepo) writeRunOnce(run domain.Run, lockKey string, ancestors []string, guard ...runWriteGuard) error {
 	workspaceAdmission := run.UsesConversationWorkspace() && run.ExecutionContext.ParentRunID == "" &&
 		(run.Status == "running" || run.Status == "queued")
-	var opts []*sql.TxOptions
-	// Under MySQL REPEATABLE READ, a missing run ID takes a gap lock.
-	// A dispatch waiting on the workspace owner could then block the holder's
-	// insert. READ COMMITTED lets the owner row serialize these dispatches.
-	if lockKey != "" || workspaceAdmission {
-		opts = r.admissionTxOptions()
-	}
+	// Under MySQL REPEATABLE READ, a missing run ID takes a gap lock on runs,
+	// so concurrent inserts (child LOOPs, workspaces, or queued dispatches)
+	// can deadlock against each other. READ COMMITTED avoids those gap locks
+	// and lets admission and ancestor checks observe every prior commit.
 	return r.DB.Transaction(func(tx *gorm.DB) error {
 		if lockKey != "" {
 			if err := lockAdmissionGate(r.deps, tx, lockKey); err != nil {
 				return err
 			}
 		}
+		lockedParents, parentErrs, err := r.lockParentRunsForUpdate(tx, run.ID, ancestors)
+		if err != nil {
+			return err
+		}
 		current, err := r.takeRunForUpdate(tx, run.ID)
 		if err == nil {
+			if len(guard) > 0 && guard[0].createOnly {
+				return ErrRunIDConflict
+			}
 			if len(guard) > 0 && guard[0].stale(&current) {
 				return ErrRunDecisionStale
 			}
@@ -1462,7 +1513,11 @@ func (r *RunsRepo) writeRunOnce(run domain.Run, lockKey string, guard ...runWrit
 				return ErrRunLeaseLost
 			}
 			leaseExpired := current.OwnerInstanceID != "" && (current.LeaseUntil == nil || !current.LeaseUntil.After(time.Now().UTC()))
-			if leaseExpired && !domain.TerminalRunStatus(run.Status) {
+			if len(guard) > 0 && guard[0].waitingOwner != "" {
+				if current.OwnerInstanceID != "" && current.OwnerInstanceID != guard[0].waitingOwner && !leaseExpired {
+					return ErrRunLeaseHeld
+				}
+			} else if leaseExpired && !domain.TerminalRunStatus(run.Status) {
 				return ErrRunLeaseLost
 			}
 			if run.WorkspaceCleanedAt.IsZero() && current.WorkspaceCleaned != nil {
@@ -1482,20 +1537,27 @@ func (r *RunsRepo) writeRunOnce(run domain.Run, lockKey string, guard ...runWrit
 				return err
 			}
 		}
-		if len(guard) > 0 {
+		if len(guard) > 0 && !guard[0].createOnly {
 			if err != nil {
 				return ErrRunDecisionStale
 			}
 			if guard[0].clearControls && (run.Status == "running" || (!run.PauseRequested && !run.CancelRequested)) {
-				if err := tx.Model(&runRow{}).Where("id = ?", run.ID).Updates(map[string]any{
+				updates := map[string]any{
 					"cancel_requested": false, "pause_requested": false,
 					"workspace_editor_id": 0, "workspace_edit_until": nil,
-				}).Error; err != nil {
+				}
+				if g := guard[0]; g.waitingOwner != "" {
+					// A waiting run always starts a fresh dispatch generation.
+					updates["owner_instance_id"] = g.waitingOwner
+					updates["lease_until"] = time.Now().UTC().Add(g.waitingTTL)
+					updates["execution_generation"] = current.Generation + 1
+				}
+				if err := tx.Model(&runRow{}).Where("id = ?", run.ID).Updates(updates).Error; err != nil {
 					return err
 				}
 			}
 		}
-		if err := r.prepareRunAdmission(tx, &run, current, err == nil, lockKey); err != nil {
+		if err := r.prepareRunAdmission(tx, &run, current, err == nil, lockKey, lockedParents, parentErrs); err != nil {
 			return err
 		}
 		if run.Status == "queued" {
@@ -1504,7 +1566,7 @@ func (r *RunsRepo) writeRunOnce(run domain.Run, lockKey string, guard ...runWrit
 			}
 		}
 		return r.persistRun(tx, run, current)
-	}, opts...)
+	}, r.admissionTxOptions()...)
 }
 
 func (r *RunsRepo) persistRun(tx *gorm.DB, run domain.Run, current runRow) error {
@@ -1540,6 +1602,11 @@ func (r *RunsRepo) persistRun(tx *gorm.DB, run domain.Run, current runRow) error
 	var err error
 	if current.ID == "" {
 		err = tx.Table("runs").Create(runRowValues(run)).Error
+		// Under READ COMMITTED another writer can insert between the
+		// missing-row read and this INSERT. Only retry a run key collision.
+		if errors.Is(err, gorm.ErrDuplicatedKey) {
+			return ErrRunIDConflict
+		}
 	} else {
 		err = upsertColumns(tx, "runs", runRowValues(run), []string{
 			"kind", "workflow_id", "status", "revision", "input", "human_context", "sandbox_id", "repository", "repositories", "snapshot",
@@ -1755,16 +1822,35 @@ func (r *RunsRepo) TryAcquireRunLease(runID, instanceID string, generation int, 
 }
 
 func (r *RunsRepo) RenewRunLease(runID, instanceID string, generation int, ttl time.Duration) error {
-	res := r.DB.Model(&runRow{}).
-		Where("id = ? AND owner_instance_id = ? AND execution_generation = ?", runID, instanceID, generation).
-		Update("lease_until", time.Now().UTC().Add(ttl))
-	if res.Error != nil {
-		return res.Error
-	}
-	if res.RowsAffected != 1 {
+	if instanceID == "" || ttl <= 0 {
 		return ErrRunLeaseLost
 	}
-	return nil
+	return r.DB.Transaction(func(tx *gorm.DB) error {
+		// Start the TTL after acquiring the row. A busy writer can otherwise
+		// spend the renewal interval before the UPDATE even takes effect.
+		current, err := r.takeRunForUpdate(tx.Select("owner_instance_id", "execution_generation", "lease_until"), runID)
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return ErrRunLeaseLost
+		}
+		if err != nil {
+			return err
+		}
+		now := time.Now().UTC()
+		if current.OwnerInstanceID != instanceID || current.Generation != generation ||
+			current.LeaseUntil == nil || !current.LeaseUntil.After(now) {
+			return ErrRunLeaseLost
+		}
+		res := tx.Model(&runRow{}).
+			Where("id = ? AND owner_instance_id = ? AND execution_generation = ?", runID, instanceID, generation).
+			Update("lease_until", now.Add(ttl))
+		if res.Error != nil {
+			return res.Error
+		}
+		if res.RowsAffected != 1 {
+			return ErrRunLeaseLost
+		}
+		return nil
+	})
 }
 
 // QueueRunnerTaskAtLease serializes a node dispatch with lease takeover. An
@@ -2630,6 +2716,18 @@ func sortSliceStable[T any](values []T, less func(a, b T) bool) {
 // writes. Control flags are cleared in the same guarded transaction.
 func (r *RunsRepo) PutRunAtRevision(v domain.Run, revision int) error {
 	return r.putGuardedRun(v, runWriteGuard{revision: revision, clearControls: true})
+}
+
+// PutWaitingRunWithLease commits the decision, readmission and lease as one
+// change. A competing control action or failed write leaves no lease to unwind.
+func (r *RunsRepo) PutWaitingRunWithLease(v domain.Run, instanceID string, ttl time.Duration, wasPaused bool) error {
+	if v.Status != "running" || strings.TrimSpace(instanceID) == "" || ttl <= 0 {
+		return ErrRunLeaseLost
+	}
+	return r.putGuardedRun(v, runWriteGuard{
+		revision: v.Revision, clearControls: true,
+		waitingOwner: instanceID, waitingTTL: ttl, wasPaused: wasPaused,
+	})
 }
 
 // PutRunSettlement protects the scheduler's final write from newer decisions

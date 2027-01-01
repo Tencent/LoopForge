@@ -80,6 +80,21 @@ func (r *AssistantRepo) PeekAssistantGeneration(userID int64, sessionID string) 
 	return decodeGeneration(row), true
 }
 
+// RunningSessionVersion returns the transcript version for this exact turn.
+// A concurrent replacement or a failed read must force normal recovery.
+func (r *AssistantRepo) RunningSessionVersion(owner int64, session, turn string) (time.Time, bool) {
+	if owner <= 0 || session == "" || turn == "" {
+		return time.Time{}, false
+	}
+	var index struct{ UpdatedAt time.Time }
+	err := r.DB.Table("assistant_sessions AS s").
+		Select("s.updated_at").
+		Joins("JOIN assistant_generations AS g ON g.session_id = s.id AND g.user_id = s.user_id").
+		Where("s.id = ? AND s.user_id = ? AND g.generation_id = ? AND g.status = ?", session, owner, turn, "running").
+		Take(&index).Error
+	return index.UpdatedAt.UTC(), err == nil && !index.UpdatedAt.IsZero()
+}
+
 // CompletedAssistantGeneration returns the small status response for a reply
 // the client already has. A new or running turn must use the normal recovery path.
 func (r *AssistantRepo) CompletedAssistantGeneration(userID int64, sessionID, generationID string) (domain.AssistantGeneration, time.Time, bool) {

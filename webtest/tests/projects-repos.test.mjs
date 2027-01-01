@@ -478,3 +478,19 @@ test('switching the top-bar project moves an open project detail page to that pr
   await settle(2);
   assert.equal(app.evaluate(`state.projectAdminDetailId`), null, 'clearing the project returns to the list');
 });
+
+test('opening a repository editor never steals the branch field after typing starts', async (t) => {
+  const app = await loadApp();
+  t.after(app.close);
+  app.evaluate("state.projectAdminDetailId='project-1'; openRepoDrawer()");
+  const { repoUrl, defaultBranch } = app.document.querySelector('#repoDrawerForm').elements;
+  repoUrl.value = 'https://github.com/example/project';
+  defaultBranch.focus();
+  assert.equal(app.document.activeElement, defaultBranch);
+  await new Promise(resolve => setTimeout(resolve, 180));
+  assert.equal(app.document.activeElement, defaultBranch);
+  assert.equal(repoUrl.value, 'https://github.com/example/project');
+  app.evaluate('closeRepoDrawer(); openRepoDrawer()');
+  await new Promise(resolve => setTimeout(resolve, 180));
+  assert.equal(app.document.activeElement, repoUrl);
+});
