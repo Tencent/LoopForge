@@ -66,3 +66,73 @@ func TestMySQLRunRenewalDoesNotSpendTTLWaitingForLock(t *testing.T) {
 		t.Fatalf("lease remaining at release: %v, want full %v", got.LeaseUntil.Sub(released), ttl)
 	}
 }
+
+// Two API instances may see the same gate. A stale decision may not install
+// or even transiently publish a lease on the winning instance's run.
+func TestMySQLWaitingDecisionAndLeaseAreAtomic(t *testing.T) {
+	stores, prefix := admissionMySQLStores(t)
+	writer, other := stores[0], stores[1]
+	for _, state := range []string{"cancelled", "failed", "running", "paused", "held", "expired", "waiting"} {
+		t.Run(state, func(t *testing.T) {
+			id := prefix + "-" + state
+			admissionMySQLCleanup(t, writer, []string{id})
+			putLeaseTestRun(t, writer, id)
+			if err := writer.DB.Model(&runRow{}).Where("id = ?", id).UpdateColumn("status", "waiting").Error; err != nil {
+				t.Fatal(err)
+			}
+			decision, ok := writer.RunState(id)
+			if !ok {
+				t.Fatal("missing gate")
+			}
+			decision.Status = "running"
+			denied := ErrRunDecisionStale
+			switch state {
+			case "waiting":
+				denied = nil
+			case "held", "expired":
+				if err := other.TryAcquireRunLease(id, "previous", decision.Generation, time.Minute); err != nil {
+					t.Fatal(err)
+				}
+				if state == "expired" {
+					if err := other.DB.Model(&runRow{}).Where("id = ?", id).UpdateColumn("lease_until", time.Now().UTC().Add(-time.Minute)).Error; err != nil {
+						t.Fatal(err)
+					}
+					denied = nil
+				} else {
+					denied = ErrRunLeaseHeld
+				}
+				decision, ok = writer.RunState(id)
+				if !ok {
+					t.Fatal("missing leased gate")
+				}
+				decision.Status = "running"
+			case "paused":
+				if err := other.DB.Model(&runRow{}).Where("id = ?", id).UpdateColumn("pause_requested", true).Error; err != nil {
+					t.Fatal(err)
+				}
+			default:
+				if err := other.DB.Model(&runRow{}).Where("id = ?", id).UpdateColumns(map[string]any{"status": state, "revision": gorm.Expr("revision+1")}).Error; err != nil {
+					t.Fatal(err)
+				}
+			}
+			before, ok := other.RunState(id)
+			if !ok {
+				t.Fatal("missing run")
+			}
+			if err := writer.PutWaitingRunWithLease(decision, "decider", time.Minute, false); !errors.Is(err, denied) {
+				t.Fatalf("got %v, want %v", err, denied)
+			}
+			after, ok := other.RunState(id)
+			if !ok {
+				t.Fatal("missing decision")
+			}
+			if denied != nil {
+				if after.Status != before.Status || after.Revision != before.Revision || after.OwnerInstanceID != before.OwnerInstanceID || !after.LeaseUntil.Equal(before.LeaseUntil) || after.Generation != before.Generation || after.PauseRequested != before.PauseRequested {
+					t.Fatal("failed decision changed the row")
+				}
+			} else if after.Status != "running" || after.OwnerInstanceID != "decider" || after.Generation != before.Generation+1 || !after.LeaseUntil.After(time.Now()) {
+				t.Fatal("decision did not install a fresh lease")
+			}
+		})
+	}
+}

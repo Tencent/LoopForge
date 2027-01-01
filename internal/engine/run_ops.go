@@ -159,10 +159,23 @@ func (e *Engine) Approve(runID, nodeID, humanContext string, expected ...NodeExp
 	return e.ApproveBy(0, runID, nodeID, humanContext, expected...)
 }
 
+func pendingApprovalNode(r domain.Run, nodeID string) (*domain.NodeRun, error) {
+	n := r.Nodes[nodeID]
+	if n == nil || n.Status != "waiting_approval" || (!r.AcceptsApproval() && !stalePauseAtGate(r, n)) {
+		return nil, fmt.Errorf("node is not waiting for approval")
+	}
+	if n.RecoveryKind() != "" || n.AwaitingRetryDecision() {
+		lang := locale.Language(r.ExecutionContext.Language)
+		return nil, fmt.Errorf("%s", lang.Text("节点执行失败，请先恢复执行", "This step failed; recover the run before approving."))
+	}
+	return n, nil
+}
+
 // ApproveBy accepts an actor from the caller's identity, never the submitted form.
 func (e *Engine) ApproveBy(actorUserID int64, runID, nodeID, humanContext string, expected ...NodeExpectation) error {
-	e.stateMu.Lock()
-	defer e.stateMu.Unlock()
+	// An approval updates only this run. Keep the same lock order as
+	// progress writes and retain the revision guard across instances.
+	defer e.lockRunWrite(runID)()
 	r, ok := e.repo.RunState(runID)
 	if !ok {
 		return fmt.Errorf("run not found")
@@ -171,25 +184,32 @@ func (e *Engine) ApproveBy(actorUserID int64, runID, nodeID, humanContext string
 	if e.executes() && e.workspaceBlocked(r) {
 		return fmt.Errorf(lang.Text("run %s 的工作区绑定在 %s:%s，请在绑定实例上审批（或清理该 run 的 workspace 绑定后重试）", "Run %s has its workspace bound to %s:%s. Approve it on that instance, or clear its workspace binding and retry."), runID, r.WorkspaceHost, r.WorkspaceRoot)
 	}
-	if e.executes() {
-		var err error
-		r, err = e.acquireLease(r)
+	// Parked gates have no scheduler. Do not claim a lease until the
+	// decision commits. An active sibling still needs the usual ownership check.
+	parked := r.Status == "waiting" && !r.IsWorkspace() && !r.HasActiveNode()
+	if e.executes() && !parked {
+		if err := checkNodeExpectation(r, expected); err != nil {
+			return err
+		}
+		if _, err := pendingApprovalNode(r, nodeID); err != nil {
+			return err
+		}
+		acquired, err := e.acquireLease(r)
 		if err != nil {
 			return err
 		}
+		r = acquired
 	}
+
 	if err := checkNodeExpectation(r, expected); err != nil {
 		return err
 	}
 	if err := forbidClosedGongfengIssue(e.repo, r); err != nil {
 		return err
 	}
-	n := r.Nodes[nodeID]
-	if n == nil || n.Status != "waiting_approval" || (!r.AcceptsApproval() && !stalePauseAtGate(r, n)) {
-		return fmt.Errorf("node is not waiting for approval")
-	}
-	if n.RecoveryKind() != "" || n.AwaitingRetryDecision() {
-		return fmt.Errorf("%s", lang.Text("节点执行失败，请先恢复执行", "This step failed; recover the run before approving."))
+	n, err := pendingApprovalNode(r, nodeID)
+	if err != nil {
+		return err
 	}
 	wf := workflowForRun(e.repo, r)
 	var routeDecision *domain.RouteDecision
@@ -229,9 +249,33 @@ func (e *Engine) ApproveBy(actorUserID int64, runID, nodeID, humanContext string
 		e.event(&r, nodeID, "route.decided", fmt.Sprintf(lang.Text("人工批准路由：%v", "Approved route: %v"), routeDecision.Values))
 	}
 	r.Status = "running"
+	if parked && e.executes() {
+		wasPaused := r.PauseRequested
+		r.PauseRequested = false
+		if err := e.commitWaitingDecision(&r, wasPaused); err != nil {
+			return err
+		}
+		return e.afterControlDecision(runID, r)
+	}
 	// Older clients can omit the node expectation. The run revision still
 	// protects a pause or cancellation that arrived after this approval read.
 	return e.persistControlDecision(runID, r, true)
+}
+
+func (e *Engine) commitWaitingDecision(r *domain.Run, wasPaused bool) error {
+	e.mu.Lock()
+	instanceID, ttl, enabled, draining := e.instanceID, e.leaseTTL, e.executeRuns, e.draining
+	e.mu.Unlock()
+	if !enabled || draining {
+		return ErrExecutionDisabled
+	}
+	if err := e.repo.PutWaitingRunWithLease(*r, instanceID, ttl, wasPaused); err != nil {
+		return err
+	}
+	// If shutdown started during the transaction, return the new lease
+	// rather than leaving it for a replacement worker to expire.
+	r.OwnerInstanceID, r.Generation = instanceID, r.Generation+1
+	return nil
 }
 
 // Pass marks a failed (or paused) node as succeeded so downstream can

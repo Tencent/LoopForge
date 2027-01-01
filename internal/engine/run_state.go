@@ -64,15 +64,22 @@ func (e *Engine) updateNodeOutcome(id string, node domain.WorkflowNode, mutate f
 	return err
 }
 
+// lockRunWrite serializes changes to one run, including approvals, while
+// excluding operations that need to coordinate multiple runs. Always take
+// the run lock first so a queued writer does not hold the shared lock.
+func (e *Engine) lockRunWrite(id string) func() {
+	unlock := e.stateWrites.lock(id)
+	e.stateMu.RLock()
+	return func() {
+		e.stateMu.RUnlock()
+		unlock()
+	}
+}
+
 // updateRunAfterCheck also allows a caller to handle a snapshot with a
 // guarded header update before taking observations or writing the full run.
 func (e *Engine) updateRunAfterCheck(id string, opts runUpdateOptions, check func(domain.Run) (handled, updated bool, err error), mutate func(*domain.Run)) (bool, error) {
-	// Serialize the read/modify/write for one run. Control operations still
-	// exclude all writers, but a slow write need not stall independent runs.
-	unlock := e.stateWrites.lock(id)
-	defer unlock()
-	e.stateMu.RLock()
-	defer e.stateMu.RUnlock()
+	defer e.lockRunWrite(id)()
 	var r domain.Run
 	var ok bool
 	var pending []pendingObservation

@@ -376,3 +376,132 @@ func TestGatePauseSettlementPreservesConcurrentDecision(t *testing.T) {
 		})
 	}
 }
+
+// An invalid approval must not reserve the gate or block a retry on another worker.
+func TestInvalidApprovalPreservesRunLease(t *testing.T) {
+	e, s := newRecoveryEngine(t)
+	for _, tc := range []struct {
+		name, status string
+		cancel, live bool
+	}{
+		{"stale attempt", "waiting", false, false},
+		{"stale attempt with live lease", "running", false, true},
+		{"cancellation requested", "waiting", true, false},
+		{"already cancelled", "cancelled", false, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			run := gateRaceRun("gate-"+strings.ReplaceAll(tc.name, " ", "-"), tc.status, false)
+			if tc.status == "cancelled" {
+				run.Nodes["accept"].Status = "cancelled"
+			}
+			if err := s.PutRun(run); err != nil {
+				t.Fatal(err)
+			}
+			if tc.cancel {
+				if _, err := s.RequestRunCancel(run.ID); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if tc.live {
+				if err := s.TryAcquireRunLease(run.ID, e.instanceID, run.Generation, time.Minute); err != nil {
+					t.Fatal(err)
+				}
+			}
+			var expected []NodeExpectation
+			if !tc.cancel && tc.status != "cancelled" {
+				expected = []NodeExpectation{{NodeID: "accept", Status: "waiting_approval", Attempt: 2}}
+			}
+			before, ok := s.RunState(run.ID)
+			if !ok {
+				t.Fatal("missing test run")
+			}
+			if err := e.Approve(run.ID, "accept", "", expected...); err == nil {
+				t.Fatal("invalid approval accepted")
+			}
+			after, ok := s.RunState(run.ID)
+			if !ok || after.Generation != before.Generation || after.Revision != before.Revision ||
+				after.OwnerInstanceID != before.OwnerInstanceID || !after.LeaseUntil.Equal(before.LeaseUntil) {
+				t.Fatalf("rejected approval changed lease or revision: generation %d -> %d, expiry %v -> %v, revision %d -> %d",
+					before.Generation, after.Generation, before.LeaseUntil, after.LeaseUntil, before.Revision, after.Revision)
+			}
+		})
+	}
+}
+
+// Cancel immediately after either the initial read or the lease refresh.
+// Release only a lease that was not renewed by another writer.
+// A decision at another instance can win after our snapshot and before the
+// guarded write. Do not lease the resulting terminal or newly runnable row.
+func TestParkedApprovalPreservesWinningDecision(t *testing.T) {
+	for _, status := range []string{"cancelled", "failed", "running", "waiting"} {
+		t.Run(status, func(t *testing.T) {
+			e, s := newRecoveryEngine(t)
+			r := gateRaceRun("gate-lease", "waiting", false)
+			r.Generation = 1
+			if err := s.PutRun(r); err != nil {
+				t.Fatal(err)
+			}
+			injected := false
+			var injectionErr error
+			if err := s.DB.Callback().Query().After("gorm:query").Register("test:other_decision", func(db *gorm.DB) {
+				if injected || db.Statement.Table != "run_artifacts" || db.Error != nil {
+					return
+				}
+				injected = true
+				changes := map[string]any{"status": status, "revision": gorm.Expr("revision+1"), "cancel_requested": status == "cancelled"}
+				if status == "waiting" {
+					// The exiting scheduler still owns this generation.
+					changes["owner_instance_id"] = e.instanceID
+					changes["lease_until"] = time.Now().UTC().Add(time.Minute)
+					changes["cancel_requested"] = true
+				}
+				injectionErr = s.DB.Table("runs").Where("id = ?", r.ID).UpdateColumns(changes).Error
+			}); err != nil {
+				t.Fatal(err)
+			}
+			err := e.Approve(r.ID, "accept", "stale")
+			if !injected || injectionErr != nil || err == nil {
+				t.Fatalf("approval=%v injected=%t injection=%v", err, injected, injectionErr)
+			}
+			got, ok := s.RunState(r.ID)
+			if !ok || got.Status != status || got.Generation != r.Generation || got.Nodes["accept"].Status != "waiting_approval" {
+				t.Fatalf("winner changed: status=%s generation=%d owner=%s", got.Status, got.Generation, got.OwnerInstanceID)
+			}
+			if status == "waiting" {
+				if got.OwnerInstanceID != e.instanceID || got.LeaseUntil.IsZero() {
+					t.Fatal("released the exiting scheduler's lease")
+				}
+			} else if got.OwnerInstanceID != "" || !got.LeaseUntil.IsZero() {
+				t.Fatal("rejected decision left a lease")
+			}
+		})
+	}
+}
+
+func TestParkedApprovalReleasesLeaseWhenDrainingDuringCommit(t *testing.T) {
+	e, s := newRecoveryEngine(t)
+	r := gateRaceRun("gate-drain", "waiting", false)
+	r.Generation = 1
+	if err := s.PutRun(r); err != nil {
+		t.Fatal(err)
+	}
+	drained := false
+	if err := s.DB.Callback().Update().After("gorm:update").Register("test:drain_at_approval", func(db *gorm.DB) {
+		if drained || db.Statement.Table != "runs" || db.Error != nil {
+			return
+		}
+		drained = true
+		e.mu.Lock()
+		e.draining = true
+		e.mu.Unlock()
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.Approve(r.ID, "accept", ""); err != nil {
+		t.Fatal(err)
+	}
+	got, ok := s.RunState(r.ID)
+	if !drained || !ok || got.Status != "running" || got.Nodes["accept"].Status != "succeeded" || got.Generation != 2 || got.OwnerInstanceID != "" || !got.LeaseUntil.IsZero() {
+		t.Fatalf("drain=%t status=%s generation=%d lease remained=%t", drained, got.Status, got.Generation, got.OwnerInstanceID != "")
+	}
+}
