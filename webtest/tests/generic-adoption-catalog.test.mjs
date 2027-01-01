@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {loadApp, sampleBootstrap} from '../lib/load-app.mjs';
+import {loadApp, sampleBootstrap, settle} from '../lib/load-app.mjs';
 
 // Adopting a built-in template makes the server copy the template's roles and
 // rules into the project. The designer and the role editor read those from
@@ -68,16 +68,70 @@ test('duplicating a built-in template from the designer reloads the roles and ru
   assertAdoptedRolesResolve(app);
 });
 
-test('copying a project SOP keeps the catalog as it is and lists the copy once', async t => {
-  const app = await loadApp();
+async function projectCatalogApp(t, lang) {
+  const app = await loadApp({lang, hash: '/sops', routes: [{path: '/api/workflows', body: sampleBootstrap().workflows}]});
   t.after(app.close);
-  app.evaluate(`state.projectFilter='project-1';afPrompt=async({defaultValue}={})=>defaultValue||'Delivery copy'`);
-  app.router.post('/api/workflows/flow-1/clone', call => ({...call.body, nodes: [], edges: [], status: 'draft'}));
-  await app.evaluate(`cloneWorkflow('flow-1')`);
-  const id = app.evaluate('state.workflow.id');
-  assert.notEqual(id, 'flow-1');
+  return app;
+}
+
+test('the project card menu opens an independent draft in the same project', async t => {
+  const app = await projectCatalogApp(t, 'en');
+  const source = sampleBootstrap().workflows[0];
+  app.router.post('/api/workflows/flow-1/clone', call => ({...source, ...call.body, status: 'draft', revision: 1}));
+  const find = selector => app.document.querySelector(selector);
+  find('[data-sop-menu="flow-1"]').click();
+  const copy = find('#sopActionPopover [data-clone-workflow="flow-1"]');
+  assert.match(copy?.textContent || '', /Copy as draft/);
+  copy.click();
+  assert.equal(find('#sopActionPopover').hidden, true);
+  assert.match(find('#confirmMessage').textContent, /Atlas/);
+  assert.equal(find('#confirmPromptInput').value, 'Delivery Flow - copy');
+  find('#confirmPromptInput').value = 'Release candidate';
+  find('#confirmOkBtn').click();
+  await settle();
+  find('#confirmPromptInput').value = 'Release team';
+  find('#confirmOkBtn').click();
+  await settle();
+
+  const requests = app.router.calls.filter(c => c.method === 'POST' && c.path === '/api/workflows/flow-1/clone');
+  assert.equal(requests.length, 1);
+  const {id} = requests[0].body;
+  assert.ok(id);
+  assert.notEqual(id, source.id);
+  assert.deepEqual(requests[0].body, {id, name: 'Release candidate', owner: 'Release team', projectId: source.projectId});
+  assert.equal(app.evaluate('state.currentView'), 'flow');
+  assert.equal(app.evaluate('state.workflow.id'), id);
+  assert.equal(app.evaluate('state.workflow.status'), 'draft');
+  assert.equal(app.evaluate('flowReadOnly()'), false);
+  assert.equal(app.evaluate('state.workflow.edges[0].target'), 'node-2');
+  assert.equal(app.evaluate(`state.data.workflows.find(w=>w.id==='flow-1').name`), source.name);
   assert.equal(app.evaluate(`state.data.workflows.filter(w=>w.id==='${id}').length`), 1);
   assert.equal(app.router.calls.filter(c => c.path === '/api/bootstrap').length, 1, 'only the boot load fetched the shell');
+});
+
+test('copying a project LOOP does not discard pending edits to another LOOP', async t => {
+  const app = await projectCatalogApp(t, 'zh');
+  app.evaluate(`state.workflow={...state.workflow, id:'unsaved', name:'Local edits'};state.workflowDirty=true`);
+  app.document.querySelector('[data-sop-menu="flow-1"]').click();
+  app.document.querySelector('#sopActionPopover [data-clone-workflow="flow-1"]').click();
+  assert.match(app.document.querySelector('.toast-item:last-child')?.textContent || '', /请先保存或放弃画布修改/);
+  assert.equal(app.document.querySelector('#confirmModal').classList.contains('open'), false);
+  assert.equal(app.evaluate('state.workflow.name'), 'Local edits');
+  assert.equal(app.evaluate('state.workflowDirty'), true);
+  assert.ok(!app.router.calls.some(c => c.path.endsWith('/clone')));
+});
+
+test('a copy that completes after editing starts stays in the catalog without replacing the canvas', async t => {
+  const app = await projectCatalogApp(t, 'en');
+  app.evaluate(`afPrompt=async({defaultValue})=>defaultValue`);
+  app.router.post('/api/workflows/flow-1/clone', call => {
+    app.evaluate(`state.workflow.name='Edited while copying';state.workflowDirty=true`);
+    return {...call.body, nodes: [], edges: [], status: 'draft'};
+  });
+  await app.evaluate(`cloneWorkflow('flow-1')`);
+  assert.equal(app.evaluate('state.workflow.name'), 'Edited while copying');
+  assert.equal(app.evaluate('state.workflowDirty'), true);
+  assert.equal(app.evaluate(`state.data.workflows.some(w=>w.name==='Delivery Flow - copy')`), true);
 });
 
 test('the adopted SOP stays open when the catalog reload fails', async t => {
