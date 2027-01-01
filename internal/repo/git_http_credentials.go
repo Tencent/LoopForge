@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"log"
 	"strings"
 	"time"
 
@@ -208,6 +209,7 @@ func (r *UsersRepo) GitHTTPCredentialSecrets(ctx context.Context, userID int64) 
 	out := map[string]domain.GitHTTPExecutionCredential{}
 	credentials, err := r.GitHTTPCredentials(userID)
 	if err != nil {
+		log.Print("Git HTTP credential snapshot unavailable: reason=list_failed")
 		return out
 	}
 	for _, credential := range credentials {
@@ -216,6 +218,9 @@ func (r *UsersRepo) GitHTTPCredentialSecrets(ctx context.Context, userID int64) 
 				GitHTTPCredential: secret.GitHTTPCredential, Token: secret.Token, ExpiresAt: secret.ExpiresAt,
 			}
 		}
+	}
+	if len(credentials) > 0 && len(out) == 0 {
+		log.Print("Git HTTP credential snapshot unavailable: reason=none_resolved")
 	}
 	return out
 }

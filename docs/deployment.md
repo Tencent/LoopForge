@@ -304,6 +304,12 @@ Set `AGENTFLOW_GIT_NETWORK_TIMEOUT` on the platform or Runner process to bound e
 
 The checkout's Git metadata directory keeps `agentflow-push.json` for the latest push, with timing, classification, available exit information and up to 2 KiB of redacted output per attempt. The report is best effort and stays outside the working tree.
 
+### Diagnosing a missing Git credential helper
+
+If a LOOP command cannot authenticate over HTTP(S), look for `Git HTTP credential binding skipped` in the log of the process that ran it (the platform or the Runner). `empty_snapshot` means the command received no credentials. Check the responsible user's **Personal settings → Git access tokens** and the platform log. A `Git HTTP credential snapshot unavailable` entry means the platform could not list the credentials (`list_failed`) or listed credentials but could not resolve any of them (`none_resolved`).
+
+`no_usable_tokens` means every entry had an empty token. `missing_gateway` and `no_valid_hosts` mean the helper lacked a relay or a usable host list. A skipped HTTP(S) binding still allows anonymous Git operations and does not describe SSH authentication.
+
 ### Self-hosted Git repositories over HTTPS
 
 In **Platform administration → Git Host Trust**, add an HTTPS host, including its port if it differs from 443. Resolve the hostname or enter approved IP addresses manually, then review and confirm the list. For an IPv4 server, enter its hostname in the host field and include its IPv4 addresses in the authorization. For a direct IPv6 connection, enter `fd00::2` for port 443 or `[fd00::2]:8443` for a custom port. The authorization covers that IP, and the Git server's TLS certificate must include the IP in its subject alternative names. A clone URL uses the bracketed form, for example `https://[fd00::2]:8443/team/repo.git`.
