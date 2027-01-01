@@ -225,6 +225,13 @@ func (e *Engine) cleanupWorkspace(run domain.Run, now time.Time) {
 		if err != nil {
 			log.Printf("release borrowed LOOP admission %s: %v", run.ID, err)
 		} else if released {
+			// The checkout may disappear before the next idle sweep. Include
+			// children and containers inherited from a previous process.
+			if runnerID == "" && e.executes() && !e.foreignWorkspaceBind(run) {
+				if err := e.discardBorrowedRunContainers(workspaceRunID(run), now); err != nil && !errors.Is(err, repo.ErrWorkspaceInUse) {
+					log.Printf("discard borrowed LOOP sandboxes %s: %v", run.ID, err)
+				}
+			}
 			e.publish(run.ID)
 			e.wakeRunClaimLoop()
 		}
@@ -279,7 +286,7 @@ func (e *Engine) cleanupWorkspace(run domain.Run, now time.Time) {
 		}
 	} else {
 		retainCache := checkpointClaimed && run.Status != "succeeded" && run.Status != "cancelled"
-		if err := e.reclaimLocalRunWorkspace(run.ID, retainCache); err != nil {
+		if err := e.reclaimLocalWorkspace(run, retainCache); err != nil {
 			reset(err)
 			return
 		}
@@ -374,6 +381,18 @@ func workspaceRepoDir(ownerRoot, sub string) (string, bool) {
 		return "", false
 	}
 	return dir, true
+}
+
+func (e *Engine) reclaimLocalWorkspace(run domain.Run, retainCache bool) error {
+	// The instance releasing the borrower may not execute on this host.
+	// Retire its local mounts before unlinking the checkout, even if the
+	// owner is restored and the LOOP resumes before the next worker sweep.
+	if run.IsWorkspace() {
+		if err := e.discardBorrowedRunContainers(run.ID, time.Now().UTC()); err != nil {
+			return err
+		}
+	}
+	return e.reclaimLocalRunWorkspace(run.ID, retainCache)
 }
 
 func (e *Engine) reclaimLocalRunWorkspace(runID string, retainCache bool) error {
@@ -688,8 +707,68 @@ func (e *Engine) discardIdleRunContainers(ctx context.Context, now time.Time) in
 		return 0
 	}
 	candidates := e.repo.IdleSandboxRunIDs(now.Add(-idleTerminalRunContainerTTL), now.Add(-idleWaitingRunContainerTTL))
+	n, err := e.discardIdleRunCandidates(ctx, now, candidates)
+	if err != nil {
+		log.Printf("list idle run sandboxes: %v", err)
+	}
+	return n
+}
+
+// A passive child may never have acquired a sandbox. An older run with
+// an actual binding but no frozen driver may have left a Docker mount.
+func borrowerMayHaveDockerMount(run domain.Run) bool {
+	if spec := run.WorkflowSnapshot.SandboxSnapshot; spec != nil {
+		if spec.Profile.Driver == domain.SandboxDriverDocker || spec.Dockerfile != nil ||
+			spec.Profile.Dockerfile != nil || spec.Profile.DockerfileID != "" {
+			return true
+		}
+		if runtime.NativeSandboxDriver(spec.Profile.Driver) {
+			return false
+		}
+	}
+	return run.WorkspaceRoot != "" || run.SandboxID != ""
+}
+
+func (e *Engine) discardBorrowedRunContainers(owner string, now time.Time) error {
+	runs, err := e.repo.IdleBorrowedSandboxRuns(owner)
+	if err != nil {
+		return err
+	}
+	ctx := context.Background()
+	var inspect []string
+	for _, run := range runs {
+		e.runEnvMu.Lock()
+		env := e.runEnvs[run.ID]
+		e.runEnvMu.Unlock()
+		if env != nil && !e.discardIdleRunContainer(ctx, run.ID, now) {
+			return repo.ErrWorkspaceInUse
+		}
+		// A sibling process may still hold a child lock. Check even for
+		// native sandboxes because the checkout owner's flock is separate.
+		if e.sandboxes.RunSandboxInUse(run.ID) {
+			return repo.ErrWorkspaceInUse
+		}
+		if borrowerMayHaveDockerMount(run) || env != nil && env.Driver() == domain.SandboxDriverDocker {
+			inspect = append(inspect, run.ID)
+		}
+	}
+	// A failed Docker inventory must protect a possible mount, but a
+	// native-only checkout does not require a running Docker daemon.
+	withContainer, err := e.sandboxes.RunsWithIdleDockerSandbox(ctx, inspect)
+	if err != nil {
+		return err
+	}
+	for _, id := range withContainer {
+		if !e.discardIdleRunContainer(ctx, id, now) {
+			return repo.ErrWorkspaceInUse
+		}
+	}
+	return nil
+}
+
+func (e *Engine) discardIdleRunCandidates(ctx context.Context, now time.Time, candidates []string) (int, error) {
 	if len(candidates) == 0 {
-		return 0
+		return 0, nil
 	}
 	discarded := map[string]struct{}{}
 	// An in-process handle holds the workspace flock, which the docker scan
@@ -702,10 +781,10 @@ func (e *Engine) discardIdleRunContainers(ctx context.Context, now time.Time) in
 			discarded[runID] = struct{}{}
 		}
 	}
-	withContainer, err := e.sandboxes.RunsWithIdleDockerSandbox(ctx, candidates)
-	if err != nil {
-		log.Printf("list idle run sandboxes: %v", err)
+	if len(discarded) == len(candidates) {
+		return len(discarded), nil
 	}
+	withContainer, err := e.sandboxes.RunsWithIdleDockerSandbox(ctx, candidates)
 	for _, runID := range withContainer {
 		if _, done := discarded[runID]; done {
 			continue
@@ -714,7 +793,7 @@ func (e *Engine) discardIdleRunContainers(ctx context.Context, now time.Time) in
 			discarded[runID] = struct{}{}
 		}
 	}
-	return len(discarded)
+	return len(discarded), err
 }
 
 // discardLocalSandbox removes this host's sandbox container after the run
@@ -729,11 +808,15 @@ func (e *Engine) discardLocalSandbox(runID string) {
 }
 
 func (e *Engine) discardIdleRunContainer(ctx context.Context, runID string, now time.Time) bool {
-	// Retry and Approve take this lock before resuming a run.
+	// Keep the idle recheck and teardown together under the state lock.
+	// Approvals must acquire this lock even when using a per-run writer.
 	e.stateMu.Lock()
 	defer e.stateMu.Unlock()
 	run, err := e.repo.RunWithNodes(runID)
-	if err != nil || run.ID == "" || !runContainerIdle(run, now) || e.foreignWorkspaceBind(run) {
+	if err != nil || run.ID == "" || !runContainerIdle(run, now) && !e.releasedBorrowerChild(run, now) {
+		return false
+	}
+	if e.foreignWorkspaceBind(run) {
 		return false
 	}
 	// Checkpoint errors and backoff govern file reclamation. An active lease
@@ -760,9 +843,41 @@ func (e *Engine) discardIdleRunContainer(ctx context.Context, runID string, now 
 	return true
 }
 
+// A child has no admission slot of its own. Only accelerate its teardown
+// while the same checkout's top-level borrower is still released.
+func (e *Engine) releasedBorrowerChild(run domain.Run, now time.Time) bool {
+	if run.ExecutionContext.ParentRunID == "" {
+		return false
+	}
+	owner := workspaceRunID(run)
+	seen := map[string]bool{}
+	for {
+		if seen[run.ID] || !run.UsesConversationWorkspace() || !sharesWorkspace(run) || workspaceRunID(run) != owner {
+			return false
+		}
+		if (run.Status != "waiting" && run.Status != "failed") || !run.WorkspaceCleanedAt.IsZero() ||
+			now.Before(run.WorkspaceCleanupNotBefore) || run.HasActiveNode() {
+			return false
+		}
+		parent := run.ExecutionContext.ParentRunID
+		if parent == "" {
+			return run.AdmissionState == "released" && idleSOPStatus(run)
+		}
+		seen[run.ID] = true
+		var err error
+		run, err = e.repo.RunWithNodes(parent)
+		if err != nil || run.ID == "" {
+			return false
+		}
+	}
+}
+
 func runContainerIdle(run domain.Run, now time.Time) bool {
 	if !run.WorkspaceCleanedAt.IsZero() || now.Before(run.WorkspaceCleanupNotBefore) || run.HasActiveNode() {
 		return false
+	}
+	if run.AdmissionState == "released" && borrowsConversationWorkspace(run) && sharesWorkspace(run) && idleSOPStatus(run) {
+		return true
 	}
 	switch run.Status {
 	case "succeeded", "failed", "cancelled":

@@ -172,6 +172,12 @@ func (m *Manager) DiscardRunContainer(ctx context.Context, runID string) {
 	}
 }
 
+// RunSandboxInUse reports a sandbox lock on this host. A borrower and
+// each child hold their own locks even when they share one checkout.
+func (m *Manager) RunSandboxInUse(runID string) bool {
+	return m.workspaceInUse(safeID(runID))
+}
+
 // DiscardIdleRunContainer holds the workspace flock through Docker teardown.
 // A worker may acquire the sandbox after RunsWithIdleDockerSandbox lists it.
 func (m *Manager) DiscardIdleRunContainer(ctx context.Context, runID string) bool {
@@ -288,6 +294,11 @@ func staleSandboxContainers(found map[string]string, liveRunIDs []string) map[st
 	}
 	stale := map[string]string{}
 	for container, workspace := range found {
+		// A shared container belongs to its run, even after the checkout
+		// owner is archived. Its own idle sweep checks the run's flock.
+		if _, live := keep[strings.TrimPrefix(container, dockerSandboxPrefix)]; live {
+			continue
+		}
 		if _, live := keep[workspace]; !live {
 			stale[container] = workspace
 		}
