@@ -714,21 +714,52 @@ func (e *Engine) discardIdleRunContainers(ctx context.Context, now time.Time) in
 	return n
 }
 
+// A passive child may never have acquired a sandbox. An older run with
+// an actual binding but no frozen driver may have left a Docker mount.
+func borrowerMayHaveDockerMount(run domain.Run) bool {
+	if spec := run.WorkflowSnapshot.SandboxSnapshot; spec != nil {
+		if spec.Profile.Driver == domain.SandboxDriverDocker || spec.Dockerfile != nil ||
+			spec.Profile.Dockerfile != nil || spec.Profile.DockerfileID != "" {
+			return true
+		}
+		if runtime.NativeSandboxDriver(spec.Profile.Driver) {
+			return false
+		}
+	}
+	return run.WorkspaceRoot != "" || run.SandboxID != ""
+}
+
 func (e *Engine) discardBorrowedRunContainers(owner string, now time.Time) error {
-	ids, err := e.repo.IdleBorrowedSandboxRunIDs(owner)
+	runs, err := e.repo.IdleBorrowedSandboxRuns(owner)
 	if err != nil {
 		return err
 	}
-	if _, err := e.discardIdleRunCandidates(context.Background(), now, ids); err != nil {
+	ctx := context.Background()
+	var inspect []string
+	for _, run := range runs {
+		e.runEnvMu.Lock()
+		env := e.runEnvs[run.ID]
+		e.runEnvMu.Unlock()
+		if env != nil && !e.discardIdleRunContainer(ctx, run.ID, now) {
+			return repo.ErrWorkspaceInUse
+		}
+		// A sibling process may still hold a child lock. Check even for
+		// native sandboxes because the checkout owner's flock is separate.
+		if e.sandboxes.RunSandboxInUse(run.ID) {
+			return repo.ErrWorkspaceInUse
+		}
+		if borrowerMayHaveDockerMount(run) || env != nil && env.Driver() == domain.SandboxDriverDocker {
+			inspect = append(inspect, run.ID)
+		}
+	}
+	// A failed Docker inventory must protect a possible mount, but a
+	// native-only checkout does not require a running Docker daemon.
+	withContainer, err := e.sandboxes.RunsWithIdleDockerSandbox(ctx, inspect)
+	if err != nil {
 		return err
 	}
-	// An active local handle or a sibling process may still be using
-	// a child lock. The checkout owner's flock does not cover either.
-	for _, id := range ids {
-		e.runEnvMu.Lock()
-		held := e.runEnvs[id] != nil
-		e.runEnvMu.Unlock()
-		if held || e.sandboxes.RunSandboxInUse(id) {
+	for _, id := range withContainer {
+		if !e.discardIdleRunContainer(ctx, id, now) {
 			return repo.ErrWorkspaceInUse
 		}
 	}

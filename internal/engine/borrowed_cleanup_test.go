@@ -190,3 +190,66 @@ esac
 		t.Fatalf("inherited sandbox still mounted: %q, %v", calls, err)
 	}
 }
+
+func TestBorrowedArchiveWithoutDockerDaemon(t *testing.T) {
+	// Isolate the process-wide Docker CLI lookup. A failed inventory must
+	// protect possible Docker mounts without blocking a native checkout.
+	if os.Getenv("LOOPFORGE_TEST_BORROWED_NO_DAEMON") != "1" {
+		exe, err := os.Executable()
+		if err != nil {
+			t.Fatal(err)
+		}
+		cmd := exec.CommandContext(t.Context(), exe, "-test.run=^"+t.Name()+"$")
+		cmd.Env = append(os.Environ(), "LOOPFORGE_TEST_BORROWED_NO_DAEMON=1")
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("subprocess: %v\n%s", err, out)
+		}
+		return
+	}
+	bin := t.TempDir()
+	if err := os.WriteFile(filepath.Join(bin, "docker"), []byte("#!/bin/sh\necho \"$*\" >> \"$CALLS\"\nexit 1\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin)
+	for _, mode := range []string{"native", "passive", "docker", "legacy bound"} {
+		t.Run(mode, func(t *testing.T) {
+			log := filepath.Join(t.TempDir(), "calls")
+			t.Setenv("CALLS", log)
+			e, s := retryEngine(t)
+			ec := domain.TelemetryContext{ProjectID: "project", ExecutionMode: domain.ExecutionModeCloud}
+			owner := domain.Run{ID: "owner", Kind: domain.RunKindWorkspace, Status: "waiting", ExecutionContext: ec}
+			if err := s.PutRun(owner); err != nil {
+				t.Fatal(err)
+			}
+			ec.WorkspaceRunID, ec.ExecutionPinned = owner.ID, true
+			run := stoppedSOPForReclaim(t, s, ec, "waiting", false)
+			if mode == "native" || mode == "docker" {
+				run.WorkflowSnapshot.SandboxSnapshot = domain.RunnerSandbox(domain.SandboxProfile{ID: "profile", Driver: mode})
+			} else {
+				run.WorkflowSnapshot.SandboxSnapshot = nil
+			}
+			if err := s.PutRun(run); err != nil {
+				t.Fatal(err)
+			}
+			if mode != "passive" {
+				if err := s.DB.Table("runs").Where("id = ?", run.ID).Update("workspace_root", e.sandboxes.Root()).Error; err != nil {
+					t.Fatal(err)
+				}
+			}
+			now := time.Now().UTC()
+			run = setSOPIdleTime(t, s, run, now.Add(-75*time.Minute))
+			if ok, err := s.ReleaseIdleBorrowedSOPAdmission(run.ID, run.Revision, now); !ok || err != nil {
+				t.Fatalf("release: %t, %v", ok, err)
+			}
+			err := e.discardBorrowedRunContainers(owner.ID, now)
+			calls, _ := os.ReadFile(log)
+			if mode == "native" || mode == "passive" {
+				if err != nil || len(calls) != 0 {
+					t.Fatalf("unexpected Docker dependency: calls=%q, err=%v", calls, err)
+				}
+			} else if err == nil || !strings.Contains(string(calls), "ps -aq") {
+				t.Fatalf("unverified Docker mount: calls=%q, err=%v", calls, err)
+			}
+		})
+	}
+}

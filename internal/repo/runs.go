@@ -829,13 +829,21 @@ func (r *RunsRepo) idleBorrowedSandboxes() *gorm.DB {
 		Where(r.sqlExecutionContextJSONText("workspaceRunId") + " <> ''")
 }
 
-// IdleBorrowedSandboxRunIDs limits the pre-archive sweep to this checkout.
-func (r *RunsRepo) IdleBorrowedSandboxRunIDs(owner string) ([]string, error) {
-	var ids []string
-	err := r.DB.Model(&runRow{}).Where("workspace_cleaned_at IS NULL").
+// IdleBorrowedSandboxRuns returns the frozen sandbox and binding used to
+// distinguish native checkouts from possible inherited Docker mounts.
+func (r *RunsRepo) IdleBorrowedSandboxRuns(owner string) ([]domain.Run, error) {
+	var rows []runRow
+	if err := r.DB.Select("id", "workspace_root", "sandbox_id", "snapshot").
+		Where("workspace_cleaned_at IS NULL").
 		Where(r.sqlExecutionContextJSONText("workspaceRunId")+" = ?", owner).
-		Where(r.idleBorrowedSandboxes()).Pluck("id", &ids).Error
-	return ids, err
+		Where(r.idleBorrowedSandboxes()).Find(&rows).Error; err != nil {
+		return nil, err
+	}
+	runs := make([]domain.Run, len(rows))
+	for i, row := range rows {
+		runs[i] = runFromRow(row)
+	}
+	return runs, nil
 }
 
 // TerminalWorkspaceCleanupRuns returns uncleaned successful and cancelled runs
