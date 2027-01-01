@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"maps"
 	"net/http"
+	"net/url"
 	"slices"
 	"sort"
 	"strconv"
@@ -322,6 +323,10 @@ func (h issuesHandlers) issues(c *gin.Context) {
 			c.JSON(400, map[string]string{"error": "project not found"})
 			return
 		}
+		if err := normalizeJiraReference(&v, existing, req.SyncTarget); err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+			return
+		}
 		applyIssueRelationEdit(&v, req, existing, found)
 		if err := domain.ValidateIssueRelations(v, h.repo.ProjectIssues(v.ProjectID), locale.Request(c.Request)); err != nil {
 			c.JSON(400, map[string]string{"error": err.Error()})
@@ -493,6 +498,42 @@ func mergeIssueEdit(v, existing domain.Issue) domain.Issue {
 	}
 	v.Operations = append([]domain.IssueOperation(nil), existing.Operations...)
 	return v
+}
+
+// Jira references are supplied by the caller. They never create or sync a remote ticket.
+func normalizeJiraReference(v *domain.Issue, existing domain.Issue, syncTarget string) error {
+	ref := v.ExternalRef
+	if existing.Source != "jira" && v.Source != "jira" && (ref == nil || ref.Source != "jira") {
+		return nil
+	}
+	if existing.ExternalRef != nil && existing.Source != "jira" {
+		return fmt.Errorf("cannot replace an existing tracker binding with a Jira reference")
+	}
+	if target := strings.TrimSpace(syncTarget); target != "" && !strings.EqualFold(target, "local") {
+		return fmt.Errorf("Jira references do not support external syncTarget")
+	}
+	if ref == nil || strings.TrimSpace(ref.ExternalID) == "" {
+		return fmt.Errorf("Jira requires externalRef.externalId")
+	}
+	if (v.Source != "" && v.Source != "jira") || (ref.Source != "" && ref.Source != "jira") {
+		return fmt.Errorf("source and externalRef.source must match")
+	}
+	ref.ExternalID = strings.TrimSpace(ref.ExternalID)
+	if ref.ExternalIID != 0 || len(ref.ExternalID) > 128 || strings.IndexFunc(ref.ExternalID, unicode.IsSpace) >= 0 {
+		return fmt.Errorf("use a Jira key in externalId, e.g. PROJ-123, and omit externalIid")
+	}
+	ref.ExternalURL = strings.TrimSpace(ref.ExternalURL)
+	if ref.ExternalURL != "" {
+		u, err := url.Parse(ref.ExternalURL)
+		if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Hostname() == "" || u.User != nil {
+			return fmt.Errorf("Jira externalUrl must be an HTTP(S) link without credentials")
+		}
+	}
+	v.Source, ref.Source = "jira", "jira"
+	if v.Kind == "" {
+		v.Kind = "requirement"
+	}
+	return nil
 }
 
 // validateManualTapdID checks a hand-entered TAPD ID, which only applies to

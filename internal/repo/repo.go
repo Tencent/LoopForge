@@ -314,13 +314,17 @@ func (s *Store) StorageInfo() map[string]any {
 }
 
 func IssueBoundToTracker(issue domain.Issue) bool {
-	if issue.Source != "gongfeng" && issue.Source != "tapd" {
-		return false
-	}
 	if issue.ExternalRef == nil {
 		return false
 	}
-	return strings.TrimSpace(issue.ExternalRef.ExternalID) != "" || issue.ExternalRef.ExternalIID != 0
+	hasID := strings.TrimSpace(issue.ExternalRef.ExternalID) != ""
+	switch issue.Source {
+	case "gongfeng", "tapd":
+		return hasID || issue.ExternalRef.ExternalIID != 0
+	case "jira":
+		return hasID
+	}
+	return false
 }
 
 // RestoreTrackerBinding fills Source/ExternalRef from a still-bound snapshot, or

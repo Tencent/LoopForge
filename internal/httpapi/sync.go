@@ -171,9 +171,15 @@ func (h *syncHandlers) syncCreate(c *gin.Context) {
 		c.JSON(404, map[string]string{"error": "issue not found"})
 		return
 	}
-	if (req.Target == "tapd" || req.Target == "gongfeng") && strings.TrimSpace(issue.TapdID) != "" {
-		c.JSON(http.StatusConflict, map[string]string{"error": "该平台需求已手动关联 TAPD ID；如需新建外部单据，请先清空统计关联 ID"})
-		return
+	if req.Target == "tapd" || req.Target == "gongfeng" {
+		if issue.Source == "jira" {
+			c.JSON(http.StatusConflict, gin.H{"error": "该需求已关联 Jira，不能同步创建其他外部单据"})
+			return
+		}
+		if strings.TrimSpace(issue.TapdID) != "" {
+			c.JSON(http.StatusConflict, map[string]string{"error": "该平台需求已手动关联 TAPD ID；如需新建外部单据，请先清空统计关联 ID"})
+			return
+		}
 	}
 	if req.Target == "gongfeng" && issue.RepositoryID == "" {
 		if project, found := h.repo.Project(issue.ProjectID); found {

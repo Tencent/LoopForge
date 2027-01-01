@@ -124,6 +124,7 @@ curl -u "$AGENTFLOW_USER:$AGENTFLOW_PASS" \
 
 - `issueId`、`target` 必填。
 - `target` 只能为 `gongfeng|tapd`。
+- 已关联 Jira 的需求或已手填统计用 TAPD ID 的平台需求返回 `409`，不会创建外部单据。
 - 推送工蜂时，Issue 未绑定仓库会尝试继承项目默认仓库；最终仍需有效的工蜂仓库配置。
 - 调用前会重新加载 MCP 认证配置。
 

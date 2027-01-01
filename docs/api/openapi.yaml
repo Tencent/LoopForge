@@ -2239,7 +2239,7 @@ paths:
           in: query
           required: false
           schema: {type: string}
-          description: Filter by source (local, gongfeng, tapd). Comma-separated values are OR-matched.
+          description: Filter by source (local, gongfeng, tapd, jira). Comma-separated values are OR-matched.
         - name: q
           in: query
           required: false
@@ -4502,6 +4502,8 @@ paths:
           $ref: "#/components/responses/Unauthorized"
         "404":
           $ref: "#/components/responses/NotFound"
+        "409":
+          description: The issue already references Jira or has a manually linked TAPD ID for reporting.
   /api/notification-bots:
     get:
       summary: List configured project notification Bots and bound chats
@@ -5321,14 +5323,14 @@ components:
         application/json:
           schema:
             type: object
-            description: Supply the issue fields as a nested JSON object.
+            description: Supply the issue fields at the top level. Jira references are stored locally without contacting Jira.
             allOf:
               - $ref: "#/components/schemas/Issue"
               - type: object
                 properties:
                   syncTarget:
                     type: string
-                    enum: [gongfeng, tapd]
+                    enum: [local, gongfeng, tapd]
     ChatClarify:
       required: true
       content:
@@ -6261,7 +6263,7 @@ components:
           $ref: "#/components/schemas/ClarificationAssessment"
         source:
           type: string
-          enum: [local, gongfeng, tapd]
+          enum: [local, gongfeng, tapd, jira]
         externalRef:
           $ref: "#/components/schemas/ExternalRef"
         createdAt:
@@ -6324,6 +6326,7 @@ components:
           type: boolean
     ExternalRef:
       type: object
+      description: For Jira, set externalId to the issue key (e.g. PROJ-123), omit externalIid or set it to zero, and optionally include externalUrl and externalState.
       properties:
         source:
           type: string

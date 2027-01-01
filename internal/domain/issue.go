@@ -58,7 +58,7 @@ type Issue struct {
 	DeliveryUpdatedAt time.Time               `json:"deliveryUpdatedAt,omitempty"`
 	Kind              string                  `json:"kind,omitempty"` // requirement, issue
 	Clarification     ClarificationAssessment `json:"clarification"`
-	Source            string                  `json:"source,omitempty"` // local, gongfeng, tapd
+	Source            string                  `json:"source,omitempty"` // local, gongfeng, tapd, jira
 	// TapdID is an optional metrics-only link for a platform-created requirement.
 	// It does not create a tracker binding or authorize TAPD write-back.
 	TapdID      string       `json:"tapdId,omitempty"`
@@ -223,13 +223,13 @@ type ClarificationQuestion struct {
 	FreeText    bool     `json:"freeText,omitempty"`
 }
 
-// ExternalRef links a local Issue to an external issue/story in Gongfeng or TAPD.
+// ExternalRef links a local Issue to an external ticket. Jira links are reference-only.
 type ExternalRef struct {
 	// SourceContentHash records the last imported body so provider adapters can
 	// distinguish a remote edit from a locally clarified requirement.
 	SourceContentHash string    `json:"sourceContentHash,omitempty"`
-	Source            string    `json:"source"`        // gongfeng, tapd
-	ExternalID        string    `json:"externalId"`    // gongfeng issue id or tapd story id
+	Source            string    `json:"source"`        // gongfeng, tapd, jira
+	ExternalID        string    `json:"externalId"`    // gongfeng issue id, tapd story id or Jira key
 	ExternalIID       int       `json:"externalIid"`   // gongfeng issue iid (for URL)
 	ExternalURL       string    `json:"externalUrl"`   // clickable URL
 	ExternalState     string    `json:"externalState"` // opened/closed for gongfeng, etc.
@@ -332,6 +332,8 @@ func (i Issue) IdentityBlockFor(lang locale.Language) string {
 		b.WriteString("TAPD")
 	case "gongfeng":
 		b.WriteString(lang.Text("工蜂", "Gongfeng"))
+	case "jira":
+		b.WriteString("Jira")
 	default:
 		b.WriteString(lang.Text("本地", "Local"))
 	}

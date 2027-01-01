@@ -134,14 +134,14 @@ function normalizeIssueTitleSearch(value){
 }
 
 // issueKeyFor is the requirement key shown everywhere (list, drawer, runs,
-// approvals, search): 工蜂 and GitHub issues keep their tracker #iid, TAPD
-// stories their TAPD ID, platform requirements <project key>-<number>.
+// approvals, search): 工蜂 and GitHub use #iid, TAPD and Jira use their
+// external IDs, platform requirements use <project key>-<number>.
 // Tracker-synced issues store the tracker number in issue.number, so the
 // project-key form would collide with platform requirements of the same number.
 function issueKeyFor(issue,project){
   const ref=issue?.externalRef;
   if((issue?.source==='gongfeng'||issue?.source==='github')&&ref?.externalIid)return `#${ref.externalIid}`;
-  if(issue?.source==='tapd'&&ref?.externalId)return String(ref.externalId);
+  if((issue?.source==='tapd'||issue?.source==='jira')&&ref?.externalId)return String(ref.externalId);
   return `${project?.key||'ISS'}-${issue?.number||''}`;
 }
 
@@ -437,17 +437,18 @@ function issuePriorityMarkup(value){
   const icon={urgent:'priority-bolt',high:'priority-high',medium:'priority-medium',low:'priority-low'}[pri]||'priority-medium';
   return `<span class="issue-priority ${escapeHTML(pri)}">${huiIcon(icon)}<span>${issuePriorityLabel(pri)}</span></span>`;
 }
-// 来源：GitHub、工蜂与 TAPD 由外部同步，其余都算平台新建；取值与来源筛选器保持一致。
+// Jira 仅记录外部引用，不参与同步。
 function issueSourceLabel(i){
   const s=metricsIssueSource(i);
   if(s==='github')return 'GitHub';
   if(s==='gongfeng')return '工蜂';
   if(s==='tapd')return 'TAPD';
+  if(s==='jira')return 'Jira';
   return '平台新建';
 }
 function issueSourceMarkup(i){
   const s=metricsIssueSource(i)||'local';
-  const tone=s==='github'?'github':s==='gongfeng'?'gongfeng':s==='tapd'?'tapd':'local';
+  const tone=['github','gongfeng','tapd','jira'].includes(s)?s:'local';
   const label=issueSourceLabel(i);
   return `<span class="issue-source-chip tone-${tone}" title="需求来源：${escapeHTML(label)}">${escapeHTML(label)}</span>`;
 }
@@ -857,7 +858,12 @@ function openIssue(issue=null){
   const waitingFor=issue?issuePrerequisiteBlockReason(v):'';
   if(waitingFor)stateHtml+=`${stateHtml?'<br>':''}${escapeHTML(lfT('暂不能启动 LOOP','Cannot start the LOOP yet'))}：<b>${escapeHTML(waitingFor)}</b>`;
   if(v.deliveryState==='merged')stateHtml+=`${stateHtml?'<br>':''}交付状态：<b>${escapeHTML(deliveryLockedLabel(v))}，需要重新打开后才能触发</b>`;
-  if(v.externalRef){stateHtml+=`<br>外部来源: <b>${escapeHTML(v.externalRef.source)}</b> · <a href="${escapeHTML(safeURL(v.externalRef.externalUrl))}" target="_blank" rel="noopener noreferrer">${escapeHTML(v.externalRef.externalId)}</a> · 状态: ${escapeHTML(v.externalRef.externalState||'—')}`}
+  const ref=v.externalRef;
+  if(ref){
+    const id=escapeHTML(ref.externalId);
+    const key=ref.externalUrl?`<a href="${escapeHTML(safeURL(ref.externalUrl))}" target="_blank" rel="noopener noreferrer">${id}</a>`:id;
+    stateHtml+=`<br>外部来源: <b>${ref.source==='jira'?'Jira':escapeHTML(ref.source)}</b> · ${key} · 状态: ${escapeHTML(ref.externalState||'—')}`;
+  }
   $('#issueTaskState').innerHTML=stateHtml;
   const reopenBtn=$('#reopenDeliveredIssue'),dispatchBtn=$('#dispatchIssue');
   if(reopenBtn){
@@ -878,7 +884,15 @@ function openIssue(issue=null){
     });
   }
   showManualBinding();
-  if(note){note.hidden=isNew||!v.externalRef;const text=$('#issueBoundNoteText');if(text&&v.externalRef){const src=v.externalRef.source==='github'?'GitHub Issue':v.externalRef.source==='tapd'?'TAPD':v.externalRef.source==='gongfeng'?'工蜂 Issue':'外部';const id=v.externalRef.externalIid||v.externalRef.externalId||'';text.innerHTML=`已关联 ${src} <b>${escapeHTML(String(id))}</b>。保存只改本平台记录，不会回写外部单据。`}}
+  if(note){
+    note.hidden=isNew||!ref;
+    const text=$('#issueBoundNoteText');
+    if(text&&ref){
+      const src={github:'GitHub Issue',gongfeng:'工蜂 Issue',tapd:'TAPD',jira:'Jira'}[ref.source]||'外部';
+      const id=ref.externalIid||ref.externalId||'';
+      text.innerHTML=`已关联 ${escapeHTML(src)} <b>${escapeHTML(String(id))}</b>。保存只改本平台记录，不会回写外部单据。`;
+    }
+  }
   const submit=document.querySelector('#issueForm button[type="submit"]');
   if(submit)submit.textContent=isNew?'创建需求':'保存';
   setupIssueEditRichInput(issue);
