@@ -73,26 +73,20 @@ func (e *Engine) workspaceLostMessage(r domain.Run) string {
 }
 
 func (e *Engine) acquireLease(r domain.Run) (domain.Run, error) {
-	current, _, err := e.acquireLeaseWithExpiry(r)
-	return current, err
-}
-
-func (e *Engine) acquireLeaseWithExpiry(r domain.Run) (domain.Run, time.Time, error) {
 	e.mu.Lock()
 	instanceID, ttl, enabled, draining := e.instanceID, e.leaseTTL, e.executeRuns, e.draining
 	e.mu.Unlock()
 	if !enabled || draining {
-		return domain.Run{}, time.Time{}, ErrExecutionDisabled
+		return domain.Run{}, ErrExecutionDisabled
 	}
-	until, err := e.repo.AcquireRunLease(r.ID, instanceID, r.Generation, ttl)
-	if err != nil {
-		return domain.Run{}, time.Time{}, err
+	if err := e.repo.TryAcquireRunLease(r.ID, instanceID, r.Generation, ttl); err != nil {
+		return domain.Run{}, err
 	}
 	current, ok := e.repo.RunState(r.ID)
 	if !ok {
-		return domain.Run{}, time.Time{}, fmt.Errorf("run not found")
+		return domain.Run{}, fmt.Errorf("run not found")
 	}
-	return current, until, nil
+	return current, nil
 }
 
 func (e *Engine) renewRunLease(runID string, generation int) error {

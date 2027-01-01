@@ -1,7 +1,6 @@
 package engine
 
 import (
-	"database/sql"
 	"errors"
 	"strings"
 	"testing"
@@ -431,67 +430,49 @@ func TestInvalidApprovalPreservesRunLease(t *testing.T) {
 
 // Cancel immediately after either the initial read or the lease refresh.
 // Release only a lease that was not renewed by another writer.
-func TestCancelledApprovalReturnsIdleLease(t *testing.T) {
-	for _, stage := range []string{"before lease", "after lease", "renewed before reload"} {
-		t.Run(stage, func(t *testing.T) {
+// A decision at another instance can win after our snapshot and before the
+// guarded write. Do not lease the resulting terminal or newly runnable row.
+func TestParkedApprovalPreservesWinningDecision(t *testing.T) {
+	for _, status := range []string{"cancelled", "failed", "running", "waiting"} {
+		t.Run(status, func(t *testing.T) {
 			e, s := newRecoveryEngine(t)
 			r := gateRaceRun("gate-lease", "waiting", false)
 			r.Generation = 1
 			if err := s.PutRun(r); err != nil {
 				t.Fatal(err)
 			}
-			remaining := 1
-			if stage == "after lease" {
-				remaining = 2
-			}
+			injected := false
 			var injectionErr error
-			cancelled := false
-			if err := s.DB.Callback().Query().After("gorm:query").Register("test:cancel_parked_approval", func(db *gorm.DB) {
-				if remaining > 0 && db.Statement.Table == "run_artifacts" && db.Error == nil {
-					remaining--
-					if remaining == 0 {
-						_, injectionErr = s.RequestRunCancel(r.ID)
-						cancelled = injectionErr == nil
-					}
+			if err := s.DB.Callback().Query().After("gorm:query").Register("test:other_decision", func(db *gorm.DB) {
+				if injected || db.Statement.Table != "run_artifacts" || db.Error != nil {
+					return
 				}
+				injected = true
+				changes := map[string]any{"status": status, "revision": gorm.Expr("revision+1"), "cancel_requested": status == "cancelled"}
+				if status == "waiting" {
+					// The exiting scheduler still owns this generation.
+					changes["owner_instance_id"] = e.instanceID
+					changes["lease_until"] = time.Now().UTC().Add(time.Minute)
+					changes["cancel_requested"] = true
+				}
+				injectionErr = s.DB.Table("runs").Where("id = ?", r.ID).UpdateColumns(changes).Error
 			}); err != nil {
 				t.Fatal(err)
 			}
-			renewed := false
-			if stage == "renewed before reload" {
-				// The first read outside the acquisition transaction is the
-				// point where a newer deadline could hide the original one.
-				if err := s.DB.Callback().Query().Before("gorm:query").Register("test:renew_approval", func(db *gorm.DB) {
-					if !cancelled || renewed || db.Statement.Table != "runs" {
-						return
-					}
-					if _, ok := db.Statement.ConnPool.(*sql.DB); !ok {
-						return
-					}
-					renewed = true
-					if err := s.RenewRunLease(r.ID, e.instanceID, r.Generation+1, 3*time.Minute); err != nil {
-						t.Fatal(err)
-					}
-				}); err != nil {
-					t.Fatal(err)
+			err := e.Approve(r.ID, "accept", "stale")
+			if !injected || injectionErr != nil || err == nil {
+				t.Fatalf("approval=%v injected=%t injection=%v", err, injected, injectionErr)
+			}
+			got, ok := s.RunState(r.ID)
+			if !ok || got.Status != status || got.Generation != r.Generation || got.Nodes["accept"].Status != "waiting_approval" {
+				t.Fatalf("winner changed: status=%s generation=%d owner=%s", got.Status, got.Generation, got.OwnerInstanceID)
+			}
+			if status == "waiting" {
+				if got.OwnerInstanceID != e.instanceID || got.LeaseUntil.IsZero() {
+					t.Fatal("released the exiting scheduler's lease")
 				}
-			}
-			err := e.Approve(r.ID, "accept", "")
-			if err == nil || remaining != 0 || injectionErr != nil {
-				t.Fatalf("approval=%v remaining=%d cancellation=%v", err, remaining, injectionErr)
-			}
-			current, ok := s.RunState(r.ID)
-			if !ok || !current.CancelRequested || current.Nodes["accept"].Status != "waiting_approval" {
-				t.Fatal("concurrent control overwritten")
-			}
-			if stage == "renewed before reload" {
-				if !renewed || current.OwnerInstanceID != e.instanceID || time.Until(current.LeaseUntil) < time.Minute {
-					t.Fatal("renewed lease lost")
-				}
-				return
-			}
-			if err := s.TryAcquireRunLease(r.ID, "next-instance", current.Generation, time.Minute); err != nil {
-				t.Fatalf("lease blocked by rejected approval: %v", err)
+			} else if got.OwnerInstanceID != "" || !got.LeaseUntil.IsZero() {
+				t.Fatal("rejected decision left a lease")
 			}
 		})
 	}
