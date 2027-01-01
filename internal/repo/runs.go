@@ -806,17 +806,36 @@ func (r *RunsRepo) LiveSandboxDockerfiles() ([]domain.DockerfileDefinition, erro
 }
 
 // IdleSandboxRunIDs returns runs that may still have an idle sandbox even
-// though their workspace has not been reclaimed.
+// though their workspace has not been reclaimed. The checkout of a released
+// LOOP can be archived before the waiting timeout. Include children as
+// candidates too; the worker rechecks their ancestors before discarding.
 func (r *RunsRepo) IdleSandboxRunIDs(terminalBefore, waitingBefore time.Time) []string {
 	var ids []string
 	if err := r.DB.Model(&runRow{}).
 		Where("workspace_cleaned_at IS NULL").
-		Where("(status IN ? AND updated_at <= ?) OR (status = ? AND updated_at <= ?)",
-			[]string{"failed", "succeeded", "cancelled"}, terminalBefore, "waiting", waitingBefore).
+		Where(r.DB.Where("status IN ? AND updated_at <= ?", []string{"failed", "succeeded", "cancelled"}, terminalBefore).
+			Or("status = ? AND updated_at <= ?", "waiting", waitingBefore).
+			Or(r.idleBorrowedSandboxes())).
 		Pluck("id", &ids).Error; err != nil {
 		return nil
 	}
 	return ids
+}
+
+func (r *RunsRepo) idleBorrowedSandboxes() *gorm.DB {
+	parent := "COALESCE(quota_parent_run_id, " + r.sqlExecutionContextJSONText("parentRunId") + ", '')"
+	return r.DB.Where("status IN ? AND (admission_state = ? OR "+parent+" <> '')", []string{"waiting", "failed"}, "released").
+		Where(r.sqlExecutionContextJSONText("executionPinned") + " IS NOT NULL").
+		Where(r.sqlExecutionContextJSONText("workspaceRunId") + " <> ''")
+}
+
+// IdleBorrowedSandboxRunIDs limits the pre-archive sweep to this checkout.
+func (r *RunsRepo) IdleBorrowedSandboxRunIDs(owner string) ([]string, error) {
+	var ids []string
+	err := r.DB.Model(&runRow{}).Where("workspace_cleaned_at IS NULL").
+		Where(r.sqlExecutionContextJSONText("workspaceRunId")+" = ?", owner).
+		Where(r.idleBorrowedSandboxes()).Pluck("id", &ids).Error
+	return ids, err
 }
 
 // TerminalWorkspaceCleanupRuns returns uncleaned successful and cancelled runs
