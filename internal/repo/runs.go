@@ -1397,11 +1397,17 @@ type runWriteGuard struct {
 	revision        int
 	clearControls   bool
 	unlessCancelled bool
+	waitingOwner    string
+	waitingTTL      time.Duration
+	wasPaused       bool
 }
 
 func (g runWriteGuard) stale(current *runRow) bool {
 	if g.unlessCancelled {
 		return current.CancelRequested || current.Status == "cancelled"
+	}
+	if g.waitingOwner != "" && (current.Status != "waiting" || current.PauseRequested != g.wasPaused || current.CancelRequested) {
+		return true
 	}
 	return current.Revision != g.revision
 }
@@ -1470,7 +1476,11 @@ func (r *RunsRepo) writeRunOnce(run domain.Run, lockKey string, ancestors []stri
 				return ErrRunLeaseLost
 			}
 			leaseExpired := current.OwnerInstanceID != "" && (current.LeaseUntil == nil || !current.LeaseUntil.After(time.Now().UTC()))
-			if leaseExpired && !domain.TerminalRunStatus(run.Status) {
+			if len(guard) > 0 && guard[0].waitingOwner != "" {
+				if current.OwnerInstanceID != "" && current.OwnerInstanceID != guard[0].waitingOwner && !leaseExpired {
+					return ErrRunLeaseHeld
+				}
+			} else if leaseExpired && !domain.TerminalRunStatus(run.Status) {
 				return ErrRunLeaseLost
 			}
 			if run.WorkspaceCleanedAt.IsZero() && current.WorkspaceCleaned != nil {
@@ -1495,10 +1505,17 @@ func (r *RunsRepo) writeRunOnce(run domain.Run, lockKey string, ancestors []stri
 				return ErrRunDecisionStale
 			}
 			if guard[0].clearControls && (run.Status == "running" || (!run.PauseRequested && !run.CancelRequested)) {
-				if err := tx.Model(&runRow{}).Where("id = ?", run.ID).Updates(map[string]any{
+				updates := map[string]any{
 					"cancel_requested": false, "pause_requested": false,
 					"workspace_editor_id": 0, "workspace_edit_until": nil,
-				}).Error; err != nil {
+				}
+				if g := guard[0]; g.waitingOwner != "" {
+					// A waiting run always starts a fresh dispatch generation.
+					updates["owner_instance_id"] = g.waitingOwner
+					updates["lease_until"] = time.Now().UTC().Add(g.waitingTTL)
+					updates["execution_generation"] = current.Generation + 1
+				}
+				if err := tx.Model(&runRow{}).Where("id = ?", run.ID).Updates(updates).Error; err != nil {
 					return err
 				}
 			}
@@ -2657,6 +2674,18 @@ func sortSliceStable[T any](values []T, less func(a, b T) bool) {
 // writes. Control flags are cleared in the same guarded transaction.
 func (r *RunsRepo) PutRunAtRevision(v domain.Run, revision int) error {
 	return r.putGuardedRun(v, runWriteGuard{revision: revision, clearControls: true})
+}
+
+// PutWaitingRunWithLease commits the decision, readmission and lease as one
+// change. A competing control action or failed write leaves no lease to unwind.
+func (r *RunsRepo) PutWaitingRunWithLease(v domain.Run, instanceID string, ttl time.Duration, wasPaused bool) error {
+	if v.Status != "running" || strings.TrimSpace(instanceID) == "" || ttl <= 0 {
+		return ErrRunLeaseLost
+	}
+	return r.putGuardedRun(v, runWriteGuard{
+		revision: v.Revision, clearControls: true,
+		waitingOwner: instanceID, waitingTTL: ttl, wasPaused: wasPaused,
+	})
 }
 
 // PutRunSettlement protects the scheduler's final write from newer decisions
