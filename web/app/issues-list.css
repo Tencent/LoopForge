@@ -284,6 +284,7 @@ html[data-theme="dark"] #issuesView .issue-title-cell .issue-relation-tags > .is
   overflow: hidden;
   text-overflow: ellipsis;
 }
+#issuesView .issue-source-chip.tone-jira,
 #issuesView .issue-source-chip.tone-tapd { border-color: transparent; background: var(--hui-accent-soft); color: var(--hui-accent); }
 #issuesView .issue-source-chip.tone-gongfeng { border-color: transparent; background: color-mix(in srgb, var(--hui-success) 10%, transparent); color: var(--hui-success); }
 #issuesView .issue-source-chip.tone-github { border-color: transparent; background: color-mix(in srgb, var(--hui-text) 8%, transparent); color: var(--hui-text); }

@@ -1663,6 +1663,62 @@ func TestCreateLocalIssueWithoutSyncTarget(t *testing.T) {
 	requestJSON[map[string]any](t, h, http.MethodPost, "/api/issues", map[string]any{"projectId": "platform", "title": "bad dest", "syncTarget": "jira"}, http.StatusBadRequest)
 }
 
+func TestJiraIssueReference(t *testing.T) {
+	s, err := repo.OpenTest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(s.Close)
+	h := New(s, engine.New(s, runtime.NewManager(t.TempDir())), tracker.NewService(), "", "")
+	const link = "https://jira.example.org/browse/PROJ-123"
+	created := requestJSON[domain.Issue](t, h, http.MethodPost, "/api/issues", map[string]any{
+		"projectId": "platform", "title": "Imported requirement", "source": "jira",
+		"externalRef": map[string]any{"externalId": "PROJ-123", "externalUrl": link, "externalState": "Closed"},
+	}, http.StatusOK)
+	if created.Source != "jira" || created.Kind != "requirement" || created.ExternalRef == nil || created.ExternalRef.Source != "jira" {
+		t.Fatalf("Jira reference lost on create: %s / %s / %+v", created.Source, created.Kind, created.ExternalRef)
+	}
+	if created.Status != "backlog" || !strings.Contains(created.IdentityBlock(), "Jira") {
+		t.Fatalf("unexpected status or delivery identity: %s / %s", created.Status, created.IdentityBlock())
+	}
+	requestJSON[domain.Issue](t, h, http.MethodPut, "/api/issues", map[string]any{"id": created.ID, "title": "Renamed"}, http.StatusOK)
+	requestJSON[domain.Issue](t, h, http.MethodPost, "/api/issues", map[string]any{"projectId": "platform", "title": "PROJ-123"}, http.StatusOK)
+	items := requestEmptyJSON[[]domain.Issue](t, h, http.MethodGet, "/api/issues?source=jira&q=proj-123", http.StatusOK)
+	if len(items) != 1 || items[0].ID != created.ID || items[0].Title != "Renamed" {
+		t.Fatalf("Jira search after edit: %+v", items)
+	}
+	if ref := items[0].ExternalRef; ref == nil || ref.ExternalID != "PROJ-123" || ref.ExternalIID != 0 || ref.ExternalURL != link || ref.ExternalState != "Closed" {
+		t.Fatalf("Jira reference after edit: %+v", ref)
+	}
+	keyOnly := requestJSON[domain.Issue](t, h, http.MethodPost, "/api/issues", map[string]any{
+		"projectId": "platform", "title": "Key only",
+		"externalRef": map[string]string{"source": "jira", "externalId": "PROJ-124"},
+	}, http.StatusOK)
+	if keyOnly.Source != "jira" || keyOnly.ExternalRef == nil || keyOnly.ExternalRef.ExternalID != "PROJ-124" {
+		t.Fatalf("externalRef.source alone did not preserve the Jira key: %+v", keyOnly.ExternalRef)
+	}
+	requestJSON[map[string]any](t, h, http.MethodPut, "/api/issues", map[string]any{
+		"id": created.ID, "source": "tapd", "externalRef": map[string]string{"source": "tapd", "externalId": "123"},
+	}, http.StatusBadRequest)
+	for _, target := range []string{"tapd", "gongfeng"} {
+		requestJSON[map[string]any](t, h, http.MethodPost, "/api/sync/create", map[string]any{
+			"issueId": created.ID, "target": target,
+		}, http.StatusConflict)
+	}
+	for _, ref := range []domain.ExternalRef{
+		{ExternalID: " "}, {ExternalID: "PROJ-123", ExternalIID: 123}, {Source: "tapd", ExternalID: "PROJ-123"},
+		{ExternalID: "PROJ-123", ExternalURL: "https://user@jira.example.org"},
+	} {
+		requestJSON[map[string]any](t, h, http.MethodPost, "/api/issues", map[string]any{
+			"projectId": "platform", "title": "Invalid", "source": "jira", "externalRef": ref,
+		}, http.StatusBadRequest)
+	}
+	requestJSON[map[string]any](t, h, http.MethodPost, "/api/issues", map[string]any{
+		"projectId": "platform", "title": "No sync", "syncTarget": "jira",
+		"externalRef": map[string]string{"source": "jira", "externalId": "PROJ-123"},
+	}, http.StatusBadRequest)
+}
+
 func TestPushLocalIssueToTAPDKeepsDescription(t *testing.T) {
 	root := t.TempDir()
 	s, err := repo.OpenTest()

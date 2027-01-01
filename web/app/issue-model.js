@@ -386,7 +386,8 @@ function gongfengIssueClosed(i){
 }
 function deliveryLocked(i){return String(i?.deliveryState||'').toLowerCase()==='merged'}
 function issueManuallyClosed(i){return String(i?.status||'').toLowerCase()==='closed'&&String(i?.closeSource||'').toLowerCase()!=='external'}
-function issueExternalState(i){return String(i?.externalRef?.externalState||'').trim().toLowerCase()}
+// Jira links carry a display-only snapshot, not a synchronized workflow state.
+function issueExternalState(i){return i?.source==='jira'?'':String(i?.externalRef?.externalState||'').trim().toLowerCase()}
 function issueTrackerClosed(i){
   if(String(i?.status||'').toLowerCase()==='closed'&&String(i?.closeSource||'').toLowerCase()==='external')return true;
   if(gongfengIssueClosed(i))return true;
