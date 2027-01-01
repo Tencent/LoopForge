@@ -252,7 +252,7 @@ func (e *Engine) ApproveBy(actorUserID int64, runID, nodeID, humanContext string
 	if parked && e.executes() {
 		wasPaused := r.PauseRequested
 		r.PauseRequested = false
-		if err := e.commitWaitingDecision(r, wasPaused); err != nil {
+		if err := e.commitWaitingDecision(&r, wasPaused); err != nil {
 			return err
 		}
 		return e.afterControlDecision(runID, r)
@@ -262,14 +262,20 @@ func (e *Engine) ApproveBy(actorUserID int64, runID, nodeID, humanContext string
 	return e.persistControlDecision(runID, r, true)
 }
 
-func (e *Engine) commitWaitingDecision(r domain.Run, wasPaused bool) error {
+func (e *Engine) commitWaitingDecision(r *domain.Run, wasPaused bool) error {
 	e.mu.Lock()
 	instanceID, ttl, enabled, draining := e.instanceID, e.leaseTTL, e.executeRuns, e.draining
 	e.mu.Unlock()
 	if !enabled || draining {
 		return ErrExecutionDisabled
 	}
-	return e.repo.PutWaitingRunWithLease(r, instanceID, ttl, wasPaused)
+	if err := e.repo.PutWaitingRunWithLease(*r, instanceID, ttl, wasPaused); err != nil {
+		return err
+	}
+	// If shutdown started during the transaction, return the new lease
+	// rather than leaving it for a replacement worker to expire.
+	r.OwnerInstanceID, r.Generation = instanceID, r.Generation+1
+	return nil
 }
 
 // Pass marks a failed (or paused) node as succeeded so downstream can

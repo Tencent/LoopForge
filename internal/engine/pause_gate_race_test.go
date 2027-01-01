@@ -477,3 +477,31 @@ func TestParkedApprovalPreservesWinningDecision(t *testing.T) {
 		})
 	}
 }
+
+func TestParkedApprovalReleasesLeaseWhenDrainingDuringCommit(t *testing.T) {
+	e, s := newRecoveryEngine(t)
+	r := gateRaceRun("gate-drain", "waiting", false)
+	r.Generation = 1
+	if err := s.PutRun(r); err != nil {
+		t.Fatal(err)
+	}
+	drained := false
+	if err := s.DB.Callback().Update().After("gorm:update").Register("test:drain_at_approval", func(db *gorm.DB) {
+		if drained || db.Statement.Table != "runs" || db.Error != nil {
+			return
+		}
+		drained = true
+		e.mu.Lock()
+		e.draining = true
+		e.mu.Unlock()
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.Approve(r.ID, "accept", ""); err != nil {
+		t.Fatal(err)
+	}
+	got, ok := s.RunState(r.ID)
+	if !drained || !ok || got.Status != "running" || got.Nodes["accept"].Status != "succeeded" || got.Generation != 2 || got.OwnerInstanceID != "" || !got.LeaseUntil.IsZero() {
+		t.Fatalf("drain=%t status=%s generation=%d lease remained=%t", drained, got.Status, got.Generation, got.OwnerInstanceID != "")
+	}
+}
