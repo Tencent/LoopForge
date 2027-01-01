@@ -76,6 +76,23 @@ func TestAssistantMCPStaysInProjectAndRejectsStdio(t *testing.T) {
 	}
 }
 
+func TestProjectlessAssistantMCPVisibility(t *testing.T) {
+	servers := []domain.MCPServerDefinition{
+		{ID: "shared", Scope: "shared"},
+		{ID: "mine", Scope: "personal", OwnerUserID: 7},
+		{ID: "other-user", Scope: "personal", OwnerUserID: 8},
+		{ID: "project", Scope: "project", ProjectID: "example"},
+		{ID: "legacy"},
+	}
+	got := assistantOutboundMCPServers(servers, "", 7)
+	if len(got) != 2 || got[0].ID != "shared" || got[1].ID != "mine" {
+		t.Fatalf("unexpected projectless MCP servers: %+v", got)
+	}
+	if got := assistantOutboundMCPServers(servers, "", 0); len(got) != 0 {
+		t.Fatalf("guest can see restricted MCP servers: %+v", got)
+	}
+}
+
 func TestAssistantChatRecoversWithoutJSONFollowup(t *testing.T) {
 	st, err := repo.OpenTest()
 	if err != nil {

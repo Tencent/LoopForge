@@ -48,6 +48,15 @@ func TestValidateMCPServerScope(t *testing.T) {
 	if err := ValidateMCPServer(personal); err == nil {
 		t.Fatal("personal market MCP should be rejected")
 	}
+	shared := base
+	shared.Scope = "shared"
+	if err := ValidateMCPServer(shared); err != nil {
+		t.Fatalf("valid shared MCP rejected: %v", err)
+	}
+	shared.ProjectID = "example"
+	if err := ValidateMCPServer(shared); err == nil {
+		t.Fatal("shared MCP must not carry project ownership")
+	}
 }
 
 func TestParseMCPImportShapes(t *testing.T) {

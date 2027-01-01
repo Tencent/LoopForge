@@ -69,6 +69,9 @@ func (h *mcpHandlers) mcpServers(c *gin.Context) {
 
 // allowMCPServerWrite checks the scope of a stored definition.
 func (d deps) allowMCPServerWrite(c *gin.Context, server domain.MCPServerDefinition) bool {
+	if server.Scope == "shared" {
+		return d.requirePlatformAdmin(c)
+	}
 	if server.Scope == "personal" {
 		user, ok := d.requestUser(c.Request, true)
 		if ok && user.ID > 0 && user.ID == server.OwnerUserID {

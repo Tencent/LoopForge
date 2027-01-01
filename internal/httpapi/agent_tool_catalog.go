@@ -328,6 +328,11 @@ func (h *agentToolGateway) buildCatalog(ctx context.Context, session *AgentToolS
 	}
 	seen := map[string]bool{}
 	for _, server := range session.MCPServers {
+		// Platform-shared tools and personal tools in a projectless chat
+		// are available when explicitly selected or requested by a role.
+		if (server.Scope == "shared" || session.ProjectID == "" && server.Scope == "personal") && !session.SelectedMCPIDs[server.ID] {
+			continue
+		}
 		kind := classifyClarifyMCP(server)
 		prefix := kind
 		if kind == "other" {

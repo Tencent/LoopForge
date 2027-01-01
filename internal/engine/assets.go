@@ -291,9 +291,8 @@ func fallbackSOPKnowledgeCatalog(servers []domain.MCPServerDefinition) string {
 }
 
 // roleMCPServerVisible reports whether a catalog MCP server listed on a role
-// may be injected for this run: servers without a scope are skipped, project
-// servers must belong to the run's project, and personal servers must be the
-// caller's own and not installed from the market.
+// may be injected for this run. Shared servers are available to signed-in
+// users. Project and personal servers remain scoped to the project or owner.
 func roleMCPServerVisible(server domain.MCPServerDefinition, projectID string, userID int64) bool {
 	switch server.Scope {
 	case "":
@@ -302,8 +301,10 @@ func roleMCPServerVisible(server domain.MCPServerDefinition, projectID string, u
 		return server.ProjectID == projectID
 	case "personal":
 		return server.OwnerUserID == userID && server.MarketID == ""
+	case "shared":
+		return userID > 0 && server.ProjectID == "" && server.OwnerUserID == 0
 	default:
-		return true
+		return false
 	}
 }
 
