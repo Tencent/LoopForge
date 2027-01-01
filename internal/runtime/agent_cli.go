@@ -563,6 +563,9 @@ func ApplyAgentCLICredential(kind string, cred ProviderCredential, options Agent
 		if options.ImageInput {
 			modelConfig["input"] = []string{"text", "image"}
 		}
+		if piGatewayDisablesDeveloperRole(baseURL, protocol) {
+			modelConfig["compat"] = map[string]any{"supportsDeveloperRole": false}
+		}
 		models, _ := json.MarshalIndent(map[string]any{"providers": map[string]any{"agentflow": map[string]any{
 			"baseUrl": baseURL, "api": api, "apiKey": "$" + agentCLIKeyEnv,
 			"models": []map[string]any{modelConfig},
@@ -594,6 +597,22 @@ func piGatewayBaseURL(baseURL, protocol string) string {
 	u.Path = strings.TrimSuffix(u.Path, "/v1")
 	u.RawPath = strings.TrimSuffix(u.RawPath, "/v1")
 	return u.String()
+}
+
+// piGatewayDisablesDeveloperRole reports whether the gateway is the official
+// Alibaba Token Plan chat endpoint. It rejects the OpenAI developer role, so
+// pi-ai must send the system role instead. Only an exact host, path and the
+// chat protocol qualify; other hosts, lookalike hosts, lookalike paths and
+// other protocols keep pi-ai's defaults.
+func piGatewayDisablesDeveloperRole(baseURL, protocol string) bool {
+	if protocol != AgentCLIProtocolChat {
+		return false
+	}
+	u, err := url.Parse(baseURL)
+	if err != nil || u.Scheme != "https" || u.User != nil || !strings.EqualFold(strings.TrimSuffix(u.Host, ":443"), "token-plan.cn-beijing.maas.aliyuncs.com") {
+		return false
+	}
+	return u.Path == "/compatible-mode/v1" && u.RawPath == "" && !strings.ContainsAny(baseURL, "?#")
 }
 
 // agentCLIPiAPI maps a wire protocol to the pi-ai api name shared by Pi and
