@@ -410,6 +410,7 @@ export function useChat() {
       clearTimeout(timer);
     };
   }, [applyModelCatalog, refreshSessions]);
+  const openingTranscript = useRef(null);
   const identityKnown = !!identity;
   useEffect(() => {
     if (!identityKnown || !activeId) return;
@@ -431,7 +432,14 @@ export function useChat() {
           }
         }
         if (!current || currentId.current !== activeId || !sessionRef.current?.messagesPartial) return;
-        const stored = await readSession(activeId, { view: "transcript" });
+        const opening = { id: activeId, request: readSession(activeId, { view: "transcript" }) };
+        openingTranscript.current = opening;
+        let stored;
+        try {
+          stored = await opening.request;
+        } finally {
+          if (openingTranscript.current === opening) openingTranscript.current = null;
+        }
         if (!current || currentId.current !== activeId) return;
         // This read only completes the tail. A write made meanwhile (binding a
         // project, sandbox, knowledge, linked issue) already replaced the tail
@@ -463,6 +471,7 @@ export function useChat() {
     return () => {
       current = false;
       clearTimeout(timer);
+      openingTranscript.current = null;
     };
   }, [activeId, identityKnown, readSession, syncProject]);
   useEffect(() => {
@@ -544,7 +553,22 @@ export function useChat() {
           source?.close();
           source = null;
         }
-        if (!sameTranscript) {
+        // A version is valid for one session and turn only. If the sidebar
+        // opened a recent tail, wait for its full read and check it again.
+        const opening = openingTranscript.current;
+        if (running && g.sessionUpdatedAt && !staleTranscript && opening?.id === activeId) {
+          await opening.request;
+          if (!isCurrent(revision)) return;
+        }
+        const snapshot = sessionRef.current;
+        const currentTurn = running && g.sessionId === activeId && snapshot?.id === activeId &&
+          g.sessionUpdatedAt && g.sessionUpdatedAt === snapshot.updatedAt &&
+          (snapshot.projectId || "") === g.projectId && !snapshot.messagesPartial &&
+          g.messageCount > 0 && g.messageCount === snapshot.messages?.length &&
+          snapshot.messages.at(-1)?.role === "user";
+        if (currentTurn) {
+          restoreReceivedModel.current?.(snapshot, { running: true, preserveChoice: true });
+        } else if (!sameTranscript) {
           const stored = await readSession(activeId, { view: "transcript" });
           if (!isCurrent(revision)) return;
           receiveSession(stored, running);
@@ -638,7 +662,10 @@ export function useChat() {
         const reply = sessionRef.current?.messages?.at(-1);
         const saved = reply?.role === "assistant" && (reply.activityRef || reply.activity?.length)
           ? reply.generationId : "";
-        const condition = saved ? "&savedReply=" + encodeURIComponent(saved) : "";
+        const checkTranscript = !genId && !cursor && reply?.role === "user" &&
+          !!sessionRef.current?.updatedAt && !sessionRef.current?.readOnly;
+        const condition = saved ? "&savedReply=" + encodeURIComponent(saved)
+          : checkTranscript ? "&checkTranscript=1" : "";
         const g = await api(
           `${sessionPath(activeId)}/generation?after=${cursor}${condition}`,
         );

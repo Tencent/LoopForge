@@ -627,6 +627,23 @@ func (r *CatalogRepo) DeleteSandbox(id string) error {
 
 // ---------- Workflows ----------
 
+// HasProjectWorkflow is a chat hint, not an access check. An unavailable
+// catalog omits the hint. Stop at the first project definition and keep
+// generic template IDs reserved without loading any graphs.
+func (r *CatalogRepo) HasProjectWorkflow(projectID string) bool {
+	if projectID == "" {
+		return false
+	}
+	templates := r.DB.Model(&genericTemplateRow{}).Select("id")
+	var ids []string
+	err := r.DB.Model(&workflowRow{}).
+		Where(r.sqlPayloadJSONText("projectId")+" = ?", projectID).
+		Where("id = "+r.sqlPayloadJSONText("id")).
+		Where("id NOT IN (?)", templates).
+		Limit(1).Pluck("id", &ids).Error
+	return err == nil && len(ids) == 1
+}
+
 // Workflows lists project LOOPs plus stored generic templates. A leftover
 // workflows-table row occupying a generic id is filtered out so the template
 // stays authoritative. Generic templates always sort after the stored LOOPs

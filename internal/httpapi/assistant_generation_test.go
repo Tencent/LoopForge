@@ -122,6 +122,51 @@ func TestReferencesGlobalSearchAndPermission(t *testing.T) {
 	}
 }
 
+func TestRunningGenerationTranscriptVersion(t *testing.T) {
+	h, u := workbenchFixture(t)
+	g := domain.AssistantGeneration{ID: "turn", SessionID: "versions", UserID: u.ID, ProjectID: "workbench", Status: "running", StartedAt: time.Now().UTC(), MessageCount: 1}
+	transcript := domain.AssistantSession{ID: g.SessionID, ProjectID: g.ProjectID, Messages: []domain.AssistantMessage{{Role: "user", Content: "hello"}}}
+	if err := h.repo.BeginAssistantGeneration(g, transcript); err != nil {
+		t.Fatal(err)
+	}
+	saved, ok := h.repo.AssistantSession(u.ID, g.SessionID)
+	if !ok {
+		t.Fatal("missing transcript")
+	}
+	for _, query := range []string{"after=0&checkTranscript=1", "after=0", "after=2&checkTranscript=1"} {
+		c, w := workbenchContext(u, "GET", "/api/assistant/sessions/versions/generation?"+query, bytes.NewBuffer(nil))
+		c.Params = gin.Params{{Key: "id", Value: g.SessionID}}
+		h.generation(c)
+		var got struct {
+			domain.AssistantGeneration
+			Version time.Time `json:"sessionUpdatedAt"`
+		}
+		if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil || w.Code != http.StatusOK || got.ID != g.ID || got.MessageCount != 1 {
+			t.Fatalf("%s: %d %s", query, w.Code, w.Body.String())
+		}
+		if query == "after=0&checkTranscript=1" {
+			if got.Version.IsZero() || !got.Version.Equal(saved.UpdatedAt) {
+				t.Fatal("wrong transcript version")
+			}
+		} else if !got.Version.IsZero() {
+			t.Fatal("unexpected version")
+		}
+	}
+	if _, ok := h.repo.RunningSessionVersion(u.ID+1, g.SessionID, g.ID); ok {
+		t.Fatal("wrong owner")
+	}
+	if _, ok := h.repo.RunningSessionVersion(u.ID, g.SessionID, "next"); ok {
+		t.Fatal("wrong turn")
+	}
+	g.Status = "completed"
+	if err := h.repo.CheckpointAssistantGeneration(g); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := h.repo.RunningSessionVersion(u.ID, g.SessionID, g.ID); ok {
+		t.Fatal("completed turn")
+	}
+}
+
 func TestGenerationCompletedReplyAndSnapshot(t *testing.T) {
 	h, u := workbenchFixture(t)
 	h.generate = func(context.Context, string, domain.User) (string, error) {
