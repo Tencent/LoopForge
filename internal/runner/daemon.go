@@ -1184,8 +1184,9 @@ func (d *Daemon) executeInvocation(ctx context.Context, task domain.RunnerTask) 
 			Language:       inv.Language,
 			GateResultPath: inv.GateResultPath, Repositories: invocationRepositoryContexts(inv),
 			BrowserMCP: browserMCP, RunnerLogin: inv.CredentialSource == domain.RuntimeAuthLocal,
-			DisableBrowser:     inv.DisableBrowser,
-			CodexContextWindow: inv.CodexContextWindow,
+			DisableBrowser:       inv.DisableBrowser,
+			CodexContextWindow:   inv.CodexContextWindow,
+			ProjectCredentialEnv: runtime.ProjectCredentialEnvFromContext(ctx),
 		},
 		Driver: driver,
 	})
@@ -1259,6 +1260,11 @@ func (d *Daemon) executeInvocation(ctx context.Context, task domain.RunnerTask) 
 		commandEnv = runtime.CommandEnvironmentForSandbox(prepared.Command, task.Sandbox.Profile.Environment)
 	} else {
 		commandEnv = runtime.CommandEnvironment(prepared.Command)
+		// The host path has no Sandbox.Exec binding layer: carry the stdio
+		// MCP environment values resolved from project credentials here.
+		for key, value := range runtime.CommandProjectCredentialEnvironment(prepared.Command) {
+			commandEnv[key] = value
+		}
 	}
 	for key, value := range d.taskManagedEnvironment(task) {
 		commandEnv[key] = value

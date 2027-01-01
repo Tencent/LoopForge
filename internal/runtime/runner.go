@@ -43,6 +43,9 @@ func (r *ExecutorRunner) Run(ctx context.Context, sb Sandbox, invocationID strin
 	if options.DisableBrowser {
 		options.BrowserMCP = nil
 	}
+	if options.ProjectCredentialEnv == nil {
+		options.ProjectCredentialEnv = ProjectCredentialEnvFromContext(ctx)
+	}
 	provider := providerForKind(ex.Kind)
 	if err := ProvisionMCPAssets(ctx, sb, sb.Workspace(), assets, sink); err != nil {
 		return "", err

@@ -347,6 +347,42 @@ func TestProjectCredentialRedactorPreservesJSON(t *testing.T) {
 	}
 }
 
+func TestSandboxCommandEnvironmentMergesMCPStdioSecret(t *testing.T) {
+	const secret = "fixture-mcp-project-secret"
+	ctx := WithProjectCredentialEnv(t.Context(), map[string]string{"DEMO_MCP_TOKEN": secret})
+	command := CommandSpec{
+		Provider:             "codex",
+		Argv:                 []string{"codex", "exec", "-c", codexCoreShellEnvironment, "-c", `mcp_servers.demo.env_vars=["DEMO_SERVER_TOKEN"]`, "prompt"},
+		projectCredentialEnv: map[string]string{"DEMO_SERVER_TOKEN": secret},
+	}
+	bound, err := sandboxCommandEnvironment(ctx, command, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bound.projectCredentialEnv["DEMO_SERVER_TOKEN"] != secret || bound.projectCredentialEnv["DEMO_MCP_TOKEN"] != secret {
+		t.Fatalf("project credential env = %v, want both the run credential and the MCP target", bound.projectCredentialEnv)
+	}
+	expected := `shell_environment_policy.include_only=["DEMO_MCP_TOKEN","DEMO_SERVER_TOKEN","HOME","LANG","LC_ALL","LC_CTYPE","LOGNAME","PATH","SHELL","TEMP","TMP","TMPDIR","USER"]`
+	if !containsArgPair(bound.Argv, "-c", expected) {
+		t.Fatalf("Codex shell allowlist missing the MCP target name: %q", bound.Argv)
+	}
+	if strings.Contains(strings.Join(bound.Argv, " "), secret) {
+		t.Fatal("MCP credential value was copied into argv")
+	}
+}
+
+func TestSandboxCommandEnvironmentRejectsMCPStdioSecretConflict(t *testing.T) {
+	ctx := WithProjectCredentialEnv(t.Context(), map[string]string{"DEMO_MCP_TOKEN": "project-secret"})
+	command := CommandSpec{Provider: "codex", projectCredentialEnv: map[string]string{"DEMO_SERVER_TOKEN": "project-secret", "DEMO_MCP_TOKEN": "other-value"}}
+	if _, err := sandboxCommandEnvironment(ctx, command, nil); err == nil || !strings.Contains(err.Error(), "DEMO_MCP_TOKEN") {
+		t.Fatalf("conflicting MCP env did not fail: %v", err)
+	}
+	command = CommandSpec{Provider: "codex", projectCredentialEnv: map[string]string{"OPENAI_API_KEY": "project-secret"}}
+	if _, err := sandboxCommandEnvironment(ctx, command, nil); err == nil || !strings.Contains(err.Error(), "OPENAI_API_KEY") {
+		t.Fatalf("reserved MCP env name did not fail: %v", err)
+	}
+}
+
 func assertProjectCredentialProcess(t *testing.T, ctx context.Context, sandbox Sandbox) {
 	t.Helper()
 	const secret = "fixture-private-value"
