@@ -17,6 +17,10 @@ WeCom notifications require `wecom-cli` on the platform service's PATH. The plat
 
 Set `AGENTFLOW_MANAGED_CLI_ROOT` to a persistent absolute directory to enable the daily CLI updater on platform processes that execute runs (`worker` or `all`). By default it checks Claude Code, CodeBuddy, and Codex. Set `AGENTFLOW_MANAGED_CLIS` to the full comma-separated list you want to update, for example `claude-code,codebuddy,codex,pi`. The additional provider IDs are `agy`, `cursor`, `dsh`, `kimi`, `opencode`, and `pi`. The updater ignores empty entries, including trailing commas. A list with no names uses the default, and any unknown ID rejects the update. This list applies to scheduled checks, the bulk CLI update command, and managed CLI updates on Runners. Existing installations and rollback remain available. Set the same list on API and worker processes that share a managed root. The API uses the list when resolving CodeBuddy and workers claim the daily check once per root.
 
+Managed updates for npm-based CLIs such as OpenCode require Node.js 22 or newer and npm. The updater uses the first `node` and `npm` on its `PATH`. If a preinstalled CLI runs but a managed update fails, check `node --version` and `npm --version` using the same `PATH` as the worker or Runner service.
+
+For first use of OpenCode in a LOOP with the published Docker image, LoopForge checks the container and shared installation first. If neither has OpenCode and the host lacks npm, Node.js, or the Node.js module input option, LoopForge uses the container's installer. This requires npm and registry access inside the container. The installation lasts for that container's lifetime. A host registry error or a canceled request does not start another download inside Docker.
+
 The updater checks upstream metadata daily and downloads an eligible release when needed. It verifies npm package integrity using Subresource Integrity (SRI) before running npm lifecycle scripts. Antigravity archives are checked against the official manifest's SHA512. The official Cursor installer supplies a versioned URL without a content checksum. Cursor download integrity relies on TLS and a matching strong ETag, an opaque identifier from the archive server. [Cursor install script](https://cursor.com/install)
 
 Workers need access to the sources for the selected CLIs and can configure `HTTPS_PROXY` when needed. The updater reports download failures per provider.
@@ -62,6 +66,8 @@ MIRROR=ghcr.nju.edu.cn ./start.sh # force that host instead of the speed test
 ./start.sh dev                    # build this checkout instead (compose.dev.yaml)
 ./start.sh release                # switch a source build back to the published image
 ```
+
+Images built from this Dockerfile include `/usr/bin/tini`. When the Linux platform server starts as PID 1, it runs under `tini` to reap orphaned Git and CLI processes. An existing container init takes precedence. Upgrading only `/app/bin/agentflow` in an old image without `tini` preserves the old behavior. Upgrade the full platform image to get the reaper.
 
 The installer checks Docker, Compose, Python 3 and curl. It offers to install missing Python/curl packages using apt, dnf or yum on Linux (Homebrew on macOS), Docker using its official installer, and the missing Linux x86_64/arm64 Compose plugin using the pinned official release with SHA-256 verification. A plugin is installed for the active Docker user, or system-wide when Docker requires sudo. macOS Compose comes from Docker Desktop. Set `LOOPFORGE_YES=1` to accept installation prompts; internet access and package-manager/administrator permissions are still required. The installer generates `.env` with unique secrets, pulls and starts the containers, installs the observability columns and applies `migrations/seed/*.sql`. It is safe to re-run. Set `AGENTFLOW_HTTP_PORT` or `LOOPFORGE_MYSQL_PORT` in the environment before the first run (or edit `.env` later) when the default ports are taken.
 
@@ -134,9 +140,11 @@ For a private registry, mirror the matching platform, MySQL and browser images a
 
 ### Runner checkpoint storage
 
-Upgrade all API and worker instances before rolling out Runner 0.13.9. A run pinned to a compatible Runner stores its compressed workspace in `.loopforge-checkpoints` under the Runner's original workspace root. By default this is `~/.agentflow-runner/workspace/.loopforge-checkpoints`. Changing the workspace location for new runs leaves this location unchanged. Keep it on a persistent, private filesystem that supports file locks and hard links.
+Upgrade all API and worker instances before rolling out Runner builds that support local checkpoints (0.13.9 or later). A run pinned to a compatible Runner stores its compressed workspace in `.loopforge-checkpoints` under the Runner's original workspace root. By default this is `~/.agentflow-runner/workspace/.loopforge-checkpoints`. Changing the workspace location for new runs leaves this location unchanged. Keep it on a persistent, private filesystem that supports file locks and hard links.
 
 The platform keeps the machine binding, archive key, byte count, SHA-256 and save status. It can restore the files only through the original Runner. Back up its identity, workspace bindings and checkpoint directory together with MySQL while writers are paused. An offline, missing or damaged Runner can prevent recovery. Reinstalling a Runner under the same display name does not restore its identity.
+
+If the checkout of a completed or cancelled LOOP disappears before cleanup, the platform checks with the Runner that the workspace root is missing. It can reuse the previous checkpoint only after verifying the saved archive. Recovery is limited to the files in that checkpoint. A missing or unreadable archive blocks cleanup. Keep the original Runner and its storage available while resolving the error.
 
 | Setting | Where to set it | Default | Effect |
 | --- | --- | --- | --- |
@@ -154,6 +162,10 @@ The checkpoint limit applies to the whole workspace root across rebindings. Only
 Before retiring a Runner or reverting the platform, set its limit to 0, restart the compatible Runner, restore each required workspace and let it save again. Check for remaining references with `SELECT run_id, archive_bytes FROM run_workspace_checkpoints WHERE archive_id LIKE 'rc1%'`. A setting change alone does not convert idle history. Wait for garbage collection before uninstalling. Leave the compatible Runner and platform in place while any required local-only references remain.
 
 Uninstall checks both the installation tree and the configured custom workspace. If the platform cannot confirm deregistration, the script keeps the Runner identity, binaries and configuration. Verify the canonical platform address and connectivity, restart the service if needed and retry. The script does not forward the session token through redirects.
+
+On a shared host, use a separate workspace root and installation directory for each Runner. Uninstall checks the executable and state path before stopping a foreground Runner. It keeps executables in use by another detected Runner. Upgrade and uninstall use the saved helper path to find a custom install directory. If an older installation cannot identify its directory, pass the original `--bin-dir` explicitly.
+
+Uninstall removes this installation’s identity, configuration and checkout bindings. It leaves nonempty workspaces and other files in place, including another Runner’s state under the same home directory. Docker cleanup requires a matching `/workspace` mount and a saved binding for that checkout. An empty binding identifies the startup directory only if the Runner has no saved root changes. Uninstall removes temporary images only for matched containers. Before reclaiming remaining disk space, verify ownership of the retained files, legacy containers and images and back up any work you still need.
 
 ### Reusing checkout and image preparation
 
@@ -200,7 +212,7 @@ Use a project-specific name for any credential that would otherwise share a vari
 
 The platform exposes a built-in default sandbox (`generic-docker`, built from its own Dockerfile) even when the catalog SQL has not been installed. It is an in-memory fallback and does not insert database rows. An existing saved `generic-docker` profile takes priority, including its configured driver and environment. The default cannot be deleted; edit its configuration or create another profile to change how tasks run. LOOPs that do not choose a sandbox run in it. The full installer still imports starter LOOPs and the welcome project; the seeded `generic-docker` Dockerfile matches the platform image, so Compose sandboxes reuse `AGENTFLOW_ISOLATED_IMAGE` instead of building. Without the catalog SQL, the first run builds the built-in Dockerfile once.
 
-`native` sandboxes use the execution machine's toolchains and the configured environment variables. For native LOOP checkouts, the host refreshes a private per-repository cache using the checkout's Git credentials and copies objects into each working tree. Docker sandboxes clone directly from the remote. The Compose platform image has no bwrap, so run native work on Runners or a natively installed platform. See [conversation workspaces](conversation-workspaces.md#仓库缓存). Migration `041_native_sandbox_inline_assets.sql` converts local profiles to native, preserves ordinary environment variables, and moves LOOPs relying on the old default to `generic-docker`.
+`native` sandboxes use the execution machine's toolchains and the configured environment variables. By default they can write only to the run workspace, temporary directories and the conversation HOME. A sandbox's `nativeWritablePaths` opens extra absolute directories on the execution machine, such as a shared build cache; the platform checks only that each path is absolute, and a Linux directory must already exist or bwrap fails to start. Older Runners ignore the field, so upgrade them when writes to those directories fail. For native LOOP checkouts, the host refreshes a private per-repository cache using the checkout's Git credentials and copies objects into each working tree. Docker sandboxes clone directly from the remote. The Compose platform image has no bwrap, so run native work on Runners or a natively installed platform. See [conversation workspaces](conversation-workspaces.md#仓库缓存). Migration `041_native_sandbox_inline_assets.sql` converts local profiles to native, preserves ordinary environment variables, and moves LOOPs relying on the old default to `generic-docker`.
 
 For native services running as an ordinary host user, default/root Docker images run with that service user's UID/GID so private workspaces remain accessible without relaxing their permissions or adding capabilities. On macOS, LoopForge adds a read-only passwd entry when the image lacks an account for the mapped UID. Images that explicitly select a non-root user retain that identity. Operators must arrange compatible bind-mount ownership for those images.
 
@@ -285,6 +297,12 @@ Runner conversation workspace preparation follows the conversation request's lif
 | `AGENTFLOW_DOCKER_BUILD_TIMEOUT` | off | Whole `docker build`. |
 
 A clone that is stopped this way is not retried, since a retry would wait on the same network. When the execution host reaches GitHub or Debian mirrors slowly, point git at a proxy (`git config --global http.proxy`) and use a nearby package mirror in the Dockerfile rather than raising these limits.
+
+### Managed Git pushes
+
+Set `AGENTFLOW_GIT_NETWORK_TIMEOUT` on the platform or Runner process to bound each managed push. The default is `2m`. A shorter caller deadline wins. Missing, invalid, zero and negative durations use the default. Work-branch and shared-branch pushes can make up to three attempts on temporary network failures. All attempts and their backoff share one deadline. The limit applies to platform-managed Git commands. Commands launched directly from an agent shell keep their own settings.
+
+The checkout's Git metadata directory keeps `agentflow-push.json` for the latest push, with timing, classification, available exit information and up to 2 KiB of redacted output per attempt. The report is best effort and stays outside the working tree.
 
 ### Self-hosted Git repositories over HTTPS
 
@@ -379,6 +397,14 @@ In **Execution machines → Connect a new machine**, enter an absolute workspace
 
 With Runner 0.13.3 or later, open **Workspace root** on a connected personal machine's card to change the default for new LOOP and conversation workspaces. The Runner checks that it can write there and saves the setting locally. The saved setting takes effect when the next workspace is allocated and survives restarts. Existing workspaces keep their assigned paths for execution, editing, and snapshot restoration. Both Native and Docker workspaces use these settings. The Native workspace IDE shows the execution machine and lets its owner copy the host path while the workspace is available.
 
+On macOS the native Agent browser uses a temporary Chromium profile for each
+run. It starts with the automation keychain setting (`--use-mock-keychain`)
+so a headless Runner can navigate without a login keychain prompt. Tabs in
+that run share site data. Treat the profile as temporary, keep its directory
+private and avoid saving passwords in it. The setting only applies to the
+browser process that LoopForge starts for the run. Update the macOS Runner
+and start a new run to pick up the change.
+
 SOP deliverables support up to 20 MiB per file. Runner 0.13.0 and later transfer
 declared files separately from the task completion report, so several files
 can be handed off together. Installations with automatic Runner updates
@@ -445,6 +471,12 @@ SQL file in the deployment's database upgrade step before starting the new binar
 If the Compose migration fails, review `docker compose --profile platform logs
 artifact-migration`, resolve the database error and rerun the upgrade.
 
+### Runner task lease index
+
+Fresh databases use `idx_runner_tasks_lease (status, lease_until)` so active-task lookups can skip finished history. On an existing deployment, check `SHOW INDEX FROM runner_tasks WHERE Key_name = 'idx_runner_tasks_lease'`. Startup preserves an existing index with that name.
+
+If `lease_until` is first, review [061_runner_task_lease_index.sql](../migrations/061_runner_task_lease_index.sql) for MySQL 8 / InnoDB. Back up the database, check available disk space and run it during a quiet period. The script rebuilds only the original two-column index and requires online DDL. Check the order with `SHOW INDEX` afterwards. A code rollback can keep the corrected index.
+
 ### Optional workspace sweep indexes
 
 For **MySQL 8 / InnoDB** installations where most runs have been reclaimed, review [060_workspace_sweep_indexes.sql](../migrations/060_workspace_sweep_indexes.sql) if the background sweeps still examine many rows. The indexes allow separate lookups for workspaces on disk, live restore leases and runs still holding admission. They are optional and are never installed on startup. Existing indexes with a matching leading column can already serve these lookups. Check the query plan and how many rows actually match before adding each index. A site with few historical runs may see no benefit.
@@ -454,8 +486,8 @@ Allow space for the indexes, temporary files and replicated changes. Each index 
 ### Upgrading from v0.4.6 to v0.4.7
 
 1. Pause dispatch, drain in-flight work and stop other processes writing to the same database. Back up the database, data directory and `.env`. Check free space and test that the backup restores.
-2. Inspect [Runner event storage](#large-runner-events) before resuming high-volume output. If the existing `runner_task_events.data` type is `TEXT`, schedule migration 058 in a maintenance window for events above 65,535 bytes. The [workspace indexes](#optional-workspace-sweep-indexes) in 060 are optional. Neither script is required to start the platform. Retain your existing [binary log policy](#mysql-binary-log-retention) until you have checked recovery and replication needs.
-3. Once the images are published, check out `v0.4.7`. Review any `LOOPFORGE_IMAGE` and `AGENTFLOW_BROWSER_IMAGE` overrides, then run `./start.sh pull`. Check `/api/health?ready=1`. Update [connected execution machines](conversation-native-cli.md) to Runner 0.13.9. Older Runners can still connect but do not include the new checkout and event delivery fixes.
+2. Inspect [Runner event storage](#large-runner-events) before resuming high-volume output. If the existing `runner_task_events.data` type is `TEXT`, schedule migration 058 in a maintenance window for events above 65,535 bytes. The [workspace indexes](#optional-workspace-sweep-indexes) in 060 are optional. Also check the [Runner task lease index](#runner-task-lease-index) for optional migration 061. These scripts are not required to start the platform. Retain your existing [binary log policy](#mysql-binary-log-retention) until you have checked recovery and replication needs.
+3. Once the images are published, check out `v0.4.7`. Review any `LOOPFORGE_IMAGE` and `AGENTFLOW_BROWSER_IMAGE` overrides, then run `./start.sh pull`. Check `/api/health?ready=1`. Update [connected execution machines](conversation-native-cli.md) to the Runner build supplied by this release (0.13.10). The update check compares binary hashes, so check even if a development build already reports the same version. Older Runners can still connect. Start a fresh run on a Mac to verify the native Agent browser after the update.
 4. Check a previous conversation, a restored workspace and a small LOOP through completion before resuming dispatch. If a client requires full payloads for large tasks, see the [Runner task list](api/orchestration.md) and opt in with `?includePayload=true`.
 5. Before rolling back, complete the [Runner checkpoint migration](#runner-checkpoint-storage). Drain work again, restore the previous checkout, image overrides and Runner binaries, then run `./start.sh pull` and repeat the checks. Keep any widened event column. Narrowing it could truncate new events. Restore a backup only as a coordinated recovery procedure.
 

@@ -256,19 +256,29 @@ func (e *Engine) requeueIntegrationConflict(id, targetBranch string, files []str
 	resetDependentRepairs(r.WorkflowSnapshot, r, reset)
 	from := r.Nodes[target].RoutedReworkFrom
 	if r.Nodes[target].Status == "skipped" {
+		from = ""
+		var reason error
 		for i := len(r.WorkflowSnapshot.Nodes) - 1; i >= 0; i-- {
 			gate := r.WorkflowSnapshot.Nodes[i]
 			if strings.TrimSpace(gate.RejectTo) != target {
 				continue
 			}
+			if gateRun := r.Nodes[gate.ID]; gateRun == nil || gateRun.Status != "succeeded" {
+				continue
+			}
 			if err := checkRoutedRework(r.WorkflowSnapshot, r, gate.ID, target); err != nil {
-				return err
+				reason = err
+				continue
 			}
 			from = gate.ID
+			reason = nil
 			break
 		}
 		if from == "" {
-			return fmt.Errorf("integration repair target %s was skipped and has no configured rejectTo", target)
+			if reason != nil {
+				return reason
+			}
+			return fmt.Errorf("integration repair target %s was skipped and has no executed rejectTo gate", target)
 		}
 	}
 	targetBranch = strings.TrimSpace(targetBranch)

@@ -427,11 +427,13 @@ function highlightJSON(src){
 function renderMarkdown(md, options={}){
   if(!md)return '';
   const text=String(md).replace(/\r\n/g, '\n').replace(/\r/g, '\n');
-  const inline=text=>parseInlineMarkdown(text,options.images);
+  const inline=text=>parseInlineMarkdown(text,options.images,options.resolveLink);
   const copyButton=options.copyCode===false?'':'<button type="button" class="md-code-copy">复制</button>';
   const lines=text.split('\n');
   const out=[];
-  let inCode=false, codeLang='', codeLines=[];
+  const fencePattern=options.extendedCodeBlocks?/^ {0,3}(`{3,}|~{3,})(.*)$/:/^\s*(```)(.*)$/;
+  const indent=/^(?: {4}|\t)/;
+  let codeFence='', codeLang='', codeLines=[];
   let inList=false, listType='', listItems=[];
   let inTable=false, tableRows=[];
 
@@ -459,23 +461,32 @@ function renderMarkdown(md, options={}){
   for(let i=0;i<lines.length;i++){
     const line=lines[i];
 
-    if(line.trim().startsWith('```')){
-      if(inCode){
+    const fence=line.match(fencePattern);
+    if(fence&&(!codeFence||!options.extendedCodeBlocks||(fence[1].startsWith(codeFence)&&!fence[2].trim()))){
+      if(codeFence){
         const rawCode=codeLines.join('\n');
         const highlighted=highlightCode(rawCode, codeLang);
         out.push(`<div class="md-code-block" data-lang="${escapeHTML((codeLang||'').toLowerCase())}"><div class="md-code-header"><span class="md-code-lang">${escapeHTML(codeLang||'TEXT')}</span>${copyButton}</div><pre><code>${highlighted}</code></pre></div>`);
-        inCode=false;codeLang='';codeLines=[];
+        codeFence='';codeLang='';codeLines=[];
       } else {
         flushList();
         flushTable();
-        inCode=true;
-        codeLang=line.trim().slice(3).trim();
+        codeFence=fence[1];
+        codeLang=fence[2].trim();
         codeLines=[];
       }
       continue;
     }
-    if(inCode){
+    if(codeFence){
       codeLines.push(line);
+      continue;
+    }
+    if(options.extendedCodeBlocks&&indent.test(line)){
+      flushList();
+      flushTable();
+      const block=[line.replace(indent,'')];
+      while(i+1<lines.length&&indent.test(lines[i+1]))block.push(lines[++i].replace(indent,''));
+      out.push(`<pre><code>${escapeHTML(block.join('\n'))}</code></pre>`);
       continue;
     }
 
@@ -578,7 +589,7 @@ function renderMarkdown(md, options={}){
 
   flushList();
   flushTable();
-  if(inCode){
+  if(codeFence){
     const rawCode=codeLines.join('\n');
     out.push(`<div class="md-code-block" data-lang="${escapeHTML((codeLang||'').toLowerCase())}"><pre><code>${highlightCode(rawCode, codeLang)}</code></pre></div>`);
   }
@@ -589,37 +600,50 @@ function renderRequirementMarkdown(text){
   return renderMarkdown(text,{images:true,copyCode:false});
 }
 
-function parseInlineMarkdown(text, allowImages=false){
+function parseInlineMarkdown(text, allowImages=false, resolveLink){
   if(allowImages){
     const parts=[];
     let offset=0;
     for(const match of text.matchAll(/`[^`]+`|!\[([^\]]*)\]\(([^()\s]+)\)/g)){
       const [,alt,src]=match;
       if(!src)continue;
-      parts.push(parseInlineMarkdown(text.slice(offset,match.index)));
+      parts.push(parseInlineMarkdown(text.slice(offset,match.index),false,resolveLink));
       const url=safeURL(src);
       if(url==='#')parts.push(escapeHTML(match[0]));
       else if(new URL(url).origin===location.origin)parts.push(`<img src="${escapeHTML(url)}" alt="${escapeHTML(alt)}" loading="lazy">`);
       else parts.push(`<a href="${escapeHTML(url)}" target="_blank" rel="noopener noreferrer">${escapeHTML(alt||src)}</a>`);
       offset=match.index+match[0].length;
     }
-    if(parts.length)return parts.join('')+parseInlineMarkdown(text.slice(offset));
+    if(parts.length)return parts.join('')+parseInlineMarkdown(text.slice(offset),false,resolveLink);
   }
   // Inline code is literal: hold each span aside so emphasis syntax inside it
   // (snake_case identifiers such as `todo_id`) is not rewritten.
-  const codeSpans=[];
-  let s=escapeHTML(text).replace(/`([^`]+)`/g,(match,code)=>{codeSpans.push(code);return `\u0000${codeSpans.length-1}\u0000`});
+  const literals=[];
+  let s=escapeHTML(text).replace(/`([^`]+)`|\u0000/g,(match,code)=>{
+    // A literal delimiter must never be mistaken for one of our spans.
+    literals.push(code===undefined?match:`<code>${code}</code>`);
+    return `\u0000${literals.length-1}\u0000`;
+  });
+  // Resolve destinations before emphasis can turn a filename such as
+  // _guide_ into markup. Leave the labels in place for inline formatting.
+  const linkPattern=/\[([^\]]+)\]\(([^)]+)\)/g, targets=[];
+  if(resolveLink)s=s.replace(linkPattern,(match,label,url,offset,source)=>{
+    targets.push(source[offset-1]==='!'?url.trim():resolveLink(url.trim()));
+    return `[${label}](${targets.length-1})`;
+  });
   s=s.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
   // Emphasis underscores must sit on word boundaries; intraword `_` is literal.
   s=s.replace(/(^|[^A-Za-z0-9_])__([^_\n]+?)__(?![\w])/g, '$1<strong>$2</strong>');
   s=s.replace(/\*([^*]+)\*/g, '<em>$1</em>');
   s=s.replace(/(^|[^A-Za-z0-9_])_([^_\n]+?)_(?![\w])/g, '$1<em>$2</em>');
   s=s.replace(/~~([^~]+)~~/g, '<del>$1</del>');
-  s=s.replace(/\[([^\]]+)\]\(([^)]+)\)/g, (match, label, url)=>{
-    const cleanUrl=safeURL(url.trim());
+  s=s.replace(linkPattern, (match, label, url)=>{
+    const target=resolveLink?targets[Number(url)]:url.trim();
+    if(target===null)return `<span>${label}（${lfT('附件未归档或无法唯一匹配','Attachment not archived or ambiguous')}）</span>`;
+    const cleanUrl=safeURL(target);
     return `<a href="${escapeHTML(cleanUrl)}" target="_blank" rel="noopener noreferrer">${label}</a>`;
   });
-  return s.replace(/\u0000(\d+)\u0000/g,(match,i)=>`<code>${codeSpans[Number(i)]}</code>`);
+  return s.replace(/\u0000(\d+)\u0000/g,(match,i)=>literals[Number(i)]);
 }
 
 function isHTMLArtifact(artifact, content){
@@ -1027,6 +1051,12 @@ function shouldAutoSSORedirect({isGuest, hostname, bypassAutoAuth, authErr, logi
   return !!(isGuest && isOAHost(hostname) && !bypassAutoAuth && !authErr && loginUrl && !accountDisabled);
 }
 
+function passwordLoginURL({loginUrl, accountDisabled}){
+  if(accountDisabled)return '/login.html?reason=disabled';
+  // Keep the server's local return link intact. The login page validates its destination.
+  return typeof loginUrl==='string'&&loginUrl.startsWith('/login.html?return=') ? loginUrl : '/login.html';
+}
+
 async function boot(){
   state.data = {runs:[],issues:[],tasks:[],workflowMetrics:[],syncLogs:[],agents:[],workflows:[],projects:[],repositories:[],users:[],rules:[],skills:[],mcpServers:[],executors:[],sandboxes:[]};
   bind(); renderProjectSwitcher(); updateApprovalBadge();
@@ -1092,8 +1122,7 @@ async function boot(){
       return;
     }
   }
-  if(isGuest&&state.accountDisabled){location.replace('/login.html?reason=disabled');return}
-  if(isGuest&&state.authRequired){location.replace('/login.html');return}
+  if(isGuest&&(state.accountDisabled||state.authRequired)){location.replace(passwordLoginURL(state));return}
   renderUserBadge();
 
   // Home opens the chatbot while the rest of the shell catalog is still loading.

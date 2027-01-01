@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"agentflow/internal/domain"
@@ -213,24 +214,26 @@ func (s *openCodeGateSandbox) Exec(ctx context.Context, command CommandSpec, emi
 }
 
 func TestOpenCodeGateReclaimKeepsCompletedStepUsage(t *testing.T) {
-	t.Setenv("AGENTFLOW_GATE_SUBMIT_GRACE", "100ms")
-	t.Setenv(AgentTimeoutEnv, "0")
-	ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
-	defer cancel()
-	sb := &openCodeGateSandbox{gateExitSandbox{root: t.TempDir(), exit: domain.RunnerDockerExitConfirmed}}
-	ex := domain.ExecutorDefinition{Kind: AgentCLIOpenCode, Binary: "opencode", Protocol: "stream-json"}
-	var events []domain.TelemetryEvent
-	agent := domain.AgentDefinition{ID: "planner", Name: "Plan"}
-	options := InvocationOptions{GateResultPath: "gate.json", DisableBrowser: true}
-	result, err := NewExecutorRunner().Run(ctx, sb, "test", ex, agent, domain.AgentAssetBundle{}, "plan", options, func(ev domain.TelemetryEvent) {
-		events = append(events, ev)
+	synctest.Test(t, func(t *testing.T) {
+		t.Setenv("AGENTFLOW_GATE_SUBMIT_GRACE", "100ms")
+		t.Setenv(AgentTimeoutEnv, "0")
+		ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
+		defer cancel()
+		sb := &openCodeGateSandbox{gateExitSandbox{root: t.TempDir(), exit: domain.RunnerDockerExitConfirmed}}
+		ex := domain.ExecutorDefinition{Kind: AgentCLIOpenCode, Binary: "opencode", Protocol: "stream-json"}
+		var events []domain.TelemetryEvent
+		agent := domain.AgentDefinition{ID: "planner", Name: "Plan"}
+		options := InvocationOptions{GateResultPath: "gate.json", DisableBrowser: true}
+		result, err := NewExecutorRunner().Run(ctx, sb, "test", ex, agent, domain.AgentAssetBundle{}, "plan", options, func(ev domain.TelemetryEvent) {
+			events = append(events, ev)
+		})
+		if err != nil || result != "plan ready" || countTelemetryEvents(events, AgentGateReclaimedEvent) != 1 {
+			t.Fatalf("gate result=%q, err=%v", result, err)
+		}
+		if countTelemetryEvents(events, "usage.update") != 1 || countTelemetryEvents(events, "usage.final") != 0 {
+			t.Fatal("expected partial usage on gate reclamation")
+		}
 	})
-	if err != nil || result != "plan ready" || countTelemetryEvents(events, AgentGateReclaimedEvent) != 1 {
-		t.Fatalf("gate result=%q, err=%v", result, err)
-	}
-	if countTelemetryEvents(events, "usage.update") != 1 || countTelemetryEvents(events, "usage.final") != 0 {
-		t.Fatal("expected partial usage on gate reclamation")
-	}
 }
 
 func TestOpenCodeStepFinishUnknownContinuesUntilStop(t *testing.T) {
@@ -374,4 +377,63 @@ func TestOpenCodeStepFinishStopAndObserverPaths(t *testing.T) {
 			t.Fatalf("unexpected Finalize event: %+v", last)
 		}
 	})
+}
+
+func TestOpenCodeWorkspacePluginSetup(t *testing.T) {
+	cred := ProviderCredential{APIKey: "test", BaseURL: "https://example.test"}
+	cmd := CommandSpec{Provider: AgentCLIOpenCode, AgentCLI: AgentCLIOptions{Model: "m"}, PrivateHome: true, PrivateHomeKey: AgentCLIPrivateHomeKey(AgentCLIOpenCode, "qa"), Argv: []string{"opencode", "run", "hello"}, CredentialBindings: []CredentialBinding{BindAgentCLI}}
+	for _, mode := range []string{"local", "runner"} {
+		t.Run(mode, func(t *testing.T) {
+			w := t.TempDir()
+			home := WorkspaceAgentCLIHome(w, PrivateHomeName(cmd))
+			sb := &localSandbox{workspace: w, environment: map[string]string{}}
+			for range 2 {
+				var err error
+				if mode == "local" {
+					_, err = bindCommand(t.Context(), sb, w, cmd, RunCredentials{AgentCLI: map[string]ProviderCredential{AgentCLIOpenCode: cred}})
+				} else {
+					_, _, err = BindAgentCLICommand(sb, w, cmd, cred, cmd.Argv)
+				}
+				if err != nil {
+					t.Fatal(err)
+				}
+				if st, err := os.Stat(filepath.Join(home.Path(), openCodePluginNodeModules)); err != nil || !st.IsDir() {
+					t.Fatalf("missing prepared plugin directory: %v", err)
+				}
+				for _, entry := range openCodePluginDependencyFiles {
+					data, err := os.ReadFile(filepath.Join(home.Path(), entry.rel))
+					if err != nil || string(data) != entry.data {
+						t.Fatalf("%s: %s, %v", entry.rel, data, err)
+					}
+				}
+			}
+		})
+	}
+	for _, existing := range []string{"host", "plugins", "plugin", "package.json", "package-lock.json", "node_modules", "opencode.jsonc"} {
+		t.Run(existing, func(t *testing.T) {
+			home := WorkspaceAgentCLIHome(t.TempDir(), "agent")
+			if existing == "host" {
+				home = HostAgentCLIHome(t.TempDir())
+			} else {
+				path := filepath.Join(home.Path(), ".config", "opencode", existing)
+				if strings.Contains(existing, ".") {
+					if err := writeAgentCLIFile(home, filepath.Join(".config", "opencode", existing), []byte("{}")); err != nil {
+						t.Fatal(err)
+					}
+				} else if err := os.MkdirAll(path, 0700); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if _, _, err := ApplyAgentCLICredential(AgentCLIOpenCode, cred, cmd.AgentCLI, home, home.Path(), cmd.Argv); err != nil {
+				t.Fatal(err)
+			}
+			entries, err := os.ReadDir(filepath.Join(home.Path(), ".config", "opencode"))
+			if existing == "host" && os.IsNotExist(err) {
+				return
+			}
+			if err != nil || len(entries) != 1 || entries[0].Name() != existing {
+				t.Fatalf("unexpected config changes: %v, %v", entries, err)
+			}
+		})
+	}
 }

@@ -1,16 +1,18 @@
 package engine
 
 import (
-	"agentflow/internal/domain"
-	"agentflow/internal/repo"
 	"context"
 	"errors"
 	"fmt"
 	"log"
+	"maps"
 	"os"
 	"slices"
 	"strings"
 	"time"
+
+	"agentflow/internal/domain"
+	"agentflow/internal/repo"
 )
 
 func (e *Engine) updateRun(id string, mutate func(*domain.Run)) {
@@ -44,21 +46,65 @@ func (e *Engine) updateRunAt(id string, settling bool, mutate func(*domain.Run))
 // rejected the write, that error. A skipped update (missing run or a lease
 // held elsewhere) is not an error.
 func (e *Engine) updateRunAtErr(id string, settling bool, mutate func(*domain.Run)) (bool, error) {
-	return e.updateRunAfterCheck(id, settling, nil, mutate)
+	return e.updateRunAfterCheck(id, runUpdateOptions{settling: settling}, nil, mutate)
+}
+
+type runUpdateOptions struct {
+	flushOnly  bool
+	settling   bool
+	sopOutcome bool
+}
+
+func sopParentCancelled(r *domain.Run) bool {
+	return r.CancelRequested || r.Status == "cancelled"
+}
+
+func (e *Engine) updateNodeOutcome(id string, node domain.WorkflowNode, mutate func(*domain.Run)) error {
+	_, err := e.updateRunAfterCheck(id, runUpdateOptions{sopOutcome: node.Type == "sop"}, nil, mutate)
+	return err
 }
 
 // updateRunAfterCheck also allows a caller to handle a snapshot with a
 // guarded header update before taking observations or writing the full run.
-func (e *Engine) updateRunAfterCheck(id string, settling bool, check func(domain.Run) (handled, updated bool, err error), mutate func(*domain.Run)) (bool, error) {
-	e.stateMu.Lock()
-	defer e.stateMu.Unlock()
-	r, ok := e.repo.RunProgress(id)
-	if !ok {
-		_ = e.takePendingObservations(id)
+func (e *Engine) updateRunAfterCheck(id string, opts runUpdateOptions, check func(domain.Run) (handled, updated bool, err error), mutate func(*domain.Run)) (bool, error) {
+	// Serialize the read/modify/write for one run. Control operations still
+	// exclude all writers, but a slow write need not stall independent runs.
+	unlock := e.stateWrites.lock(id)
+	defer unlock()
+	e.stateMu.RLock()
+	defer e.stateMu.RUnlock()
+	var r domain.Run
+	var ok bool
+	var pending []pendingObservation
+	if opts.flushOnly {
+		// Freeze the batch before selecting its nodes. Later arrivals may
+		// address different nodes and must stay queued for the next read.
+		pending = e.takePendingObservations(id)
+		if len(pending) == 0 {
+			return true, nil
+		}
+		nodes := make(map[string]struct{})
+		for _, item := range pending {
+			nodes[item.nodeID] = struct{}{}
+		}
+		var err error
+		r, err = e.repo.RunObservationState(id, slices.Collect(maps.Keys(nodes)))
+		if err != nil {
+			e.restoreObservations(pending)
+			return false, err
+		}
+		ok = r.ID != ""
+	} else {
+		r, ok = e.repo.RunProgress(id)
+	}
+	if !ok || (isLiveStatus(r.Status) && r.OwnerInstanceID != "" && !e.ownsRun(r) && !opts.settling) {
+		if !opts.flushOnly {
+			_ = e.takePendingObservations(id)
+		}
 		return false, nil
 	}
-	if isLiveStatus(r.Status) && r.OwnerInstanceID != "" && !e.ownsRun(r) && !settling {
-		_ = e.takePendingObservations(id)
+	// Keep the running node and its child for normal cancellation settlement.
+	if opts.sopOutcome && sopParentCancelled(&r) {
 		return false, nil
 	}
 	if check != nil {
@@ -69,7 +115,9 @@ func (e *Engine) updateRunAfterCheck(id string, settling bool, check func(domain
 			return updated, err
 		}
 	}
-	pending := e.takePendingObservations(id)
+	if !opts.flushOnly {
+		pending = e.takePendingObservations(id)
+	}
 	pending = slices.DeleteFunc(pending, func(p pendingObservation) bool { return p.stale(r) })
 	if mutate == nil && len(pending) == 0 {
 		return true, nil
@@ -83,22 +131,20 @@ func (e *Engine) updateRunAfterCheck(id string, settling bool, check func(domain
 		mutate(&r)
 	}
 	var err error
-	if settling {
+	switch {
+	case opts.settling || opts.flushOnly:
+		// A partial observation snapshot must not overwrite a newer decision.
 		err = e.repo.PutRunSettlement(r)
-	} else {
+	case opts.sopOutcome:
+		err = e.repo.PutRunSOPOutcome(r)
+	default:
 		err = e.repo.PutRun(r)
 	}
 	if err != nil {
 		stale := errors.Is(err, repo.ErrRunDecisionStale)
 		code := runWriteLockErrorCode(err)
 		if len(pending) > 0 && (stale || code == mysqlLockWaitTimeout || code == mysqlDeadlock) {
-			// Restore the rolled-back observations ahead of newer observations.
-			e.obsMu.Lock()
-			for _, item := range pending {
-				e.trackObservation(item)
-			}
-			e.obsPending = append(pending, e.obsPending...)
-			e.obsMu.Unlock()
+			e.restoreObservations(pending)
 		}
 		if !stale {
 			log.Printf("put run %s: %v", id, err)

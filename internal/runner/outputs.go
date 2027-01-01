@@ -67,6 +67,10 @@ func writeInputFile(workspace string, input domain.RunnerInputFile) error {
 
 func (d *Daemon) prepareTaskInvocation(ctx context.Context, workspace string, task domain.RunnerTask) error {
 	return prepareInvocationWorkspace(workspace, task.Invocation, func(input domain.RunnerInputFile) error {
+		// Check under the workspace lock, after stale inputs have been removed.
+		if !input.Restore && runtime.ArtifactInputMatches(workspace, input.Path, input.SHA256) {
+			return ctx.Err()
+		}
 		return retryTaskTransfer(ctx, func() error {
 			if input.Restore {
 				_, err := runtime.RestoreMissingWorkspaceArtifact(workspace, input.Path, input.SHA256, func() (io.ReadCloser, error) {

@@ -39,6 +39,10 @@ func (h *assistantHandlers) resolveRoleSubagent(role domain.AgentDefinition, pro
 	if h.engine == nil {
 		return out
 	}
+	// Keep the bindings on out.Role, but skip resolving unused LOOP servers
+	// and reading their uploaded packages for each offered chat role.
+	role.MCPServers = nil
+	role.PlatformMCP = false
 	assets := h.engine.RoleAssets(role, projectID, userID)
 	bound := map[string]bool{}
 	for _, id := range role.Rules {

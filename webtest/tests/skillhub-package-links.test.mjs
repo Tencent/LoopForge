@@ -39,13 +39,15 @@ test('SkillHub package docs link to files inside the package', async (t) => {
   });
   t.after(app.close);
 
-  const rewritten = app.evaluate(`skillhubPackageMarkdown(${JSON.stringify(skillMd)},'SKILL.md')`);
-  assert.match(rewritten, /\(#skillhub-file=references%2Fimplementation\.md\)/);
-  assert.match(rewritten, /\(#skillhub-file=references%2Fdebugging\.md\)/);
-  assert.match(rewritten, /\(<#skillhub-file=scripts%2Fproject_probe\.py>\)/);
-  assert.match(rewritten, /\(#skillhub-file=\)/, 'a link out of the package keeps an empty path');
-  assert.match(rewritten, /\(https:\/\/example\.com\/docs\)/, 'external links are untouched');
-  assert.match(rewritten, /\[代码块里的链接\]\(references\/implementation\.md\)/, 'code blocks are untouched');
+  const rendered = app.document.createElement('div');
+  rendered.innerHTML = app.evaluate(`renderSkillhubPackageMarkdown(${JSON.stringify(skillMd)},'SKILL.md')`);
+  const links = rendered.querySelectorAll('a');
+  assert.equal(links[0].hash, '#skillhub-file=references%2Fimplementation.md');
+  assert.equal(links[1].hash, '#skillhub-file=references%2Fdebugging.md');
+  assert.equal(links[2].hash, '#skillhub-file=scripts%2Fproject_probe.py');
+  assert.equal(links[3].hash, '#skillhub-file=', 'a link out of the package keeps an empty path');
+  assert.equal(links[5].href, 'https://example.com/docs', 'external links are untouched');
+  assert.equal(rendered.querySelector('pre code').textContent, '[代码块里的链接](references/implementation.md)');
   assert.equal(app.evaluate(`skillhubResolvePackagePath('references','../scripts/a.py')`), 'scripts/a.py');
 
   await app.evaluate(`openSkillhubDrawer({slug:'dev-god',namespace:'ake',name:'编程大神.Skill'})`);
@@ -107,4 +109,31 @@ test('an installed SkillHub skill has no 保存修改 and keeps its name and des
   app.evaluate(`state.data.skills.push({id:'own',name:'自建',projectId:'project-1',files:[]});state.selectedAsset='own';renderAssets()`);
   await settle(4);
   assert.ok(app.document.querySelector('[data-asset-save]'));
+});
+
+test('SkillHub previews preserve Markdown examples and resolve links with code labels', async t => {
+  const app = await loadApp();
+  t.after(app.close);
+  const example = '[sample](./docs/a.md)';
+  const md = [
+    `Inline \u00000\u0000 \`${example}\``, '',
+    `    ${example}`, '',
+    '~~~md', example, '~~~', '',
+    '````md', '```', example, '````', '',
+    '[Open `a.md`](./docs/a.md)',
+    '[Read *guide*](./_draft_/a.md)',
+  ].join('\n');
+  const preview = app.document.createElement('div');
+  preview.innerHTML = app.evaluate(`skillhubFilesHTML({
+    errors: {}, files: [{path: 'guides/start.md'}], fileMode: 'preview', filePath: 'guides/start.md',
+    fileData: { path: 'guides/start.md', previewable: true, content: ${JSON.stringify(md)} }
+  })`);
+  const body = preview.querySelector('.skillhub-md');
+  assert.deepEqual([...body.querySelectorAll('code')].map(el => el.textContent),
+    [example, example, example, '```\n' + example, 'a.md']);
+  const links = body.querySelectorAll('a');
+  assert.equal(links.length, 2);
+  assert.equal(links[0].hash, '#skillhub-file=guides%2Fdocs%2Fa.md');
+  assert.equal(links[1].hash, '#skillhub-file=guides%2F_draft_%2Fa.md');
+  assert.equal(links[1].querySelector('em').textContent, 'guide');
 });

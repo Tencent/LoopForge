@@ -1,12 +1,51 @@
 package runtime
 
 import (
-	"agentflow/internal/domain"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
+
+	"agentflow/internal/domain"
 )
+
+func TestArtifactInputMatchesOnlySingleRegularHandoff(t *testing.T) {
+	root := t.TempDir()
+	const rel = ".agentflow/inputs/source/out.md"
+	digest := WorkspaceContentSHA("same")
+	if err := WriteArtifactInput(root, rel, digest, strings.NewReader("same")); err != nil {
+		t.Fatal(err)
+	}
+	if !ArtifactInputMatches(root, rel, digest) {
+		t.Fatal("valid handoff was not recognized")
+	}
+	for _, other := range []string{"", "out.md", ".agentflow/inputs/../inputs/source/out.md"} {
+		if ArtifactInputMatches(root, other, digest) {
+			t.Fatalf("unexpected input path %q", other)
+		}
+	}
+	file := filepath.Join(root, rel)
+	alias := filepath.Join(root, ".agentflow/inputs/alias")
+	if err := os.Symlink("source", alias); err != nil {
+		t.Fatal(err)
+	}
+	if ArtifactInputMatches(root, ".agentflow/inputs/alias/out.md", digest) {
+		t.Fatal("reused input through linked directory")
+	}
+	if err := os.Symlink("out.md", file+".sym"); err != nil {
+		t.Fatal(err)
+	}
+	if ArtifactInputMatches(root, rel+".sym", digest) {
+		t.Fatal("reused linked file")
+	}
+	if err := os.Link(file, file+".other"); err != nil {
+		t.Fatal(err)
+	}
+	if ArtifactInputMatches(root, rel, digest) {
+		t.Fatal("reused multiply linked input")
+	}
+}
 
 func TestRestoreMissingArtifactsPreservesExistingAndRaces(t *testing.T) {
 	root := t.TempDir()

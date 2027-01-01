@@ -554,6 +554,9 @@ func TestGenericTemplatesAndCopiesRunWithoutRepository(t *testing.T) {
 				workflowID := id
 				if clone {
 					copied := requestJSON[domain.WorkflowDefinition](t, h, http.MethodPost, "/api/workflows/"+id+"/clone", map[string]any{"id": "alpha-copy", "name": "Copy", "projectId": "alpha"}, http.StatusCreated)
+					if copied.Edges == nil || len(copied.Edges) != 0 {
+						t.Fatalf("single-step copy edges = %#v, want an empty array", copied.Edges)
+					}
 					workflowID = copied.ID
 				}
 				run := requestJSON[domain.Run](t, h, http.MethodPost, "/api/runs", map[string]any{"workflowId": workflowID, "input": "Run without a repository", "projectId": "alpha"}, http.StatusCreated)
@@ -563,7 +566,9 @@ func TestGenericTemplatesAndCopiesRunWithoutRepository(t *testing.T) {
 				deadline := time.Now().Add(10 * time.Second)
 				for time.Now().Before(deadline) {
 					current, _ := s.Run(run.ID)
-					if current.Status == "succeeded" {
+					// Success is persisted before workspace cleanup. Wait for the
+					// scheduler to release its lease before t.TempDir removes the root.
+					if current.Status == "succeeded" && current.OwnerInstanceID == "" {
 						if len(current.Artifacts) == 0 {
 							t.Fatal("workspace delivery was not archived")
 						}
@@ -574,7 +579,7 @@ func TestGenericTemplatesAndCopiesRunWithoutRepository(t *testing.T) {
 					}
 					time.Sleep(20 * time.Millisecond)
 				}
-				t.Fatal("repository-free delivery did not finish")
+				t.Fatal("repository-free delivery or scheduler cleanup did not finish")
 			})
 		}
 	}

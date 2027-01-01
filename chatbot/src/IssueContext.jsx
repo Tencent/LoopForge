@@ -213,6 +213,12 @@ export default function IssueContext({
                 </button>
               </div>
             ) : null}
+            {!issueUnavailable && issue?.id === chat.issueId && issue?.description ? (
+              <details className="operation-parameters">
+                <summary>{uiText("最新需求说明", "Latest requirement description")}</summary>
+                <pre className="artifact-source" data-i18n-skip="">{issue.description}</pre>
+              </details>
+            ) : null}
             <div className="dialog-search issue-search-box">
               <HarnessIcon name="search" size={16} interactive={false} aria-hidden="true" />
               <input

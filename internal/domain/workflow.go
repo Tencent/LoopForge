@@ -17,6 +17,7 @@ type VerificationGate struct {
 	OnFailure string   `json:"onFailure,omitempty"` // loop, reject, fail, human
 	// ExecutionScope is required for command gates: run or repositories.
 	ExecutionScope string `json:"executionScope,omitempty"`
+	ScriptLanguage string `json:"scriptLanguage,omitempty"` // command gates default to shell
 }
 
 type Position struct {

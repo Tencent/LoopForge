@@ -119,3 +119,36 @@ func TestCloneRepositoryStartsFromRepositoryCache(t *testing.T) {
 		t.Fatal("missing branch cloned")
 	}
 }
+
+func TestExplicitBaseBranchCreatesFromReleaseHead(t *testing.T) {
+	remote := bareRemoteWithBaseline(t)
+	source := t.TempDir()
+	runGitT(t, source, "clone", "-q", remote, ".")
+	runGitT(t, source, "switch", "-c", "release/1.0")
+	runGitT(t, source, "-c", "user.name=Test", "-c", "user.email=test@example.org", "commit", "--allow-empty", "-m", "release only")
+	releaseHead := runGitT(t, source, "rev-parse", "HEAD")
+	runGitT(t, source, "push", "-q", "origin", "release/1.0")
+	runGitT(t, source, "tag", "tag-only")
+	runGitT(t, source, "push", "-q", "origin", "tag-only")
+
+	for _, cached := range []bool{false, true} {
+		workspace := t.TempDir()
+		if cached {
+			runGitT(t, workspace, "clone", "-q", "--single-branch", "-b", "master", remote, ".")
+		}
+		repository := &domain.RunnerRepository{CloneURL: remote, Ref: "release/1.0", WorkBranch: "fix/issue", ExplicitBaseBranch: true, CreateNewWorkBranch: true, ShallowClone: true}
+		if err := checkoutRepositoryForPreparation(context.Background(), workspace, repository, false); err != nil {
+			t.Fatal(err)
+		}
+		if head := runGitT(t, workspace, "rev-parse", "HEAD"); head != releaseHead {
+			t.Fatalf("cached=%t: work branch starts at %s, want %s", cached, head, releaseHead)
+		}
+		if branch := runGitT(t, workspace, "branch", "--show-current"); branch != "fix/issue" {
+			t.Fatalf("cached=%t: work branch = %s", cached, branch)
+		}
+	}
+	repository := &domain.RunnerRepository{CloneURL: remote, Ref: "tag-only", WorkBranch: "fix/issue", ExplicitBaseBranch: true, CreateNewWorkBranch: true}
+	if err := checkoutRepositoryForPreparation(context.Background(), t.TempDir(), repository, false); err == nil || !strings.Contains(err.Error(), "tag-only") {
+		t.Fatalf("a Git tag must not be accepted as a base branch: %v", err)
+	}
+}

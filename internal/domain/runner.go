@@ -202,6 +202,10 @@ const RunnerVersionDockerExit = "0.13.8"
 // RunnerVersionEventBatches delivers burst output in bounded batches.
 const RunnerVersionEventBatches = "0.13.9"
 
+// RunnerVersionExplicitBaseBranch is the first Runner that requires an exact
+// remote branch head for an explicitly selected base, including on resume.
+const RunnerVersionExplicitBaseBranch = "0.13.10"
+
 const (
 	RunnerDockerExitConfirmed   = "confirmed"
 	RunnerDockerExitUnconfirmed = "unconfirmed"
@@ -407,6 +411,11 @@ func (r Runner) SupportsExistingWorkBranch() bool {
 // CreateNewWorkBranch can refuse an existing same-named branch.
 func (r Runner) SupportsCreateNewWorkBranch() bool {
 	return versionAtLeast(r.RunnerVersion, RunnerVersionCreateNewWorkBranch)
+}
+
+// SupportsExplicitBaseBranch excludes daemons that ignore ExplicitBaseBranch.
+func (r Runner) SupportsExplicitBaseBranch() bool {
+	return versionAtLeast(r.RunnerVersion, RunnerVersionExplicitBaseBranch)
 }
 
 // SupportsWorkspacePreparation guards the transient control protocol: older
@@ -852,13 +861,14 @@ type RunnerInvocation struct {
 // GitToken is only set for private remotes and is cleared from the stored
 // payload once the task completes.
 type RunnerRepository struct {
-	RepositoryID string `json:"repositoryId,omitempty"`
-	Name         string `json:"name,omitempty"`
-	CloneURL     string `json:"cloneUrl,omitempty"`
-	Ref          string `json:"ref,omitempty"`
-	WorkBranch   string `json:"workBranch,omitempty"`
-	GitToken     string `json:"gitToken,omitempty"`
-	UseSSH       bool   `json:"useSsh,omitempty"`
+	RepositoryID       string `json:"repositoryId,omitempty"`
+	Name               string `json:"name,omitempty"`
+	CloneURL           string `json:"cloneUrl,omitempty"`
+	Ref                string `json:"ref,omitempty"`
+	ExplicitBaseBranch bool   `json:"explicitBaseBranch,omitempty"`
+	WorkBranch         string `json:"workBranch,omitempty"`
+	GitToken           string `json:"gitToken,omitempty"`
+	UseSSH             bool   `json:"useSsh,omitempty"`
 	// RequireExistingWorkBranch keeps explicit continuation on an existing
 	// remote head. Missing/deleted heads are errors, never branch creation.
 	RequireExistingWorkBranch bool `json:"requireExistingWorkBranch,omitempty"`

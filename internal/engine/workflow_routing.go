@@ -316,7 +316,9 @@ func jsonPointer(value any, pointer string) (any, bool) {
 }
 
 // routedReworkInputs identifies the selected sibling work reviewed by the
-// gate, excluding the repair itself and reviews that will be run again.
+// gate, excluding the repair itself and reviews that will be run again. A
+// repair branch that was activated successfully is also reviewed input for a
+// later repair on the same route.
 func routedReworkInputs(wf domain.WorkflowDefinition, run domain.Run, target string) map[string]bool {
 	nr := run.Nodes[target]
 	if nr == nil || nr.RoutedReworkFrom == "" {
@@ -339,8 +341,12 @@ func routedReworkInputs(wf domain.WorkflowDefinition, run domain.Run, target str
 		if router == nil || router.RouteDecision == nil {
 			continue
 		}
-		if (edge.Condition != nil || nodes[edge.Source].DefaultTarget == edge.Target) && !routeEdgeSelected(router.RouteDecision, edge, i) {
-			continue
+		conditional := edge.Condition != nil || nodes[edge.Source].DefaultTarget == edge.Target
+		if conditional && !routeEdgeSelected(router.RouteDecision, edge, i) {
+			branchTarget := run.Nodes[edge.Target]
+			if branchTarget == nil || branchTarget.RoutedReworkFrom == "" || branchTarget.Status != "succeeded" {
+				continue
+			}
 		}
 		branch := descendants(wf, edge.Target)
 		branch[edge.Target] = true
@@ -354,19 +360,28 @@ func routedReworkInputs(wf domain.WorkflowDefinition, run domain.Run, target str
 }
 
 // A replay invalidates repairs based on the previous development attempt.
+// Resetting one repair can invalidate a later repair that consumes its
+// branch, so iterate to a fixed point.
 func resetDependentRepairs(wf domain.WorkflowDefinition, run domain.Run, reset map[string]bool) {
-	for id, nr := range run.Nodes {
-		if nr == nil || nr.RoutedReworkFrom == "" || reset[id] {
-			continue
-		}
-		for source := range routedReworkInputs(wf, run, id) {
-			if reset[source] {
-				reset[id] = true
-				for child := range descendants(wf, id) {
-					reset[child] = true
-				}
-				break
+	for {
+		changed := false
+		for id, nr := range run.Nodes {
+			if nr == nil || nr.RoutedReworkFrom == "" || reset[id] {
+				continue
 			}
+			for source := range routedReworkInputs(wf, run, id) {
+				if reset[source] {
+					reset[id] = true
+					for child := range descendants(wf, id) {
+						reset[child] = true
+					}
+					changed = true
+					break
+				}
+			}
+		}
+		if !changed {
+			return
 		}
 	}
 }

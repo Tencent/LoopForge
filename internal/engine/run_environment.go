@@ -20,6 +20,7 @@ import (
 // execute concurrently and are counted in activeExecutions.
 type runEnvironment struct {
 	sandbox              runtime.Sandbox
+	nativeOnly           bool
 	nodeMu               sync.Mutex
 	credentials          runtime.RunCredentials
 	credentialsMu        sync.RWMutex
@@ -221,7 +222,18 @@ func (e *Engine) acquireRunEnvironment(ctx context.Context, run domain.Run, prof
 		_ = env.Close(context.Background())
 		return nil, false, err
 	}
+	// Only the original handle has held the sandbox lock from the first
+	// binding. Legacy profiles and reconstructed environments may have had
+	// a Docker owner, even if the current driver is native.
+	env.nativeOnly = first && current.Generation == 1 && env.matchesFrozenNativeSandbox(current)
 	return env, first, nil
+}
+
+func (env *runEnvironment) matchesFrozenNativeSandbox(run domain.Run) bool {
+	frozen := run.WorkflowSnapshot.SandboxSnapshot
+	return frozen != nil && frozen.Profile.Driver == domain.SandboxDriverNative &&
+		frozen.Dockerfile == nil && frozen.Profile.Dockerfile == nil &&
+		frozen.Profile.DockerfileID == "" && runtime.NativeSandboxDriver(env.Driver())
 }
 
 // reclaimOrphanedWorkload makes sure no agent of an earlier owner of this
@@ -338,12 +350,14 @@ func (e *Engine) rebindWorkspaceHere(run domain.Run, lost bool) error {
 
 func (e *Engine) releaseRunEnvironment(runID string, destroy bool) error {
 	if destroy {
-		return e.closeRunEnvironment(runID, e.sandboxes.DestroyRun)
+		return e.closeRunEnvironment(runID, func(*runEnvironment) error {
+			return e.sandboxes.DestroyRun(runID)
+		})
 	}
 	return e.closeRunEnvironment(runID, nil)
 }
 
-func (e *Engine) closeRunEnvironment(runID string, removeWorkspace func(string) error) error {
+func (e *Engine) closeRunEnvironment(runID string, removeWorkspace func(*runEnvironment) error) error {
 	e.runEnvMu.Lock()
 	env := e.runEnvs[runID]
 	delete(e.runEnvs, runID)
@@ -357,7 +371,7 @@ func (e *Engine) closeRunEnvironment(runID string, removeWorkspace func(string) 
 		closeErr = env.Close(context.Background())
 	}
 	if removeWorkspace != nil {
-		if err := removeWorkspace(runID); err != nil {
+		if err := removeWorkspace(env); err != nil {
 			if closeErr != nil {
 				return fmt.Errorf("close run sandbox: %v; destroy workspace: %w", closeErr, err)
 			}

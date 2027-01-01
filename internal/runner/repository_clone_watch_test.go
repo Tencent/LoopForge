@@ -2,9 +2,11 @@ package runner
 
 import (
 	"context"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -88,18 +90,29 @@ func TestRunnerCloneFallsBackWhenDepthIsUnsupported(t *testing.T) {
 
 func TestRunnerRepositoryCacheDoesNotRetryAStoppedTransfer(t *testing.T) {
 	t.Setenv(gitwork.CloneTimeoutEnv, "500ms")
-	calls := filepath.Join(t.TempDir(), "clone-calls")
-	t.Setenv("LOOPFORGE_TEST_CLONE_CALLS", calls)
-	installFakeRunnerClone(t, `    echo clone >>"$LOOPFORGE_TEST_CLONE_CALLS"
-    exec sleep 60`)
-	ctx := gitwork.WithRepositoryCache(context.Background(), t.TempDir())
+	installFakeRunnerClone(t, `    exec sleep 60`)
+	// The shared timeout starts before Git is spawned. Count each dispatch
+	// synchronously, since a busy host can kill the shell before its first
+	// write. Keep the actual child process and its original watchdog.
+	var calls [][]string
+	ctx := gitwork.WithWorkspaceExecutor(t.Context(), func(ctx context.Context, dir string, cmd gitwork.WorkspaceCommand) (string, error) {
+		if cmd.Watch == nil {
+			t.Fatalf("unwatched Git command: %v", cmd.Args)
+		}
+		calls = append(calls, cmd.Args)
+		return gitwork.Watch(gitwork.WithWorkspaceExecutor(ctx, nil), dir, *cmd.Watch, cmd.Args...)
+	})
+	ctx = gitwork.WithRepositoryCache(ctx, t.TempDir())
 	repo := &domain.RunnerRepository{RepositoryID: "web", Ref: "main", CloneURL: "https://git.example.invalid/team/web.git"}
 	err := cloneRepository(ctx, t.TempDir(), repo)
-	if !procwatch.Stopped(err) {
-		t.Fatalf("want stopped clone, got %v", err)
+	if !procwatch.Stopped(err) || !strings.Contains(err.Error(), gitwork.CloneTimeoutEnv) {
+		t.Fatalf("want clone timeout, got %v", err)
 	}
-	got, err := os.ReadFile(calls)
-	if err != nil || string(got) != "clone\n" {
-		t.Fatalf("clone calls = %q, err = %v", got, err)
+	var exit *exec.ExitError
+	if !errors.As(err, &exit) || exit.ExitCode() != -1 {
+		t.Fatalf("want a terminated clone process, got %v", err)
+	}
+	if len(calls) != 1 || len(calls[0]) == 0 || calls[0][0] != "clone" || !slices.Contains(calls[0], "--bare") {
+		t.Fatalf("want exactly one bare clone, got %v", calls)
 	}
 }

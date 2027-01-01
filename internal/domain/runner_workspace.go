@@ -109,6 +109,7 @@ type RunnerWorkspaceRequest struct {
 	WorkspaceLayout string              `json:"workspaceLayout,omitempty"`
 	Operation       string              `json:"operation"`
 	IncludeHostPath bool                `json:"includeHostPath,omitempty"`
+	MediaPreview    bool                `json:"mediaPreview,omitempty"`
 	Content         string              `json:"content,omitempty"`
 	ExpectedSHA256  string              `json:"expectedSha256,omitempty"`
 	Path            string              `json:"path,omitempty"`
@@ -230,6 +231,12 @@ const (
 	// WorkspaceErrorTerminalActive: an exclusive human terminal holds the
 	// workspace; waiting does not help until the user closes it.
 	WorkspaceErrorTerminalActive = "workspace_terminal_active"
+	// Checkout failures whose identity would otherwise be lost in transit.
+	WorkspaceErrorCheckoutStopped  = "workspace_checkout_stopped"
+	WorkspaceErrorCheckoutCanceled = "workspace_checkout_canceled"
+	WorkspaceErrorCheckoutDeadline = "workspace_checkout_deadline"
+	WorkspaceErrorWorkBranchExists = "workspace_work_branch_exists"
+	WorkspaceErrorSSHKeyRequired   = "workspace_ssh_key_required"
 	// WorkspaceErrorConversationState carries a safe, conversation-relative
 	// preparation error from the execution machine.
 	WorkspaceErrorConversationState = "conversation_state"
@@ -292,6 +299,16 @@ type BrowserRequest struct {
 	// element description rather than just its box and label.
 	Point  *BrowserPoint `json:"point,omitempty"`
 	Detail bool          `json:"detail,omitempty"`
+}
+
+// ControlTimeout bounds browser commands even when a Runner receives them
+// over a persistent connection without the originating HTTP deadline.
+func (r BrowserRequest) ControlTimeout() time.Duration {
+	if r.Ensure {
+		// The first browser on a host may need its sidecar image built.
+		return 4 * time.Minute
+	}
+	return 15 * time.Second
 }
 
 // BrowserPoint is a position as a fraction of the viewport (0..1).

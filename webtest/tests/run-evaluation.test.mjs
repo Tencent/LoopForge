@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { loadApp } from '../lib/load-app.mjs';
+import { loadApp, settle } from '../lib/load-app.mjs';
 
 const run = {
   id: 'run-eval', status: 'succeeded', workflowId: 'sop',
@@ -79,6 +79,29 @@ test('evaluation updates are scoped to the selected run', async (t) => {
   currentSource.emit({ error: '执行器不可用' }, 'error');
   assert.match(otherPane.querySelector('.run-eval-failed').textContent, /执行器不可用/);
   assert.equal(otherPane.querySelector('[data-start-run-eval]').disabled, false);
+});
+
+test('a reconnected stream reloads the latest evaluation on another attempt’s error', async (t) => {
+  const app = await loadApp();
+  t.after(app.close);
+  const running = { id: 'eval-1', runId: run.id, status: 'running' };
+  app.router.get('/api/runs/run-eval/eval', running);
+  const pane = mount(app);
+  await app.evaluate(`loadRunEval('${run.id}')`);
+  const source = app.window.EventSource.instances.at(-1);
+
+  // Another tab has retried again by the time the page fetches the latest record.
+  app.router.get('/api/runs/run-eval/eval', { ...running, id: 'eval-3' });
+  source.emit({ evalId: 'eval-2', error: '第二次评测失败' }, 'error');
+  assert.equal(source.readyState, app.window.EventSource.CLOSED);
+  assert.equal(app.evaluate('state.runEval.status'), 'running');
+  await settle();
+  assert.equal(app.evaluate('state.runEval.id'), 'eval-3');
+  assert.equal(pane.querySelector('.run-eval-failed'), null);
+
+  const latest = app.window.EventSource.instances.at(-1);
+  latest.emit({ evalId: 'eval-3', error: '第三次评测失败' }, 'error');
+  assert.match(pane.querySelector('.run-eval-failed').textContent, /第三次评测失败/);
 });
 
 test('a stream snapshot from a replica without the job keeps the evaluation running', async (t) => {

@@ -167,5 +167,5 @@ func (b *eventBatcher) result() string {
 	joined.Grow(len(b.tail.buf))
 	joined.Write(b.tail.buf[b.tail.pos:])
 	joined.Write(b.tail.buf[:b.tail.pos])
-	return joined.String()
+	return tailString(joined.String(), resultTailBytes)
 }

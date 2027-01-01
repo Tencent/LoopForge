@@ -552,7 +552,7 @@ func TestSeatbeltProfileDeniesHostWrites(t *testing.T) {
 	if err := os.MkdirAll(stateDir, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	profile, err := seatbeltProfileCommand(workspace, ProviderRequirements("claude-code"))
+	profile, err := seatbeltProfileCommand(workspace, ProviderRequirements("claude-code"), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -579,7 +579,7 @@ func TestBwrapProvidesWritableRuntimeInfrastructure(t *testing.T) {
 		t.Fatal(err)
 	}
 	bunfs := stubBunFSMountPoint(t, filepath.Join(t.TempDir(), "$bunfs"))
-	args, err := bwrapArgsCommand(workspace, ProviderRequirements("codebuddy"))
+	args, err := bwrapArgsCommand(workspace, ProviderRequirements("codebuddy"), nil)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -197,6 +197,10 @@ type NodeRun struct {
 	// previously unselected branch. The original route stays immutable.
 	RoutedReworkFrom string `json:"routedReworkFrom,omitempty"`
 
+	// SOPBindingFailed protects an existing child from automatic retry or
+	// rework by an ancestor when this attempt could not recover its outcome.
+	SOPBindingFailed bool `json:"sopBindingFailed,omitempty"`
+
 	// Stream cursors are message-scoped; pending usage is already included in
 	// Usage until a session result replaces it with authoritative totals.
 	UsageStreamCursors map[string]TokenUsage `json:"usageStreamCursors,omitempty"`
@@ -313,6 +317,9 @@ type TokenUsage struct {
 }
 
 type TelemetryEvent struct {
+	// ActorUserID identifies the account that made a manual gate decision.
+	// A configured approver or run owner need not have acted.
+	ActorUserID    int64             `json:"actorUserId,omitempty"`
 	SpecVersion    string            `json:"specVersion"`
 	ID             string            `json:"id"`
 	RunID          string            `json:"runId"`

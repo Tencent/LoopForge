@@ -40,7 +40,7 @@ func (e *Engine) executionSink(runID, nodeID string, generation, attempt int) fu
 	return func(event domain.TelemetryEvent) {
 		load := e.queueObservation(pendingObservation{runID: runID, nodeID: nodeID, event: event, execution: execution})
 		if load.count >= 512 || load.messageBytes >= 2<<20 {
-			e.updateRun(runID, nil)
+			e.flushRunObservations(runID)
 		}
 	}
 }
@@ -110,12 +110,20 @@ func (e *Engine) observationFlushLoop(ctx context.Context) {
 	}
 }
 
+// A task completion must wait for its own in-flight flush, even when the
+// background worker has already removed that batch from the queue.
+func (e *Engine) flushRunObservations(id string) {
+	if id != "" {
+		_, _ = e.updateRunAfterCheck(id, runUpdateOptions{flushOnly: true}, nil, nil)
+	}
+}
+
 func (e *Engine) flushAllObservations() {
 	if e == nil {
 		return
 	}
 	for _, runID := range e.pendingObservationRunIDs() {
-		e.updateRun(runID, nil)
+		e.flushRunObservations(runID)
 	}
 }
 
@@ -132,6 +140,16 @@ func (e *Engine) pendingObservationRunIDs() []string {
 		ids = append(ids, item.runID)
 	}
 	return ids
+}
+
+// Put a failed batch ahead of observations that arrived during the write.
+func (e *Engine) restoreObservations(pending []pendingObservation) {
+	e.obsMu.Lock()
+	defer e.obsMu.Unlock()
+	for _, item := range pending {
+		e.trackObservation(item)
+	}
+	e.obsPending = append(pending, e.obsPending...)
 }
 
 func (e *Engine) takePendingObservations(runID string) []pendingObservation {
@@ -249,6 +267,11 @@ func (e *Engine) applyBatchObservation(r *domain.Run, nodeID string, observation
 			if observation.Category == "tool" && observation.Name == "tool.call" && observation.Phase == "finish" {
 				nr.ToolCalls++
 				r.ToolCalls++
+			}
+			// Pi starts a fresh usage counter on each invocation, even when
+			// resuming the same session. Keep the accumulated run and node usage.
+			if nr.Provider == "pi" && observation.Name == "agent.initialized" && observation.Phase == "start" {
+				nr.UsageCursor = domain.TokenUsage{}
 			}
 			// Anthropic-compatible message_delta usage belongs to one model
 			// message, while result usage is cumulative across the session.

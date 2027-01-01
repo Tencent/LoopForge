@@ -23,7 +23,7 @@ func TestBwrapBunFSMountPoint(t *testing.T) {
 
 	// Missing but creatable: created once, then mounted.
 	created := stubBunFSMountPoint(t, filepath.Join(t.TempDir(), "$bunfs"))
-	args, err := bwrapArgsCommand(workspace, claude)
+	args, err := bwrapArgsCommand(workspace, claude, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -37,7 +37,7 @@ func TestBwrapBunFSMountPoint(t *testing.T) {
 	// Cannot be created (parent missing / read-only root): skip the mount
 	// instead of failing the whole sandbox.
 	missing := stubBunFSMountPoint(t, filepath.Join(t.TempDir(), "absent", "$bunfs"))
-	args, err = bwrapArgsCommand(workspace, claude)
+	args, err = bwrapArgsCommand(workspace, claude, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -47,11 +47,64 @@ func TestBwrapBunFSMountPoint(t *testing.T) {
 
 	// CLIs without BunFS never touch it.
 	untouched := stubBunFSMountPoint(t, filepath.Join(t.TempDir(), "$bunfs"))
-	if _, err := bwrapArgsCommand(workspace, ProviderRequirements("codex")); err != nil {
+	if _, err := bwrapArgsCommand(workspace, ProviderRequirements("codex"), nil); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(untouched); !os.IsNotExist(err) {
 		t.Fatalf("codex created the BunFS mount point: %v", err)
+	}
+}
+
+func TestNativeWritablePathsExtendTheBuiltInAllowances(t *testing.T) {
+	workspace := t.TempDir()
+	root := t.TempDir()
+	extra := t.TempDir()
+	linked := filepath.Join(t.TempDir(), "linked")
+	if err := os.Symlink(extra, linked); err != nil {
+		t.Fatal(err)
+	}
+
+	args, err := bwrapArgsCommand(workspace, SandboxRequirements{}, []string{extra, linked})
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := strings.Join(args, " ")
+	for _, path := range []string{extra, linked} {
+		if !strings.Contains(text, "--bind "+path+" "+path) {
+			t.Fatalf("bwrap args missing writable bind for %q: %v", path, args)
+		}
+	}
+	if strings.Index(text, "--tmpfs /tmp") > strings.Index(text, "--bind "+extra) || args[len(args)-1] != "--" {
+		t.Fatalf("writable binds must follow the private /tmp and precede --: %v", args)
+	}
+
+	profile, err := seatbeltProfileCommand(workspace, SandboxRequirements{ConversationRoot: root}, []string{linked})
+	if err != nil {
+		t.Fatal(err)
+	}
+	resolved, err := filepath.EvalSymlinks(extra)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{linked, resolved} {
+		if !strings.Contains(profile, "(allow file-write* (subpath \""+path+"\"))") {
+			t.Fatalf("seatbelt profile missing writable allowance for %q:\n%s", path, profile)
+		}
+	}
+	// Approval hooks stay protected even when the owner opens their directory.
+	_, files, err := conversationGuardPaths(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	guarded, err := seatbeltProfileCommand(workspace, SandboxRequirements{ConversationRoot: root}, []string{root})
+	if err != nil {
+		t.Fatal(err)
+	}
+	opened := strings.Index(guarded, "(allow file-write* (subpath \""+root+"\"))")
+	for _, file := range files {
+		if deny := strings.Index(guarded, "(deny file-write* (literal \""+file+"\"))"); opened < 0 || deny < opened {
+			t.Fatalf("guard denial for %s must follow the opened directory:\n%s", file, guarded)
+		}
 	}
 }
 
