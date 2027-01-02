@@ -204,6 +204,9 @@ func TestAntigravityGeminiRuntimeBaseURL(t *testing.T) {
 	}{
 		{name: "default endpoint"},
 		{name: "saved Gemini version", baseURL: domain.GeminiAPIBaseURL + "/v1beta/", want: domain.GeminiAPIBaseURL},
+		{name: "versioned gateway", baseURL: "https://gateway.example.test/v1beta", want: "https://gateway.example.test"},
+		{name: "versioned proxy", baseURL: "https://gateway.example.test/google/v1beta/", want: "https://gateway.example.test/google"},
+		{name: "escaped proxy separator", baseURL: "https://gw.example/team%2Fproject/v1beta/", want: "https://gw.example/team%2Fproject"},
 		{name: "proxy prefix", baseURL: "https://gw.example/custom%20prefix/v1beta", want: "https://gw.example/custom%20prefix"},
 		{name: "hostname is a version", baseURL: "https://v1beta/", want: "https://v1beta"},
 		{name: "Gemini endpoint", baseURL: "https://gw.example/v1beta/interactions", invalid: true},
