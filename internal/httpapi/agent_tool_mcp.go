@@ -702,24 +702,53 @@ func mcpCallName(kind string, call assistantMCPCall) string {
 	return strings.TrimSpace(call.Tool)
 }
 
-// mcpWriteVerbs mark a write when one is a whole _/-/. separated segment of
+// mcpWriteVerbs mark a write when one is a whole _/-/./: separated segment of
 // the tool name.
-var mcpWriteVerbs = []string{"add", "merge", "upload", "transition", "close", "reopen", "approve", "assign", "set", "remove", "publish", "send", "post", "submit", "comment"}
+var mcpWriteVerbs = []string{
+	"add", "merge", "upload", "transition", "close", "reopen", "approve", "assign", "set",
+	"remove", "publish", "send", "post", "submit", "comment",
+	"put", "patch", "edit", "modify", "execute", "run", "reset", "revoke", "disable",
+	"enable", "invite", "share", "transfer", "archive", "trigger", "import", "sync",
+	"apply", "deploy", "cancel", "pause", "resume", "retry", "bind", "attach",
+}
 
-// mcpReadWords mark a read when one appears anywhere in the tool name.
-var mcpReadWords = []string{"get", "list", "search", "query", "count", "lookup", "read", "fetch", "describe", "show", "info", "detail", "tree", "blame", "compare", "schema", "reference", "find", "view"}
+// mcpReadVerbs mark a read only when the first or last segment of the tool
+// name is one of these verbs.
+var mcpReadVerbs = []string{"get", "list", "search", "count", "lookup", "read", "fetch", "describe", "show", "info", "detail", "tree", "blame", "compare", "schema", "reference", "find", "view"}
+
+func mcpToolNameSegments(name string) []string {
+	return strings.FieldsFunc(strings.ToLower(strings.TrimSpace(name)), func(r rune) bool {
+		switch r {
+		case '_', '-', '.', ':':
+			return true
+		}
+		return false
+	})
+}
+
+func mcpToolNameHasWriteVerb(name string) bool {
+	for _, part := range mcpToolNameSegments(name) {
+		if slices.Contains(mcpWriteVerbs, part) {
+			return true
+		}
+	}
+	return false
+}
 
 // mcpCallMayWrite treats a call as a write unless its name reads as a read.
 // The approval review is the safety net, so an unknown name such as
 // merge_merge_request is reviewed instead of passing as a read.
 func mcpCallMayWrite(kind string, call assistantMCPCall) bool {
-	name := strings.ToLower(mcpCallName(kind, call))
-	if name == "" || clarifyMCPWriteName(name) {
-		return name != ""
+	name := strings.ToLower(strings.TrimSpace(mcpCallName(kind, call)))
+	if name == "" || name == "tools/list" {
+		return false
 	}
-	parts := strings.FieldsFunc(name, func(r rune) bool { return r == '_' || r == '-' || r == '.' })
-	if slices.ContainsFunc(parts, func(part string) bool { return slices.Contains(mcpWriteVerbs, part) }) {
+	if clarifyMCPWriteName(name) {
 		return true
 	}
-	return !slices.ContainsFunc(mcpReadWords, func(word string) bool { return strings.Contains(name, word) })
+	parts := mcpToolNameSegments(name)
+	if len(parts) > 0 && (slices.Contains(mcpReadVerbs, parts[0]) || slices.Contains(mcpReadVerbs, parts[len(parts)-1])) {
+		return false
+	}
+	return true
 }

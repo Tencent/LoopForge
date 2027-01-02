@@ -149,19 +149,15 @@ func redactJSONStrings(value any, user domain.User, path string, hidden *[]strin
 			if path != "" {
 				field = path + "." + key
 			}
-			switch child := v[key].(type) {
-			case map[string]any, []any:
-				// Containers such as headers or credentials may carry the
-				// payload itself: only their secret fields are hidden.
-				v[key] = redactJSONStrings(child, user, field, hidden)
-			default:
-				if secretFieldName(key) && child != nil && child != "" {
-					v[key] = "[redacted]"
-					*hidden = append(*hidden, field)
-				} else {
-					v[key] = redactJSONStrings(child, user, field, hidden)
-				}
+			if secretFieldName(key) {
+				// Secret-named fields are hidden as a whole even when their
+				// value is a map or slice container (or empty): nested payloads
+				// under authorization/credentials keys may be credentials.
+				v[key] = "[redacted]"
+				*hidden = append(*hidden, field)
+				continue
 			}
+			v[key] = redactJSONStrings(v[key], user, field, hidden)
 		}
 	}
 	return value
@@ -310,6 +306,9 @@ func (h *agentToolGateway) approveKnowledgeWrite(ctx context.Context, s *AgentTo
 	input := compact.Bytes()
 
 	if s.ExecMode.ReviewWrites {
+		if !h.nativeToolTurnActive(ctx, s) {
+			return "本轮已结束，知识库写入操作未执行", false
+		}
 		review := reviewAssistantAction(
 			withAssistantApprovalReviewer(ctx, s.approvalReviewer),
 			toolName,
@@ -317,6 +316,9 @@ func (h *agentToolGateway) approveKnowledgeWrite(ctx context.Context, s *AgentTo
 			map[string]any{"tool": toolName, "arguments": json.RawMessage(input)},
 		)
 		if review.allows() {
+			if !h.nativeToolTurnActive(ctx, s) {
+				return "本轮已结束，知识库写入操作未执行", false
+			}
 			return "", true
 		}
 		return nativeReviewRefusal(review), false

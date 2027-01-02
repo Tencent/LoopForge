@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 
 	"agentflow/internal/domain"
@@ -18,6 +19,8 @@ const (
 	assistantApprovalPolicyModel          = "policy"
 	assistantApprovalMaxConsecutiveDenies = 3
 	assistantApprovalCommentFastMaxRunes  = 500
+	assistantApprovalMaxReviewsPerTurn    = 12
+	assistantApprovalMaxUnavailableStreak = 3
 )
 
 // evaluateApprovalFastPath settles strictly safe, low-risk, reversible built-in
@@ -25,12 +28,28 @@ const (
 // verifies gateway origin so external MCP tools can never bypass AI review,
 // requires short plain-text comments free of links or secrets, and never
 // hard-denies.
-func (h *assistantHandlers) evaluateApprovalFastPath(ctx context.Context, user domain.User, tool string, args map[string]any) (assistantApprovalReview, bool) {
+func (h *assistantHandlers) evaluateApprovalFastPath(ctx context.Context, user domain.User, tool string, args map[string]any, input assistantApprovalInput) (assistantApprovalReview, bool) {
 	tool = strings.TrimSpace(tool)
 	if approvalActionSourceFrom(ctx) != approvalSourceBuiltinPlatform || tool != "issues_comments_add" {
 		return assistantApprovalReview{}, false
 	}
-	if !approvalCommentFastPathSafe(args, user) {
+	normalized, target := approvalCommentFastPathArgs(args)
+	if target == "" || !approvalCommentFastPathSafe(normalized, user) {
+		return assistantApprovalReview{}, false
+	}
+	// Require the actor's latest message to ground the comment in explicit
+	// authorization for this exact issue and a comment action. Anything less
+	// falls through to the review model rather than being hard-denied.
+	authorized := ""
+	for i := len(input.Messages) - 1; i >= 0; i-- {
+		if content := strings.TrimSpace(input.Messages[i].Content); content != "" {
+			authorized = strings.ToLower(content)
+			break
+		}
+	}
+	if approvalCommentNegated(authorized) ||
+		!containsApprovalCommentTarget(authorized, strings.ToLower(target)) ||
+		!approvalCommentIntentPresent(authorized) {
 		return assistantApprovalReview{}, false
 	}
 	return assistantApprovalReview{
@@ -42,17 +61,176 @@ func (h *assistantHandlers) evaluateApprovalFastPath(ctx context.Context, user d
 	}, true
 }
 
-func approvalCommentFastPathSafe(args map[string]any, user domain.User) bool {
+func approvalCommentFastPathArgs(args map[string]any) (map[string]any, string) {
 	if len(args) == 0 {
-		return false
+		return nil, ""
 	}
 	normalized, ok := normalizeApprovalForRedaction(args).(map[string]any)
 	if !ok {
+		return nil, ""
+	}
+	return normalized, approvalCommentFastPathTarget(normalized)
+}
+
+func approvalCommentFastPathTarget(normalized map[string]any) string {
+	if normalized == nil {
+		return ""
+	}
+	path, _ := normalized["path"].(map[string]any)
+	if path == nil {
+		return ""
+	}
+	switch id := path["id"].(type) {
+	case string:
+		return strings.TrimSpace(id)
+	case json.Number, float64, int, int64:
+		return strings.TrimSpace(fmt.Sprint(id))
+	default:
+		return ""
+	}
+}
+
+func approvalCommentIntentPresent(text string) bool {
+	for _, keyword := range []string{"评论", "留言", "回复", "备注"} {
+		if strings.Contains(text, keyword) {
+			return true
+		}
+	}
+	for _, keyword := range []string{"comment", "reply", "note"} {
+		if approvalContainsEnglishWord(text, keyword) {
+			return true
+		}
+	}
+	return false
+}
+
+func approvalCommentNegated(text string) bool {
+	for _, marker := range []string{
+		"不要", "禁止", "不能", "不准", "无需", "不用", "暂不", "先不",
+		"取消", "停止", "不许", "撤回", "拒绝", "终止", "放弃",
+	} {
+		if strings.Contains(text, marker) {
+			return true
+		}
+	}
+	for _, marker := range []string{"do not", "don't", "dont", "never", "cancel", "stop"} {
+		if approvalContainsEnglishWord(text, marker) {
+			return true
+		}
+	}
+	for i, r := range text {
+		if r != '别' && r != '勿' {
+			continue
+		}
+		if approvalSingleNegationBoundary(text[:i]) {
+			return true
+		}
+	}
+	return false
+}
+
+// approvalSingleNegationBoundary limits bare 别/勿 to sentence start, after
+// punctuation or whitespace, or right after imperative lead-ins (请/先/千万)
+// so words like 特别, 区别, 类别 are not misread as negation.
+func approvalSingleNegationBoundary(prefix string) bool {
+	if prefix == "" {
+		return true
+	}
+	last, _ := utf8.DecodeLastRuneInString(prefix)
+	if unicode.IsSpace(last) || unicode.IsPunct(last) {
+		return true
+	}
+	for _, lead := range []string{"请", "先", "千万"} {
+		if strings.HasSuffix(prefix, lead) {
+			return true
+		}
+	}
+	return false
+}
+
+func approvalContainsEnglishWord(text, word string) bool {
+	if word == "" {
+		return false
+	}
+	for offset := 0; offset <= len(text)-len(word); {
+		idx := strings.Index(text[offset:], word)
+		if idx < 0 {
+			return false
+		}
+		start := offset + idx
+		end := start + len(word)
+		if (start == 0 || !approvalEnglishWordByte(text[start-1])) &&
+			(end == len(text) || !approvalEnglishWordByte(text[end])) {
+			return true
+		}
+		offset = start + 1
+	}
+	return false
+}
+
+func approvalEnglishWordByte(b byte) bool {
+	return b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z'
+}
+
+func containsApprovalCommentTarget(text, target string) bool {
+	if target == "" {
+		return false
+	}
+	for offset := 0; offset <= len(text)-len(target); {
+		idx := strings.Index(text[offset:], target)
+		if idx < 0 {
+			return false
+		}
+		start := offset + idx
+		end := start + len(target)
+		if (start == 0 || !approvalTargetTokenByte(text[start-1])) &&
+			(end == len(text) || !approvalTargetTokenByte(text[end])) {
+			return true
+		}
+		offset = start + 1
+	}
+	return false
+}
+
+func approvalTargetTokenByte(b byte) bool {
+	return b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z' || b >= '0' && b <= '9' || b == '_' || b == '-'
+}
+
+func approvalCommentFastPathEmpty(value any) bool {
+	switch v := value.(type) {
+	case nil:
+		return true
+	case string:
+		return strings.TrimSpace(v) == ""
+	case map[string]any:
+		return len(v) == 0
+	case []any:
+		return len(v) == 0
+	default:
+		return false
+	}
+}
+
+func approvalCommentFastPathSafe(normalized map[string]any, user domain.User) bool {
+	if len(normalized) == 0 {
+		return false
+	}
+	for key := range normalized {
+		if key != "path" && key != "query" && key != "body" {
+			return false
+		}
+	}
+	if query, exists := normalized["query"]; exists && !approvalCommentFastPathEmpty(query) {
 		return false
 	}
 	bodyMap, ok := normalized["body"].(map[string]any)
 	if !ok {
 		return false
+	}
+	for key := range bodyMap {
+		if key != "body" && key != "content" {
+			return false
+		}
 	}
 	text, _ := bodyMap["body"].(string)
 	if strings.TrimSpace(text) == "" {
@@ -63,8 +241,11 @@ func approvalCommentFastPathSafe(args map[string]any, user domain.User) bool {
 		return false
 	}
 	lower := strings.ToLower(text)
-	for _, scheme := range []string{"http://", "https://", "ftp://", "mailto:"} {
-		if strings.Contains(lower, scheme) {
+	if strings.HasPrefix(lower, "//") {
+		return false
+	}
+	for _, marker := range []string{"://", "www.", "](", "javascript:", "data:", "mailto:"} {
+		if strings.Contains(lower, marker) {
 			return false
 		}
 	}
@@ -153,8 +334,9 @@ func normalizeApprovalForRedaction(v any) any {
 
 // fitApprovalReviewBudget checks that the serialized review payload fits within
 // maxBytes without ever truncating execution arguments. If needed it drops older
-// conversation messages (marking Truncated=true); if full arguments alone exceed
-// the budget, it returns ok=false so auto-approval fails closed.
+// conversation messages (marking Truncated=true) but keeps the latest actor
+// message; if that still exceeds the budget, it returns ok=false so
+// auto-approval fails closed instead of reviewing without authorization evidence.
 func fitApprovalReviewBudget(action assistantApprovalInput, maxBytes int) (assistantApprovalInput, bool) {
 	data, err := json.Marshal(action)
 	if err != nil {

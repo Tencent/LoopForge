@@ -161,9 +161,9 @@ func TestResolveAssistantDraftsByApprovalMode(t *testing.T) {
 	}
 	ctx := withAssistantApprovalReviewer(context.Background(), func(_ context.Context, tool, _ string, _ map[string]any) assistantApprovalReview {
 		if tool == "agents_save" {
-			return assistantApprovalReview{Outcome: "allow", RiskLevel: "low", UserAuthorization: "high", Rationale: "用户要求创建角色"}
+			return assistantApprovalReview{Outcome: "allow", RiskLevel: "low", UserAuthorization: "high", Model: "claude-code:claude-sonnet-5", Rationale: "用户要求创建角色"}
 		}
-		return assistantApprovalReview{Outcome: "deny", RiskLevel: "high", UserAuthorization: "unknown", Rationale: "缺少发布授权"}
+		return assistantApprovalReview{Outcome: "deny", RiskLevel: "high", UserAuthorization: "unknown", Model: "claude-code:claude-sonnet-5", Rationale: "缺少发布授权"}
 	})
 	out := h.resolveAssistantDrafts(ctx, domain.User{}, "p", drafts, AssistantApprovalAssisted)
 	if len(out) != 2 {
@@ -172,14 +172,25 @@ func TestResolveAssistantDraftsByApprovalMode(t *testing.T) {
 	if !out[0].Auto || out[0].Saved || out[0].Decision != domain.AssistantDraftRejected || !out[1].Auto {
 		t.Fatalf("assisted mode must reject denied drafts without human approval and auto-apply approved ones: %#v", out)
 	}
+	if out[0].Review == nil || out[0].Review.Outcome != "deny" {
+		t.Fatalf("denied draft must carry a deny review receipt: %#v", out[0].Review)
+	}
+	approved := out[1].Review
+	if approved == nil || approved.Outcome != "allow" || approved.Model != "claude-code:claude-sonnet-5" || strings.TrimSpace(approved.Rationale) == "" {
+		t.Fatalf("approved draft must carry allow/model/rationale review receipt: %#v", approved)
+	}
 	out = h.resolveAssistantDrafts(context.Background(), domain.User{}, "p", drafts, AssistantApprovalAuto)
 	for _, draft := range out {
 		if !draft.Auto {
 			t.Fatalf("auto mode should auto-apply all drafts: %#v", out)
 		}
 	}
-	if out := h.resolveAssistantDrafts(context.Background(), domain.User{}, "p", []assistantDraft{{Tool: "agents_delete", Path: map[string]any{"id": "ghost"}}}, AssistantApprovalAssisted); len(out) != 1 || !out[0].Auto || out[0].Saved || out[0].Decision != domain.AssistantDraftRejected {
-		t.Fatalf("assisted mode must reject drafts with dependency warnings without human approval: %#v", out)
+	warningRejected := h.resolveAssistantDrafts(context.Background(), domain.User{}, "p", []assistantDraft{{Tool: "agents_delete", Path: map[string]any{"id": "ghost"}}}, AssistantApprovalAssisted)
+	if len(warningRejected) != 1 || !warningRejected[0].Auto || warningRejected[0].Saved || warningRejected[0].Decision != domain.AssistantDraftRejected {
+		t.Fatalf("assisted mode must reject drafts with dependency warnings without human approval: %#v", warningRejected)
+	}
+	if warningRejected[0].Review == nil || warningRejected[0].Review.Model != assistantApprovalRuleModel || warningRejected[0].Review.Outcome != "deny" {
+		t.Fatalf("warning-rejected draft must carry a rule deny review receipt: %#v", warningRejected[0].Review)
 	}
 }
 

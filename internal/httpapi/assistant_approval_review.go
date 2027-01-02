@@ -5,11 +5,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"os"
 	"slices"
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"agentflow/internal/domain"
 	"agentflow/internal/locale"
@@ -166,11 +168,21 @@ func approvalReviewInput(req assistantRequest, user domain.User) assistantApprov
 	start := max(0, len(actorMessages)-assistantApprovalMaxMessages)
 	input.Truncated = start > 0
 	for _, message := range actorMessages[start:] {
-		content := truncateRunes(message.Content, assistantApprovalMaxMessageRunes)
-		input.Truncated = input.Truncated || content != message.Content
+		trimmed := strings.TrimSpace(message.Content)
+		if trimmed == "" {
+			continue
+		}
+		content := truncateRunes(trimmed, assistantApprovalMaxMessageRunes)
+		input.Truncated = input.Truncated || utf8.RuneCountInString(trimmed) > assistantApprovalMaxMessageRunes
+		authorID := message.AuthorID
+		if authorID == 0 {
+			// Legacy single-user rows have no author stamped; they were admitted
+			// only when no other participant exists, so attribute them to the actor.
+			authorID = user.ID
+		}
 		input.Messages = append(input.Messages, assistantApprovalMessage{
 			Role:     "user",
-			AuthorID: message.AuthorID,
+			AuthorID: authorID,
 			Content:  redactSecretValues(redactAgentToolResult(content, user)),
 		})
 	}
@@ -285,6 +297,22 @@ func (h *assistantHandlers) approvalReviewPreferences(userID int64) domain.Assis
 	return h.repo.AssistantPreferences(userID)
 }
 
+// logApprovalReviewDecision records the decision envelope without user
+// messages, tool arguments, rationale text, credentials or URLs. It is the
+// audit trail for why an operation proceeded, was denied, or stayed blocked.
+func logApprovalReviewDecision(ctx context.Context, req assistantRequest, user domain.User, tool string, result assistantApprovalReview) {
+	logApprovalDecision(req.SessionID, req.RunID, user.ID, approvalActionSourceFrom(ctx), tool, result)
+}
+
+// logApprovalDecision writes the audit envelope shared by AI review and
+// built-in rule denials. It must never include messages, arguments, rationale
+// text, credentials or URLs.
+func logApprovalDecision(sessionID, runID string, actorID int64, source approvalActionSource, tool string, result assistantApprovalReview) {
+	tool = truncateRunes(strings.TrimSpace(tool), 120)
+	log.Printf("assistant approval review session=%q run=%q actor=%d source=%s tool=%q model=%q outcome=%s risk=%s authorization=%s",
+		sessionID, runID, actorID, source, tool, result.Model, result.Outcome, result.RiskLevel, result.UserAuthorization)
+}
+
 func (h *assistantHandlers) approvalReviewer(req assistantRequest, user domain.User, notify func(assistantStreamEvent)) assistantApprovalReviewer {
 	lang := req.language
 	input := approvalReviewInput(req, user)
@@ -303,9 +331,12 @@ func (h *assistantHandlers) approvalReviewer(req assistantRequest, user domain.U
 	var stateMu sync.Mutex
 	customUnavailable := false
 	consecutiveDenies := 0
+	unavailableStreak := 0
+	reviewsThisTurn := 0
 	deniedCache := map[string]assistantApprovalReview{}
 
-	emitDecision := func(result assistantApprovalReview) {
+	emitDecision := func(ctx context.Context, tool string, result assistantApprovalReview) {
+		logApprovalReviewDecision(ctx, req, user, tool, result)
 		if notify == nil {
 			return
 		}
@@ -326,18 +357,11 @@ func (h *assistantHandlers) approvalReviewer(req assistantRequest, user domain.U
 		notify(assistantStreamEvent{Kind: "status", Text: lang.Text("帮我批准：", "AI approval: ") + state, Detail: label + " · " + result.Rationale})
 	}
 	return func(ctx context.Context, tool, description string, args map[string]any) assistantApprovalReview {
-		if fast, ok := h.evaluateApprovalFastPath(ctx, user, tool, args); ok {
-			// Fast-path allow never resets consecutiveDenies so a trivial
-			// comment cannot be used to defeat the denial circuit breaker.
-			emitDecision(fast)
-			return fast
-		}
-
 		fp := approvalActionFingerprint(tool, args)
 		stateMu.Lock()
 		if cached, ok := deniedCache[fp]; ok {
 			stateMu.Unlock()
-			emitDecision(cached)
+			emitDecision(ctx, tool, cached)
 			return cached
 		}
 		if consecutiveDenies >= assistantApprovalMaxConsecutiveDenies {
@@ -349,14 +373,18 @@ func (h *assistantHandlers) approvalReviewer(req assistantRequest, user domain.U
 				Model:             assistantApprovalPolicyModel,
 				Rationale:         lang.Text("本轮连续多次操作未通过审批，已停止后续写入尝试", "Several consecutive operations were denied. Further writes for this turn have stopped."),
 			}
-			emitDecision(tripped)
+			emitDecision(ctx, tool, tripped)
 			return tripped
 		}
-		active := candidates
-		if customUnavailable && len(candidates) > 1 && candidates[0].Custom {
-			active = candidates[1:]
-		}
 		stateMu.Unlock()
+
+		// The deterministic fast path runs after the denial breaker and cache
+		// and never resets either streak, so a trivial comment cannot defeat
+		// the circuit breakers.
+		if fast, ok := h.evaluateApprovalFastPath(ctx, user, tool, args, input); ok {
+			emitDecision(ctx, tool, fast)
+			return fast
+		}
 
 		ctx = h.helperExecutionContext(ctx, user.ID, req.ProjectID, req.ExecutionTarget)
 		action := input
@@ -370,10 +398,31 @@ func (h *assistantHandlers) approvalReviewer(req assistantRequest, user domain.U
 				Model:     assistantApprovalPolicyModel,
 				Rationale: lang.Text("待审查操作参数超过安全审查大小上限，已停止本次自动审批", "The action is too large for automatic review. It was not performed."),
 			}
-			emitDecision(oversized)
+			emitDecision(ctx, tool, oversized)
 			return oversized
 		}
 		action = fitted
+
+		stateMu.Lock()
+		if reviewsThisTurn >= assistantApprovalMaxReviewsPerTurn || unavailableStreak >= assistantApprovalMaxUnavailableStreak {
+			stateMu.Unlock()
+			stopped := assistantApprovalReview{
+				Outcome:   "unavailable",
+				Model:     assistantApprovalPolicyModel,
+				Rationale: lang.Text("本轮自动审查已停止，操作未执行", "Automatic review stopped for this turn. The action was not performed."),
+			}
+			emitDecision(ctx, tool, stopped)
+			return stopped
+		}
+		active := candidates
+		if customUnavailable && len(candidates) > 1 && candidates[0].Custom {
+			active = candidates[1:]
+		}
+		if len(active) > 0 {
+			reviewsThisTurn++
+		}
+		stateMu.Unlock()
+
 		var result assistantApprovalReview
 		// Bound each approval review at 5 minutes so slow reasoning models have
 		// plenty of headroom while a hung upstream can never stall forever.
@@ -432,25 +481,90 @@ func (h *assistantHandlers) approvalReviewer(req assistantRequest, user domain.U
 				result = assistantApprovalReview{Outcome: "unavailable", Model: candidate.Model, Rationale: lang.Text("自动审批暂时不可用，操作未执行", "Automatic approval is temporarily unavailable. The action was not performed.")}
 			}
 		}
-		if result.Outcome == "" || errors.Is(ctx.Err(), context.Canceled) {
+		switch {
+		case len(active) == 0:
+			// Never label an empty candidate list as a user cancellation.
+			result = assistantApprovalReview{Outcome: "unavailable", Rationale: lang.Text("没有可用的审查模型或凭证，操作未执行", "No review model or credential is available. The action was not performed.")}
+		case errors.Is(ctx.Err(), context.Canceled):
 			result = assistantApprovalReview{Outcome: "unavailable", Rationale: lang.Text("自动审批已取消，操作未执行", "Automatic approval was cancelled. The action was not performed.")}
-		} else if ctx.Err() != nil && result.Rationale == "" {
+		case result.Outcome == "" && errors.Is(ctx.Err(), context.DeadlineExceeded):
+			result = assistantApprovalReview{Outcome: "unavailable", Rationale: lang.Text("自动审批超时，操作未执行", "Automatic approval timed out. The action was not performed.")}
+		case result.Outcome == "":
+			result = assistantApprovalReview{Outcome: "unavailable", Rationale: lang.Text("自动审批暂时不可用，操作未执行", "Automatic approval is temporarily unavailable. The action was not performed.")}
+		case ctx.Err() != nil && result.Rationale == "":
 			result = assistantApprovalReview{Outcome: "unavailable", Rationale: lang.Text("自动审批超时，操作未执行", "Automatic approval timed out. The action was not performed.")}
 		}
 		stateMu.Lock()
 		switch {
 		case result.allows():
 			consecutiveDenies = 0
+			unavailableStreak = 0
 		case result.Outcome == "deny":
-			// Only real AI denials count toward the circuit breaker; transient
-			// unavailable outcomes must not trigger a misleading high-risk deny.
 			consecutiveDenies++
+			deniedCache[fp] = result
+		case result.Outcome == "unavailable":
+			// Transient unavailable outcomes must not trigger a misleading
+			// high-risk deny, but they breaker separately and are cached so a
+			// repeated identical action does not call the model again.
+			unavailableStreak++
 			deniedCache[fp] = result
 		}
 		stateMu.Unlock()
-		emitDecision(result)
+		emitDecision(ctx, tool, result)
 		return result
 	}
+}
+
+// redactApprovalReviewInput structurally redacts the review evidence before
+// serialization. Text redaction runs on decoded strings, never on encoded JSON
+// (which can cut escapes and emit invalid JSON), and extra secrets such as a
+// custom API key are replaced recursively without mutating the caller's input.
+func redactApprovalReviewInput(input assistantApprovalInput, user domain.User, secrets ...string) assistantApprovalInput {
+	redactText := func(text string) string {
+		text = redactSecretValues(redactAgentToolResult(text, user))
+		for _, secret := range secrets {
+			if secret != "" {
+				text = strings.ReplaceAll(text, secret, "[REDACTED]")
+			}
+		}
+		return text
+	}
+	out := input
+	out.Tool = redactText(input.Tool)
+	out.Description = redactText(input.Description)
+	if input.Arguments != nil {
+		redacted, _ := replaceApprovalSecretStrings(redactApprovalArguments(input.Arguments, user), secrets).(map[string]any)
+		out.Arguments = redacted
+	}
+	if len(input.Messages) > 0 {
+		out.Messages = make([]assistantApprovalMessage, len(input.Messages))
+		for i, message := range input.Messages {
+			message.Content = redactText(message.Content)
+			out.Messages[i] = message
+		}
+	}
+	return out
+}
+
+func replaceApprovalSecretStrings(value any, secrets []string) any {
+	switch v := value.(type) {
+	case string:
+		for _, secret := range secrets {
+			if secret != "" {
+				v = strings.ReplaceAll(v, secret, "[REDACTED]")
+			}
+		}
+		return v
+	case []any:
+		for i := range v {
+			v[i] = replaceApprovalSecretStrings(v[i], secrets)
+		}
+	case map[string]any:
+		for key := range v {
+			v[key] = replaceApprovalSecretStrings(v[key], secrets)
+		}
+	}
+	return value
 }
 
 func runAssistantApprovalCustomAPI(ctx context.Context, input assistantApprovalInput, user domain.User, cfg domain.ApprovalReviewAPIConfig) (assistantApprovalReview, error) {
@@ -458,6 +572,7 @@ func runAssistantApprovalCustomAPI(ctx context.Context, input assistantApprovalI
 	if !ok {
 		return assistantApprovalReview{}, fmt.Errorf("custom approval API unavailable")
 	}
+	input = redactApprovalReviewInput(input, user, cfg.APIKey)
 	data, err := json.Marshal(input)
 	if err != nil {
 		return assistantApprovalReview{}, err
@@ -465,11 +580,7 @@ func runAssistantApprovalCustomAPI(ctx context.Context, input assistantApprovalI
 	if len(data) > assistantApprovalMaxPayloadBytes {
 		return assistantApprovalReview{}, fmt.Errorf("review input too large")
 	}
-	prompt := redactAgentToolResult(string(data), user)
-	if cfg.APIKey != "" {
-		prompt = strings.ReplaceAll(prompt, cfg.APIKey, "[REDACTED]")
-	}
-	return runAssistantApprovalHTTP(ctx, target, approvalPolicy(ctx), prompt)
+	return runAssistantApprovalHTTP(ctx, target, approvalPolicy(ctx), string(data))
 }
 
 func runAssistantApprovalReview(ctx context.Context, input assistantApprovalInput, user domain.User, model string) (assistantApprovalReview, error) {
@@ -488,6 +599,7 @@ func runAssistantApprovalReviewWithEffort(ctx context.Context, input assistantAp
 	if model == "" || (key == "" && !login) {
 		return assistantApprovalReview{}, fmt.Errorf("review model or credential unavailable")
 	}
+	input = redactApprovalReviewInput(input, user)
 	data, err := json.Marshal(input)
 	if err != nil {
 		return assistantApprovalReview{}, err
@@ -495,7 +607,7 @@ func runAssistantApprovalReviewWithEffort(ctx context.Context, input assistantAp
 	if len(data) > assistantApprovalMaxPayloadBytes {
 		return assistantApprovalReview{}, fmt.Errorf("review input too large")
 	}
-	prompt := redactAgentToolResult(string(data), user)
+	prompt := string(data)
 	// Fast path: for local executions against standard OpenAI/Anthropic APIs,
 	// send a single tool-free HTTP request with thinking disabled (~1s, ~200
 	// tokens) before falling back to cold-starting the full CLI subprocess.
@@ -507,7 +619,12 @@ func runAssistantApprovalReviewWithEffort(ctx context.Context, input assistantAp
 			}
 			var fatal errApprovalHTTPFatal
 			var policyErr errApprovalPolicyBlocked
-			if errors.As(httpErr, &fatal) || errors.As(httpErr, &policyErr) {
+			switch {
+			case errors.As(httpErr, &policyErr):
+				return assistantApprovalReview{}, httpErr
+			case errors.As(httpErr, &fatal) && !login:
+				// Fatal HTTP errors only skip the CLI fallback when the CLI has
+				// no runner login to try; a logged-in runner may succeed.
 				return assistantApprovalReview{}, httpErr
 			}
 		}

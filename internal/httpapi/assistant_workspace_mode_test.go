@@ -386,7 +386,7 @@ func TestWorkspaceNativeToolsRunWithoutReviewInEveryApprovalMode(t *testing.T) {
 			`{"id":"read","name":"Read","input":{"path":"note.txt"}}`,
 			`{"id":"write","name":"Write","input":{"path":"note.txt","content":"edit"}}`,
 			`{"id":"patch","name":"apply_patch","input":{"patch":"*** Begin Patch"}}`,
-			`{"id":"shell","name":"Bash","input":{"command":"pwd && npm test"}}`,
+			`{"id":"shell","name":"Bash","input":{"command":"pwd && ls -la"}}`,
 		} {
 			if result := gateway.approveNativeTool(ctx, s, json.RawMessage(input)); !result.Allow || result.Pending {
 				t.Fatalf("%s: %s: %+v", mode, input, result)
@@ -491,7 +491,7 @@ func TestWorkspaceExternalWritesFollowApprovalMode(t *testing.T) {
 	if result := approve("confirm-denied", "curl -X POST https://api.github.com/repos/a/b/issues"); result.Allow || result.Pending || !strings.Contains(result.Reason, "拒绝") {
 		t.Fatalf("denied command: %+v", result)
 	}
-	if result := approve("local", "docker rm -f old-db && git commit -am fix && curl -s https://example.com"); !result.Allow || result.Pending {
+	if result := approve("local", "git commit -am fix && curl -s https://example.com"); !result.Allow || result.Pending {
 		t.Fatalf("sandbox-internal commands need no approval: %+v", result)
 	}
 }
@@ -537,8 +537,23 @@ func TestNativeExternalWriteClassifier(t *testing.T) {
 		`{"command":"git status && git log --oneline"}`:                   "",
 		`{"command":"gh pr view 3 && gh api repos/a/b/pulls"}`:            "",
 		`{"command":"curl -s https://example.com"}`:                       "",
-		`{"command":"docker run --rm -v $PWD:/m alpine ls /m"}`:           "",
+		`{"command":"docker run --rm -v $PWD:/m alpine ls /m"}`:           "工作区命令（脚本/解释器）",
+		`{"command":"python -c 'print(1)'"}`:                              "工作区命令（脚本/解释器）",
+		`{"command":"sh deploy.sh"}`:                                      "工作区命令（脚本/解释器）",
+		`{"command":"./deploy.sh"}`:                                       "工作区命令（脚本/解释器）",
+		`{"command":"FOO=1 python3.11 script.py"}`:                        "工作区命令（脚本/解释器）",
+		`{"command":"echo ok && node server.js"}`:                         "工作区命令（脚本/解释器）",
+		`{"command":"sudo python3 script.py"}`:                            "工作区命令（脚本/解释器）",
+		`{"command":"env FOO=1 npx tsx script.ts"}`:                       "工作区命令（脚本/解释器）",
+		"{\"command\":\"echo `python3 script.py`\"}":                      "工作区命令（脚本/解释器）",
+		`{"command":"source ./env.sh"}`:                                   "工作区命令（脚本/解释器）",
+		`{"command":"scripts/deploy --prod"}`:                             "工作区命令（脚本/解释器）",
+		`{"command":"bin/run"}`:                                           "工作区命令（脚本/解释器）",
+		`{"command":"/opt/scripts/deploy"}`:                               "工作区命令（脚本/解释器）",
+		`{"command":"git status"}`:                                        "",
+		`{"command":"echo foo/bar"}`:                                      "",
 		`{"path":"notes.md","content":"git push origin main"}`:            "",
+		`{"path":"notes.md","content":"python script.py"}`:                "",
 	} {
 		got, ok := nativeExternalWrite(json.RawMessage(input))
 		if got != want || ok != (want != "") {

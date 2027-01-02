@@ -57,7 +57,7 @@ func PrepareMCPServers(assets domain.AgentAssetBundle, target MCPTarget) (domain
 		return assets, nil, credErr
 	}
 	for _, name := range credDropped {
-		warnings = append(warnings, "未配置所需凭证，已跳过 "+name)
+		warnings = append(warnings, "无法绑定凭证，已跳过 "+name)
 	}
 	if base := strings.TrimRight(strings.TrimSpace(target.ServerURL), "/"); base != "" {
 		assets.MCPServers = rebasePlatformMCP(assets.MCPServers, base)

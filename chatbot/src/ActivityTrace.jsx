@@ -566,6 +566,15 @@ export default function ActivityTrace({
                   <span>{uiText(" 本轮已用时至少 5 分钟，可以继续等待或停止本轮。", " This turn has taken at least 5 minutes. You can keep waiting or stop it.")}</span>
                 )}
               </span>
+              {status?.detail ? (
+                <span
+                  className="execution-step-target"
+                  data-i18n-skip=""
+                  title={status.detail}
+                >
+                  {status.detail}
+                </span>
+              ) : null}
             </span>
           )}
         </div>

@@ -416,9 +416,23 @@ func ValidateRelativeFilePath(name string) error {
 	return nil
 }
 
+// IsReservedPlatformMCPServerName reports whether name belongs to the
+// platform's own MCP server and must not be used by an installed MCP asset.
+func IsReservedPlatformMCPServerName(name string) bool {
+	switch strings.ToLower(strings.TrimSpace(name)) {
+	case "agentflow", "agentflow-platform", "platform":
+		return true
+	default:
+		return false
+	}
+}
+
 func ValidateMCPServer(v MCPServerDefinition) error {
 	if strings.TrimSpace(v.ID) == "" || strings.TrimSpace(v.Name) == "" {
 		return fmt.Errorf("MCP 需要 id 和 name")
+	}
+	if IsReservedPlatformMCPServerName(v.ID) || IsReservedPlatformMCPServerName(v.Name) {
+		return fmt.Errorf("MCP 的 id 和 name 不能使用平台保留名（agentflow、agentflow-platform、platform）")
 	}
 	if err := validateMCPTransport(v); err != nil {
 		return err

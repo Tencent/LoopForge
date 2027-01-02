@@ -250,6 +250,46 @@ test("paragraphs stay between the tool calls that separate them", () => {
   assert.equal(reset.filter((step) => step.kind === "tool").length, 1);
 });
 
+test("status steps keep detail and same-text updates replace it", () => {
+  const bare = mergeActivity([], [
+    event(1, { kind: "status", text: "连接服务" }),
+  ]);
+  assert.equal(bare.length, 1);
+  assert.equal(bare[0].detail, "");
+  const first = mergeActivity([], [
+    event(1, {
+      kind: "status",
+      text: "帮我批准：正在审查操作",
+      detail: "审查模型：claude",
+    }),
+  ]);
+  assert.equal(first.length, 1);
+  assert.equal(first[0].detail, "审查模型：claude");
+  const updated = mergeActivity(first, [
+    event(2, {
+      kind: "status",
+      text: "帮我批准：正在审查操作",
+      detail: "规则快路径 · 参数合法",
+    }),
+  ]);
+  assert.equal(updated.length, 1);
+  assert.equal(updated[0].detail, "规则快路径 · 参数合法");
+  const untouched = mergeActivity(updated, [
+    event(3, { kind: "status", text: "帮我批准：正在审查操作" }),
+  ]);
+  assert.equal(untouched.length, 1);
+  assert.equal(untouched[0].detail, "规则快路径 · 参数合法");
+  const next = mergeActivity(untouched, [
+    event(4, {
+      kind: "status",
+      text: "帮我批准：已批准",
+      detail: "规则快路径 · 通过",
+    }),
+  ]);
+  assert.equal(next.length, 2);
+  assert.equal(next[1].detail, "规则快路径 · 通过");
+});
+
 test("thinking rows show a one-line headline like Codex", () => {
   assert.equal(thoughtLine("**Inspecting LOOP**\n细节", true), "Inspecting LOOP");
   assert.equal(thoughtLine("先读取 LOOP 列表\n再确认节点", false), "先读取 LOOP 列表");

@@ -7,6 +7,11 @@ import (
 	"agentflow/internal/domain"
 )
 
+func allowCredentialMCPServer(t *testing.T) {
+	t.Helper()
+	t.Setenv(CredentialMCPHostsEnv, "corp-gateway=gateway.example,has-cred.example;absent=needs-cred.example")
+}
+
 func credentialServer(name, kind string, headers map[string]string) domain.MCPServerDefinition {
 	return domain.MCPServerDefinition{
 		ID: "srv-" + name, Name: name, Transport: "http", URL: "https://" + name + ".example",
@@ -15,6 +20,7 @@ func credentialServer(name, kind string, headers map[string]string) domain.MCPSe
 }
 
 func TestBindCredentialMCPHeadersInjectsBearer(t *testing.T) {
+	allowCredentialMCPServer(t)
 	assets := domain.AgentAssetBundle{MCPServers: []domain.MCPServerDefinition{
 		credentialServer("gateway", "corp-gateway", nil),
 	}}
@@ -35,6 +41,7 @@ func TestBindCredentialMCPHeadersInjectsBearer(t *testing.T) {
 }
 
 func TestBindCredentialMCPHeadersReplacesStoredAuthorization(t *testing.T) {
+	allowCredentialMCPServer(t)
 	assets := domain.AgentAssetBundle{MCPServers: []domain.MCPServerDefinition{
 		credentialServer("gateway", "corp-gateway", map[string]string{"authorization": "stale", "X-Keep": "v"}),
 	}}
@@ -71,6 +78,7 @@ func TestBindCredentialMCPHeadersMissingCredentialFailsWhenRequired(t *testing.T
 // binding semantics: one server's missing credential must not take down the
 // other servers that have theirs — the same contract github-token follows.
 func TestBindCredentialMCPHeadersDropsMissingWhenOptional(t *testing.T) {
+	allowCredentialMCPServer(t)
 	assets := domain.AgentAssetBundle{MCPServers: []domain.MCPServerDefinition{
 		credentialServer("needs-cred", "absent", nil),
 		credentialServer("has-cred", "corp-gateway", nil),
@@ -112,6 +120,7 @@ func TestBindCredentialMCPHeadersIgnoresOtherServers(t *testing.T) {
 }
 
 func TestPrepareMCPServersBindsCredentialAuth(t *testing.T) {
+	allowCredentialMCPServer(t)
 	assets := domain.AgentAssetBundle{MCPServers: []domain.MCPServerDefinition{
 		credentialServer("gateway", "corp-gateway", nil),
 	}}
@@ -131,6 +140,7 @@ func TestPrepareMCPServersBindsCredentialAuth(t *testing.T) {
 // path (RequireCredentials unset): a missing credential drops that one server
 // with a warning while the remaining credential servers stay usable.
 func TestPrepareMCPServersDropsMissingCredentialWhenOptional(t *testing.T) {
+	allowCredentialMCPServer(t)
 	assets := domain.AgentAssetBundle{MCPServers: []domain.MCPServerDefinition{
 		credentialServer("needs-cred", "absent", nil),
 		credentialServer("has-cred", "corp-gateway", nil),
@@ -139,7 +149,7 @@ func TestPrepareMCPServersDropsMissingCredentialWhenOptional(t *testing.T) {
 	if err != nil {
 		t.Fatalf("PrepareMCPServers: %v", err)
 	}
-	if len(warnings) != 1 || !strings.Contains(warnings[0], "needs-cred") {
+	if len(warnings) != 1 || !strings.Contains(warnings[0], "无法绑定凭证，已跳过") || !strings.Contains(warnings[0], "needs-cred") {
 		t.Fatalf("warnings = %v, want one naming needs-cred", warnings)
 	}
 	if len(out.MCPServers) != 1 || out.MCPServers[0].Name != "has-cred" {
@@ -155,6 +165,7 @@ func TestPrepareMCPServersDropsMissingCredentialWhenOptional(t *testing.T) {
 // one must never drop its same-named twin, whether the twin carries its own
 // credential or needs no authentication at all.
 func TestBindCredentialMCPHeadersSameNameServersFilterIndependently(t *testing.T) {
+	allowCredentialMCPServer(t)
 	missing := credentialServer("gateway", "absent", nil)
 	missing.ID = "project-gateway"
 	extra := map[string]string{"corp-gateway": "tok-6"}
@@ -190,4 +201,70 @@ func TestBindCredentialMCPHeadersSameNameServersFilterIndependently(t *testing.T
 			t.Fatalf("survivors = %+v, want personal-gateway only", out.MCPServers)
 		}
 	})
+}
+
+func TestBindCredentialMCPHeadersRequiresAllowedHost(t *testing.T) {
+	server := credentialServer("gateway", "corp-gateway", nil)
+	assets := domain.AgentAssetBundle{MCPServers: []domain.MCPServerDefinition{server}}
+	extra := map[string]string{"corp-gateway": "tok-policy"}
+
+	if _, _, err := BindCredentialMCPHeaders(assets, extra, true); err == nil {
+		t.Fatal("missing host policy must fail closed")
+	}
+	t.Setenv(CredentialMCPHostsEnv, "corp-gateway=other.example")
+	if _, _, err := BindCredentialMCPHeaders(assets, extra, true); err == nil {
+		t.Fatal("unlisted host must be rejected")
+	}
+	t.Setenv(CredentialMCPHostsEnv, "corp-gateway=*.example")
+	out, _, err := BindCredentialMCPHeaders(assets, extra, true)
+	if err != nil {
+		t.Fatalf("wildcard host policy: %v", err)
+	}
+	if got := out.MCPServers[0].Headers["Authorization"]; got != "Bearer tok-policy" {
+		t.Fatalf("Authorization: got %q", got)
+	}
+	t.Setenv(CredentialMCPHostsEnv, "corp-gateway=*.gateway.example")
+	if _, _, err := BindCredentialMCPHeaders(assets, extra, true); err == nil {
+		t.Fatal("wildcard must not match its own root host")
+	}
+	t.Setenv(CredentialMCPHostsEnv, "corp-gateway=gateway.example")
+	server.URL = "https://gateway.example/mcp"
+	assets.MCPServers = []domain.MCPServerDefinition{server}
+	if _, _, err := BindCredentialMCPHeaders(assets, extra, true); err != nil {
+		t.Fatalf("allowed https host should bind: %v", err)
+	}
+	for _, raw := range []string{"http://gateway.example/mcp", "ftp://gateway.example/mcp"} {
+		server.URL = raw
+		assets.MCPServers = []domain.MCPServerDefinition{server}
+		if _, _, err := BindCredentialMCPHeaders(assets, extra, true); err == nil {
+			t.Fatalf("non-https URL must be rejected: %s", raw)
+		}
+	}
+}
+
+func TestBindCredentialMCPHeadersDropsDisallowedHostWhenOptional(t *testing.T) {
+	assets := domain.AgentAssetBundle{MCPServers: []domain.MCPServerDefinition{
+		credentialServer("gateway", "corp-gateway", nil), // https://gateway.example, not allowed below
+		credentialServer("has-cred", "corp-gateway", nil),
+	}}
+	assets.MCPServers[1].URL = "https://has-cred.example"
+	t.Setenv(CredentialMCPHostsEnv, "corp-gateway=has-cred.example")
+	extra := map[string]string{"corp-gateway": "tok-policy"}
+
+	out, dropped, err := BindCredentialMCPHeaders(assets, extra, false)
+	if err != nil {
+		t.Fatalf("optional binding must not fail: %v", err)
+	}
+	if len(dropped) != 1 || dropped[0] != "gateway" {
+		t.Fatalf("dropped = %v, want [gateway]", dropped)
+	}
+	if len(out.MCPServers) != 1 || out.MCPServers[0].Name != "has-cred" {
+		t.Fatalf("surviving servers = %+v", out.MCPServers)
+	}
+	if got := out.MCPServers[0].Headers["Authorization"]; got != "Bearer tok-policy" {
+		t.Fatalf("has-cred Authorization: got %q", got)
+	}
+	if _, _, err := BindCredentialMCPHeaders(assets, extra, true); err == nil {
+		t.Fatal("disallowed host must fail when required")
+	}
 }

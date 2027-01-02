@@ -171,8 +171,21 @@ func TestClarifyMCPRejectsWrites(t *testing.T) {
 	if clarifyMCPCallWrite("tapd", wrapClarifyTAPDCall(assistantMCPCall{Tool: "comments_get", Arguments: map[string]any{"entry_id": "1"}})) {
 		t.Fatal("comments_get must stay allowed")
 	}
+	if !clarifyMCPCallWrite("tapd", assistantMCPCall{Tool: "stories_get", Arguments: map[string]any{"tool_name": map[string]any{"x": "get"}}}) {
+		t.Fatal("malformed non-string tool_name must fail closed as a write")
+	}
 	if !clarifyMCPWriteName("saveDocument") || !clarifyMCPWriteName("create_issue_note") {
 		t.Fatal("wiki/gongfeng writes must be blocked")
+	}
+	for _, name := range []string{"account_put", "account_patch", "run_query", "review_apply", "issue:close:view"} {
+		if !clarifyMCPWriteName(name) {
+			t.Fatalf("%s should be classified as a write", name)
+		}
+	}
+	for _, name := range []string{"get_branch_list", "user_todo_stories_get", "postmortem-detail", "assignee_list", "compute_detail", "dispatch_view", "editor_list"} {
+		if clarifyMCPWriteName(name) {
+			t.Fatalf("%s should stay readable", name)
+		}
 	}
 }
 

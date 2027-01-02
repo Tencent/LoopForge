@@ -401,9 +401,8 @@ func clarifyMCPWriteName(name string) bool {
 		strings.Contains(n, "save"), strings.Contains(n, "write"), strings.HasPrefix(n, "add_"),
 		strings.Contains(n, "move"), strings.Contains(n, "rename"), strings.Contains(n, "copy"):
 		return true
-	default:
-		return false
 	}
+	return mcpToolNameHasWriteVerb(n)
 }
 
 func normalizeClarifyTAPDTool(tool string) string {
@@ -483,18 +482,20 @@ func firstObjectArg(args map[string]any, keys ...string) map[string]any {
 }
 
 func clarifyMCPCallWrite(kind string, call assistantMCPCall) bool {
-	if clarifyMCPWriteName(call.Tool) {
-		return true
+	if kind == "tapd" {
+		args := assistantMCPCallArguments(call)
+		if raw, exists := args["tool_name"]; exists && raw != nil {
+			inner, ok := raw.(string)
+			if !ok {
+				// A malformed non-string inner tool name cannot be proven read-only.
+				return true
+			}
+			if inner = strings.TrimSpace(inner); inner != "" {
+				return clarifyMCPWriteName(normalizeClarifyTAPDTool(inner))
+			}
+		}
 	}
-	if kind != "tapd" {
-		return false
-	}
-	args := assistantMCPCallArguments(call)
-	inner := strings.TrimSpace(fmt.Sprint(args["tool_name"]))
-	if inner == "" {
-		return false
-	}
-	return clarifyMCPWriteName(normalizeClarifyTAPDTool(inner))
+	return clarifyMCPWriteName(call.Tool)
 }
 
 func (h *streamHandlers) clarifyMCPUser(issue domain.Issue, responsible domain.User) domain.User {

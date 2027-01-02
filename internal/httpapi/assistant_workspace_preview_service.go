@@ -42,7 +42,7 @@ func (h *agentToolGateway) callWorkspacePreviewService(ctx context.Context, s *A
 	}
 	if req.Operation == "start" {
 		input, _ := json.Marshal(req)
-		if label, external := nativeExternalWrite(input); external {
+		if label, external := nativeExplicitExternalWrite(input); external {
 			return "", fmt.Errorf("预览工具仅用于启动开发服务，%s 请使用支持审批的工作区原生命令", label)
 		}
 	}
