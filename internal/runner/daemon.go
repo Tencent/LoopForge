@@ -1063,14 +1063,19 @@ func (d *Daemon) executeTerminal(ctx context.Context, task domain.RunnerTask) ex
 	return result
 }
 
-// mcpTarget addresses platform-served MCP servers through this runner's own
-// server URL, the one platform address known to be reachable from here.
+// mcpTarget addresses platform-served MCP servers through
+// AGENTFLOW_PLATFORM_MCP_URL when configured for sandbox reachability,
+// falling back to this runner's own server URL.
 func (d *Daemon) mcpTarget(requireCredentials bool, hostCredentials ...map[string]domain.GitHTTPExecutionCredential) runtime.MCPTarget {
 	var credentials map[string]domain.GitHTTPExecutionCredential
 	if len(hostCredentials) > 0 {
 		credentials = hostCredentials[0]
 	}
-	return runtime.MCPTarget{ServerURL: d.cfg.ServerURL, GitHTTPCredentials: credentials, RequireCredentials: requireCredentials}
+	serverURL := d.cfg.ServerURL
+	if override := strings.TrimSpace(os.Getenv("AGENTFLOW_PLATFORM_MCP_URL")); override != "" {
+		serverURL = override
+	}
+	return runtime.MCPTarget{ServerURL: serverURL, GitHTTPCredentials: credentials, RequireCredentials: requireCredentials}
 }
 
 // executeInvocation runs a workflow Agent node locally: it materializes the
