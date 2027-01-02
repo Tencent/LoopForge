@@ -107,6 +107,10 @@ type InvocationOptions struct {
 	BrowserMCP *domain.MCPServerDefinition `json:"-"`
 	// DisableBrowser skips automatic browser provisioning for this invocation.
 	DisableBrowser bool
+	// ProjectCredentialEnv holds the run's selected project credentials
+	// (variable name -> value). It resolves ${secret:} placeholders in stdio
+	// MCP environments and stays in the process environment only.
+	ProjectCredentialEnv map[string]string `json:"-"`
 }
 
 // CommandSpec is the closed process-launch contract between providers/engine

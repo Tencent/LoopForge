@@ -25,6 +25,16 @@ func WithProjectCredentialEnv(ctx context.Context, env map[string]string) contex
 	return context.WithValue(ctx, projectCredentialEnvKey{}, env)
 }
 
+// ProjectCredentialEnvFromContext returns the run's selected project
+// credentials (variable name -> value) carried by ctx, or nil.
+func ProjectCredentialEnvFromContext(ctx context.Context) map[string]string {
+	if ctx == nil {
+		return nil
+	}
+	env, _ := ctx.Value(projectCredentialEnvKey{}).(map[string]string)
+	return env
+}
+
 func sandboxCommandEnvironment(ctx context.Context, command CommandSpec, profile map[string]string) (CommandSpec, error) {
 	env, _ := ctx.Value(projectCredentialEnvKey{}).(map[string]string)
 	if command.Provider == AgentCLIDeepSeek {
@@ -37,7 +47,10 @@ func sandboxCommandEnvironment(ctx context.Context, command CommandSpec, profile
 			dshProjectCredentialKeysEnv: strings.Join(keys, ","),
 		})
 	}
-	if len(env) == 0 {
+	// Resolved stdio MCP environment values (Codex env_vars) travel in the
+	// process environment only and must survive the merge below.
+	mcpEnv := command.projectCredentialEnv
+	if len(env) == 0 && len(mcpEnv) == 0 {
 		return WithCodexShellCredentials(command), nil
 	}
 	occupied := make(map[string]struct{}, len(profile)+len(command.environment))
@@ -56,7 +69,18 @@ func sandboxCommandEnvironment(ctx context.Context, command CommandSpec, profile
 			return CommandSpec{}, fmt.Errorf("项目凭据环境变量 %s 与沙箱配置或执行器冲突", name)
 		}
 	}
-	command.projectCredentialEnv = env
+	for name, value := range mcpEnv {
+		if err := domain.ValidateProjectCredentialVariable(name); err != nil {
+			return CommandSpec{}, fmt.Errorf("MCP 环境变量 %s: %w", name, err)
+		}
+		if _, exists := occupied[strings.ToUpper(name)]; exists {
+			return CommandSpec{}, fmt.Errorf("MCP 环境变量 %s 与沙箱配置或执行器冲突", name)
+		}
+		if existing, exists := env[name]; exists && existing != value {
+			return CommandSpec{}, fmt.Errorf("MCP 环境变量 %s 与项目凭据环境变量冲突", name)
+		}
+	}
+	command.projectCredentialEnv = mergeEnvironmentMaps(env, mcpEnv)
 	if command.environment["OTEL_LOG_TOOL_DETAILS"] != "" {
 		command.environment = mergeEnvironmentMaps(command.environment, map[string]string{"OTEL_LOG_TOOL_DETAILS": "0"})
 	}

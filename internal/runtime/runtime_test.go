@@ -2349,3 +2349,41 @@ func TestProjectAgentGitIndexLockWaitStopsOnCancel(t *testing.T) {
 		t.Fatalf("live index lock was removed: %v", statErr)
 	}
 }
+
+func TestResolveSecretStringWithEnvPrefersProjectCredential(t *testing.T) {
+	t.Setenv("LOOPFORGE_TEST_PROJECT_SECRET", "platform-value")
+	got, ok := resolveSecretStringWithEnv("Bearer ${secret:LOOPFORGE_TEST_PROJECT_SECRET}", map[string]string{"LOOPFORGE_TEST_PROJECT_SECRET": "project-value"})
+	if !ok || got != "Bearer project-value" {
+		t.Fatalf("resolved = %q, %v, want project credential value", got, ok)
+	}
+	if _, ok := resolveSecretStringWithEnv("${secret:LOOPFORGE_TEST_PROJECT_MISSING}", nil); ok {
+		t.Fatal("unresolved placeholder must not resolve")
+	}
+}
+
+func TestMaterializeCodexStdioMCPKeepsProjectCredentialOutOfMCPJSON(t *testing.T) {
+	dir := t.TempDir()
+	compiled, err := materializeInvocation(dir, "codex-stdio-project-secret", domain.ExecutorDefinition{Kind: "codex"}, domain.AgentDefinition{ID: "checker", Name: "Checker"}, domain.AgentAssetBundle{
+		MCPServers: []domain.MCPServerDefinition{{
+			ID: "demo", Name: "Demo", Transport: "stdio", Command: "node",
+			Environment: map[string]string{"DEMO_SERVER_TOKEN": "${secret:DEMO_MCP_TOKEN}"},
+		}},
+	}, InvocationOptions{ProjectCredentialEnv: map[string]string{"DEMO_MCP_TOKEN": "project-secret"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := os.ReadFile(filepath.Join(dir, ".agentflow", "checker", "mcp.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(raw), "project-secret") || strings.Contains(string(raw), "DEMO_SERVER_TOKEN") {
+		t.Fatalf("Codex mcp.json must not carry the project credential: %s", raw)
+	}
+	if compiled.codexMCPEnv["DEMO_SERVER_TOKEN"] != "project-secret" {
+		t.Fatalf("compiled mcp env = %v", compiled.codexMCPEnv)
+	}
+	args := strings.Join(compiled.Args, "\n")
+	if !strings.Contains(args, `mcp_servers.demo.env_vars=["DEMO_SERVER_TOKEN"]`) || strings.Contains(args, "project-secret") {
+		t.Fatalf("Codex args must forward env_vars by name: %s", args)
+	}
+}

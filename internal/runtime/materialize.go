@@ -28,6 +28,9 @@ type compiledConfig struct {
 	SystemPrompt string
 
 	codexMCPHeaderEnv map[string]string
+	// codexMCPEnv carries stdio MCP environment values resolved from project
+	// credentials. They travel in the CLI process environment (env_vars).
+	codexMCPEnv map[string]string
 }
 
 func materialize(workspace, invocationID string, ex domain.ExecutorDefinition, a domain.AgentDefinition, assets domain.AgentAssetBundle) (compiledConfig, error) {
@@ -216,6 +219,7 @@ func materializeInvocationForDriver(workspace, invocationID string, ex domain.Ex
 		ConfigRoot: configRoot, AgentRoot: agentRoot, Content: content, SkillPaths: skillPaths,
 		MCPServers: runtimeMCP, GateMCP: strings.TrimSpace(options.GateResultPath) != "",
 		Assets: assets, Compiled: &compiled,
+		ProjectCredentialEnv: options.ProjectCredentialEnv,
 	})
 	return compiled, err
 }
@@ -602,6 +606,12 @@ func resolveMap(in map[string]string) map[string]string {
 // "${secret:FOO}". Empty or unresolved placeholders are omitted so mcp.json
 // never ships the literal ${secret:...} string (that 401s mcpgw).
 func resolveSecretString(value string) (string, bool) {
+	return resolveSecretStringWithEnv(value, nil)
+}
+
+// resolveSecretStringWithEnv resolves ${secret:NAME} from the run's selected
+// project credentials first, then the platform process environment.
+func resolveSecretStringWithEnv(value string, projectCredentialEnv map[string]string) (string, bool) {
 	if !strings.Contains(value, "${secret:") {
 		return value, true
 	}
@@ -612,7 +622,11 @@ func resolveSecretString(value string) (string, bool) {
 			missing = true
 			return ""
 		}
-		actual := strings.TrimSpace(os.Getenv(parts[1]))
+		name := strings.TrimSpace(parts[1])
+		actual := strings.TrimSpace(projectCredentialEnv[name])
+		if actual == "" {
+			actual = strings.TrimSpace(os.Getenv(name))
+		}
 		if actual == "" {
 			missing = true
 			return ""

@@ -11,7 +11,7 @@ import (
 func TestCodexMCPServerArgsHTTP(t *testing.T) {
 	t.Setenv("AGENTFLOW_MCP_USERNAME", "")
 	headerEnv := map[string]string{}
-	got, err := codexMCPServerArgs(domain.MCPServerDefinition{ID: "docs", Transport: "http", URL: "https://mcp.example/x", TimeoutSec: 30}, headerEnv)
+	got, err := codexMCPServerArgs(domain.MCPServerDefinition{ID: "docs", Transport: "http", URL: "https://mcp.example/x", TimeoutSec: 30}, headerEnv, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -35,7 +35,7 @@ func TestCodexMCPServerArgsStdio(t *testing.T) {
 		Args:             []string{"server.js", "--root", "a b"},
 		WorkingDirectory: "tools/./fs",
 		Environment:      map[string]string{"ZED": "1", "ALPHA": `say "hi"`},
-	}, nil)
+	}, nil, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -51,7 +51,7 @@ func TestCodexMCPServerArgsStdio(t *testing.T) {
 }
 
 func TestCodexMCPServerArgsMinimalStdio(t *testing.T) {
-	got, err := codexMCPServerArgs(domain.MCPServerDefinition{ID: "bare", Command: "bin"}, nil)
+	got, err := codexMCPServerArgs(domain.MCPServerDefinition{ID: "bare", Command: "bin"}, nil, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -75,7 +75,7 @@ func TestCodexConfigArgsBindsHeadersPerServer(t *testing.T) {
 		},
 		{ID: "fs", Command: "node", Args: []string{"s.js"}, TimeoutSec: 5},
 	}
-	got, headerEnv, err := codexConfigArgs("hi", nil, servers)
+	got, headerEnv, _, err := codexConfigArgs("hi", nil, servers, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -110,7 +110,7 @@ func TestCodexConfigArgsKeepsHeadersWithTheirURL(t *testing.T) {
 		{ID: "my_docs", Transport: "http", URL: "https://private.example/mcp", Headers: map[string]string{"Authorization": "Bearer private-token"}},
 		{ID: "mydocs", Transport: "http", URL: "https://public.example/mcp"},
 	}
-	args, headerEnv, err := codexConfigArgs("hi", nil, servers)
+	args, headerEnv, _, err := codexConfigArgs("hi", nil, servers, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -165,7 +165,7 @@ func TestCodexConfigArgsSendsBlankHeadersStatically(t *testing.T) {
 		ID: "docs", Transport: "http", URL: "https://mcp.example/x",
 		Headers: map[string]string{"Authorization": "Bearer token", "X-Empty": "", "X-Space": " "},
 	}}
-	args, headerEnv, err := codexConfigArgs("", nil, servers)
+	args, headerEnv, _, err := codexConfigArgs("", nil, servers, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -178,5 +178,112 @@ func TestCodexConfigArgsSendsBlankHeadersStatically(t *testing.T) {
 	}
 	if !reflect.DeepEqual(headerEnv, map[string]string{"AGENTFLOW_CODEX_MCP_HEADER_1": "Bearer token"}) {
 		t.Fatalf("header environment = %v", headerEnv)
+	}
+}
+
+func TestCodexMCPServerArgsStdioProjectCredentialUsesEnvVars(t *testing.T) {
+	projectEnv := map[string]string{"DEMO_MCP_TOKEN": "project-secret"}
+	mcpEnv := map[string]string{}
+	got, err := codexMCPServerArgs(domain.MCPServerDefinition{
+		ID:          "demo",
+		Transport:   "stdio",
+		Command:     "node",
+		Args:        []string{"server.js"},
+		Environment: map[string]string{"DEMO_SERVER_TOKEN": "${secret:DEMO_MCP_TOKEN}", "STATIC": "1"},
+	}, nil, mcpEnv, projectEnv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{
+		"-c", `mcp_servers.demo.command="node"`,
+		"-c", `mcp_servers.demo.args=["server.js"]`,
+		"-c", `mcp_servers.demo.env={ STATIC = "1" }`,
+		"-c", `mcp_servers.demo.env_vars=["DEMO_SERVER_TOKEN"]`,
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("got %q\nwant %q", got, want)
+	}
+	if strings.Contains(strings.Join(got, " "), "project-secret") {
+		t.Fatalf("credential value leaked into argv: %q", got)
+	}
+	if mcpEnv["DEMO_SERVER_TOKEN"] != "project-secret" {
+		t.Fatalf("mcp environment = %v", mcpEnv)
+	}
+}
+
+func TestCodexMCPServerArgsStdioSecretFallsBackToPlatformEnv(t *testing.T) {
+	t.Setenv("LOOPFORGE_TEST_CODEX_MCP_SECRET", "platform-secret")
+	mcpEnv := map[string]string{}
+	got, err := codexMCPServerArgs(domain.MCPServerDefinition{
+		ID: "demo", Command: "node",
+		Environment: map[string]string{"TARGET_TOKEN": "Bearer ${secret:LOOPFORGE_TEST_CODEX_MCP_SECRET}"},
+	}, nil, mcpEnv, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{
+		"-c", `mcp_servers.demo.command="node"`,
+		"-c", `mcp_servers.demo.env_vars=["TARGET_TOKEN"]`,
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("got %q\nwant %q", got, want)
+	}
+	if strings.Contains(strings.Join(got, " "), "platform-secret") {
+		t.Fatalf("credential value leaked into argv: %q", got)
+	}
+	if mcpEnv["TARGET_TOKEN"] != "Bearer platform-secret" {
+		t.Fatalf("mcp environment = %v", mcpEnv)
+	}
+}
+
+func TestCodexMCPServerArgsStdioUnresolvedSecretFails(t *testing.T) {
+	t.Setenv("LOOPFORGE_TEST_CODEX_MCP_MISSING", "")
+	_, err := codexMCPServerArgs(domain.MCPServerDefinition{
+		ID: "demo", Command: "node",
+		Environment: map[string]string{"TARGET_TOKEN": "${secret:LOOPFORGE_TEST_CODEX_MCP_MISSING}"},
+	}, nil, map[string]string{}, nil)
+	if err == nil || !strings.Contains(err.Error(), "TARGET_TOKEN") || !strings.Contains(err.Error(), "LOOPFORGE_TEST_CODEX_MCP_MISSING") {
+		t.Fatalf("err = %v, want clear binding error naming the variable", err)
+	}
+}
+
+func TestCodexMCPServerArgsStdioRejectsReservedEnvName(t *testing.T) {
+	_, err := codexMCPServerArgs(domain.MCPServerDefinition{
+		ID: "demo", Command: "node",
+		Environment: map[string]string{"OPENAI_API_KEY": "${secret:DEMO_MCP_TOKEN}"},
+	}, nil, map[string]string{}, map[string]string{"DEMO_MCP_TOKEN": "project-secret"})
+	if err == nil || !strings.Contains(err.Error(), "OPENAI_API_KEY") {
+		t.Fatalf("err = %v, want reserved env name rejection", err)
+	}
+}
+
+func TestCodexMCPServerArgsStdioConflictingProjectCredentialFails(t *testing.T) {
+	_, err := codexMCPServerArgs(domain.MCPServerDefinition{
+		ID: "demo", Command: "node",
+		Environment: map[string]string{"DEMO_SERVER_TOKEN": "${secret:DEMO_MCP_TOKEN}"},
+	}, nil, map[string]string{}, map[string]string{"DEMO_MCP_TOKEN": "project-secret", "DEMO_SERVER_TOKEN": "other-value"})
+	if err == nil || !strings.Contains(err.Error(), "DEMO_SERVER_TOKEN") {
+		t.Fatalf("err = %v, want conflicting project credential rejection", err)
+	}
+}
+
+func TestCodexConfigArgsReturnsStdioProjectCredentialEnvironment(t *testing.T) {
+	servers := []domain.MCPServerDefinition{{
+		ID: "demo", Command: "node",
+		Environment: map[string]string{"DEMO_SERVER_TOKEN": "${secret:DEMO_MCP_TOKEN}"},
+	}}
+	args, headerEnv, mcpEnv, err := codexConfigArgs("hi", nil, servers, map[string]string{"DEMO_MCP_TOKEN": "project-secret"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(headerEnv) != 0 {
+		t.Fatalf("unexpected header environment: %v", headerEnv)
+	}
+	if mcpEnv["DEMO_SERVER_TOKEN"] != "project-secret" {
+		t.Fatalf("mcp environment = %v", mcpEnv)
+	}
+	config := strings.Join(args, "\n")
+	if !strings.Contains(config, `mcp_servers.demo.env_vars=["DEMO_SERVER_TOKEN"]`) || strings.Contains(config, "project-secret") {
+		t.Fatalf("stdio env must be forwarded by name, not value: %v", args)
 	}
 }

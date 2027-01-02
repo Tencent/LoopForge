@@ -41,6 +41,9 @@ type providerMaterializeContext struct {
 	GateMCP  bool
 	Assets   domain.AgentAssetBundle
 	Compiled *compiledConfig
+	// ProjectCredentialEnv is the run's selected project credential
+	// environment; providers use it to resolve ${secret:} in stdio MCP env.
+	ProjectCredentialEnv map[string]string
 }
 
 type providerInvocation struct {

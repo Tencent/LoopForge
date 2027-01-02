@@ -49,6 +49,15 @@ func WithCommandEnvironment(command CommandSpec, values map[string]string) Comma
 	return bindRunnerLoginLease(bound)
 }
 
+// CommandProjectCredentialEnvironment returns the stdio MCP environment
+// values a prepared command resolved from project credentials. Callers that
+// spawn the command without a Sandbox.Exec binding layer (runner host path)
+// merge them into the process environment; the values are never written to
+// argv or configuration files.
+func CommandProjectCredentialEnvironment(command CommandSpec) map[string]string {
+	return mergeEnvironmentMaps(nil, command.projectCredentialEnv)
+}
+
 // CommandEnvironment returns a copy of the closed task-scoped environment for
 // runner daemons that spawn a prepared remote command without a Sandbox.Exec
 // binding layer.

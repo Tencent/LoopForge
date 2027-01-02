@@ -21,7 +21,7 @@ type codexProvider struct{ baseProvider }
 func (codexProvider) Kind() string { return "codex" }
 
 func (codexProvider) Materialize(ctx *providerMaterializeContext) error {
-	args, headerEnv, err := codexConfigArgs(string(ctx.Content), ctx.SkillPaths, ctx.MCPServers)
+	args, headerEnv, mcpEnv, err := codexConfigArgs(string(ctx.Content), ctx.SkillPaths, ctx.MCPServers, ctx.ProjectCredentialEnv)
 	if err != nil {
 		return err
 	}
@@ -31,6 +31,7 @@ func (codexProvider) Materialize(ctx *providerMaterializeContext) error {
 	}
 	ctx.Compiled.Args = append(ctx.Compiled.Args, codexHookConfigArgs(ctx.Compiled.Hooks)...)
 	ctx.Compiled.codexMCPHeaderEnv = headerEnv
+	ctx.Compiled.codexMCPEnv = mcpEnv
 	return nil
 }
 
@@ -60,12 +61,13 @@ func (codexProvider) Prepare(in providerInvocation) (CommandSpec, error) {
 		argv = append(argv, "resume", sessionID)
 	}
 	command := CommandSpec{
-		Argv:               append(argv, positionalPrompt(in)),
-		Provider:           "codex",
-		CredentialBindings: []CredentialBinding{BindCodex, BindGit, BindMCP},
-		PrivateHome:        true,
-		environment:        in.Compiled.codexMCPHeaderEnv,
-		credentialEnvKeys:  slices.Sorted(maps.Keys(in.Compiled.codexMCPHeaderEnv)),
+		Argv:                 append(argv, positionalPrompt(in)),
+		Provider:             "codex",
+		CredentialBindings:   []CredentialBinding{BindCodex, BindGit, BindMCP},
+		PrivateHome:          true,
+		environment:          in.Compiled.codexMCPHeaderEnv,
+		credentialEnvKeys:    slices.Sorted(maps.Keys(in.Compiled.codexMCPHeaderEnv)),
+		projectCredentialEnv: in.Compiled.codexMCPEnv,
 	}
 	if in.Driver == "seatbelt" && in.SOP {
 		return prepareCodexSOP(command, in.Options.ResumeSessionID)
@@ -295,7 +297,7 @@ func (codexProvider) SandboxRequirements() SandboxRequirements {
 	return SandboxRequirements{PrivateHome: true}
 }
 
-func codexConfigArgs(instructions string, skillPaths []string, servers []domain.MCPServerDefinition) ([]string, map[string]string, error) {
+func codexConfigArgs(instructions string, skillPaths []string, servers []domain.MCPServerDefinition, projectCredentialEnv map[string]string) ([]string, map[string]string, map[string]string, error) {
 	args := []string{
 		"-c", "developer_instructions=" + strconv.Quote(instructions),
 		// Isolation vars and scoped credentials are handled at Exec.
@@ -314,17 +316,18 @@ func codexConfigArgs(instructions string, skillPaths []string, servers []domain.
 		lastServer[safeID(m.ID)] = i
 	}
 	headerEnv := map[string]string{}
+	mcpEnv := map[string]string{}
 	for i, m := range servers {
 		if lastServer[safeID(m.ID)] != i {
 			continue
 		}
-		serverArgs, err := codexMCPServerArgs(m, headerEnv)
+		serverArgs, err := codexMCPServerArgs(m, headerEnv, mcpEnv, projectCredentialEnv)
 		if err != nil {
-			return nil, nil, err
+			return nil, nil, nil, err
 		}
 		args = append(args, serverArgs...)
 	}
-	return args, headerEnv, nil
+	return args, headerEnv, mcpEnv, nil
 }
 
 // codexGateApprovalArgs authorizes the platform-injected gate tool.
@@ -335,8 +338,11 @@ func codexGateApprovalArgs() []string {
 }
 
 // codexMCPServerArgs renders one MCP server as Codex `-c mcp_servers.<id>.*`
-// overrides. Header values are stored in the invocation's environment.
-func codexMCPServerArgs(m domain.MCPServerDefinition, headerEnv map[string]string) ([]string, error) {
+// overrides. HTTP header values live in the invocation's environment. A stdio
+// environment value with a ${secret:NAME} placeholder resolves NAME from the
+// run's project credentials (then the platform environment) and is forwarded
+// by name through env_vars, so the value stays in the process environment.
+func codexMCPServerArgs(m domain.MCPServerDefinition, headerEnv, mcpEnv, projectCredentialEnv map[string]string) ([]string, error) {
 	var args []string
 	prefix := "mcp_servers." + safeID(m.ID) + "."
 	if m.Transport == "http" {
@@ -376,18 +382,53 @@ func codexMCPServerArgs(m domain.MCPServerDefinition, headerEnv map[string]strin
 			}
 			args = append(args, "-c", prefix+"args=["+strings.Join(parts, ",")+"]")
 		}
-		env := resolveMap(m.Environment)
-		if len(env) > 0 {
-			keys := make([]string, 0, len(env))
-			for key := range env {
+		staticEnv := map[string]string{}
+		var envVars []string
+		for _, key := range slices.Sorted(maps.Keys(m.Environment)) {
+			value := m.Environment[key]
+			if !strings.Contains(value, "${secret:") {
+				staticEnv[key] = value
+				continue
+			}
+			// ${secret:NAME} resolves from the run's project credentials
+			// before the platform environment; the value is forwarded by name
+			// through env_vars instead of being written into env (argv).
+			resolved, ok := resolveSecretStringWithEnv(value, projectCredentialEnv)
+			if !ok {
+				return nil, fmt.Errorf("MCP %s environment %s: unresolved secret %s", m.ID, key, value)
+			}
+			if err := domain.ValidateProjectCredentialVariable(key); err != nil {
+				return nil, fmt.Errorf("MCP %s environment %s: %w", m.ID, key, err)
+			}
+			if existing, ok := projectCredentialEnv[key]; ok && existing != resolved {
+				return nil, fmt.Errorf("MCP %s environment %s conflicts with the project credential of the same name", m.ID, key)
+			}
+			if mcpEnv != nil {
+				if _, ok := mcpEnv[key]; !ok {
+					mcpEnv[key] = resolved
+				}
+			}
+			envVars = append(envVars, key)
+		}
+		if len(staticEnv) > 0 {
+			keys := make([]string, 0, len(staticEnv))
+			for key := range staticEnv {
 				keys = append(keys, key)
 			}
 			sort.Strings(keys)
 			pairs := make([]string, 0, len(keys))
 			for _, key := range keys {
-				pairs = append(pairs, fmt.Sprintf("%s = %s", key, strconv.Quote(env[key])))
+				pairs = append(pairs, fmt.Sprintf("%s = %s", key, strconv.Quote(staticEnv[key])))
 			}
 			args = append(args, "-c", prefix+"env={ "+strings.Join(pairs, ", ")+" }")
+		}
+		if len(envVars) > 0 {
+			sort.Strings(envVars)
+			quoted := make([]string, len(envVars))
+			for i, key := range envVars {
+				quoted[i] = strconv.Quote(key)
+			}
+			args = append(args, "-c", prefix+"env_vars=["+strings.Join(quoted, ",")+"]")
 		}
 	}
 	if m.TimeoutSec > 0 {
