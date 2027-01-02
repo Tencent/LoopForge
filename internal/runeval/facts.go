@@ -50,6 +50,7 @@ func BuildFacts(run domain.Run, catalog domain.RunEvalCatalog) domain.RunEvalFac
 	lifecycle := map[string]int{}
 	verification := map[string]int{}
 	toolCounts := map[string]*domain.RunEvalToolRepeat{}
+	toolCalls := map[toolCallKey]observedToolCall{}
 	errorCounts := map[string]*domain.RunEvalErrorFact{}
 	var digest []domain.RunEvalDigestEvent
 	for _, ev := range run.Telemetry {
@@ -61,7 +62,26 @@ func BuildFacts(run domain.Run, catalog domain.RunEvalCatalog) domain.RunEvalFac
 		case "verification":
 			verification[ev.NodeID]++
 		case "tool":
-			bumpToolRepeat(toolCounts, ev)
+			key := toolCallKey{ev.NodeID, ev.SessionID, ev.ToolCallID}
+			if ev.Tool != nil && ev.Tool.CallID != "" {
+				key.id = ev.Tool.CallID
+			}
+			if key.id == "" {
+				bumpToolRepeat(toolCounts, ev)
+				break
+			}
+			failed := toolEventFailed(ev)
+			if ev.Phase == "progress" && !failed {
+				break
+			}
+			call, seen := toolCalls[key]
+			hasToolName := ev.Tool != nil && ev.Tool.Name != ""
+			hadToolName := call.event.Tool != nil && call.event.Tool.Name != ""
+			if !seen || (hasToolName && (!hadToolName || ev.Phase == "finish" || ev.Phase == "error")) {
+				call.event = ev
+			}
+			call.failed = call.failed || failed
+			toolCalls[key] = call
 		case "error":
 			text := ev.Message
 			if ev.Error != nil && ev.Error.Message != "" {
@@ -109,6 +129,13 @@ func BuildFacts(run domain.Run, catalog domain.RunEvalCatalog) domain.RunEvalFac
 			facts.ExecDurationMs += fact.DurationMs
 		}
 		facts.Nodes = append(facts.Nodes, fact)
+	}
+	for _, call := range toolCalls {
+		item := toolRepeatForEvent(toolCounts, call.event)
+		item.Count++
+		if call.failed {
+			item.Failed++
+		}
 	}
 	facts.ToolRepeats = rankedTools(toolCounts)
 	facts.Errors = rankedErrors(errorCounts)
@@ -194,10 +221,14 @@ func bumpError(bag map[string]*domain.RunEvalErrorFact, nodeID, text string) {
 	item.Count++
 }
 
-// bumpToolRepeat accumulates one tool telemetry event into bag, keyed by node
-// and tool name. Count grows on phase-less, start and finish events; Failed
-// grows on any error signal.
-func bumpToolRepeat(bag map[string]*domain.RunEvalToolRepeat, ev domain.TelemetryEvent) {
+type toolCallKey struct{ node, session, id string }
+
+type observedToolCall struct {
+	event  domain.TelemetryEvent
+	failed bool
+}
+
+func toolRepeatForEvent(bag map[string]*domain.RunEvalToolRepeat, ev domain.TelemetryEvent) *domain.RunEvalToolRepeat {
 	name := ev.Name
 	if ev.Tool != nil && ev.Tool.Name != "" {
 		name = ev.Tool.Name
@@ -211,10 +242,20 @@ func bumpToolRepeat(bag map[string]*domain.RunEvalToolRepeat, ev domain.Telemetr
 		item = &domain.RunEvalToolRepeat{NodeID: ev.NodeID, Tool: name}
 		bag[key] = item
 	}
+	return item
+}
+
+func toolEventFailed(ev domain.TelemetryEvent) bool {
+	return ev.Error != nil || ev.Phase == "error" || ev.Level == "error" ||
+		(ev.Tool != nil && ev.Tool.Success != nil && !*ev.Tool.Success)
+}
+
+func bumpToolRepeat(bag map[string]*domain.RunEvalToolRepeat, ev domain.TelemetryEvent) {
+	item := toolRepeatForEvent(bag, ev)
 	if ev.Phase == "" || ev.Phase == "start" || ev.Phase == "finish" {
 		item.Count++
 	}
-	if ev.Error != nil || ev.Phase == "error" || ev.Level == "error" {
+	if toolEventFailed(ev) {
 		item.Failed++
 	}
 }

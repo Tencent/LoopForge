@@ -70,6 +70,38 @@ func TestBuildFactsDetectsReworkAndToolStorm(t *testing.T) {
 	}
 }
 
+func TestBuildFactsCountsToolInvocationsInsteadOfLifecycleEvents(t *testing.T) {
+	success, failure := true, false
+	call := func(node, session, id, phase string, result *bool) domain.TelemetryEvent {
+		event := domain.TelemetryEvent{
+			Category: "tool", Name: "tool.call", NodeID: node, SessionID: session, Phase: phase,
+			ToolCallID: id, Tool: &domain.ToolObservation{Name: "Read", Success: result},
+		}
+		if phase == "start" {
+			event.ToolCallID = ""
+			event.Tool.CallID = id
+		}
+		return event
+	}
+	run := domain.Run{Telemetry: []domain.TelemetryEvent{
+		call("verify", "a", "1", "start", nil),
+		call("verify", "a", "1", "finish", &success),
+		call("verify", "a", "2", "start", nil),
+		call("verify", "a", "2", "finish", &success),
+		call("fix", "a", "1", "start", nil),
+		call("fix", "a", "1", "finish", &failure),
+		call("fix", "a", "1", "error", &failure),
+		call("fix", "b", "1", "finish", &failure),
+		call("fix", "b", "2", "start", nil),
+	}}
+
+	facts := BuildFacts(run, domain.RunEvalCatalog{})
+	want := domain.RunEvalToolRepeat{NodeID: "fix", Tool: "Read", Count: 3, Failed: 2}
+	if len(facts.ToolRepeats) != 1 || facts.ToolRepeats[0] != want {
+		t.Fatalf("tool repeats = %+v, want only %+v", facts.ToolRepeats, want)
+	}
+}
+
 func TestParseModelResultScoresByWeight(t *testing.T) {
 	raw := `{
 	  "score": 96.75,
