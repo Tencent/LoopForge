@@ -29,9 +29,7 @@ func validateConversationSandbox(projectID string, profile domain.SandboxProfile
 	}
 	switch profile.Driver {
 	case domain.SandboxDriverDocker:
-		if profile.Dockerfile == nil || strings.TrimSpace(profile.Dockerfile.Content) == "" {
-			return fmt.Errorf("Docker 沙箱 %s 没有 Dockerfile，请联系项目 Owner 更新沙箱配置", profile.ID)
-		}
+		return profile.ValidateStoredDockerfile()
 	case domain.SandboxDriverNative, domain.SandboxDriverSeatbelt, domain.SandboxDriverBwrap:
 	default:
 		return fmt.Errorf("对话工作区只支持 Docker 或 native 沙箱")

@@ -11,6 +11,23 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 source scripts/docker-access.sh
 
+# Check the running container, since a mutable tag can now name another image.
+# Older and custom images may predate the label even if they support inline assets.
+platform="$(docker_access compose --profile platform ps --quiet platform)"
+catalog=""
+if [[ -n "$platform" ]]; then
+  catalog="$(docker_access inspect --format '{{with index .Config.Labels "io.loopforge.sandbox-catalog"}}{{.}}{{end}}' "$platform")"
+fi
+case "$catalog" in
+  inline) ;;
+  '')
+    printf '%s\n' 'Warning: cannot verify sandbox compatibility. migrations/seed embeds Dockerfiles. Older images that require dockerfileId cannot use this seed. Check that the seed and migrations match the image tag or build commit.' >&2
+    ;;
+  *)
+    docker_access_fail 'Incompatible sandbox format. migrations/seed embeds Dockerfiles and does not provide dockerfileId. Use the seed and migrations from the exact image tag or build commit.'
+    ;;
+esac
+
 if ! bash scripts/install-observability-schema.sh; then
   printf '\n✗ Could not add the generated columns run details need.\n' >&2
   printf '  Run migrations/001_run_obs_generated_columns.sql against the LoopForge database, then retry.\n' >&2

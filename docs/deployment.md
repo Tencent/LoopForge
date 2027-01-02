@@ -1,5 +1,23 @@
 # Deployment
 
+> [!IMPORTANT]
+> **Use the seed and migration SQL from the exact release tag or commit that built your platform image.** Check `LOOPFORGE_IMAGE` in the environment and `.env` before installing or upgrading. An override can keep an older image in use after you update the checkout. SQL from `main` can write sandbox data that the older image cannot read.
+
+For example, for the published `0.4.6` image, check out `v0.4.6` before running the installer. To inspect the matching SQL without switching your checkout, use the commands below. For a custom build, replace `v0.4.6` with its source commit.
+
+```bash
+git ls-tree -r --name-only v0.4.6 -- migrations/
+git show v0.4.6:migrations/seed/001_public_catalog.sql
+```
+
+### Troubleshooting a sandbox format mismatch
+
+Before applying the schema extensions and starter catalog, Compose checks the running platform container's `io.loopforge.sandbox-catalog` label. This checkout expects `inline`. A different value stops that step. A missing label or unavailable container produces a warning and the installer continues, since some custom images omit the label. The label checks the sandbox format only. Verify the release separately, especially when applying SQL directly to external MySQL.
+
+- **Older image reports an empty `dockerfileId`.** A newer seed stores the Dockerfile in `sandboxes.payload.dockerfile`. Older images look for a reference to a separate Dockerfile. For a fresh installation, initialize an empty database with the matching release. Replaying an `INSERT IGNORE` seed leaves existing rows unchanged.
+- **Newer image finds only `dockerfileId`.** Back up the database and follow [the sandbox upgrade instructions](#migrating-existing-sandboxes-to-inline-assets) for migration `041_native_sandbox_inline_assets.sql`. The migration needs the original Dockerfiles and drops the legacy tables.
+- **Existing data or rollback.** Stop writers and take a backup before repair. Restore a compatible pre-upgrade backup before starting an older image. Keep the current database for reconciliation if it contains newer changes.
+
 ## Native development
 
 `bash scripts/dev.sh` explicitly configures local secrets, starts only this checkout's MySQL service, builds the platform, provisions the `admin` account, installs the missing observability generated columns through an explicit script, applies `migrations/seed/*.sql`, and starts the server on port 8090. Existing catalog definitions are preserved by `INSERT IGNORE`. Keep `.env`, `.local/` and database volumes outside version control.
