@@ -105,6 +105,78 @@ python3 -m unittest
                 errors,
             )
 
+    def test_review_negated_failures_do_not_override_the_verdict(self):
+        accepted = (
+            "通过，无阻断问题。",
+            "建议通过。",
+            "同意通过。",
+            "没有发现问题，已批准。",
+            "未能复现问题，审查通过。",
+            "**通过**。未发现阻断问题。",
+            "**Approved**. No tests failed.",
+            "Review approved. The problem doesn't recur.",
+            "No tests failed and the review passed.",
+            "通过，没有阻断问题。",
+            "通过，不存在阻断问题。",
+            "Review approved. No blockers remain.",
+            "Review approved. No tests failed.",
+            "Review passed. Zero test failures.",
+            "Approved. Tests: 0 failures.",
+            "Review passed. 0 failures, 0 blockers.",
+            "Review passed, 0 blockers remain.",
+            "Review approved. No failed tests and no blocking findings.",
+            "Review passed. No\nfailed tests.",
+        )
+        rejected = (
+            "无法通过",
+            "未能通过",
+            "不建议通过",
+            "暂不能通过",
+            "不同意通过",
+            "没有发现问题但不予批准",
+            "没有发现问题但不予批准，无阻断。",
+            "暂时无法 **通过**。",
+            "Review doesn't pass",
+            "Review doesn’t pass. No blockers.",
+            "not a pass",
+            "not ready to approve",
+            "Review cannot be approved.",
+            "Review does not **pass**.",
+            "No tests failed but the review did not pass",
+            "没有阻断问题，但审查未通过。",
+            "不通过，有阻断问题。",
+            "通过，没有阻断问题，但仍有阻断问题。",
+            "Review did not pass. No failed tests.",
+            "Review not approved. No blocking findings.",
+            "Review rejected. No failed tests and no blocking findings.",
+            "Review not yet approved. No failed tests.",
+            "Review approved. No failed tests. Changes requested.",
+            "Review approved. No failed tests. Blocking findings remain.",
+            "Review approved. No failed tests. Deployment failed.",
+            "Review approved. 10 failures.",
+            "Review approved. 1.0 failures.",
+            "Review approved. 0 failures. Changes requested.",
+            "Review passed. 0 failures, 1 blocker remains.",
+            "Review did not pass. 0 failed tests.",
+            "0 failures, 0 blockers.",
+            "No failed tests.",
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            report = Path(directory) / "review-report.md"
+            for verdict in accepted + rejected:
+                with self.subTest(verdict=verdict):
+                    report.write_text(
+                        f"# 代码审查报告\n## 审查结论\n{verdict}\n"
+                        "## 问题清单\n已逐项检查修改文件与验收用例。\n"
+                        "## 严重级别\n按影响范围分级。\n## 证据\n本地测试结果。\n",
+                        encoding="utf-8",
+                    )
+                    errors = validate_file(report, "03-code/review-report.md")
+                    if verdict in accepted:
+                        self.assertEqual([], errors)
+                    else:
+                        self.assertIn("03-code/review-report.md: 审查结论必须明确表示通过", errors)
+
     def test_project_without_e2e_can_use_existing_test_layers(self):
         with tempfile.TemporaryDirectory() as directory:
             report = Path(directory) / "test-report.md"

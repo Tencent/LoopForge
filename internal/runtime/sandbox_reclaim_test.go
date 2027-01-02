@@ -92,3 +92,15 @@ esac
 		t.Fatalf("real inspect failure = %v", err)
 	}
 }
+
+func TestStaleSandboxContainersKeepsLiveBorrower(t *testing.T) {
+	found := map[string]string{
+		dockerContainerName("borrower"): "archived",
+		dockerContainerName("child"):    "archived",
+		dockerContainerName("deleted"):  "archived",
+	}
+	stale := staleSandboxContainers(found, []string{"borrower", "child"})
+	if len(stale) != 1 || stale[dockerContainerName("deleted")] != "archived" {
+		t.Fatalf("reclaimed live shared sandboxes: %v", stale)
+	}
+}

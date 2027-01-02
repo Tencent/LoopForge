@@ -8,6 +8,8 @@ import (
 	"time"
 
 	"agentflow/internal/domain"
+	"agentflow/internal/gitwork"
+	"agentflow/internal/procwatch"
 	"agentflow/internal/repo"
 	"agentflow/internal/runtime"
 )
@@ -34,11 +36,32 @@ func runnerWorkspaceBusy(response domain.RunnerWorkspaceResponse) bool {
 // exclusive terminal they opened in the workspace.
 var errWorkspaceTerminalActive = errors.New("工作区终端仍处于打开状态，请先关闭终端再继续")
 
+// Keep the runner's complete message while restoring the cause used by
+// gitwork.CanFallbackCheckout to decide whether the first Agent can recover.
+type runnerCheckoutError struct {
+	message string
+	cause   error
+}
+
+func (e runnerCheckoutError) Error() string { return e.message }
+func (e runnerCheckoutError) Unwrap() error { return e.cause }
+
 // runnerWorkspaceResponseError classifies a failed runner workspace response.
 // Busy conflicts wrap repo.ErrWorkspaceInUse so HTTP callers answer "busy,
 // retry" and the scheduler waits instead of failing the node.
 func runnerWorkspaceResponseError(response domain.RunnerWorkspaceResponse) error {
-	if response.Code == domain.WorkspaceErrorTerminalActive {
+	switch response.Code {
+	case domain.WorkspaceErrorCheckoutStopped:
+		return procwatch.RemoteStoppedError(response.Error)
+	case domain.WorkspaceErrorCheckoutCanceled:
+		return runnerCheckoutError{response.Error, context.Canceled}
+	case domain.WorkspaceErrorCheckoutDeadline:
+		return runnerCheckoutError{response.Error, context.DeadlineExceeded}
+	case domain.WorkspaceErrorWorkBranchExists:
+		return runnerCheckoutError{response.Error, gitwork.ErrWorkBranchExists}
+	case domain.WorkspaceErrorSSHKeyRequired:
+		return runnerCheckoutError{response.Error, gitwork.ErrSSHKeyRequired}
+	case domain.WorkspaceErrorTerminalActive:
 		return fmt.Errorf("%w（%s）", errWorkspaceTerminalActive, response.Error)
 	}
 	if runnerWorkspaceBusy(response) {

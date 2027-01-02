@@ -220,7 +220,7 @@ func fitAssistantToolResult(tool, text string) string {
 	if compact, ok := encodeAssistantJSON(v); ok && len(compact) <= assistantToolResultBudget {
 		return compact
 	}
-	if out, ok := keepLeadingAssistantItems(len(text), v); ok {
+	if out, ok := keepLeadingAssistantItems(tool, len(text), v); ok {
 		return out
 	}
 	return text
@@ -228,7 +228,7 @@ func fitAssistantToolResult(tool, text string) string {
 
 // keepLeadingAssistantItems trims the top-level list, or the largest list
 // wrapped in a top-level object, to the most leading items that fit.
-func keepLeadingAssistantItems(original int, v any) (string, bool) {
+func keepLeadingAssistantItems(tool string, original int, v any) (string, bool) {
 	list, rebuild := []any(nil), func([]any) any { return nil }
 	switch t := v.(type) {
 	case []any:
@@ -249,12 +249,33 @@ func keepLeadingAssistantItems(original int, v any) (string, bool) {
 				out[key] = val
 			}
 			out[largest] = items
+			if largest == "runs" && (tool == "runs_list" || tool == "issues_runs_list") {
+				out["shown"] = len(items)
+				offset, paged := t["offset"].(json.Number)
+				total, counted := t["total"].(json.Number)
+				if paged && counted {
+					start, startErr := offset.Int64()
+					count, countErr := total.Int64()
+					if startErr == nil && countErr == nil {
+						next := start + int64(len(items))
+						hasMore := next < count
+						out["hasMore"] = hasMore
+						setAssistantRunPageHint(out, hasMore, next)
+					}
+				}
+			}
 			return out
 		}
 	default:
 		return "", false
 	}
 	lo, hi, best := 0, len(list), ""
+	// A paged run result must deliver at least one item to advance its offset.
+	page, isObject := v.(map[string]any)
+	pagedRuns := tool == "runs_list" && isObject && isAssistantRunPage(page) && hi > 0
+	if pagedRuns {
+		lo = 1
+	}
 	for lo <= hi {
 		mid := (lo + hi) / 2
 		if out, ok := wrapFittedAssistantResult(original, rebuild(list[:mid]), mid, len(list)); ok {
@@ -263,11 +284,31 @@ func keepLeadingAssistantItems(original int, v any) (string, bool) {
 			hi = mid - 1
 		}
 	}
+	if best == "" && pagedRuns {
+		offset := page["offset"]
+		return wrapFittedAssistantResult(original, map[string]any{
+			"total": page["total"], "shown": 0, "offset": offset, "limit": page["limit"],
+			"hasMore": true, "runs": []any{}, "retryOffset": offset,
+		}, 0, len(list))
+	}
 	return best, best != ""
+}
+
+func isAssistantRunPage(result map[string]any) bool {
+	_, runs := result["runs"].([]any)
+	_, paged := result["offset"].(json.Number)
+	return runs && paged
 }
 
 func wrapFittedAssistantResult(original int, v any, kept, total int) (string, bool) {
 	notice := fmt.Sprintf("结果原长 %d 字节，超过单次返回上限 %d 字节，平台只返回了前 %d 条（共 %d 条），每条内容完整。未列出的条目不代表不存在：判断是否存在、检查引用或需要全部条目时，在 query 里传 fields（逗号分隔，如 fields=id,name,model）只取需要的字段后重新查询；需要某几条的完整定义时，在 query 里传 ids（逗号分隔的 id）只取这几条，有 *_get 工具的也可以按 id 读取。", original, assistantToolResultBudget, kept, total)
+	if result, ok := v.(map[string]any); ok {
+		if retry, ok := result["retryOffset"].(json.Number); ok && isAssistantRunPage(result) {
+			notice = fmt.Sprintf("本页第一条运行记录超过 %d 字节。请保留原筛选条件，传 fields=id,status 并用相同的 offset=%s 重试。", assistantToolResultBudget, retry)
+		} else if next, ok := result["nextOffset"].(int64); ok && isAssistantRunPage(result) {
+			notice = fmt.Sprintf("结果超过 %d 字节，本页保留前 %d 条。下一页请传 offset=%d。", assistantToolResultBudget, kept, next)
+		}
+	}
 	out, ok := encodeAssistantJSON(map[string]any{"notice": notice, "result": v})
 	if !ok || len(out) > assistantToolResultBudget {
 		return "", false

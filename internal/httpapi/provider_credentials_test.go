@@ -36,13 +36,25 @@ func TestProviderCredentialAPIAuthorizationAndURLs(t *testing.T) {
 	for _, tc := range []struct {
 		name, login, body string
 		code              int
+		wantClaude        string
 	}{
-		{"guest", "", "{\"codexApiKey\":\"secret\"}", 403},
-		{"other", "provider-bob", "{\"claudeCodeApiKey\":\"secret\"}", 403},
-		{"invalid", "provider-alice", "{\"codexApiKey\":\"secret\",\"codexBaseUrl\":\"file:///tmp/x\"}", 400},
-		{"url-secret", "provider-alice", "{\"claudeCodeBaseUrl\":\"https://user:secret@example.com\"}", 400},
-		{"query", "provider-alice", "{\"codexBaseUrl\":\"https://example.com?key=secret\"}", 400},
-		{"valid", "provider-alice", "{\"codexApiKey\":\"codex-test-secret\",\"codexBaseUrl\":\"http://localhost:9999/v1\",\"claudeCodeApiKey\":\"claude-test-secret\",\"claudeCodeBaseUrl\":\"https://example.com/anthropic\"}", 200},
+		{"guest", "", "{\"codexApiKey\":\"secret\"}", 403, ""},
+		{"other", "provider-bob", "{\"claudeCodeApiKey\":\"secret\"}", 403, ""},
+		{"invalid", "provider-alice", "{\"codexApiKey\":\"secret\",\"codexBaseUrl\":\"file:///tmp/x\"}", 400, ""},
+		{"url-secret", "provider-alice", "{\"claudeCodeBaseUrl\":\"https://user:secret@example.com\"}", 400, ""},
+		{"query", "provider-alice", "{\"codexBaseUrl\":\"https://example.com?key=secret\"}", 400, ""},
+		{"auth-mode-without-credential", "provider-alice", `{"claudeCodeAuthMode":"bearer"}`, 400, ""},
+		{"valid", "provider-alice", "{\"codexApiKey\":\"codex-test-secret\",\"codexBaseUrl\":\"http://localhost:9999/v1\",\"claudeCodeApiKey\":\"claude-test-secret\",\"claudeCodeBaseUrl\":\"https://example.com/anthropic\"}", 200, "claude-test-secret"},
+		{"bearer-incomplete", "provider-alice", `{"claudeCodeApiKey":"Bearer "}`, 400, ""},
+		{"bearer-internal-space", "provider-alice", `{"claudeCodeApiKey":"Bearer two values"}`, 400, ""},
+		{"bearer", "provider-alice", `{"claudeCodeApiKey":"Bearer fixture-test-secret"}`, 200, "Bearer fixture-test-secret"},
+		{"select-bearer", "provider-alice", `{"claudeCodeAuthMode":"bearer","claudeCodeApiKey":"explicit-test-secret"}`, 200, "Bearer explicit-test-secret"},
+		{"invalid-mode", "provider-alice", `{"claudeCodeAuthMode":"basic","claudeCodeApiKey":"invalid-test-secret"}`, 400, ""},
+		{"invalid-token", "provider-alice", `{"claudeCodeAuthMode":"bearer","claudeCodeApiKey":"two values"}`, 400, ""},
+		{"switch-to-api-key", "provider-alice", `{"claudeCodeAuthMode":"api-key"}`, 200, "explicit-test-secret"},
+		{"switch-to-bearer", "provider-alice", `{"claudeCodeAuthMode":"bearer","claudeCodeApiKey":""}`, 200, "Bearer explicit-test-secret"},
+		{"keep-on-url-change", "provider-alice", `{"claudeCodeBaseUrl":"https://gateway.example"}`, 200, "Bearer explicit-test-secret"},
+		{"clear", "provider-alice", `{"claudeCodeApiKeyClear":true}`, 200, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			req := httptest.NewRequest(http.MethodPut, fmt.Sprintf("/api/users/%d/credentials", alice.ID), strings.NewReader(tc.body))
@@ -70,12 +82,22 @@ func TestProviderCredentialAPIAuthorizationAndURLs(t *testing.T) {
 				if err := json.Unmarshal(rec.Body.Bytes(), &public); err != nil {
 					t.Fatal(err)
 				}
-				if !public.CodexAPIKeyConfigured || !public.ClaudeCodeAPIKeyConfigured {
+				if !public.CodexAPIKeyConfigured || public.ClaudeCodeAPIKeyConfigured != (tc.wantClaude != "") {
 					t.Fatal("configured state missing")
 				}
+				wantMode := ""
+				if tc.wantClaude != "" {
+					wantMode = domain.ClaudeCodeAuthAPIKey
+					if strings.HasPrefix(tc.wantClaude, "Bearer ") {
+						wantMode = domain.ClaudeCodeAuthBearer
+					}
+				}
+				if public.ClaudeCodeAuthMode != wantMode {
+					t.Fatalf("public auth mode = %q, want %q", public.ClaudeCodeAuthMode, wantMode)
+				}
 				stored, _ := st.User(alice.ID)
-				if stored.CodexAPIKey != "codex-test-secret" || stored.ClaudeCodeAPIKey != "claude-test-secret" {
-					t.Fatalf("provider keys were not stored: %+v", stored)
+				if stored.CodexAPIKey != "codex-test-secret" || stored.ClaudeCodeAPIKey != tc.wantClaude {
+					t.Fatal("provider credentials were not saved")
 				}
 			}
 		})

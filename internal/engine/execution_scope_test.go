@@ -48,7 +48,7 @@ func TestRepositoryScopedRoleGateAndScriptArtifacts(t *testing.T) {
 		Commands:       []string{`test -s scope.txt && test "$AGENTFLOW_EXECUTION_SCOPE" = repositories`},
 	}})
 	wf := domain.WorkflowDefinition{
-		ID: "repository-scope", Name: "Repository scope", SandboxProfileID: "local",
+		ID: "repository-scope", Name: "Repository scope", SandboxProfileID: "test-native",
 		Nodes: []domain.WorkflowNode{
 			{
 				ID: "prepare", Name: "Prepare", Type: "script", ScriptLanguage: "shell",
@@ -77,6 +77,7 @@ func TestRepositoryScopedRoleGateAndScriptArtifacts(t *testing.T) {
 		t.Fatal(err)
 	}
 	e := New(s, runtime.NewManager(filepath.Join(root, "workspaces")))
+	defer drainTestEngine(t, e)
 	run, err := e.StartWithRepositoriesContext(wf.ID, "", repositories, domain.TelemetryContext{})
 	if err != nil {
 		t.Fatal(err)

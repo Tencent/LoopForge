@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"agentflow/internal/domain"
+	"agentflow/internal/preview"
 
 	"github.com/gorilla/websocket"
 )
@@ -52,6 +53,8 @@ func (c *Client) sessionToken() string {
 
 // ---------- request plumbing ----------
 
+const runnerTaskClaimPath = "/runners/tasks/claim"
+
 func (c *Client) do(ctx context.Context, method, path string, body any, out any) error {
 	var reader io.Reader
 	if body != nil {
@@ -68,6 +71,9 @@ func (c *Client) do(ctx context.Context, method, path string, body any, out any)
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
+	if path == runnerTaskClaimPath {
+		req.Header.Set(domain.RunnerPrivilegedSandboxHeader, "1")
+	}
 	if session := c.sessionToken(); session != "" {
 		req.Header.Set("Authorization", "Bearer "+session)
 	}
@@ -82,15 +88,13 @@ func (c *Client) do(ctx context.Context, method, path string, body any, out any)
 	if resp.StatusCode == http.StatusNoContent {
 		return nil
 	}
-	payload, _ := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
+	responseLimit := int64(8 << 20)
+	if path == runnerTaskClaimPath {
+		responseLimit += domain.RunnerSSHKnownHostsWireLimit + domain.RunnerTaskAssetWireLimit
+	}
+	payload, _ := io.ReadAll(io.LimitReader(resp.Body, responseLimit))
 	if resp.StatusCode >= 400 {
-		var detail struct {
-			Error string `json:"error"`
-		}
-		if resp.StatusCode == http.StatusConflict && json.Unmarshal(payload, &detail) == nil && detail.Error == ErrTaskLeaseLost.Error() {
-			return ErrTaskLeaseLost
-		}
-		return fmt.Errorf("%s %s: %s", method, path, strings.TrimSpace(string(payload)))
+		return runnerResponseError(method, path, resp.StatusCode, payload)
 	}
 	if out != nil && len(payload) > 0 {
 		if err := json.Unmarshal(payload, out); err != nil {
@@ -100,22 +104,44 @@ func (c *Client) do(ctx context.Context, method, path string, body any, out any)
 	return nil
 }
 
+type runnerHTTPError struct {
+	status int
+	detail string
+}
+
+func (e *runnerHTTPError) Error() string { return e.detail }
+
+func runnerResponseError(method, path string, status int, payload []byte) error {
+	if status == http.StatusUnauthorized {
+		return ErrUnauthorized
+	}
+	var detail struct {
+		Error string `json:"error"`
+	}
+	if status == http.StatusConflict && json.Unmarshal(payload, &detail) == nil && detail.Error == ErrTaskLeaseLost.Error() {
+		return ErrTaskLeaseLost
+	}
+	return &runnerHTTPError{status: status, detail: fmt.Sprintf("%s %s (HTTP %d): %s", method, path, status, strings.TrimSpace(string(payload)))}
+}
+
 // ---------- endpoints ----------
 
 type RegisterRequest struct {
-	RunnerID       string                 `json:"runnerId,omitempty"`
-	Name           string                 `json:"name"`
-	OS             string                 `json:"os"`
-	Arch           string                 `json:"arch"`
-	Version        string                 `json:"version"`
-	Labels         []string               `json:"labels,omitempty"`
-	MaxConcurrency int                    `json:"maxConcurrency"`
-	Runtimes       []domain.RunnerRuntime `json:"runtimes,omitempty"`
+	RunnerID               string                 `json:"runnerId,omitempty"`
+	Name                   string                 `json:"name"`
+	OS                     string                 `json:"os"`
+	Arch                   string                 `json:"arch"`
+	Version                string                 `json:"version"`
+	Labels                 []string               `json:"labels,omitempty"`
+	MaxConcurrency         int                    `json:"maxConcurrency"`
+	Runtimes               []domain.RunnerRuntime `json:"runtimes,omitempty"`
+	NativeSandboxAvailable bool                   `json:"nativeSandboxAvailable"`
 }
 
 type RegisterResponse struct {
 	RunnerID          string    `json:"runnerId"`
 	SessionToken      string    `json:"sessionToken"`
+	RunLimit          *int      `json:"runLimit,omitempty"`
 	ExpiresAt         time.Time `json:"expiresAt"`
 	HeartbeatInterval int       `json:"heartbeatInterval"`
 	LeaseTTL          int       `json:"leaseTTL"`
@@ -142,7 +168,16 @@ func (c *Client) Register(ctx context.Context, bootstrapToken string, req Regist
 	defer resp.Body.Close()
 	payload, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("register: %s", strings.TrimSpace(string(payload)))
+		// Registration can fail at a reverse proxy. Keep the status for
+		// startup retry decisions without logging an arbitrary response body.
+		detail := fmt.Sprintf("runner registration failed (HTTP %d)", resp.StatusCode)
+		switch resp.StatusCode {
+		case http.StatusUnauthorized:
+			detail += ": check the bootstrap token or rebind with a fresh runner binding code"
+		case http.StatusForbidden:
+			detail += ": check runner registration permissions before rebinding"
+		}
+		return nil, &runnerHTTPError{status: resp.StatusCode, detail: detail}
 	}
 	if err := json.Unmarshal(payload, &out); err != nil {
 		return nil, fmt.Errorf("decode register response: %w", err)
@@ -150,23 +185,33 @@ func (c *Client) Register(ctx context.Context, bootstrapToken string, req Regist
 	return &out, nil
 }
 
-type HeartbeatRequest struct {
-	Status       string                 `json:"status"`
-	RunningTasks int                    `json:"runningTasks"`
-	Version      string                 `json:"version,omitempty"`
-	Runtimes     []domain.RunnerRuntime `json:"runtimes,omitempty"`
-}
+type HeartbeatRequest = domain.RunnerHeartbeat
 
 type HeartbeatResponse struct {
-	ExpiresAt time.Time `json:"expiresAt"`
+	DiscardCheckpoints []string  `json:"discardCheckpoints,omitempty"`
+	ExpiresAt          time.Time `json:"expiresAt"`
+	RunLimit           *int      `json:"runLimit,omitempty"`
 }
 
 func (c *Client) Heartbeat(ctx context.Context, req HeartbeatRequest) (*HeartbeatResponse, error) {
-	var out HeartbeatResponse
+	var out *HeartbeatResponse
 	if err := c.do(ctx, http.MethodPost, "/runners/heartbeat", req, &out); err != nil {
 		return nil, err
 	}
-	return &out, nil
+	// An empty or null body cannot confirm that the server uses the old
+	// protocol. A legacy heartbeat still returns a JSON object.
+	if out == nil {
+		return nil, errors.New("empty runner heartbeat response")
+	}
+	return out, nil
+}
+
+func (c *Client) privilegedSandboxSetting(ctx context.Context) (bool, error) {
+	var setting struct {
+		Allowed bool `json:"allowed"`
+	}
+	err := c.do(ctx, http.MethodGet, "/runners/privileged-sandbox", nil, &setting)
+	return setting.Allowed, err
 }
 
 // Deregister permanently removes this machine from the platform. It is used
@@ -182,21 +227,25 @@ func (c *Client) Disconnect(ctx context.Context) error {
 }
 
 type ClaimRequest struct {
-	AvailableRuntimes []string `json:"availableRuntimes"`
-	Capacity          int      `json:"capacity"`
-	Preflight         bool     `json:"preflight,omitempty"`
-	NoWait            bool     `json:"noWait,omitempty"`
+	AvailableRuntimes           []string `json:"availableRuntimes"`
+	Capacity                    int      `json:"capacity"`
+	Preflight                   bool     `json:"preflight,omitempty"`
+	NoWait                      bool     `json:"noWait,omitempty"`
+	SupportsGitSSHKnownHosts    bool     `json:"supportsGitSshKnownHosts,omitempty"`
+	SupportsDockerSandboxLimits bool     `json:"supportsDockerSandboxLimits,omitempty"`
 }
 
 // WaitForTask long-polls without leasing work. Older servers ignore preflight
 // and return a leased task, which the daemon can still execute.
 func (c *Client) WaitForTask(ctx context.Context, req ClaimRequest) (bool, *domain.RunnerTask, error) {
 	req.Preflight = true
+	req.SupportsGitSSHKnownHosts = true
+	req.SupportsDockerSandboxLimits = true
 	var out struct {
 		TaskAvailable bool              `json:"taskAvailable"`
 		Task          domain.RunnerTask `json:"task"`
 	}
-	if err := c.do(ctx, http.MethodPost, "/runners/tasks/claim", req, &out); err != nil {
+	if err := c.do(ctx, http.MethodPost, runnerTaskClaimPath, req, &out); err != nil {
 		return false, nil, err
 	}
 	if out.Task.ID != "" {
@@ -209,10 +258,12 @@ func (c *Client) WaitForTask(ctx context.Context, req ClaimRequest) (bool, *doma
 // is reported as (nil, false, nil); the caller simply polls again. The
 // context deadline must exceed the server long-poll timeout.
 func (c *Client) Claim(ctx context.Context, req ClaimRequest) (*domain.RunnerTask, bool, error) {
+	req.SupportsGitSSHKnownHosts = true
+	req.SupportsDockerSandboxLimits = true
 	var out struct {
 		Task domain.RunnerTask `json:"task"`
 	}
-	if err := c.do(ctx, http.MethodPost, "/runners/tasks/claim", req, &out); err != nil {
+	if err := c.do(ctx, http.MethodPost, runnerTaskClaimPath, req, &out); err != nil {
 		return nil, false, err
 	}
 	if out.Task.ID == "" {
@@ -222,7 +273,11 @@ func (c *Client) Claim(ctx context.Context, req ClaimRequest) (*domain.RunnerTas
 }
 
 func (c *Client) StartTask(ctx context.Context, taskID string) error {
-	return c.do(ctx, http.MethodPost, "/runners/tasks/"+taskID+"/start", map[string]any{}, nil)
+	// Start is idempotent for the lease owner. The server checks cancellation
+	// on every call. A rejected lease or session must stop retries immediately.
+	return retryTaskTransfer(ctx, func() error {
+		return c.do(ctx, http.MethodPost, "/runners/tasks/"+taskID+"/start", map[string]any{}, nil)
+	})
 }
 
 type RenewResponse struct {
@@ -250,6 +305,22 @@ func (c *Client) TaskControl(ctx context.Context, taskID string) (*RenewResponse
 // task/event data remains on the durable HTTP API; this socket carries only
 // low-latency signals whose state is also persisted in the task table.
 func (c *Client) OpenControl(ctx context.Context) (*websocket.Conn, error) {
+	return c.openControl(ctx, "")
+}
+
+func (c *Client) openControl(ctx context.Context, previewConnection string) (*websocket.Conn, error) {
+	header := http.Header{}
+	header.Set(domain.RunnerSSHHostKeyProbeHeader, "1")
+	header.Set(domain.RunnerDockerSandboxLimitsHeader, "1")
+	header.Set(domain.RunnerPrivilegedSandboxHeader, "1")
+	if previewConnection != "" {
+		header.Set("Sec-WebSocket-Protocol", preview.RunnerTunnelProtocol)
+		header.Set(preview.RunnerTunnelConnection, previewConnection)
+	}
+	return c.openSocket(ctx, "/runners/connect", header)
+}
+
+func (c *Client) openSocket(ctx context.Context, resource string, header http.Header) (*websocket.Conn, error) {
 	u, err := url.Parse(c.base)
 	if err != nil {
 		return nil, err
@@ -262,20 +333,19 @@ func (c *Client) OpenControl(ctx context.Context) (*websocket.Conn, error) {
 	default:
 		return nil, fmt.Errorf("unsupported runner server scheme %q", u.Scheme)
 	}
-	u.Path = strings.TrimRight(u.Path, "/") + "/runners/connect"
-	header := http.Header{}
+	u.Path = strings.TrimRight(u.Path, "/") + resource
 	if session := c.sessionToken(); session != "" {
 		header.Set("Authorization", "Bearer "+session)
 	}
 	conn, resp, err := websocket.DefaultDialer.DialContext(ctx, u.String(), header)
 	if err != nil {
-		if resp != nil && resp.StatusCode == http.StatusUnauthorized {
-			return nil, ErrUnauthorized
-		}
 		if resp != nil {
 			defer resp.Body.Close()
+			if resp.StatusCode == http.StatusUnauthorized {
+				return nil, ErrUnauthorized
+			}
 			payload, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
-			return nil, fmt.Errorf("control websocket handshake (%s): %s", resp.Status, strings.TrimSpace(string(payload)))
+			return nil, fmt.Errorf("runner websocket handshake (%s): %s", resp.Status, strings.TrimSpace(string(payload)))
 		}
 		return nil, err
 	}

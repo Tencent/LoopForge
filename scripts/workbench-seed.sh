@@ -79,7 +79,7 @@ proj["ownerId"] = 9001
 proj["members"] = [{"userId": uid, "role": "member"} for uid in (9001, 9002, 9003, 9004, 9005, 9100)]
 call("PUT", "/api/projects", proj)
 
-call("PUT", "/api/sandboxes", {"id": "wb-local", "name": "本地沙箱", "projectId": project, "driver": "local"})
+call("PUT", "/api/sandboxes", {"id": "wb-native", "name": "轻量系统隔离", "projectId": project, "driver": "native"})
 
 def sop(wid, name, lane, steps, description=None):
     nodes, edges = [], []
@@ -96,17 +96,17 @@ def sop(wid, name, lane, steps, description=None):
             edges.append({"id": f"e{i}", "source": steps[i - 1][0], "target": nid, "when": "success"})
     nodes[1]["rejectTo"] = steps[0][0]
     wf = {"id": wid, "name": name, "version": 1, "status": "published", "projectId": project, "description": description or name + "：方案 → 评审 → 实现 → 验证",
-          "sandboxProfileId": "wb-local", "sopLane": lane, "nodes": nodes, "edges": edges}
+          "sandboxProfileId": "wb-native", "sopLane": lane, "nodes": nodes, "edges": edges}
     old = next((w for w in call("GET", "/api/workflows") if w.get("id") == wid), None)
     if old:
         wf["revision"], wf["version"] = old.get("revision", 0), old.get("version", 1)
     call("PUT", "/api/workflows", wf)
 
-sop("wb-fe-sop", "前端研发 SOP", "frontend", [("fe-plan", "前端方案", "agent", "wb-fe-architect"), ("fe-review", "方案评审", "approval", ""),
+sop("wb-fe-sop", "前端研发 LOOP", "frontend", [("fe-plan", "前端方案", "agent", "wb-fe-architect"), ("fe-review", "方案评审", "approval", ""),
     ("fe-dev", "页面实现", "agent", "wb-fe-dev"), ("fe-test", "自动化测试", "script", "")])
-sop("wb-be-sop", "后端研发 SOP", "backend", [("be-api", "接口设计", "agent", "wb-be-architect"), ("be-review", "接口评审", "approval", ""),
+sop("wb-be-sop", "后端研发 LOOP", "backend", [("be-api", "接口设计", "agent", "wb-be-architect"), ("be-review", "接口评审", "approval", ""),
     ("be-dev", "接口实现", "agent", "wb-be-dev"), ("be-test", "接口测试", "script", "")])
-sop("wb-real-analysis", "需求分析 SOP（真实 AI）", "product", [("ra-analyze", "需求分析", "agent", "wb-analyst"), ("ra-review", "确认分析", "approval", "")],
+sop("wb-real-analysis", "需求分析 LOOP（真实 AI）", "product", [("ra-analyze", "需求分析", "agent", "wb-analyst"), ("ra-review", "确认分析", "approval", "")],
     "用你在设置里配置的 CodeBuddy Key 真实执行：AI 产出需求分析 → 人工确认。不需要代码仓库，适合自测。")
 
 title = "积分商城 · 兑换流程改版"

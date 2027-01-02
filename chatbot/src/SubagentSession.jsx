@@ -1,28 +1,23 @@
 import React, { useEffect, useState } from "react";
 import HarnessIcon from "./HarnessIcon";
 import SlidingTabs from "./SlidingTabs";
-import ActivityTrace from "./ActivityTrace";
+import ActivityTrace, { DeferredActivity } from "./ActivityTrace";
 import { RichContent } from "./RichContent";
-import { resumeMissed } from "./activity";
+import { mergeActivity, processBlocks, resumeMissed, subagentDispatchStatus } from "./activity";
+import { uiText } from "./display-copy.js";
 
 export function subagentStatus(agent, live) {
-  const last = agent.dispatches.at(-1);
-  if (last?.failed) return { label: "失败", tone: "failed" };
-  if (!last?.finishedAt)
-    return live
-      ? { label: "运行中", tone: "running" }
-      : { label: "已中断", tone: "interrupted" };
-  return { label: "已完成", tone: "done" };
+  return subagentDispatchStatus(agent.dispatches.at(-1), live);
 }
 
 export function subagentName(agent) {
-  return agent.role || agent.subagent || "子 Agent";
+  return agent.role || agent.subagent || uiText("子 Agent", "Subagent");
 }
 
 // The subagent's last paragraph is its report, which also comes back as the
 // Agent result; it is shown once, as the reply.
-function processSteps(step) {
-  const report = (step.output || "").replace(/\s+/g, "");
+function processSteps(step, output) {
+  const report = (output || "").replace(/\s+/g, "");
   return (step.children || []).filter(
     (child) =>
       !(
@@ -33,10 +28,53 @@ function processSteps(step) {
   );
 }
 
-// SubagentSession shows one subagent like an SOP node: what Main Bot asked,
+function SubagentDispatch({ step, model, live, hasMore = false }) {
+  const status = subagentDispatchStatus(step, live);
+  const running = status.tone === "running";
+  const last = step.children?.at(-1);
+  const report = step.output || (!hasMore && status.tone === "done" && last?.kind === "text" ? last.text : "");
+  const steps = processSteps(step, report);
+  return (
+    <>
+      {step.input || step.detail ? (
+        <article className="node-message node-message-user" aria-label="收到的任务">
+          <span className="node-message-sender">AI 助手</span>
+          <RichContent message={step.input || step.detail} />
+        </article>
+      ) : null}
+      {model ? (
+        <p className="muted subagent-model" data-i18n-skip="" aria-label={uiText("运行模型", "Model")}>
+          {uiText("模型", "Model")} · {model}
+        </p>
+      ) : null}
+      {resumeMissed(step) ? (
+        <p className="muted subagent-resume-missed" data-i18n-skip="" role="note">
+          {uiText(`复用未生效：没有接着 ${step.resumed} 做，已新开子 Agent。`, `Could not resume ${step.resumed}. A new subagent started.`)}
+        </p>
+      ) : null}
+      {steps.length || running ? (
+        <ActivityTrace
+          steps={steps}
+          startedAt={step.startedAt}
+          finishedAt={step.finishedAt !== "done" ? step.finishedAt : null}
+          live={running}
+          interrupted={status.tone === "interrupted" && !step.finishedAt}
+          narration={processBlocks(steps, { live: running })}
+        />
+      ) : null}
+      {report ? (
+        <article className="node-message node-message-assistant node-result" aria-label="子 Agent 汇报">
+          <RichContent message={report} />
+        </article>
+      ) : status.tone === "failed" ? <p className="error">这次派发失败了。</p> : null}
+    </>
+  );
+}
+
+// SubagentSession shows one subagent like a LOOP node: what Main Bot asked,
 // the model it ran on, how it worked and what it reported, once per dispatch
 // when it was resumed, plus its collected deliverables and what it published.
-export function SubagentSession({ agent, live = false, artifacts = [], onOpenArtifact }) {
+export function SubagentSession({ agent, live = false, artifacts = [], onOpenArtifact, sessionId, loadActivity }) {
   const [tab, setTab] = useState("conversation");
   useEffect(() => setTab("conversation"), [agent.key]);
   // A deliverable opens the attachment of the reply that holds its dispatch,
@@ -82,52 +120,17 @@ export function SubagentSession({ agent, live = false, artifacts = [], onOpenArt
         </SlidingTabs>
         {tab === "conversation" ? (
           <div className="node-conversation">
-            {agent.dispatches.map((step) => {
-              const running = live && !step.finishedAt;
-              const steps = processSteps(step);
-              return (
-                <React.Fragment key={step.id}>
-                  {step.input || step.detail ? (
-                    <article
-                      className="node-message node-message-user"
-                      aria-label="收到的任务"
-                    >
-                      <span className="node-message-sender">AI 助手</span>
-                      <RichContent message={step.input || step.detail} />
-                    </article>
-                  ) : null}
-                  {agent.models?.[step.id] ? (
-                    <p className="muted subagent-model" aria-label="运行模型">
-                      模型 · {agent.models[step.id]}
-                    </p>
-                  ) : null}
-                  {resumeMissed(step) ? (
-                    <p className="muted subagent-resume-missed" role="note">
-                      复用未生效：没有接着 {step.resumed} 做，已新开子 Agent。
-                    </p>
-                  ) : null}
-                  {steps.length || running ? (
-                    <ActivityTrace
-                      steps={steps}
-                      startedAt={step.startedAt}
-                      finishedAt={step.finishedAt !== "done" ? step.finishedAt : null}
-                      live={running}
-                      interrupted={!live && !step.finishedAt}
-                    />
-                  ) : null}
-                  {step.output ? (
-                    <article
-                      className="node-message node-message-assistant node-result"
-                      aria-label="子 Agent 汇报"
-                    >
-                      <RichContent message={step.output} />
-                    </article>
-                  ) : step.failed ? (
-                    <p className="error">这次派发失败了。</p>
-                  ) : null}
-                </React.Fragment>
-              );
-            })}
+            {agent.dispatches.map((step) => step.activityRef && loadActivity ? (
+              <DeferredActivity key={step.id} sessionId={sessionId} index={step.messageIndex}
+                activityRef={step.activityRef} dispatch={step.id} loadActivity={loadActivity}>
+                {(events, hasMore) => {
+                  const [detailed] = mergeActivity([step], events.map((data, sequence) => ({ data, sequence })));
+                  return <SubagentDispatch step={detailed} model={agent.models?.[step.id]} live={live} hasMore={hasMore} />;
+                }}
+              </DeferredActivity>
+            ) : (
+              <SubagentDispatch key={step.id} step={step} model={agent.models?.[step.id]} live={live} />
+            ))}
           </div>
         ) : (
           <div className="node-artifacts">
@@ -141,7 +144,7 @@ export function SubagentSession({ agent, live = false, artifacts = [], onOpenArt
                 >
                   <HarnessIcon name="doc" size={17} />
                   <span>
-                    <strong>{title}</strong>
+                    <strong data-i18n-skip="">{title}</strong>
                     <small>{source}</small>
                   </span>
                   <HarnessIcon name="chevron-right" size={14} />
@@ -150,7 +153,7 @@ export function SubagentSession({ agent, live = false, artifacts = [], onOpenArt
                 <div className="artifact-row" key={`${title}-${index}`} data-missing={missing || undefined}>
                   <HarnessIcon name={missing ? "alert" : "doc"} size={17} />
                   <span>
-                    <strong>{title}</strong>
+                    <strong data-i18n-skip="">{title}</strong>
                     <small>{missing ? "缺少必需交付物" : pending ? "交付物 · 回复完成后可打开" : source}</small>
                   </span>
                 </div>

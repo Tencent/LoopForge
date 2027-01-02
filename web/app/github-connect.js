@@ -67,19 +67,19 @@ async function startGitHubConnect(host){
         host.dispatchEvent(new CustomEvent('github-connected',{bubbles:true}));
         if(typeof credentialWizard!=='undefined'&&credentialWizard?.kind==='gitToken')closeCredentialWizard(true);
         if(document.querySelector('#credentialPanel')&&typeof renderCredentialPanel==='function')renderCredentialPanel();
-        toast(`GitHub 授权已保存 · ${result.login}`,'ok');
+        toast(lfT(`GitHub 授权已保存 · ${result.login}`,`GitHub connected · ${result.login}`),'ok');
         return;
       }
       timer=setTimeout(poll,Math.max(5,result.interval||5)*1000);
     }catch(error){fail(error)}
   };
   try{
-    status.textContent='正在获取 GitHub 授权码…';
+    status.textContent=lfT('正在获取 GitHub 授权码…','Requesting GitHub device code…');
     flow=await api('/api/auth/github/device',{method:'POST',body:'{}'});
     if(!host.isConnected||Number(state.currentUser?.id)!==actor){finish();return}
     deadline=Date.now()+flow.expiresIn*1000;
     status.replaceChildren();
-    const instruction=document.createElement('p');instruction.textContent='复制授权码，然后在 GitHub 确认：';
+    const instruction=document.createElement('p');instruction.textContent=lfT('复制授权码，然后在 GitHub 确认：','Copy the code and confirm it on GitHub:');
     const code=document.createElement('strong');code.className='github-device-code';code.textContent=flow.userCode;instruction.append(code);
     const copy=document.createElement('button');copy.type='button';copy.className='button ghost small';copy.textContent='复制授权码';
     const copyCode=async trigger=>{
@@ -87,7 +87,7 @@ async function startGitHubConnect(host){
       selectGitHubDeviceCode(code);copy.textContent='已选中，按 Ctrl/⌘+C 复制';
     };
     copy.onclick=()=>copyCode(copy);
-    const link=document.createElement('a');link.href='https://github.com/login/device';link.target='_blank';link.rel='noopener noreferrer';link.className='button primary small';link.textContent='复制并前往 GitHub 授权';link.onclick=()=>{void copyCode(link)};
+    const link=document.createElement('a');link.href='https://github.com/login/device';link.target='_blank';link.rel='noopener noreferrer';link.className='button primary small';link.textContent=lfT('复制并前往 GitHub 授权','Copy & authorize on GitHub');link.onclick=()=>{void copyCode(link)};
     const cancel=document.createElement('button');cancel.type='button';cancel.className='button ghost small';cancel.textContent='取消';cancel.onclick=()=>{finish();status.replaceChildren()};
     status.append(instruction,copy,link,cancel);
     timer=setTimeout(poll,Math.max(5,flow.interval)*1000);
@@ -96,7 +96,7 @@ async function startGitHubConnect(host){
 
 function mountGitHubRepoPicker(host,onSelect){
   if(!host)return;
-  const connected=!!userById(state.currentUser?.id)?.gitTokenConfigured;
+  const connected=!!userById(state.currentUser?.id)?.gitHubCredentialConfigured;
   host.innerHTML=(connected?'':githubConnectHTML())+`<button type="button" class="button ghost small" data-github-load${connected?'':' hidden'}>选择我的 GitHub 仓库</button><p data-github-repo-hint${connected?' hidden':''}>连接后可选择自己的仓库；公开仓库也可直接填写地址。访问令牌可在个人配置中设置。</p><div data-github-repo-list></div>`;
   hydrateGitHubConnections(host);
   const load=host.querySelector('[data-github-load]'),list=host.querySelector('[data-github-repo-list]');

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { cfg, requireToken } from './env.mjs';
+import { cfg, defaultSandbox, requireToken } from './env.mjs';
 
 export class HTTPError extends Error {
   constructor(method, path, status, body) {
@@ -121,7 +121,18 @@ export async function ensureProject() {
   if (project.ownerId !== ownerId) {
     project = await put('/api/projects', { ...project, ownerId });
   }
+  await ensureSandbox();
   return project;
+}
+
+// ensureSandbox provisions the default LOOP sandbox in the e2e project: a
+// native sandbox, so scripts run on the deployment host without an image
+// build (bubblewrap on Linux, sandbox-exec on macOS). A sandbox chosen with
+// AGENTFLOW_E2E_SANDBOX must already exist.
+async function ensureSandbox() {
+  if (cfg.sandbox !== defaultSandbox) return;
+  if (list(await get('/api/sandboxes')).some(s => s.id === defaultSandbox)) return;
+  await put('/api/sandboxes', { id: defaultSandbox, name: 'E2E 轻量沙箱', projectId: cfg.projectId, driver: 'native' });
 }
 
 // tokenOwner resolves who the API token belongs to. There is no "whoami" for
@@ -133,10 +144,12 @@ export async function tokenOwner(token = cfg.token) {
   if (owners.has(token)) return owners.get(token);
   const probe = await post('/api/knowledge/submissions', { title: 'e2e-auto whoami', content: 'noop' }, { token });
   await del(`/api/knowledge/submissions/${probe.id}`, { token });
-  const user = list(await get('/api/users')).find(u => u.loginName === probe.createdBy);
+  const user = list(await get('/api/users', { token })).find(u => u.loginName === probe.createdBy);
   if (!user) throw new Error(`token owner ${probe.createdBy} not found in /api/users`);
-  const admins = list(await get('/api/platform/admins'));
-  user.isPlatformAdmin = user.platformRole === 'admin' || admins.some(a => a.loginName === user.loginName);
+  // Only admins can read the roster. Ask as the same user, including when
+  // the primary suite account is a regular project owner.
+  const roster = await get('/api/platform/admins', { token, raw: true, expect: [200, 403] });
+  user.isPlatformAdmin = roster.status === 200;
   owners.set(token, user);
   return user;
 }

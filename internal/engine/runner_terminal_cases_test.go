@@ -59,10 +59,10 @@ func TestRunnerTerminalDispatchResults(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			e, _ := cvETerminalEngine(t, tc.status, "finished", tc.errText, tc.exit)
 			sb := &runEnvironment{sandbox: &cvESandbox{id: "sb", workspace: t.TempDir()}}
-			run := cvERunnerRun("dispatch-"+tc.name, "runner-terminal")
+			run := leaseRunnerDispatch(t, e, cvERunnerRun("dispatch-"+tc.name, "runner-terminal"))
 			node := domain.WorkflowNode{ID: "node", Type: "agent"}
 			ex := domain.ExecutorDefinition{Kind: "codex"}
-			got, err := e.dispatchRunnerTask(context.Background(), "runner-terminal", run, node, sb, sb.Workspace(), ex, domain.AgentDefinition{}, domain.AgentAssetBundle{}, "prompt", "inv", runtime.InvocationOptions{}, func(domain.TelemetryEvent) {})
+			got, err := e.dispatchRunnerTask(context.Background(), "runner-terminal", run, run.Generation, node, sb, sb.Workspace(), ex, domain.AgentDefinition{}, domain.AgentAssetBundle{}, "prompt", "inv", runtime.InvocationOptions{}, func(domain.TelemetryEvent) {})
 			if tc.wantErr == "" {
 				if err != nil || got != "finished" {
 					t.Fatalf("result=%q err=%v", got, err)
@@ -74,13 +74,31 @@ func TestRunnerTerminalDispatchResults(t *testing.T) {
 	}
 }
 
+func TestRunnerNodeErrorUsesReportedRecoveryState(t *testing.T) {
+	for _, test := range []struct {
+		message string
+		state   string
+		want    string
+	}{
+		{"worker budget reached", domain.RunRecoveryRetryDecision, domain.RunRecoveryRetryDecision},
+		{"failed to prepare the checkout", domain.RunRecoveryRepositoryMismatch, domain.RunRecoveryRepositoryMismatch},
+		{"logs mention max turns", domain.RunRecoveryNone, domain.RunRecoveryNone},
+		{"executor reached max turns", "", domain.RunRecoveryRetryDecision},
+	} {
+		err := runnerNodeError(&domain.RunnerTaskOutputs{RecoveryState: test.state}, test.message)
+		if got := domain.RunRecoveryForError(err); got != test.want || err.Error() != test.message {
+			t.Errorf("runner error %q, recovery %q; want %q, %q", err, got, test.message, test.want)
+		}
+	}
+}
+
 func TestRunnerScriptAndCommandTerminalResults(t *testing.T) {
 	for _, status := range []string{domain.RunnerTaskSuccess, domain.RunnerTaskFailed, domain.RunnerTaskCanceled} {
 		t.Run("script-"+status, func(t *testing.T) {
 			e, _ := cvETerminalEngine(t, status, "script-output", "", nil)
 			sb := &runEnvironment{sandbox: &cvESandbox{id: "sb", workspace: t.TempDir()}}
-			run := cvERunnerRun("script-"+status, "runner-terminal")
-			got, err := e.dispatchRunnerScript(context.Background(), "runner-terminal", run, "node", sb.Workspace(), "python", "print(1)", "", nil, sb, "", "", "", domain.AgentAssetBundle{}, func(domain.TelemetryEvent) {})
+			run := leaseRunnerDispatch(t, e, cvERunnerRun("script-"+status, "runner-terminal"))
+			got, err := e.dispatchRunnerScript(context.Background(), "runner-terminal", run, run.Generation, "node", sb.Workspace(), "python", "print(1)", "", nil, sb, "", "", "", domain.AgentAssetBundle{}, func(domain.TelemetryEvent) {})
 			if status == domain.RunnerTaskSuccess {
 				if err != nil || got != "script-output" {
 					t.Fatalf("result=%q err=%v", got, err)
@@ -91,7 +109,8 @@ func TestRunnerScriptAndCommandTerminalResults(t *testing.T) {
 		})
 		t.Run("command-"+status, func(t *testing.T) {
 			e, _ := cvETerminalEngine(t, status, "command-output", "", nil)
-			got, err := e.dispatchRunnerCommand(context.Background(), "runner-terminal", "run-command", "gate", "/workspace", "true", func(domain.TelemetryEvent) {})
+			run := leaseRunnerDispatch(t, e, cvERunnerRun("run-command", "runner-terminal"))
+			got, err := e.dispatchRunnerCommand(context.Background(), "runner-terminal", run.ID, run.Generation, "gate", "/workspace", "true", func(domain.TelemetryEvent) {})
 			if status == domain.RunnerTaskSuccess {
 				if err != nil || got != "command-output" {
 					t.Fatalf("result=%q err=%v", got, err)
@@ -133,16 +152,16 @@ func TestRunnerIntegrateAndConversationTerminalResults(t *testing.T) {
 
 	headsJSON := `[{"repositoryId":"repo","name":"Repo","workBranch":"work","head":"def"}]`
 	e, _ = cvETerminalEngine(t, domain.RunnerTaskSuccess, headsJSON, "", nil)
-	heads, err := e.pushConversationOnRunner(context.Background(), "runner-terminal", run, []domain.RepositoryContext{rc}, 0, "token", "User", "user@example.com", "message", "")
+	heads, err := e.pushConversationOnRunner(context.Background(), "runner-terminal", run, []domain.RepositoryContext{rc}, 0, "User", "user@example.com", "message", "")
 	if err != nil || len(heads) != 1 {
 		t.Fatalf("heads=%v err=%v", heads, err)
 	}
 	e, _ = cvETerminalEngine(t, domain.RunnerTaskSuccess, "{", "", nil)
-	if _, err := e.pushConversationOnRunner(context.Background(), "runner-terminal", run, []domain.RepositoryContext{rc}, 0, "", "", "", "message", ""); err == nil || !strings.Contains(err.Error(), "decode") {
+	if _, err := e.pushConversationOnRunner(context.Background(), "runner-terminal", run, []domain.RepositoryContext{rc}, 0, "", "", "message", ""); err == nil || !strings.Contains(err.Error(), "decode") {
 		t.Fatalf("invalid push result err=%v", err)
 	}
 	e, _ = cvETerminalEngine(t, domain.RunnerTaskFailed, "", "", nil)
-	if _, err := e.pushConversationOnRunner(context.Background(), "runner-terminal", run, []domain.RepositoryContext{rc}, 0, "", "", "", "message", ""); err == nil {
+	if _, err := e.pushConversationOnRunner(context.Background(), "runner-terminal", run, []domain.RepositoryContext{rc}, 0, "", "", "message", ""); err == nil {
 		t.Fatal("failed push succeeded")
 	}
 }
@@ -173,7 +192,7 @@ func TestRunnerAlignTerminalResults(t *testing.T) {
 				t.Fatal(err)
 			}
 			e.ConfigureCloudRunnerPool(CloudRunnerPool{Label: "align-pool", Projects: []string{"*"}})
-			err := e.AlignBaseline(repository, "token")
+			err := e.AlignBaselineForUser(repository, 0)
 			if tc.want == "" {
 				if err != nil {
 					t.Fatal(err)

@@ -7,7 +7,7 @@
   var push = h.pushState;
   var replace = h.replaceState;
   var listen = window.addEventListener;
-  var family = root.slice(0, root.lastIndexOf("/") + 1);
+  var family = "/preview/";
   var pending = false;
   var booting = false;
   function inside(path) {
@@ -111,7 +111,14 @@
       if (booting && type === "popstate") later();
       return listen.apply(this == null ? window : this, arguments);
     };
+    function checkBundleSize() {
+      var dev = window.__AGENTFLOW_DEV_SERVER__;
+      if (booting && dev && dev.prefix === root && dev.oversizedScript) later();
+    }
+    listen.call(window, "af-preview-oversized-script", checkBundleSize);
     listen.call(window, "load", function () {
+      // A blocking script may have failed before the shim was installed.
+      checkBundleSize();
       setTimeout(function () {
         if (booting) restore();
       }, 10000);

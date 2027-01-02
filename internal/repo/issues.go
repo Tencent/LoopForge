@@ -3,6 +3,7 @@ package repo
 import (
 	"database/sql"
 	"errors"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -17,6 +18,10 @@ import (
 // IssueAnalyticsViews loads the columns analytics needs without hydrating the
 // full issue payload (clarification, comments, and delivery lock blobs).
 func (r *IssuesRepo) IssueAnalyticsViews() []domain.Issue {
+	return r.issueAnalyticsViews("", nil)
+}
+
+func (r *IssuesRepo) issueAnalyticsViews(projectID string, projectIDs []string) []domain.Issue {
 	type liteRow struct {
 		ID                     string    `gorm:"column:id"`
 		ProjectID              string    `gorm:"column:project_id"`
@@ -33,32 +38,40 @@ func (r *IssuesRepo) IssueAnalyticsViews() []domain.Issue {
 		DeliveryState          string    `gorm:"column:delivery_state"`
 		CreatedAt              time.Time `gorm:"column:created_at"`
 		DeliveryMRURL          string    `gorm:"column:delivery_mr_url"`
+		DeliveryMRState        string    `gorm:"column:delivery_mr_state"`
+		DeliveryMRs            string    `gorm:"column:delivery_mrs"`
 	}
 	var rows []liteRow
-	if err := r.DB.Table("issues").Select(
+	if err := r.issueProjectQuery(projectID, projectIDs).Table("issues").Select(
 		"id", "project_id", "title", "status", "kind", "source", "workflow_id", "assignee_user_id", "external_id", "created_at",
 		r.sqlPayloadJSONText("externalRef.externalUrl")+" AS external_url",
 		r.sqlPayloadJSONText("tapdId")+" AS tapd_id",
 		r.sqlPayloadJSONText("clarification.startedAt")+" AS clarification_started_at",
 		r.sqlPayloadJSONText("deliveryState")+" AS delivery_state",
 		r.sqlPayloadJSONText("deliveryMrUrl")+" AS delivery_mr_url",
+		r.sqlPayloadJSONText("deliveryMrState")+" AS delivery_mr_state",
+		r.sqlPayloadJSONText("deliveryMrs")+" AS delivery_mrs",
 	).Find(&rows).Error; err != nil {
 		return []domain.Issue{}
 	}
 	out := make([]domain.Issue, 0, len(rows))
 	for _, row := range rows {
 		issue := domain.Issue{
-			ID:            row.ID,
-			ProjectID:     row.ProjectID,
-			Title:         row.Title,
-			Status:        row.Status,
-			Kind:          row.Kind,
-			Source:        row.Source,
-			TapdID:        strings.TrimSpace(row.TapdID),
-			WorkflowID:    row.WorkflowID,
-			DeliveryState: strings.TrimSpace(row.DeliveryState),
-			DeliveryMRURL: strings.TrimSpace(row.DeliveryMRURL),
-			CreatedAt:     row.CreatedAt,
+			ID:              row.ID,
+			ProjectID:       row.ProjectID,
+			Title:           row.Title,
+			Status:          row.Status,
+			Kind:            row.Kind,
+			Source:          row.Source,
+			TapdID:          strings.TrimSpace(row.TapdID),
+			WorkflowID:      row.WorkflowID,
+			DeliveryState:   strings.TrimSpace(row.DeliveryState),
+			DeliveryMRURL:   strings.TrimSpace(row.DeliveryMRURL),
+			DeliveryMRState: strings.TrimSpace(row.DeliveryMRState),
+			CreatedAt:       row.CreatedAt,
+		}
+		if row.DeliveryMRs != "" {
+			_ = jsonUnmarshal([]byte(row.DeliveryMRs), &issue.DeliveryMRs)
 		}
 		if started, err := time.Parse(time.RFC3339Nano, strings.TrimSpace(row.ClarificationStartedAt)); err == nil {
 			issue.Clarification.StartedAt = started
@@ -79,11 +92,85 @@ func (r *IssuesRepo) IssueAnalyticsViews() []domain.Issue {
 	return out
 }
 
+func issueLookupIDs(ids []string) []string {
+	seen := make(map[string]bool, len(ids))
+	keys := make([]string, 0, len(ids))
+	for _, id := range ids {
+		if id != "" && !seen[id] {
+			seen[id] = true
+			keys = append(keys, id)
+		}
+	}
+	return keys
+}
+
+// IssueProjectIDs resolves only the requested links. The two columns are
+// written together by issueValues. A lookup error must not turn a private
+// issue into an apparently unlinked task.
+func (r *IssuesRepo) IssueProjectIDs(ids []string) (map[string]string, error) {
+	out := make(map[string]string)
+	for batch := range slices.Chunk(issueLookupIDs(ids), 500) {
+		var rows []struct{ ID, ProjectID string }
+		if err := r.DB.Model(&issueRow{}).Select("id", "project_id").Where("id IN ?", batch).Find(&rows).Error; err != nil {
+			return nil, err
+		}
+		for _, row := range rows {
+			out[row.ID] = row.ProjectID
+		}
+	}
+	return out, nil
+}
+
 func (r *IssuesRepo) Issues() []domain.Issue {
+	return r.IssuesForProject("")
+}
+
+// IssuesForProject avoids decoding other projects' descriptions and audit
+// history. The caller still applies visibility and exact filter checks.
+func (r *IssuesRepo) IssuesForProject(projectID string) []domain.Issue {
+	return r.issuesForProjects(projectID, nil)
+}
+
+// Match AnalyticsFilter.MatchesProject before reading any issue payloads.
+// A nil allowlist is unrestricted. An explicit empty list matches nothing.
+func (r *IssuesRepo) issueProjectQuery(projectID string, projectIDs []string) *gorm.DB {
+	q := r.DB
+	if projectID != "" {
+		q = q.Where("project_id = ?", projectID)
+	}
+	if projectIDs != nil {
+		if len(projectIDs) == 0 {
+			return q.Where("1 = 0")
+		}
+		q = q.Where("project_id IN ?", projectIDs)
+	}
+	return q
+}
+
+func (r *IssuesRepo) issuesForProjects(projectID string, projectIDs []string) []domain.Issue {
+	q := r.issueProjectQuery(projectID, projectIDs)
 	var rows []issueRow
-	if err := r.DB.Find(&rows).Error; err != nil {
+	if err := q.Find(&rows).Error; err != nil {
 		return []domain.Issue{}
 	}
+	return issuesFromRows(rows)
+}
+
+// IssuesByIDs keeps task reconciliation proportional to the linked issues.
+// Resolve every batch before returning so an error cannot apply a partial sync.
+func (r *IssuesRepo) IssuesByIDs(ids []string) ([]domain.Issue, error) {
+	var rows []issueRow
+	for batch := range slices.Chunk(issueLookupIDs(ids), 500) {
+		var part []issueRow
+		if err := r.DB.Select("payload", "assignee_user_id").Where("id IN ?", batch).Find(&part).Error; err != nil {
+			return nil, err
+		}
+		rows = append(rows, part...)
+	}
+	return issuesFromRows(rows), nil
+}
+
+func issuesFromRows(rows []issueRow) []domain.Issue {
 	out := make([]domain.Issue, 0, len(rows))
 	for _, row := range rows {
 		var issue domain.Issue
@@ -170,6 +257,13 @@ func (r *IssuesRepo) ReserveIssueDispatch(task domain.Task) (domain.Task, bool, 
 		if err != nil {
 			return err
 		}
+		if task.ScheduleJobID != "" {
+			var existing taskRow
+			err := tx.Select("id").Where("issue_id = ?", task.IssueID).Take(&existing).Error
+			if !errors.Is(err, gorm.ErrRecordNotFound) {
+				return err
+			}
+		}
 		stored, created, err = r.tasks.createTask(tx, task)
 		return err
 	})
@@ -222,10 +316,25 @@ func (r *IssuesRepo) putIssueLocked(v domain.Issue) error {
 }
 
 func (r *IssuesRepo) saveIssueLocked(v domain.Issue, fromSync, existingOnly bool) error {
+	v, err := r.prepareIssueForSave(v, fromSync, existingOnly)
+	if err != nil {
+		return err
+	}
+	if existingOnly {
+		result := r.DB.Model(&issueRow{}).Where("id = ?", v.ID).Updates(issueValues(v))
+		if result.Error == nil && result.RowsAffected == 0 {
+			return ErrIssueNotFound
+		}
+		return result.Error
+	}
+	return r.writeIssue(v)
+}
+
+func (r *IssuesRepo) prepareIssueForSave(v domain.Issue, fromSync, existingOnly bool) (domain.Issue, error) {
 	now := time.Now().UTC()
 	old, ok := r.Issue(v.ID)
 	if existingOnly && !ok {
-		return ErrIssueNotFound
+		return v, ErrIssueNotFound
 	}
 	preserveStatus := fromSync && ok
 	if ok {
@@ -233,6 +342,8 @@ func (r *IssuesRepo) saveIssueLocked(v domain.Issue, fromSync, existingOnly bool
 			v.Status = old.Status
 			v.CloseSource = old.CloseSource
 			v.AutomationState = old.AutomationState
+			// Trackers know nothing of the platform's requirement breakdown.
+			v.ParentID, v.DependsOn, v.AutoDispatch = old.ParentID, old.DependsOn, old.AutoDispatch
 		}
 		v.CreatedAt = old.CreatedAt
 		if v.Number == 0 {
@@ -240,6 +351,11 @@ func (r *IssuesRepo) saveIssueLocked(v domain.Issue, fromSync, existingOnly bool
 		}
 		if strings.TrimSpace(v.AutomationState) == "" {
 			v.AutomationState = old.AutomationState
+			// sopMode=sop lifts the no-LOOP choice, and with it the "ignored"
+			// that choice set, as binding or running a LOOP from the page does.
+			if old.WithoutSOP() && strings.EqualFold(strings.TrimSpace(v.SOPMode), domain.IssueSOPUse) && v.AutomationState == "ignored" {
+				v.AutomationState = "eligible"
+			}
 		}
 		if len(v.Operations) == 0 && len(old.Operations) > 0 {
 			v.Operations = old.Operations
@@ -260,7 +376,7 @@ func (r *IssuesRepo) saveIssueLocked(v domain.Issue, fromSync, existingOnly bool
 			v.Number = 1
 			var maxNumber sql.NullInt64
 			if err := r.DB.Raw(`SELECT MAX(number) FROM issues WHERE project_id=?`, v.ProjectID).Scan(&maxNumber).Error; err != nil {
-				return err
+				return v, err
 			}
 			if maxNumber.Valid {
 				v.Number = int(maxNumber.Int64) + 1
@@ -315,15 +431,9 @@ func (r *IssuesRepo) saveIssueLocked(v domain.Issue, fromSync, existingOnly bool
 		v.SOPMode = ""
 		bindDefaultWorkflow(&v, r.projectWorkflowID(v.ProjectID), r.projectIssueWorkflowID(v.ProjectID))
 	}
+	domain.NormalizeIssueRelations(&v)
 	v.UpdatedAt = now
-	if existingOnly {
-		result := r.DB.Model(&issueRow{}).Where("id = ?", v.ID).Updates(issueValues(v))
-		if result.Error == nil && result.RowsAffected == 0 {
-			return ErrIssueNotFound
-		}
-		return result.Error
-	}
-	return r.writeIssue(v)
+	return v, nil
 }
 
 func (r *IssuesRepo) writeIssue(v domain.Issue) error {
@@ -365,7 +475,15 @@ func (r *IssuesRepo) ResponsibleUser(issue domain.Issue) (domain.User, error) {
 	return user, nil
 }
 
-// projectWorkflowID returns the project's configured default SOP.
+// projectWorkflowID returns the project's configured default LOOP.
+// DefaultIssueWorkflow returns the LOOP a new issue of the project would be
+// bound to when it is saved without one (see bindDefaultWorkflow).
+func (r *IssuesRepo) DefaultIssueWorkflow(projectID, source, kind string) string {
+	v := domain.Issue{ProjectID: projectID, Source: source, Kind: kind}
+	bindDefaultWorkflow(&v, r.projectWorkflowID(projectID), r.projectIssueWorkflowID(projectID))
+	return v.WorkflowID
+}
+
 func (r *IssuesRepo) projectWorkflowID(projectID string) string {
 	if strings.TrimSpace(projectID) == "" {
 		return ""
@@ -425,7 +543,9 @@ func (r *IssuesRepo) Comments(issueID string) []domain.IssueComment {
 }
 
 func (r *IssuesRepo) PutComment(v domain.IssueComment) error {
-	v.CreatedAt = time.Now().UTC()
+	if v.CreatedAt.IsZero() {
+		v.CreatedAt = time.Now().UTC()
+	}
 	return upsert(r.DB, "issue_comments", map[string]any{
 		"id": v.ID, "issue_id": v.IssueID, "payload": mustJSON(v), "created_at": timePtr(v.CreatedAt),
 	})

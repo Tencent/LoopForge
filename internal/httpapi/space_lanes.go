@@ -9,11 +9,12 @@ import (
 	"time"
 
 	"agentflow/internal/domain"
+	"agentflow/internal/engine"
 
 	"github.com/gin-gonic/gin"
 )
 
-// A lane is one SOP run dispatched from the space, projected for the
+// A lane is one LOOP run dispatched from the space, projected for the
 // workbench: its graph, live node state, inputs and workspace.
 
 type spaceLaneNode struct {
@@ -28,6 +29,7 @@ type spaceLaneNode struct {
 	Activity    string    `json:"activity,omitempty"`
 	Output      string    `json:"output,omitempty"`
 	Error       string    `json:"error,omitempty"`
+	SkipReason  string    `json:"skipReason,omitempty"`
 	RejectTo    string    `json:"rejectTo,omitempty"`
 	Tokens      int64     `json:"tokens,omitempty"`
 	CostUSD     float64   `json:"costUsd,omitempty"`
@@ -37,9 +39,10 @@ type spaceLaneNode struct {
 }
 
 type spaceLaneEdge struct {
-	Source string `json:"source"`
-	Target string `json:"target"`
-	When   string `json:"when,omitempty"`
+	Source    string                    `json:"source"`
+	Target    string                    `json:"target"`
+	When      string                    `json:"when,omitempty"`
+	Condition *domain.WorkflowCondition `json:"condition,omitempty"`
 }
 
 type spaceLaneWorkspace struct {
@@ -154,6 +157,7 @@ func fillLane(lane *spaceLane, run domain.Run, agentName func(string) string) {
 		if nr := run.Nodes[node.ID]; nr != nil {
 			n.Status, n.Attempt, n.ReworkCount, n.Activity = nr.Status, nr.Attempt, nr.ReworkCount, nr.Activity
 			n.Output, n.Error = roomTrim(nr.Output, 1200), roomTrim(nr.Error, 600)
+			n.SkipReason = nr.SkipReason
 			n.Tokens, n.CostUSD, n.ToolCalls = nr.Usage.TotalTokens, nr.Usage.CostUSD, nr.ToolCalls
 			n.StartedAt, n.FinishedAt = nr.StartedAt, nr.FinishedAt
 			tokens += nr.Usage.TotalTokens
@@ -169,7 +173,7 @@ func fillLane(lane *spaceLane, run domain.Run, agentName func(string) string) {
 		lane.ToolCalls = tools
 	}
 	for _, e := range wf.Edges {
-		lane.Edges = append(lane.Edges, spaceLaneEdge{Source: e.Source, Target: e.Target, When: e.When})
+		lane.Edges = append(lane.Edges, spaceLaneEdge{Source: e.Source, Target: e.Target, When: e.When, Condition: e.Condition})
 	}
 }
 
@@ -244,7 +248,7 @@ func (h *spacesHandlers) lane(c *gin.Context) {
 	c.JSON(http.StatusOK, detail)
 }
 
-// startSOPs dispatches SOPs from the space. Inputs pin the artifact versions
+// startSOPs dispatches LOOPs from the space. Inputs pin the artifact versions
 // the lanes start from and are appended to the issue description so every
 // agent reads the same spec.
 func (h *spacesHandlers) startSOPs(c *gin.Context) {
@@ -345,7 +349,7 @@ func withInputs(description string, lines []string) string {
 	return strings.TrimSpace(out)
 }
 
-// catalog lists the SOPs, roles and sandboxes the space's project may use.
+// catalog lists the LOOPs, roles and sandboxes the space's project may use.
 func (h *spacesHandlers) catalog(c *gin.Context) {
 	room, _, ok := h.loadSpace(c, false)
 	if !ok {
@@ -395,14 +399,18 @@ func (h *spacesHandlers) catalog(c *gin.Context) {
 }
 
 type spaceFlowNode struct {
-	ID          string  `json:"id"`
-	Name        string  `json:"name"`
-	Type        string  `json:"type"` // agent, script, approval
-	AgentID     string  `json:"agentId"`
-	Script      string  `json:"script"`
-	MetricStage string  `json:"metricStage"`
-	X           float64 `json:"x"`
-	Y           float64 `json:"y"`
+	ID              string                    `json:"id"`
+	Name            string                    `json:"name"`
+	Type            string                    `json:"type"` // agent, script, approval
+	NodePrompt      string                    `json:"nodePrompt,omitempty"`
+	AgentID         string                    `json:"agentId"`
+	Script          string                    `json:"script"`
+	MetricStage     string                    `json:"metricStage"`
+	JoinRule        string                    `json:"joinRule,omitempty"`
+	DefaultTarget   string                    `json:"defaultTarget,omitempty"`
+	ArtifactOutputs []domain.ArtifactContract `json:"artifactOutputs,omitempty"`
+	X               float64                   `json:"x"`
+	Y               float64                   `json:"y"`
 }
 
 type spaceFlowRequest struct {
@@ -416,7 +424,7 @@ type spaceFlowRequest struct {
 	Edges            []spaceLaneEdge `json:"edges"`
 }
 
-// saveFlow turns an orchestration drafted in the space into a real SOP via
+// saveFlow turns an orchestration drafted in the space into a real LOOP via
 // PUT /api/workflows, then keeps it as a versioned "sop" artifact.
 func (h *spacesHandlers) saveFlow(c *gin.Context) {
 	room, _, ok := h.loadSpace(c, true)
@@ -443,7 +451,7 @@ func (h *spacesHandlers) saveFlow(c *gin.Context) {
 	}
 	status, raw := h.internalCall(c, http.MethodPut, "/api/workflows", wf)
 	if status >= 400 {
-		c.JSON(status, gin.H{"error": apiError(raw, "保存 SOP 失败")})
+		c.JSON(status, gin.H{"error": apiError(raw, "保存 LOOP 失败")})
 		return
 	}
 	var stored domain.WorkflowDefinition
@@ -452,7 +460,7 @@ func (h *spacesHandlers) saveFlow(c *gin.Context) {
 		stored = wf
 	}
 	userID, author := h.rooms.roomActor(c)
-	body, _ := json.Marshal(gin.H{"nodes": req.Nodes, "edges": req.Edges, "sandboxProfileId": wf.SandboxProfileID})
+	body, _ := json.Marshal(gin.H{"nodes": req.Nodes, "edges": req.Edges, "sandboxProfileId": stored.SandboxProfileID, "autoSelectSandbox": stored.AutoSelectSandbox})
 	art := domain.SpaceArtifact{ID: req.ArtifactID, SpaceID: room.ID, Kind: "sop", Title: req.Name, Summary: roomTrim(req.Description, 300), Format: "json",
 		Body: string(body), WorkflowID: stored.ID, AuthorID: userID, AuthorName: author}
 	base := 0
@@ -485,11 +493,11 @@ func (h *spacesHandlers) flowWorkflow(room domain.ChatRoom, req spaceFlowRequest
 	if wf.ID != "" {
 		old, ok := h.repo.Workflow(wf.ID)
 		if !ok || old.ProjectID != room.ProjectID {
-			return wf, "只能更新当前项目里由需求空间保存的 SOP"
+			return wf, "只能更新当前项目里由需求空间保存的 LOOP"
 		}
 		wf.Version, wf.Revision, wf.Status, wf.Tags, wf.Notifications = old.Version, old.Revision, old.Status, old.Tags, old.Notifications
 		if wf.SandboxProfileID == "" {
-			wf.SandboxProfileID = old.SandboxProfileID
+			wf.SandboxProfileID, wf.AutoSelectSandbox = old.SandboxProfileID, old.AutoSelectSandbox
 		}
 		if wf.Version == 0 {
 			wf.Version = 1
@@ -497,24 +505,19 @@ func (h *spacesHandlers) flowWorkflow(room domain.ChatRoom, req spaceFlowRequest
 	} else {
 		wf.ID = newChatID("wf")
 	}
-	if wf.SandboxProfileID == "" {
+	if !wf.AutoSelectSandbox && wf.SandboxProfileID == "" {
 		for _, s := range h.repo.Sandboxes() {
 			if s.ProjectID == room.ProjectID {
 				wf.SandboxProfileID = s.ID
 				break
 			}
-		}
-	}
-	if wf.SandboxProfileID == "" {
-		for _, s := range h.repo.Sandboxes() {
-			if s.Shared {
+			if wf.SandboxProfileID == "" && s.Shared {
 				wf.SandboxProfileID = s.ID
-				break
 			}
 		}
-	}
-	if wf.SandboxProfileID == "" {
-		return wf, "项目还没有可用的沙箱，请先在「沙箱」里创建一个"
+		if wf.SandboxProfileID == "" {
+			return wf, "项目还没有可用的沙箱，请先在「沙箱」里创建一个"
+		}
 	}
 	ids := map[string]bool{}
 	for i, n := range req.Nodes {
@@ -523,7 +526,7 @@ func (h *spacesHandlers) flowWorkflow(room domain.ChatRoom, req spaceFlowRequest
 			return wf, "步骤 ID 不能为空或重复"
 		}
 		ids[id] = true
-		node := domain.WorkflowNode{ID: id, Name: fallbackName(strings.TrimSpace(n.Name), id), Type: n.Type, MaxAttempts: 1, MaxReworks: 2}
+		node := domain.WorkflowNode{ID: id, Name: fallbackName(strings.TrimSpace(n.Name), id), Type: n.Type, NodePrompt: strings.TrimSpace(n.NodePrompt), MaxAttempts: 1, MaxReworks: 2, JoinRule: n.JoinRule, DefaultTarget: n.DefaultTarget, ArtifactOutputs: n.ArtifactOutputs}
 		node.Position.X, node.Position.Y = n.X, n.Y
 		switch n.Type {
 		case "agent":
@@ -567,7 +570,11 @@ func (h *spacesHandlers) flowWorkflow(room domain.ChatRoom, req spaceFlowRequest
 			}
 			continue
 		}
-		wf.Edges = append(wf.Edges, domain.WorkflowEdge{ID: fmt.Sprintf("e%d-%s-%s", i+1, e.Source, e.Target), Source: e.Source, Target: e.Target, When: when})
+		wf.Edges = append(wf.Edges, domain.WorkflowEdge{ID: fmt.Sprintf("e%d-%s-%s", i+1, e.Source, e.Target), Source: e.Source, Target: e.Target, When: when, Condition: e.Condition})
+	}
+	engine.NormalizeWorkflowRoutingEdgeIDs(&wf)
+	if err := engine.ValidateWorkflowRoutingWithStore(h.repo, wf); err != nil {
+		return wf, err.Error()
 	}
 	return wf, ""
 }

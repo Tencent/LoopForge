@@ -108,3 +108,32 @@ func TestAssistantStreamFilterForwardsEachSubagentModelOnce(t *testing.T) {
 		}
 	}
 }
+
+func TestAssistantStartupStatusDoesNotClaimModelActivity(t *testing.T) {
+	for frame, want := range map[string]string{
+		`{"type":"system","subtype":"init"}`:      "执行器已启动，正在等待模型响应…",
+		`{"type":"system","subtype":"api_retry"}`: "执行器正在重试模型请求…",
+	} {
+		events := assistantLineEvents(frame)
+		if len(events) != 1 || events[0].Kind != "status" || events[0].Text != want {
+			t.Fatalf("status for %s: %#v", frame, events)
+		}
+	}
+}
+
+func TestAssistantStreamFilterKeepsRetryAcrossSystemUpdates(t *testing.T) {
+	var f assistantStreamFilter
+	for _, line := range []string{
+		`{"type":"system","subtype":"init"}`,
+		`{"type":"system","subtype":"api_retry"}`,
+		`{"type":"system","subtype":"usage_update"}`,
+		`{"type":"system","subtype":"status"}`,
+	} {
+		for _, ev := range assistantStreamEvents(line) {
+			f.accept(ev)
+		}
+	}
+	if f.lastStatus != "执行器正在重试模型请求…" {
+		t.Fatalf("system updates replaced retry status with %q", f.lastStatus)
+	}
+}

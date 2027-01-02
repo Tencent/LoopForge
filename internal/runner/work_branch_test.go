@@ -43,6 +43,9 @@ func bareRemoteWithBaseline(t *testing.T) string {
 
 // 执行机器上跑完的节点不提交、不推送：改动留在本机工作区给下个节点用，远程工作分支只由交付步骤写入。
 func TestRunnerModeNodeKeepsChangesLocal(t *testing.T) {
+	// Keep the test server's poll within the client's short timeout. A slow
+	// first checkout can otherwise strand the verification claim in backoff.
+	t.Setenv("AGENTFLOW_RUNNER_LONG_POLL_TIMEOUT", "2s")
 	server, s, e := newDaemonTestServer(t)
 	remote := bareRemoteWithBaseline(t)
 	daemon, err := New(Config{
@@ -71,7 +74,7 @@ func TestRunnerModeNodeKeepsChangesLocal(t *testing.T) {
 		t.Fatal(err)
 	}
 	wf := domain.WorkflowDefinition{
-		ID: "runner-work-branch", Name: "Runner work branch", SandboxProfileID: "local",
+		ID: "runner-work-branch", Name: "Runner work branch", SandboxProfileID: "test-native",
 		Nodes: []domain.WorkflowNode{
 			{ID: "implement", Name: "实现", Type: "script", ScriptLanguage: "shell", ExecutionScope: domain.ExecutionScopeRepositories, Script: "printf 'fixed\\n' > feature.txt && mkdir -p node_modules/x && printf 'dep\\n' > node_modules/x/index.js", MaxAttempts: 1},
 			{ID: "verify", Name: "验证", Type: "script", ScriptLanguage: "shell", ExecutionScope: domain.ExecutionScopeRepositories, Script: "test \"$(cat feature.txt)\" = fixed && test -n \"$(git status --porcelain -- feature.txt)\" && echo uncommitted", MaxAttempts: 1},
@@ -123,19 +126,14 @@ func TestCheckoutRepositoryKeepsTokenOutOfGitConfig(t *testing.T) {
 	}
 }
 
-func TestInvocationGitTokenPrefersRepositories(t *testing.T) {
-	inv := &domain.RunnerInvocation{
-		Repository:   &domain.RunnerRepository{GitToken: "legacy"},
-		Repositories: []domain.RunnerRepository{{}, {GitToken: " multi "}},
+func TestInvocationCredentialsNeverReadLegacyRepositoryTokens(t *testing.T) {
+	inv := &domain.RunnerInvocation{Repository: &domain.RunnerRepository{GitToken: "legacy"}, Repositories: []domain.RunnerRepository{{GitToken: "legacy-other"}}}
+	if len(invocationGitCredentials(inv).GitHTTPCredentials) != 0 {
+		t.Fatal("legacy repository tokens must not authenticate execution")
 	}
-	if got := invocationGitToken(inv); got != "multi" {
-		t.Fatalf("token = %q", got)
-	}
-	if got := invocationGitToken(&domain.RunnerInvocation{Repository: &domain.RunnerRepository{GitToken: "legacy"}}); got != "legacy" {
-		t.Fatalf("legacy token = %q", got)
-	}
-	if got := invocationGitToken(nil); got != "" {
-		t.Fatalf("nil token = %q", got)
+	inv.GitHTTPCredentials = map[string]domain.GitHTTPExecutionCredential{"unfamiliar.example.org": {Token: "host-token"}}
+	if invocationGitCredentials(inv).GitHTTPCredentials["unfamiliar.example.org"].Token != "host-token" {
+		t.Fatal("host credential was lost")
 	}
 }
 

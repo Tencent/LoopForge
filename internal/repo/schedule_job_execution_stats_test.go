@@ -144,3 +144,53 @@ func TestScheduleJobExecutionOverviewOutlivesTheKeptHistory(t *testing.T) {
 		})
 	}
 }
+
+// Search finds text that JSON escapes in the stored payload: quotes,
+// backslashes, <, >, & and line breaks.
+func TestScheduleJobExecutionSearchMatchesEscapedCharacters(t *testing.T) {
+	for _, backend := range []string{"sqlite", "mysql"} {
+		t.Run(backend, func(t *testing.T) {
+			st := openExecutionTestStore(t, backend)
+			suffix := time.Now().UnixNano()
+			jobID, plainID := fmt.Sprintf("esc-job-%d", suffix), fmt.Sprintf("esc-plain-%d", suffix)
+			for _, id := range []string{jobID, plainID} {
+				if err := st.PutScheduleJob(domain.ScheduleJob{ID: id, Name: "AI", ProjectID: "platform", SkipDispatch: true, AssistantPrompt: "p"}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			t.Cleanup(func() { _ = st.DeleteScheduleJob(jobID); _ = st.DeleteScheduleJob(plainID) })
+			started := time.Now().UTC().Add(-time.Hour)
+			put := func(e domain.ScheduleJobExecution) {
+				t.Helper()
+				e.ProjectID, e.StartedAt = "platform", started
+				if err := st.PutScheduleJobExecution(e); err != nil {
+					t.Fatal(err)
+				}
+			}
+			put(domain.ScheduleJobExecution{JobID: jobID, JobName: `构建 & 发布 "日报"`, TraceID: fmt.Sprintf("esc-%d-a", suffix), Status: "failed",
+				Error: `open "C:\tmp\report.md": <nil>`, AssistantMessage: "第一行\n第二行 a<b"})
+			put(domain.ScheduleJobExecution{JobID: plainID, JobName: "构建 发布 日报", TraceID: fmt.Sprintf("esc-%d-b", suffix), Status: "success", Error: "tmp report"})
+			jobs := []string{jobID, plainID}
+			for query, want := range map[string]int{
+				"构建 & 发布":            1,
+				`"日报"`:               1,
+				`发布 "日`:              1,
+				`C:\tmp\REPORT`:      1,
+				"<nil>":              1,
+				"&":                  1,
+				"第一行\n第二行":           1,
+				"A<B":                1,
+				"构建":                 2,
+				"tmp":                2,
+				"构建 & 不存在":           0,
+				`"构建`:                0,
+				"report.md\": <nil>": 1,
+			} {
+				items, total := st.ScheduleJobExecutionPage(ScheduleJobExecutionPageQuery{JobIDs: jobs, Search: query, Limit: 10})
+				if total != want || len(items) != want {
+					t.Errorf("search %q matched %d (%d items), want %d", query, total, len(items), want)
+				}
+			}
+		})
+	}
+}

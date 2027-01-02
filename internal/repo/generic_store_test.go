@@ -77,6 +77,28 @@ func TestUpdateGenericWorkflowGuardsStaleWritesAndKeepsHistory(t *testing.T) {
 	}
 }
 
+func TestGenericTemplateWritesRejectInvalidPublishedDAG(t *testing.T) {
+	s := testStoreWithGenericTemplates(t)
+	before, ok := s.GenericTemplateByWorkflow(GenericBackendDeliveryWorkflowID)
+	if !ok {
+		t.Fatal("backend template missing")
+	}
+	invalid := before
+	invalid.Workflow.Status = "published"
+	nodeID := invalid.Workflow.Nodes[0].ID
+	invalid.Workflow.Edges = []domain.WorkflowEdge{{Source: nodeID, Target: nodeID}}
+	if _, err := s.UpdateGenericWorkflow(invalid.Workflow); err == nil || !strings.Contains(err.Error(), "workflow must be a DAG") {
+		t.Fatalf("update published template error = %v", err)
+	}
+	if err := s.PutGenericTemplate(invalid); err == nil || !strings.Contains(err.Error(), "workflow must be a DAG") {
+		t.Fatalf("replace published template error = %v", err)
+	}
+	saved, _ := s.GenericWorkflowByID(before.Workflow.ID)
+	if saved.Revision != before.Workflow.Revision || workflowContent(saved) != workflowContent(before.Workflow) || len(s.Revisions("workflow", saved.ID)) != 0 {
+		t.Fatal("rejected template update changed the template or its history")
+	}
+}
+
 func TestUpdateGenericAgentStaysInTemplateAndIgnoresProjectCatalog(t *testing.T) {
 	s := testStoreWithGenericTemplates(t)
 	if err := s.PutProject(domain.Project{ID: "skillhub", Key: "SH", Name: "SkillHub"}); err != nil {

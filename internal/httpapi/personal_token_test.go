@@ -101,6 +101,60 @@ func TestPersonalTokenAuthenticatesRESTAndMCPAndCanBeRevoked(t *testing.T) {
 	if listRec.Code != http.StatusOK || strings.Contains(listRec.Body.String(), created.Token) || !strings.Contains(listRec.Body.String(), created.Metadata.Prefix) {
 		t.Fatalf("list status=%d body=%s", listRec.Code, listRec.Body.String())
 	}
+	var listed []domain.APIToken
+	if err := json.Unmarshal(listRec.Body.Bytes(), &listed); err != nil || len(listed) != 1 || !listed[0].Retrievable {
+		t.Fatalf("listed tokens = %+v, err=%v", listed, err)
+	}
+
+	// Owner interactive session can explicitly reveal the active token, while
+	// Bearer tokens and other users cannot.
+	reveal := httptest.NewRequest(http.MethodPost, "/api/auth/tokens/"+created.Metadata.ID+"/reveal", nil)
+	reveal.AddCookie(session)
+	revealRec := httptest.NewRecorder()
+	h.ServeHTTP(revealRec, reveal)
+	if revealRec.Code != http.StatusOK {
+		t.Fatalf("reveal status=%d body=%s", revealRec.Code, revealRec.Body.String())
+	}
+	var revealed struct {
+		Token string `json:"token"`
+	}
+	if err := json.Unmarshal(revealRec.Body.Bytes(), &revealed); err != nil || revealed.Token != created.Token {
+		t.Fatalf("revealed = %+v, want %q, err=%v", revealed, created.Token, err)
+	}
+
+	if err := s.PutUser(domain.User{LoginName: "bob", ChineseName: "Bob"}); err != nil {
+		t.Fatal(err)
+	}
+	bob, _ := s.UserByLoginName("bob")
+	bobSigned, err := auth.NewClientFromEnv().SignUser(&auth.User{
+		ID: bob.ID, LoginName: bob.LoginName, ChineseName: bob.ChineseName,
+		IsGuest: false, AuthTime: time.Now().UTC(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	bobReveal := httptest.NewRequest(http.MethodPost, "/api/auth/tokens/"+created.Metadata.ID+"/reveal", nil)
+	bobReveal.AddCookie(&http.Cookie{Name: authCookieName, Value: bobSigned})
+	bobRevealRec := httptest.NewRecorder()
+	h.ServeHTTP(bobRevealRec, bobReveal)
+	if bobRevealRec.Code != http.StatusNotFound {
+		t.Fatalf("foreign user reveal status=%d body=%s", bobRevealRec.Code, bobRevealRec.Body.String())
+	}
+
+	// Legacy hash-only tokens report retrievable=false and return 409 on reveal.
+	if err := s.PutAPIToken(domain.APIToken{
+		ID: "tok-legacy", UserID: stored.ID, Name: "Legacy", Prefix: "afp_legacy",
+		TokenHash: "legacy-hash-only", CreatedAt: time.Now().UTC(),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	legacyReveal := httptest.NewRequest(http.MethodPost, "/api/auth/tokens/tok-legacy/reveal", nil)
+	legacyReveal.AddCookie(session)
+	legacyRevealRec := httptest.NewRecorder()
+	h.ServeHTTP(legacyRevealRec, legacyReveal)
+	if legacyRevealRec.Code != http.StatusConflict {
+		t.Fatalf("legacy reveal status=%d body=%s", legacyRevealRec.Code, legacyRevealRec.Body.String())
+	}
 
 	// A valid API token is a full API credential but must not manage tokens:
 	// otherwise a leaked token can mint a replacement that survives revocation.
@@ -111,6 +165,7 @@ func TestPersonalTokenAuthenticatesRESTAndMCPAndCanBeRevoked(t *testing.T) {
 	}{
 		{http.MethodGet, "/api/auth/tokens", ""},
 		{http.MethodPost, "/api/auth/tokens", `{"name":"minted by token"}`},
+		{http.MethodPost, "/api/auth/tokens/" + created.Metadata.ID + "/reveal", ""},
 		{http.MethodDelete, "/api/auth/tokens/" + created.Metadata.ID, ""},
 	} {
 		req := httptest.NewRequest(tc.method, tc.path, strings.NewReader(tc.body))
@@ -124,8 +179,8 @@ func TestPersonalTokenAuthenticatesRESTAndMCPAndCanBeRevoked(t *testing.T) {
 			t.Fatalf("%s %s with bearer status=%d body=%s", tc.method, tc.path, rec.Code, rec.Body.String())
 		}
 	}
-	if got := len(s.APITokens(stored.ID)); got != 1 {
-		t.Fatalf("bearer caller changed tokens: have %d, want 1", got)
+	if got := len(s.APITokens(stored.ID)); got != 2 {
+		t.Fatalf("bearer caller changed tokens: have %d, want 2", got)
 	}
 
 	revoke := httptest.NewRequest(http.MethodDelete, "/api/auth/tokens/"+created.Metadata.ID, nil)
@@ -134,6 +189,13 @@ func TestPersonalTokenAuthenticatesRESTAndMCPAndCanBeRevoked(t *testing.T) {
 	h.ServeHTTP(revokeRec, revoke)
 	if revokeRec.Code != http.StatusOK {
 		t.Fatalf("revoke status=%d body=%s", revokeRec.Code, revokeRec.Body.String())
+	}
+	revokedReveal := httptest.NewRequest(http.MethodPost, "/api/auth/tokens/"+created.Metadata.ID+"/reveal", nil)
+	revokedReveal.AddCookie(session)
+	revokedRevealRec := httptest.NewRecorder()
+	h.ServeHTTP(revokedRevealRec, revokedReveal)
+	if revokedRevealRec.Code != http.StatusNotFound {
+		t.Fatalf("revoked token reveal status=%d body=%s", revokedRevealRec.Code, revokedRevealRec.Body.String())
 	}
 
 	revokedReq := httptest.NewRequest(http.MethodGet, "/api/capabilities", nil)

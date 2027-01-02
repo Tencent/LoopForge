@@ -17,20 +17,7 @@ func normalizeIssueBaseBranch(raw string) (string, error) {
 	if branch == "" {
 		return "", nil
 	}
-	invalid := branch == "HEAD" || strings.HasPrefix(branch, "-") ||
-		strings.HasSuffix(branch, ".") || strings.Contains(branch, "..") ||
-		strings.Contains(branch, "@{") || strings.ContainsAny(branch, "~^:?*[\\")
-	for _, r := range branch {
-		if r <= ' ' || r == 127 {
-			invalid = true
-		}
-	}
-	for _, component := range strings.Split(branch, "/") {
-		if component == "" || strings.HasPrefix(component, ".") || strings.HasSuffix(component, ".lock") {
-			invalid = true
-		}
-	}
-	if invalid {
+	if !domain.ValidGitBranchName(branch) {
 		return "", fmt.Errorf("工作分支名称无效，请填写已有分支名称，例如 feature/my-feature")
 	}
 	return branch, nil
@@ -107,6 +94,50 @@ func normalizeIssueRepositoryBranches(issue *domain.Issue, repositories []domain
 	return nil
 }
 
+func normalizeIssueRepositoryBaselines(issue *domain.Issue, repositories []domain.Repository) error {
+	if issue.RepositoryBaseBranches == nil {
+		return nil
+	}
+	bound := make(map[string]domain.Repository, len(repositories))
+	for _, repository := range repositories {
+		bound[repository.ID] = repository
+	}
+	baselines := make(map[string]string, len(issue.RepositoryBaseBranches))
+	for id, raw := range issue.RepositoryBaseBranches {
+		repository, ok := bound[id]
+		if !ok {
+			return fmt.Errorf("基线分支指定了未绑定的代码仓库 %s", id)
+		}
+		branch := strings.TrimSpace(raw)
+		if branch == "" {
+			continue
+		}
+		if !domain.ValidNewWorkBranchName(branch) {
+			return fmt.Errorf("仓库 %s 的基线分支 %q 无效", repository.Name, branch)
+		}
+		if issue.WorkBranchForRepository(id) != "" {
+			return fmt.Errorf("仓库 %s 请在基线分支和继续开发分支中选择一项", repository.Name)
+		}
+		baselines[id] = branch
+	}
+	issue.RepositoryBaseBranches = baselines
+	return nil
+}
+
+func inheritIssueRepositoryBaselines(issue *domain.Issue, previous domain.Issue, ids []string) {
+	if issue.RepositoryBaseBranches != nil || previous.ProjectID != issue.ProjectID || len(previous.RepositoryBaseBranches) == 0 {
+		return
+	}
+	issue.RepositoryBaseBranches = make(map[string]string)
+	for _, id := range ids {
+		// An explicit continued branch replaces a saved baseline for this
+		// repository. An explicit baseline map is validated separately.
+		if baseline := previous.RepositoryBaseBranches[id]; baseline != "" && issue.WorkBranchForRepository(id) == "" {
+			issue.RepositoryBaseBranches[id] = baseline
+		}
+	}
+}
+
 // Partial edits and reimports keep branches for repositories that remain bound.
 // Expanding a legacy single-repository issue preserves its original work branch.
 func (h issuesHandlers) inheritIssueRepositoryBranches(issue *domain.Issue, previous domain.Issue) {
@@ -159,7 +190,7 @@ func (h issuesHandlers) invalidateIssueClarifySessionOnRepositoryChange(issue *d
 		}
 		return out
 	}
-	if issue.ProjectID == previous.ProjectID && strings.TrimSpace(issue.BaseBranch) == strings.TrimSpace(previous.BaseBranch) && maps.Equal(issue.RepositoryBranches, previous.RepositoryBranches) && slices.Equal(ids(*issue), ids(previous)) {
+	if issue.ProjectID == previous.ProjectID && strings.TrimSpace(issue.BaseBranch) == strings.TrimSpace(previous.BaseBranch) && maps.Equal(issue.RepositoryBranches, previous.RepositoryBranches) && maps.Equal(issue.RepositoryBaseBranches, previous.RepositoryBaseBranches) && slices.Equal(ids(*issue), ids(previous)) {
 		return
 	}
 	issue.Clarification.SessionID = ""

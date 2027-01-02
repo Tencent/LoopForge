@@ -299,9 +299,10 @@ func TestRunnerTaskEndToEnd(t *testing.T) {
 
 	// Heartbeat keeps the runner online.
 	rec := requestWithHeaders(t, h, http.MethodPost, "/api/runners/heartbeat", map[string]any{
-		"status":       "idle",
-		"runningTasks": 0,
-		"runtimes":     []domain.RunnerRuntime{{Provider: "mock", BinaryPath: "(builtin)", Status: "online"}},
+		"status":                 "idle",
+		"runningTasks":           0,
+		"nativeSandboxAvailable": true,
+		"runtimes":               []domain.RunnerRuntime{{Provider: "mock", BinaryPath: "(builtin)", Status: "online"}},
 	}, auth)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("heartbeat: %d %s", rec.Code, rec.Body.String())
@@ -309,7 +310,7 @@ func TestRunnerTaskEndToEnd(t *testing.T) {
 
 	// The runner appears in the management list without session material.
 	list := requestEmptyJSON[[]domain.Runner](t, h, http.MethodGet, "/api/runners", http.StatusOK)
-	if len(list) != 1 || list[0].ID != runnerID {
+	if len(list) != 1 || list[0].ID != runnerID || !list[0].NativeSandboxAvailable {
 		t.Fatalf("unexpected runner list: %+v", list)
 	}
 	if list[0].SessionTokenHash != "" || list[0].SessionExpiresAt != nil {
@@ -531,6 +532,95 @@ func TestRunnerSessionRequiredForTaskAPI(t *testing.T) {
 	}
 }
 
+func TestRunnerClaimRejectsQueuedUnsupportedSandboxes(t *testing.T) {
+	st, err := repo.OpenTest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(st.Close)
+	h := New(st, engine.New(st, runtime.NewManager(t.TempDir())), tracker.NewService(), "", "")
+	runnerID, session := registerTestRunner(t, h)
+	header := map[string]string{"Authorization": "Bearer " + session}
+	heartbeat := requestWithHeaders(t, h, http.MethodPost, "/runners/heartbeat", map[string]any{"version": domain.RunnerVersionEvolutionReplay}, header)
+	if heartbeat.Code != http.StatusOK {
+		t.Fatalf("heartbeat: %d %s", heartbeat.Code, heartbeat.Body)
+	}
+	for i, profile := range []domain.SandboxProfile{
+		{ID: "old-local", Driver: domain.SandboxDriverLocal},
+		{ID: "privileged", Driver: domain.SandboxDriverDocker, Privileged: true},
+		{ID: "privileged-action", Driver: domain.SandboxDriverDocker, Privileged: true},
+		{ID: "native", Driver: domain.SandboxDriverNative},
+	} {
+		task := domain.RunnerTask{
+			ID: profile.ID, RunID: "run-" + profile.ID, RunnerID: runnerID, Provider: "mock", Command: "true",
+			Sandbox:   &domain.RunnerSandboxSpec{Profile: profile},
+			CreatedAt: time.Now().UTC().Add(time.Duration(i) * time.Second),
+		}
+		if profile.ID == "privileged-action" {
+			task.Action = domain.RunnerTaskActionIntegrate
+		}
+		if err := st.PutRunnerTask(task); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rec := requestWithHeaders(t, h, http.MethodPost, "/api/runners/tasks/claim", map[string]any{
+		"availableRuntimes": []string{"mock"}, "capacity": 1, "noWait": true,
+	}, header)
+	var response struct {
+		Task domain.RunnerTask `json:"task"`
+	}
+	if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &response) != nil || response.Task.ID != domain.SandboxDriverNative {
+		t.Fatalf("claim returned %d: %s", rec.Code, rec.Body.String())
+	}
+	if old, _ := st.RunnerTask("old-local"); old.Status != domain.RunnerTaskFailed || !strings.Contains(old.Error, "已移除的 local") {
+		t.Fatalf("legacy task status = %q, error = %q", old.Status, old.Error)
+	}
+	for _, id := range []string{"privileged", "privileged-action"} {
+		if task, _ := st.RunnerTask(id); task.Status != domain.RunnerTaskFailed || task.Error != domain.RunnerPrivilegedSandboxUpgradeMessage {
+			t.Fatalf("%s task status = %q, error = %q", id, task.Status, task.Error)
+		}
+	}
+}
+
+func TestRunnerClaimRequiresDockerSandboxLimitSupport(t *testing.T) {
+	f := cvBNewHTTPFixture(t)
+	runnerID, session := registerTestRunner(t, f.h)
+	task := domain.RunnerTask{
+		ID: "limited-task", RunID: "limited-run", RunnerID: runnerID, Provider: "mock", Command: "true",
+		Sandbox: &domain.RunnerSandboxSpec{
+			Profile: domain.SandboxProfile{Driver: domain.SandboxDriverDocker, CPUMillicores: 500, MemoryMiB: 256},
+		},
+	}
+	claim := func(supportsLimits bool) *httptest.ResponseRecorder {
+		return requestWithHeaders(t, f.h, http.MethodPost, "/api/runners/tasks/claim", map[string]any{
+			"availableRuntimes": []string{"mock"}, "noWait": true, "supportsDockerSandboxLimits": supportsLimits,
+		}, map[string]string{"Authorization": "Bearer " + session})
+	}
+	if err := f.s.PutRunnerTask(task); err != nil {
+		t.Fatal(err)
+	}
+	if rec := claim(false); rec.Code != http.StatusNoContent {
+		t.Fatalf("legacy claim: HTTP %d %s", rec.Code, rec.Body.String())
+	}
+	if rejected, _ := f.s.RunnerTask(task.ID); rejected.Status != domain.RunnerTaskFailed || rejected.Error != domain.RunnerDockerSandboxLimitsUpgradeMessage {
+		t.Fatalf("legacy task status = %q, error = %q", rejected.Status, rejected.Error)
+	}
+	// A compatible Runner may claim before its first post-upgrade heartbeat.
+	task.ID = "supported-limited-task"
+	if err := f.s.PutRunnerTask(task); err != nil {
+		t.Fatal(err)
+	}
+	var response struct {
+		Task domain.RunnerTask `json:"task"`
+	}
+	if rec := claim(true); rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &response) != nil {
+		t.Fatalf("updated claim: HTTP %d %s", rec.Code, rec.Body.String())
+	}
+	if sandbox := response.Task.Sandbox; sandbox == nil || sandbox.Profile.CPUMillicores != 500 || sandbox.Profile.MemoryMiB != 256 {
+		t.Fatalf("claimed sandbox lost resource limits: %+v", sandbox)
+	}
+}
+
 func TestRunnerTaskClaimLongPollWaitsForNewTask(t *testing.T) {
 	h := newRunnerTestServer(t)
 	_, session := registerTestRunner(t, h)
@@ -571,6 +661,92 @@ func TestRunnerTaskClaimLongPollWaitsForNewTask(t *testing.T) {
 		}
 	case <-time.After(10 * time.Second):
 		t.Fatal("long-poll claim did not return after task creation")
+	}
+}
+
+func TestRunnerTaskListStatusView(t *testing.T) {
+	f := cvBNewHTTPFixture(t)
+	created := time.Now().UTC().Truncate(time.Second)
+	until := created.Add(time.Minute)
+	for _, id := range []string{"a", "b"} {
+		task := domain.RunnerTask{ID: id, RunnerID: "worker", Provider: "mock", Status: domain.RunnerTaskLeased,
+			CreatedAt: created, LeaseOwner: "worker", LeaseUntil: &until, Attempt: 2, MaxAttempts: 3,
+			DesiredState: "cancel", Prompt: "private prompt", RunID: "run", NodeID: "node", Result: "private result"}
+		if id == "b" {
+			task.Artifacts = map[string]string{"build": strings.Repeat("x", 40000)}
+		}
+		if err := f.s.PutRunnerTask(task); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, suffix := range []string{"?view=status", "?includePayload=true&view=status"} {
+		rec := cvBRequest(t, f, http.MethodGet, "/api/runners/tasks"+suffix, nil, true)
+		var items []repo.RunnerTaskListItem
+		if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &items) != nil || len(items) != 2 {
+			t.Fatalf("status view: code=%d, rows=%d", rec.Code, len(items))
+		}
+		for i, id := range []string{"b", "a"} {
+			v := items[i]
+			if v.ID != id || v.Status != domain.RunnerTaskLeased || v.Provider != "mock" || v.RunnerID != "worker" ||
+				v.LeaseOwner != "worker" || v.LeaseUntil == nil || !v.LeaseUntil.Equal(until) || v.DesiredState != "cancel" ||
+				v.Attempt != 2 || v.MaxAttempts != 3 || !v.CreatedAt.Equal(created) || v.UpdatedAt.IsZero() {
+				t.Fatalf("lost status, lease or order for %s", id)
+			}
+			if !v.PayloadOmitted || v.Prompt != "" || v.RunID != "" || v.NodeID != "" || v.Result != "" || v.Artifacts != nil {
+				t.Fatalf("status view read the payload of %s", id)
+			}
+		}
+	}
+	rec := cvBRequest(t, f, http.MethodGet, "/api/runners/tasks", nil, true)
+	var items []repo.RunnerTaskListItem
+	if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &items) != nil || len(items) != 2 ||
+		!items[0].PayloadOmitted || items[1].PayloadOmitted || items[1].Result != "private result" || items[0].RunID != "run" {
+		t.Fatal("default task list changed after polling status")
+	}
+}
+
+func TestRunnerTaskListBoundsLargePayloadsAndPreservesClaims(t *testing.T) {
+	f := cvBNewHTTPFixture(t)
+	started := time.Now().UTC().Truncate(time.Second)
+	exit := 0
+	body := strings.Repeat("fixture", 12000)
+	task := domain.RunnerTask{ID: "large", Provider: "mock", Status: domain.RunnerTaskQueued,
+		Prompt: strings.Repeat("界", 210), RunID: "run", NodeID: "node", Workspace: "dir", Action: "test",
+		ExitCode: &exit, StartedAt: &started, CompletedAt: &started, Error: "diagnostic", Result: body,
+		Invocation: &domain.RunnerInvocation{CodexAPIKey: "not-for-the-list"},
+		Artifacts:  map[string]string{"large.txt": body},
+	}
+	if err := f.s.PutRunnerTask(task); err != nil {
+		t.Fatal(err)
+	}
+	for _, full := range []bool{false, true} {
+		path := "/api/runners/tasks"
+		if full {
+			path += "?includePayload=true"
+		}
+		rec := cvBRequest(t, f, http.MethodGet, path, nil, true)
+		var items []repo.RunnerTaskListItem
+		if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &items) != nil || len(items) != 1 || strings.Contains(rec.Body.String(), "not-for-the-list") {
+			t.Fatalf("full=%v: status=%d bytes=%d items=%d", full, rec.Code, rec.Body.Len(), len(items))
+		}
+		item := items[0]
+		if item.ID != task.ID || item.Status != task.Status || item.RunID != task.RunID || item.NodeID != task.NodeID ||
+			item.Workspace != task.Workspace || item.Action != task.Action || item.ExitCode == nil || *item.ExitCode != 0 ||
+			item.StartedAt == nil || !item.StartedAt.Equal(started) || item.CompletedAt == nil || !item.CompletedAt.Equal(started) ||
+			item.Prompt != strings.Repeat("界", 170)+"..." || item.Error != task.Error || item.PayloadOmitted == full {
+			t.Fatalf("full=%v: task identity, preview, omission flag or timing lost", full)
+		}
+		if full {
+			if item.Artifacts["large.txt"] != body || item.Result != body || item.Invocation == nil {
+				t.Fatal("explicit payload lost content")
+			}
+		} else if item.Artifacts != nil || item.Invocation != nil || rec.Body.Len() > 4096 || item.Result != body[:512]+"..." {
+			t.Fatalf("unexpected management summary (%d bytes)", rec.Body.Len())
+		}
+	}
+	claimed, ok, err := f.s.ClaimRunnerTask("runner", []string{"mock"}, time.Now().UTC(), time.Minute)
+	if err != nil || !ok || claimed.Artifacts["large.txt"] != body || claimed.Prompt != task.Prompt || claimed.Invocation == nil {
+		t.Fatalf("claim lost original task, ok=%v err=%v", ok, err)
 	}
 }
 
@@ -788,6 +964,8 @@ func TestRunnerTaskManagementRequiresAdminAndOwnership(t *testing.T) {
 	alice := map[string]string{"Authorization": "Bearer " + raw}
 	for _, tc := range []struct{ method, path string }{
 		{http.MethodGet, "/api/runners/tasks"},
+		{http.MethodGet, "/api/runners/tasks?includePayload=true"},
+		{http.MethodGet, "/api/runners/tasks?view=status"},
 		{http.MethodPost, "/api/runners/tasks"},
 		{http.MethodPost, "/api/runners/tasks/rt-x/cancel"},
 	} {
@@ -919,6 +1097,11 @@ func TestRunnerRunLimitOnlyOwnerCanSet(t *testing.T) {
 	}
 	poolRunnerID, _ := registerTestRunner(t, h)
 	path := "/api/runners/" + registered.RunnerID + "/run-limit"
+	rec = requestWithHeaders(t, h, http.MethodGet, "/api/runners?mine=1", nil, userAuth)
+	var mine []domain.Runner
+	if err := json.Unmarshal(rec.Body.Bytes(), &mine); rec.Code != http.StatusOK || err != nil || len(mine) != 1 || mine[0].RunLimit != 10 {
+		t.Fatalf("new machine default: %d %s", rec.Code, rec.Body.String())
+	}
 
 	if rec = requestWithHeaders(t, h, http.MethodPut, path, map[string]any{"runLimit": 3}, nil); rec.Code != http.StatusUnauthorized {
 		t.Fatalf("anonymous set status = %d, want 401", rec.Code)
@@ -926,25 +1109,43 @@ func TestRunnerRunLimitOnlyOwnerCanSet(t *testing.T) {
 	if rec = requestWithHeaders(t, h, http.MethodPut, "/api/runners/"+poolRunnerID+"/run-limit", map[string]any{"runLimit": 3}, userAuth); rec.Code != http.StatusForbidden {
 		t.Fatalf("set someone else's machine status = %d, want 403", rec.Code)
 	}
-	for _, body := range []map[string]any{{}, {"runLimit": -1}, {"runLimit": 101}} {
+	for _, body := range []map[string]any{{}, {"runLimit": -1}, {"runLimit": 1.5}} {
 		if rec = requestWithHeaders(t, h, http.MethodPut, path, body, userAuth); rec.Code != http.StatusBadRequest {
 			t.Fatalf("invalid %v status = %d, want 400", body, rec.Code)
 		}
 	}
-	rec = requestWithHeaders(t, h, http.MethodPut, path, map[string]any{"runLimit": 3}, userAuth)
+	rec = requestWithHeaders(t, h, http.MethodPut, path, map[string]any{"runLimit": 250}, userAuth)
 	var updated domain.Runner
-	if err := json.Unmarshal(rec.Body.Bytes(), &updated); rec.Code != http.StatusOK || err != nil || updated.RunLimit != 3 || updated.SessionTokenHash != "" {
+	if err := json.Unmarshal(rec.Body.Bytes(), &updated); rec.Code != http.StatusOK || err != nil || updated.RunLimit != 250 || updated.SessionTokenHash != "" {
 		t.Fatalf("set own machine: %d %s", rec.Code, rec.Body.String())
 	}
-	// A heartbeat from the machine must not reset the owner's limit.
-	requestWithHeaders(t, h, http.MethodPost, "/api/runners/heartbeat", map[string]any{}, map[string]string{"Authorization": "Bearer " + registered.SessionToken})
+	// An old daemon's heartbeat does not report task capacity.
+	rec = requestWithHeaders(t, h, http.MethodPost, "/api/runners/heartbeat", map[string]any{}, map[string]string{"Authorization": "Bearer " + registered.SessionToken})
+	var heartbeat struct {
+		RunLimit int `json:"runLimit"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &heartbeat); err != nil || heartbeat.RunLimit != 250 {
+		t.Fatalf("heartbeat limit: %s", rec.Body.String())
+	}
 	rec = requestWithHeaders(t, h, http.MethodGet, "/api/runners?mine=1", nil, userAuth)
-	var mine []domain.Runner
-	if err := json.Unmarshal(rec.Body.Bytes(), &mine); err != nil || len(mine) != 1 || mine[0].RunLimit != 3 {
+	if err := json.Unmarshal(rec.Body.Bytes(), &mine); err != nil || len(mine) != 1 || mine[0].RunLimit != 250 || mine[0].MaxConcurrency != 1 {
 		t.Fatalf("limit after heartbeat: %s", rec.Body.String())
 	}
 	rec = requestWithHeaders(t, h, http.MethodPut, path, map[string]any{"runLimit": 0}, userAuth)
 	if err := json.Unmarshal(rec.Body.Bytes(), &updated); rec.Code != http.StatusOK || err != nil || updated.RunLimit != 0 {
 		t.Fatalf("clear limit: %d %s", rec.Code, rec.Body.String())
+	}
+	rec = requestWithHeaders(t, h, http.MethodPost, "/api/runners/bind-codes", map[string]any{}, userAuth)
+	if err := json.Unmarshal(rec.Body.Bytes(), &issued); err != nil || rec.Code != http.StatusOK {
+		t.Fatal("could not issue rebind code")
+	}
+	rec = requestWithHeaders(t, h, http.MethodPost, "/runners/register", map[string]any{
+		"runnerId": registered.RunnerID, "maxConcurrency": 1,
+	}, map[string]string{"X-Bootstrap-Token": issued.Code})
+	var renewal struct {
+		RunLimit *int `json:"runLimit"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &renewal); err != nil || renewal.RunLimit == nil || *renewal.RunLimit != 0 {
+		t.Fatal("renewal must return the owner's explicit unlimited setting")
 	}
 }

@@ -8,6 +8,7 @@ import (
 
 	"agentflow/internal/domain"
 	"agentflow/internal/preview"
+	"agentflow/web/previewui"
 
 	"github.com/gin-gonic/gin"
 )
@@ -167,11 +168,21 @@ func (h *previewsHandlers) updatePreviewBackend(c *gin.Context) {
 	if !decode(c, &body) {
 		return
 	}
-	updated, err := svc.SetPreviewBackend(p.ID, body.BackendURL)
+	var updated domain.RunPreview
+	var err error
+	site := c.Param("site")
+	if site != "" {
+		updated, err = svc.SetPreviewSiteBackend(c.Request.Context(), p, domain.RepositoryPreviewSitesDir+"/"+site, body.BackendURL)
+	} else {
+		updated, err = svc.SetPreviewBackend(p.ID, body.BackendURL)
+	}
 	if err != nil {
 		status := http.StatusConflict
-		if errors.Is(err, domain.ErrInvalidPreviewBackendURL) {
+		switch {
+		case errors.Is(err, domain.ErrInvalidPreviewBackendURL):
 			status = http.StatusBadRequest
+		case errors.Is(err, preview.ErrPreviewSiteNotFound), errors.Is(err, preview.ErrPreviewNotFound):
+			status = http.StatusNotFound
 		}
 		c.JSON(status, map[string]string{"error": err.Error()})
 		return
@@ -179,7 +190,7 @@ func (h *previewsHandlers) updatePreviewBackend(c *gin.Context) {
 	resp := map[string]any{
 		"preview": publicPreview(updated),
 	}
-	if updated.Serveable() {
+	if site == "" && updated.Serveable() {
 		session, url, err := svc.CreateSession(updated, c.Request, updated.BackendURL)
 		if err == nil {
 			resp["session"] = map[string]any{
@@ -200,7 +211,13 @@ func (h *previewsHandlers) deletePreviewSession(c *gin.Context) {
 		c.JSON(http.StatusNotFound, map[string]string{"error": "preview is not enabled"})
 		return
 	}
-	if err := svc.RevokeSession(c.Param("sid")); err != nil {
+	p, previewOK := h.repo.PreviewByRun(c.Param("id"))
+	session, sessionOK := h.repo.PreviewSession(c.Param("sid"))
+	if !previewOK || !sessionOK || session.PreviewID != p.ID {
+		c.JSON(http.StatusNotFound, map[string]string{"error": "preview session not found"})
+		return
+	}
+	if err := svc.RevokeSession(session.ID); err != nil {
 		respond(c, err)
 		return
 	}
@@ -241,6 +258,13 @@ func publicPreview(p domain.RunPreview) map[string]any {
 	}
 	if p.ErrorText != "" {
 		out["error"] = p.ErrorText
+	}
+	if p.HasRepositorySites() {
+		out["repositorySites"] = true
+		out["siteSearchMin"] = previewui.SiteSearchMinimum
+		if len(p.SiteBackends) > 0 {
+			out["siteBackends"] = p.SiteBackends
+		}
 	}
 	return out
 }

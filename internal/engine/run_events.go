@@ -3,6 +3,8 @@ package engine
 import (
 	"agentflow/internal/domain"
 	"agentflow/internal/observability"
+	"agentflow/internal/textclip"
+	"context"
 	"fmt"
 	"strings"
 	"time"
@@ -19,7 +21,7 @@ func (e *Engine) event(r *domain.Run, nodeID, t, msg string) {
 }
 
 func (e *Engine) observe(runID, nodeID string, observation domain.TelemetryEvent) {
-	if current, ok := e.repo.RunState(runID); ok && domain.TerminalRunStatus(current.Status) && observation.Name != "sandbox.closed" {
+	if status, ok, _ := e.repo.ReadRunStatus(context.Background(), runID); ok && domain.TerminalRunStatus(status) && observation.Name != "sandbox.closed" {
 		return
 	}
 	e.enqueueObservation(runID, nodeID, observation)
@@ -27,6 +29,7 @@ func (e *Engine) observe(runID, nodeID string, observation domain.TelemetryEvent
 
 func (e *Engine) IngestOTLPTraces(events []domain.TelemetryEvent) int {
 	accepted := 0
+	touched := make(map[string]struct{})
 	for _, event := range events {
 		runID := strings.TrimSpace(event.RunID)
 		if runID == "" {
@@ -35,17 +38,24 @@ func (e *Engine) IngestOTLPTraces(events []domain.TelemetryEvent) int {
 		if runID == "" {
 			continue
 		}
-		if _, ok := e.repo.RunState(runID); !ok {
+		run, ok := e.repo.RunProgress(runID)
+		if !ok {
 			continue
 		}
 		nodeID := strings.TrimSpace(event.NodeID)
 		if nodeID == "" {
 			nodeID = strings.TrimSpace(event.Context.NodeID)
 		}
+		if node := run.Nodes[nodeID]; node != nil && node.Provider != "" {
+			event.Provider, event.Source.Provider = node.Provider, node.Provider
+		}
 		e.observe(runID, nodeID, event)
+		touched[runID] = struct{}{}
 		accepted++
 	}
-	e.flushAllObservations()
+	for id := range touched {
+		e.flushRunObservations(id)
+	}
 	return accepted
 }
 
@@ -55,7 +65,7 @@ func (e *Engine) IngestWorkerEnvelope(runID string, envelope domain.WorkerEnvelo
 	if envelope.SpecVersion != domain.ObservabilitySpecVersion {
 		return fmt.Errorf("unsupported observability spec %q", envelope.SpecVersion)
 	}
-	run, ok := e.repo.RunState(runID)
+	run, ok := e.repo.RunProgress(runID)
 	if !ok {
 		return fmt.Errorf("run not found")
 	}
@@ -77,7 +87,7 @@ func (e *Engine) IngestWorkerEnvelope(runID string, envelope domain.WorkerEnvelo
 			}
 		}
 		e.observe(runID, nodeID, *envelope.Observation)
-		e.flushAllObservations()
+		e.flushRunObservations(runID)
 		return nil
 	case "log":
 		if envelope.Log == nil {
@@ -204,7 +214,7 @@ func boundedLogBody(value string) string {
 	if len(value) <= limit {
 		return value
 	}
-	return value[:limit] + " … [log truncated]"
+	return textclip.Prefix(value, limit) + " … [log truncated]"
 }
 
 func (e *Engine) observationContext(run domain.Run, nodeID string, nr *domain.NodeRun, event domain.TelemetryEvent) domain.TelemetryContext {
@@ -220,24 +230,20 @@ func (e *Engine) observationContext(run domain.Run, nodeID string, nr *domain.No
 			ctx.AgentID = node.AgentID
 			ctx.ExecutorID = node.ExecutorID
 			ctx.MetricStage = node.MetricStage
-			if agent, ok := e.repo.Agent(node.AgentID); ok {
+			if agent, ok := workflowAgent(e.repo, run.WorkflowSnapshot, node.AgentID); ok {
 				ctx.AgentVersion = agent.Version
-				if agent.ExecutorID != "" {
-					ctx.ExecutorID = agent.ExecutorID
+				if executor, err := workflowNodeExecutor(e.repo, run.WorkflowSnapshot, node, agent); err == nil {
+					ctx.ExecutorID = executor.ID
 				}
 			}
 			break
 		}
 	}
-	for _, task := range e.repo.Tasks() {
-		if task.RunID == run.ID {
-			ctx.TaskID = task.ID
-			ctx.IssueID = task.IssueID
-			if issue, ok := e.repo.Issue(task.IssueID); ok {
-				ctx.ProjectID = issue.ProjectID
-				ctx.TAPDID = issue.RequirementTAPDID()
-			}
-			break
+	if task, ok := e.repo.LatestTaskForRun(run.ID); ok {
+		ctx.TaskID, ctx.IssueID = task.ID, task.IssueID
+		if issue, ok := e.repo.Issue(task.IssueID); ok {
+			ctx.ProjectID = issue.ProjectID
+			ctx.TAPDID = issue.RequirementTAPDID()
 		}
 	}
 	return ctx
@@ -281,8 +287,48 @@ func compactProgressText(value string) string {
 	return string(runes[:half]) + "\n…[stream truncated]…\n" + string(runes[len(runes)-half:])
 }
 
-func appendControlTelemetry(r *domain.Run, nodeID, name, message string) {
+func appendControlTelemetry(r *domain.Run, nodeID, name, message string) *domain.TelemetryEvent {
 	now := time.Now().UTC()
 	r.TelemetrySequence++
 	r.Telemetry = append(r.Telemetry, domain.TelemetryEvent{ID: fmt.Sprintf("obs-%d", now.UnixNano()), RunID: r.ID, NodeID: nodeID, Sequence: r.TelemetrySequence, Timestamp: now, Category: "verification", Name: name, Phase: "finish", Level: "info", Message: message})
+	return &r.Telemetry[len(r.Telemetry)-1]
+}
+
+// Store the actor on the decision trace in the same write as the node change.
+// Keep it out of the operator's note and downstream agent inputs.
+func (e *Engine) recordGateDecision(r *domain.Run, nodeID, name, message string, actorUserID int64) {
+	e.event(r, nodeID, name, message)
+	appendControlTelemetry(r, nodeID, name, message).ActorUserID = actorUserID
+}
+
+func (e *Engine) NodeKnowledgeReads(runID, nodeID string, attempt int) []domain.KnowledgeRead {
+	if e == nil || e.repo == nil || runID == "" || nodeID == "" {
+		return nil
+	}
+	e.stateMu.Lock()
+	defer e.stateMu.Unlock()
+	r, ok := e.repo.RunState(runID)
+	if !ok {
+		return nil
+	}
+	node := r.Nodes[nodeID]
+	if node == nil || len(node.KnowledgeReads) == 0 {
+		return nil
+	}
+	out := make([]domain.KnowledgeRead, 0, len(node.KnowledgeReads))
+	for _, kr := range node.KnowledgeReads {
+		if attempt > 0 && kr.Attempt > 0 && kr.Attempt != attempt {
+			continue
+		}
+		out = append(out, kr)
+	}
+	return out
+}
+
+func (e *Engine) RecordKnowledgeRead(runID, nodeID string, read domain.KnowledgeRead) {
+	e.updateRun(runID, func(r *domain.Run) {
+		if node := r.Nodes[nodeID]; node != nil && node.Status == "running" && node.Attempt == read.Attempt {
+			node.KnowledgeReads = append(node.KnowledgeReads, read)
+		}
+	})
 }

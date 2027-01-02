@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -119,10 +120,10 @@ func TestArtifactCollectionErrorsAndFreeze(t *testing.T) {
 	}
 
 	node.ArtifactOutputs[0].Path = "huge.md"
-	if err := os.WriteFile(filepath.Join(workspace, "huge.md"), make([]byte, maxArtifactBytes+1), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(workspace, "huge.md"), make([]byte, domain.MaxSOPArtifactBytes+1), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := collectArtifacts(workspace, run, node, "output"); err == nil || !strings.Contains(err.Error(), "exceeds") {
+	if _, err := collectArtifacts(workspace, run, node, "output"); !errors.Is(err, errOutputTooLarge) {
 		t.Fatalf("large artifact err=%v", err)
 	}
 	if artifacts, err := collectArtifactsBestEffort(workspace, run, node, "output"); err != nil || len(artifacts) != 0 {
@@ -130,7 +131,7 @@ func TestArtifactCollectionErrorsAndFreeze(t *testing.T) {
 	}
 
 	e, st := cvEEngine(t)
-	stored := domain.Run{ID: "freeze-run", Nodes: map[string]*domain.NodeRun{"node": {Attempt: 1}}}
+	stored := domain.Run{ID: "freeze-run", Nodes: map[string]*domain.NodeRun{"node": {Attempt: 1, Status: "running"}}}
 	if err := st.PutRun(stored); err != nil {
 		t.Fatal(err)
 	}
@@ -138,7 +139,7 @@ func TestArtifactCollectionErrorsAndFreeze(t *testing.T) {
 		t.Fatal(err)
 	}
 	freezeNode := domain.WorkflowNode{ID: "node", ArtifactOutputs: []domain.ArtifactContract{{Name: "freeze", Path: "freeze.md", Required: true}}}
-	e.freezeAvailableArtifacts(stored.ID, freezeNode, workspace, nil, "result body")
+	e.freezeAvailableArtifacts(stored.ID, freezeNode, 1, stored.Generation, workspace, workspaceOutputs(workspace), "result body")
 	updated, ok := st.RunState(stored.ID)
 	if !ok || len(updated.Artifacts) == 0 || updated.Artifacts[0].Name != "freeze" {
 		t.Fatalf("frozen artifacts=%v", updated.Artifacts)
@@ -149,10 +150,13 @@ func TestArtifactCollectionErrorsAndFreeze(t *testing.T) {
 		Recovered: []string{"reported.md"},
 	})
 	reportedNode := domain.WorkflowNode{ID: "node", ArtifactOutputs: []domain.ArtifactContract{{Name: "reported", Path: "reported.md", Required: true}}}
-	e.freezeAvailableArtifacts(stored.ID, reportedNode, workspace, reported, "reported body")
+	e.freezeAvailableArtifacts(stored.ID, reportedNode, 1, stored.Generation, workspace, reported, "reported body")
 	updated, _ = st.RunState(stored.ID)
 	if len(updated.Artifacts) < 2 {
 		t.Fatalf("reported artifacts=%v", updated.Artifacts)
 	}
-	e.freezeAvailableArtifacts("missing-run", freezeNode, workspace, nil, "ignored")
+	if frozen := e.freezeAvailableArtifacts(stored.ID, freezeNode, 0, stored.Generation, workspace, workspaceOutputs(workspace), "stale attempt"); len(frozen) != 0 {
+		t.Fatalf("frozen artifacts from an earlier attempt: %v", frozen)
+	}
+	e.freezeAvailableArtifacts("missing-run", freezeNode, 1, stored.Generation, workspace, workspaceOutputs(workspace), "ignored")
 }

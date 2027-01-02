@@ -7,8 +7,10 @@ import (
 	"time"
 )
 
-// SyncConfig holds platform-level external sync settings. TAPD workspace/iteration
-// belong on each Project; legacy sync_config TAPD fields are migrated on startup.
+// SyncConfig holds platform-level external sync settings: tracker MCP
+// addresses, the automatic pull interval, and the latest platform sync
+// result. TAPD workspace/iteration and the automatic-sync switch belong to
+// each Project.
 type SyncConfig struct {
 	PlaybookSeedRev     int       `json:"playbookSeedRev,omitempty"`
 	GongfengProjectID   string    `json:"gongfengProjectId"`
@@ -16,7 +18,6 @@ type SyncConfig struct {
 	TAPDWorkspaceID     string    `json:"tapdWorkspaceId"`
 	TAPDIterationID     string    `json:"tapdIterationId"`
 	TAPDMCPURL          string    `json:"tapdMcpUrl"`
-	AutoSyncEnabled     bool      `json:"autoSyncEnabled"`
 	AutoSyncIntervalSec int       `json:"autoSyncIntervalSec"`
 	LastSyncAt          time.Time `json:"lastSyncAt"`
 	LastSyncStatus      string    `json:"lastSyncStatus"`
@@ -26,7 +27,7 @@ type SyncConfig struct {
 const DefaultIntegrateBranch = "agentflow/integration"
 
 // NormalizeIntegrateBranch trims the configured integrate branch. Empty means
-// the repository does not use an integration baseline: scheduled SOPs skip
+// the repository does not use an integration baseline: scheduled LOOPs skip
 // default→integrate align and post-run merge into a shared branch.
 func NormalizeIntegrateBranch(name string) string {
 	return strings.TrimSpace(name)
@@ -58,6 +59,8 @@ type ScheduleJobBlocker struct {
 }
 
 type ScheduleJob struct {
+	// Language records the locale in which the schedule was saved.
+	Language             string                `json:"language,omitempty"`
 	SharedTaskID         string                `json:"sharedTaskId,omitempty"`
 	SharedTaskVersion    int                   `json:"sharedTaskVersion,omitempty"`
 	ParameterValues      map[string]string     `json:"parameterValues,omitempty"`
@@ -79,12 +82,19 @@ type ScheduleJob struct {
 	// IssueStatuses limits trigger jobs to these local issue statuses.
 	// Empty means backlog + todo. AI jobs leave this unused.
 	IssueStatuses []string `json:"issueStatuses,omitempty"`
-	// MaxDispatch caps successful SOP dispatches per execution. Zero defaults to 10.
+	// MaxDispatch caps successful LOOP dispatches per execution. Zero defaults to 10.
 	MaxDispatch     int    `json:"maxDispatch,omitempty"`
 	IntervalSec     int    `json:"intervalSec"`
 	Cron            string `json:"cron,omitempty"`
 	AssistantPrompt string `json:"assistantPrompt,omitempty"`
-	AssistantModel  string `json:"assistantModel,omitempty"`
+	// References are project assets selected for an AI scheduled task. The
+	// executor resolves them at run time so edits to the referenced assets are
+	// reflected on the next run.
+	References     []AssistantReference `json:"references,omitempty"`
+	AssistantModel string               `json:"assistantModel,omitempty"`
+	// TimeoutMinutes bounds one AI execution, including tool calls and LOOP waits.
+	// Zero uses the default for jobs saved before this field existed.
+	TimeoutMinutes int `json:"timeoutMinutes,omitempty"`
 	// SessionMode picks the Studio conversation an AI job runs in: empty opens
 	// a new conversation for every execution; "fixed" keeps continuing
 	// FixedSessionID.
@@ -101,24 +111,37 @@ type ScheduleJob struct {
 	// RunAsUserID is server-managed: the user whose credentials run an AI job,
 	// set to whoever last saved it. Zero keeps the legacy project-owner
 	// selection. RunAsName is for display.
-	RunAsUserID          int64     `json:"runAsUserId,omitempty"`
-	RunAsName            string    `json:"runAsName,omitempty"`
-	LastRunAt            time.Time `json:"lastRunAt,omitempty"`
-	LastStatus           string    `json:"lastStatus,omitempty"` // running, success, failed, waiting
-	LastError            string    `json:"lastError,omitempty"`
-	LastPulled           int       `json:"lastPulled,omitempty"`
-	LastDispatched       int       `json:"lastDispatched,omitempty"`
-	LastAssistantMessage string    `json:"lastAssistantMessage,omitempty"`
+	RunAsUserID int64     `json:"runAsUserId,omitempty"`
+	RunAsName   string    `json:"runAsName,omitempty"`
+	LastRunAt   time.Time `json:"lastRunAt,omitempty"`
+	// LastFinishedAt is server-managed. Cron skips occurrences during a run.
+	LastFinishedAt time.Time `json:"lastFinishedAt,omitzero"`
+	// EnabledAt is server-managed: when the job was created enabled or last
+	// switched on. The timer counts the first period from it, so saving or
+	// re-enabling a job does not start it at once. Jobs saved before the
+	// field existed fall back to CreatedAt.
+	EnabledAt time.Time `json:"enabledAt,omitempty"`
+	// NextRunAt is computed on read (never stored): when the timer next
+	// starts the job. Nil when the job is disabled or its cron is invalid.
+	NextRunAt            *time.Time `json:"nextRunAt,omitempty"`
+	LastStatus           string     `json:"lastStatus,omitempty"` // running, success, failed, waiting
+	LastError            string     `json:"lastError,omitempty"`
+	LastPulled           int        `json:"lastPulled,omitempty"`
+	LastDispatched       int        `json:"lastDispatched,omitempty"`
+	LastAssistantMessage string     `json:"lastAssistantMessage,omitempty"`
 	// LastTraceID identifies the latest execution (ScheduleJobExecution.TraceID).
 	LastTraceID string `json:"lastTraceId,omitempty"`
 	// LastSessionID is the Studio conversation of the latest AI execution.
-	LastSessionID string               `json:"lastSessionId,omitempty"`
-	Blockers      []ScheduleJobBlocker `json:"blockers,omitempty"`
-	CreatedAt     time.Time            `json:"createdAt"`
-	UpdatedAt     time.Time            `json:"updatedAt"`
+	LastSessionID string `json:"lastSessionId,omitempty"`
+	// LastSessionGone is computed on read (never stored) when LastSessionID
+	// has been deleted or pruned by retention.
+	LastSessionGone bool                 `json:"lastSessionGone,omitempty"`
+	Blockers        []ScheduleJobBlocker `json:"blockers,omitempty"`
+	CreatedAt       time.Time            `json:"createdAt"`
+	UpdatedAt       time.Time            `json:"updatedAt"`
 }
 
-// ResolveWorkflow picks the SOP for a scheduled dispatch: the issue's bound
+// ResolveWorkflow picks the LOOP for a scheduled dispatch: the issue's bound
 // workflow when UseIssueWorkflow is set and present, otherwise the job default.
 func (j ScheduleJob) ResolveWorkflow(issue Issue) string {
 	if j.UseIssueWorkflow {
@@ -129,7 +152,7 @@ func (j ScheduleJob) ResolveWorkflow(issue Issue) string {
 	return strings.TrimSpace(j.WorkflowID)
 }
 
-// DispatchesSOP is true for trigger jobs that scan issues and start SOP runs.
+// DispatchesSOP is true for trigger jobs that scan issues and start LOOP runs.
 // AI scheduled jobs set SkipDispatch and never dispatch.
 func (j ScheduleJob) DispatchesSOP() bool {
 	return !j.SkipDispatch && strings.TrimSpace(j.WorkflowID) != ""
@@ -225,8 +248,11 @@ type SyncLog struct {
 	Count     int    `json:"count"`
 	// ProjectID scopes the log to the project whose repositories/pools were
 	// synced (empty on legacy entries and cross-project aggregates).
-	ProjectID  string    `json:"projectId,omitempty"`
-	Message    string    `json:"message,omitempty"`
+	ProjectID string `json:"projectId,omitempty"`
+	Message   string `json:"message,omitempty"`
+	// BatchID groups the logs produced by one pull invocation. It is internal
+	// bookkeeping and is not exposed by the API.
+	BatchID    string    `json:"-"`
 	StartedAt  time.Time `json:"startedAt"`
 	FinishedAt time.Time `json:"finishedAt"`
 }

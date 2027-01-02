@@ -1150,8 +1150,8 @@
     sops: "workflow", runs: "runs", management: "dashboard", runners: "server",
     settings: "settings", bots: "robot", assistant: "sparkles", projects: "users", flow: "workflow",
     agents: "user", mcp: "connector", rules: "doc", skills: "skills",
-    dockerfiles: "layers", environments: "terminal", sandboxes: "server",
-    observability: "token", guide: "key", platform: "gate",
+    sandboxes: "layers",
+    evolution: "sparkles", observability: "token", guide: "key", platform: "gate",
   };
   const controls = {
     collabNew: "plus", collabRefresh: "refresh", collabSearchToggle: "search",
@@ -1239,13 +1239,19 @@
     if (!host || reduced.matches || disabled(host)) return;
     for (const svg of host.querySelectorAll("svg.agent-icon")) {
       if (svg.closest(hostSelector) !== host || svg.dataset.iconMotion === "busy") continue;
+      // Markup may declare an icon this bundle has no artwork for (an older
+      // placeholder or a variant added by another page). hydrate() leaves those
+      // alone; play() must skip them too instead of reading .duration off
+      // undefined and aborting the animation of the remaining icons.
+      const definition = definitions[svg.dataset.icon];
+      if (!definition) continue;
       reset(svg);
       svg.getBoundingClientRect();
       const pending = { frame: 0, timer: 0 };
       pending.frame = requestAnimationFrame(() => {
         if (!svg.isConnected || reduced.matches || disabled(host)) { reset(svg); return; }
         svg.dataset.iconMotion = "once";
-        pending.timer = setTimeout(() => reset(svg), definitions[svg.dataset.icon].duration + 360);
+        pending.timer = setTimeout(() => reset(svg), definition.duration + 360);
       });
       playback.set(svg, pending);
     }

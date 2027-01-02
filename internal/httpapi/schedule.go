@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"log"
@@ -9,8 +10,10 @@ import (
 	"strings"
 	"time"
 
+	"agentflow/internal/cronexpr"
 	"agentflow/internal/domain"
 	"agentflow/internal/engine"
+	"agentflow/internal/locale"
 	"agentflow/internal/repo"
 	"agentflow/internal/schedule"
 
@@ -21,6 +24,27 @@ type scheduleHandlers struct {
 	*deps
 	notifications *notificationHandlers
 	assistant     *assistantHandlers
+}
+
+// previewScheduleCron uses the same parser and clock as the scheduler.
+func (h *scheduleHandlers) previewScheduleCron(c *gin.Context) {
+	expression := strings.TrimSpace(c.Query("cron"))
+	pattern, err := cronexpr.Parse(expression)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	next := make([]time.Time, 0, 3)
+	anchor := time.Now()
+	for range 3 {
+		at, err := pattern.Next(anchor)
+		if err != nil {
+			break
+		}
+		next = append(next, at)
+		anchor = at
+	}
+	c.JSON(http.StatusOK, gin.H{"timezone": cronexpr.Location.String(), "next": next})
 }
 
 // 路由: g.GET("/api/schedule-jobs", h.scheduleJobs)
@@ -37,6 +61,7 @@ func (h *scheduleHandlers) scheduleJobs(c *gin.Context) {
 			return
 		}
 		existingJob, _ := h.repo.ScheduleJob(job.ID)
+		job.Language = string(locale.Request(c.Request))
 		if job.ProjectID == "" {
 			job.ProjectID = "platform"
 		}
@@ -56,7 +81,7 @@ func (h *scheduleHandlers) scheduleJobs(c *gin.Context) {
 			return
 		}
 		if !job.SkipDispatch && strings.TrimSpace(job.Name) == "" {
-			job.Name = "触发配置"
+			job.Name = locale.Request(c.Request).Text("触发配置", "LOOP trigger")
 		}
 		if strings.TrimSpace(job.Name) == "" {
 			c.JSON(400, map[string]string{"error": "name is required"})
@@ -65,6 +90,7 @@ func (h *scheduleHandlers) scheduleJobs(c *gin.Context) {
 		job.Cron = strings.TrimSpace(job.Cron)
 		job.AssistantPrompt = strings.TrimSpace(job.AssistantPrompt)
 		job.AssistantModel = strings.TrimSpace(job.AssistantModel)
+		job.References = domain.CloneAssistantReferences(job.References)
 		job.WorkflowID = strings.TrimSpace(job.WorkflowID)
 		source, err := domain.NormalizeScheduleSource(job.Source)
 		if err != nil {
@@ -77,22 +103,41 @@ func (h *scheduleHandlers) scheduleJobs(c *gin.Context) {
 				c.JSON(400, map[string]string{"error": "AI 定时任务必须填写提示词"})
 				return
 			}
+			job.TimeoutMinutes, err = domain.NormalizeScheduleTimeoutMinutes(job.TimeoutMinutes)
+			if err != nil {
+				c.JSON(400, gin.H{"error": err.Error()})
+				return
+			}
 			job.WorkflowID = ""
 			job.UseIssueWorkflow = false
 			job.IssueStatuses = nil
 			job.MaxDispatch = 0
 			job.Source = ""
+			if len(job.References) > 0 && job.SharedTaskID == "" {
+				if h.assistant == nil {
+					c.JSON(http.StatusServiceUnavailable, map[string]string{"error": "AI 定时任务引用功能未就绪"})
+					return
+				}
+				refs, err := h.assistant.normalizeScheduledReferences(job.ProjectID, job.References)
+				if err != nil {
+					c.JSON(400, map[string]string{"error": err.Error()})
+					return
+				}
+				job.References = refs
+			}
 		} else {
+			job.References = nil
 			if job.MaxDispatch < 0 || job.MaxDispatch > domain.MaxScheduleDispatch {
 				c.JSON(400, map[string]string{"error": "单次最多触发需求数必须为 1–10，不配置时默认为 10"})
 				return
 			}
 			if job.WorkflowID == "" {
-				c.JSON(400, map[string]string{"error": "触发任务必须选择默认 SOP"})
+				c.JSON(400, map[string]string{"error": "触发任务必须选择默认 LOOP"})
 				return
 			}
 			job.AssistantPrompt = ""
 			job.AssistantModel = ""
+			job.TimeoutMinutes = 0
 			job.IssueStatuses = domain.NormalizeScheduleIssueStatuses(job.IssueStatuses)
 			if len(job.IssueStatuses) == 0 {
 				job.IssueStatuses = append([]string{}, domain.DefaultScheduleIssueStatuses...)
@@ -115,7 +160,7 @@ func (h *scheduleHandlers) scheduleJobs(c *gin.Context) {
 		}
 		requestedModel := job.AssistantModel
 		if job.SkipDispatch {
-			job.AssistantModel = assistantScheduledModel(job.AssistantModel, loadAssistantModels(c.Request.Context(), ""))
+			job.AssistantModel = assistantScheduledModel(job.AssistantModel, assistantFixedCatalog())
 		}
 		if job.ProjectID == "" {
 			job.ProjectID = "platform"
@@ -173,6 +218,7 @@ func (h *scheduleHandlers) scheduleJobs(c *gin.Context) {
 		job.LastAssistantMessage = prior.LastAssistantMessage
 		job.LastTraceID = prior.LastTraceID
 		job.LastSessionID = prior.LastSessionID
+		job.LastSessionGone = false
 		// The pinned conversation is chosen by the first fixed-mode run, never
 		// by a save; leaving fixed mode unpins it, so re-enabling starts fresh.
 		job.FixedSessionID = ""
@@ -213,6 +259,11 @@ func (h *scheduleHandlers) scheduleJobs(c *gin.Context) {
 			return
 		}
 		stored, _ := h.repo.ScheduleJob(job.ID)
+		visible := h.visibleScheduleJobs(c.Request, []domain.ScheduleJob{stored})
+		if len(visible) == 1 {
+			c.JSON(200, visible[0])
+			return
+		}
 		c.JSON(200, stored)
 	}
 }
@@ -243,6 +294,10 @@ func (h *scheduleHandlers) bindScheduleRunAs(c *gin.Context, job *domain.Schedul
 	if !ok {
 		return true
 	}
+	model := scheduledAssistantDefault(h.repo, self, job.ProjectID, requestedModel)
+	if model != requestedModel && !scheduleRunConfigUnchanged(prior, *job) {
+		job.AssistantModel = model
+	}
 	engine, _ := assistantModelEngine(job.AssistantModel)
 	stopOnly := func() bool {
 		if job.Enabled || !scheduleRunConfigUnchanged(prior, *job) {
@@ -262,9 +317,13 @@ func (h *scheduleHandlers) bindScheduleRunAs(c *gin.Context, job *domain.Schedul
 		c.JSON(200, stored)
 		return true
 	}
-	_, shared, ok := scheduleCredentialUser(h.repo, self, engine)
+	_, shared, ok := scheduleCredentialUser(h.repo, self, job.ProjectID, engine)
 	if !ok {
 		if stopOnly() {
+			return false
+		}
+		if assistantModelUnspecified(model) {
+			c.JSON(400, gin.H{"error": errFeatureCredentials.Error()})
 			return false
 		}
 		c.JSON(400, gin.H{"error": scheduleMissingKeyError(engine)})
@@ -309,18 +368,22 @@ func scheduleRunConfigUnchanged(prior, job domain.ScheduleJob) bool {
 // scheduleSharedRequestedModel treats the CLI-default placeholder as "no
 // model chosen", which the shared key resolves to its own default.
 func scheduleSharedRequestedModel(model string) string {
-	if model = strings.TrimSpace(model); model == assistantDefaultModel {
-		return ""
+	engine, id := assistantModelEngine(model)
+	if engine == assistantEngineCodeBuddy {
+		if codeBuddyIsDefaultModel(id) {
+			return ""
+		}
+		return id
 	}
-	return model
+	return strings.TrimSpace(model)
 }
 
 func scheduleMissingKeyError(engine string) string {
 	if assistantSupportsRunnerLogin(engine) {
-		return fmt.Sprintf("你还没有可用的 %s 凭据，请在默认执行机器启用账号登录（Runner %s 及以上），或在个人配置填写 API Key", assistantEngineLabel(engine), domain.RunnerVersionCLISettings)
+		return fmt.Sprintf("你还没有可用的 %s 凭据，请将默认执行机器共享给该项目并启用账号登录（Runner %s 及以上），或在个人配置填写 API Key", assistantEngineLabel(engine), domain.RunnerVersionCLISettings)
 	}
 	if engine != assistantEngineCodeBuddy {
-		return fmt.Sprintf("你还没有配置 %s API Key，平台共享 Key 只支持 CodeBuddy 模型：请先在个人配置中填写，或改选 CodeBuddy 模型", assistantEngineLabel(engine))
+		return assistantEngineMissingKey(engine)
 	}
 	return "你还没有配置 CodeBuddy API Key，平台也没有配置共享 Key，定时任务无法执行：请先在个人配置中填写自己的 Key，或联系平台管理员配置共享 Key"
 }
@@ -378,7 +441,7 @@ func (h *scheduleHandlers) scheduleJobEnabled(c *gin.Context) {
 		respond(c, err)
 		return
 	}
-	c.JSON(200, saved)
+	c.JSON(200, withScheduleNextRun(saved))
 }
 
 // scheduleJobRun starts a scheduled job on the server and returns 202 with
@@ -409,6 +472,89 @@ func (h *scheduleHandlers) scheduleJobRun(c *gin.Context) {
 	c.JSON(http.StatusAccepted, job)
 }
 
+type scheduleIssuePreview struct {
+	IssueID      string                                `json:"issueId"`
+	IssueTitle   string                                `json:"issueTitle"`
+	Repositories []engine.SOPPreflightRepositoryBranch `json:"repositories,omitempty"`
+	Blocker      string                                `json:"blocker,omitempty"`
+	Warnings     []string                              `json:"warnings,omitempty"`
+}
+
+func (h *scheduleHandlers) scheduleJobPreflight(c *gin.Context) {
+	job, ok := h.repo.ScheduleJob(c.Param("id"))
+	if !ok {
+		c.JSON(http.StatusNotFound, gin.H{"error": "schedule job not found"})
+		return
+	}
+	if !h.requireScheduleJob(c, job, true) {
+		return
+	}
+	if h.schedule == nil {
+		respond(c, fmt.Errorf("scheduler is unavailable"))
+		return
+	}
+	lang := locale.Request(c.Request)
+	candidates, err := h.schedule.CandidateIssues(job)
+	if err != nil {
+		respond(c, err)
+		return
+	}
+	// Bound the total time spent on network probes, even in a large queue.
+	probeCtx, cancel := context.WithTimeout(c.Request.Context(), 5*time.Second)
+	defer cancel()
+	type probeKey struct {
+		repositoryID, base string
+		userID             int64
+	}
+	type probeResult struct {
+		warning string
+		err     error
+	}
+	probes := make(map[probeKey]probeResult)
+	issues := make([]scheduleIssuePreview, 0, len(candidates))
+	for _, issue := range candidates {
+		if issue.ProjectID != job.ProjectID {
+			continue
+		}
+		item := scheduleIssuePreview{IssueID: issue.ID, IssueTitle: issue.Title}
+		responsibleUserID, err := issueDispatchResponsibleUser(h.deps, issue, false, lang)
+		if err == nil {
+			req := scheduledDispatchRequest(job, issue, "")
+			req.scheduledEligibilityChecked = true
+			var plan issueDispatchPlan
+			plan, err = planIssueDispatch(h.deps, req, issue, responsibleUserID)
+			for _, repository := range plan.repositories {
+				item.Repositories = append(item.Repositories, engine.DescribeSOPRepositoryBranch(repository, false, lang))
+				if !repository.ExplicitBaseBranch {
+					continue
+				}
+				key := probeKey{repository.RepositoryID, repository.BaseBranch, plan.execution.ResponsibleUserID}
+				result, ok := probes[key]
+				if !ok {
+					result.warning, result.err = h.engine.ValidateSOPBaseBranch(probeCtx, key.userID, repository, lang)
+					probes[key] = result
+				}
+				if result.err != nil {
+					err = result.err
+					break
+				}
+				if result.warning != "" {
+					item.Warnings = append(item.Warnings, result.warning)
+				}
+			}
+		}
+		if err != nil {
+			item.Blocker = err.Error()
+		}
+		issues = append(issues, item)
+	}
+	c.JSON(http.StatusOK, gin.H{"issues": issues, "dispatchLimit": job.DispatchLimit()})
+}
+
+func scheduledDispatchRequest(job domain.ScheduleJob, issue domain.Issue, triggerOrigin string) dispatchRequest {
+	return dispatchRequest{IssueID: issue.ID, WorkflowID: job.ResolveWorkflow(issue), ScheduleJobID: job.ID, TriggerOrigin: triggerOrigin, Language: job.Language}
+}
+
 func (h *scheduleHandlers) dispatchScheduled(job domain.ScheduleJob, issue domain.Issue, triggerOrigin string) error {
 	_, err := h.dispatchScheduledRun(job, issue, triggerOrigin)
 	return err
@@ -417,46 +563,66 @@ func (h *scheduleHandlers) dispatchScheduled(job domain.ScheduleJob, issue domai
 // dispatchScheduledRun is dispatchScheduled reporting the started run ID for
 // the execution record.
 func (h *scheduleHandlers) dispatchScheduledRun(job domain.ScheduleJob, issue domain.Issue, triggerOrigin string) (string, error) {
-	task, err := dispatchIssue(h.deps, dispatchRequest{IssueID: issue.ID, WorkflowID: job.ResolveWorkflow(issue), ScheduleJobID: job.ID, TriggerOrigin: triggerOrigin})
+	task, err := dispatchIssue(h.deps, scheduledDispatchRequest(job, issue, triggerOrigin))
 	return task.RunID, err
 }
 
-func (h *scheduleHandlers) guardScheduledBaseline(job domain.ScheduleJob, issues []domain.Issue) (map[string]domain.ScheduleJobBlocker, error) {
-	blocked := map[string]domain.ScheduleJobBlocker{}
-	seen := map[string]bool{}
+func (h *scheduleHandlers) guardScheduledBaseline(job domain.ScheduleJob, issues []domain.Issue) (schedule.BaselineGuardResult, error) {
+	result := schedule.BaselineGuardResult{
+		Blockers:      make(map[string]domain.ScheduleJobBlocker),
+		BlockedIssues: make(map[string]bool),
+	}
+	seen := make(map[string]bool)
+	project, _ := h.repo.Project(job.ProjectID)
 	for _, issue := range issues {
-		repo, ok := h.issueRepository(issue)
-		if !ok || seen[repo.ID] {
+		issueProject := project
+		if issue.ProjectID != job.ProjectID {
+			issueProject, _ = h.repo.Project(issue.ProjectID)
+		}
+		repositories, err := issueDispatchRepositories(h.deps, issue, issueProject, true, job.Language)
+		if err != nil {
+			// Dispatch reports invalid or missing bindings through its normal path.
 			continue
 		}
-		seen[repo.ID] = true
-		ctx := scheduledRepositoryContext(repo)
-		responsible, responsibleErr := h.repo.ResponsibleUser(issue)
-		if responsibleErr != nil {
-			blocked[repo.ID] = domain.ScheduleJobBlocker{
-				RepositoryID:   repo.ID,
-				RepositoryName: repo.Name,
-				Reason:         responsibleErr.Error(),
+		for _, ctx := range repositories {
+			if !engine.ShouldAlignIntegrate(ctx) {
+				continue
 			}
-			continue
-		}
-		err := h.engine.AlignBaselineForUser(ctx, responsible.ID)
-		if err == nil {
-			h.cancelStaleAlignRuns(repo.ID)
-			continue
-		}
-		var conflict *engine.AlignConflictError
-		if errors.As(err, &conflict) {
-			blocked[repo.ID] = h.blockerFromConflict(job, repo, conflict, responsible.ID)
-			continue
-		}
-		blocked[repo.ID] = domain.ScheduleJobBlocker{
-			RepositoryID:   repo.ID,
-			RepositoryName: repo.Name,
-			Reason:         err.Error(),
+			id := ctx.RepositoryID
+			if !seen[id] {
+				seen[id] = true
+				if blocker, ok := h.alignScheduledRepository(job, issue, ctx); ok {
+					result.Blockers[id] = blocker
+				}
+			}
+			if _, blocked := result.Blockers[id]; blocked {
+				result.BlockedIssues[issue.ID] = true
+			}
 		}
 	}
-	return blocked, nil
+	return result, nil
+}
+
+func (h *scheduleHandlers) alignScheduledRepository(job domain.ScheduleJob, issue domain.Issue, ctx domain.RepositoryContext) (domain.ScheduleJobBlocker, bool) {
+	responsible, err := h.repo.ResponsibleUser(issue)
+	if err == nil {
+		err = h.engine.AlignBaselineForUser(ctx, responsible.ID)
+	}
+	if err == nil {
+		h.cancelStaleAlignRuns(ctx.RepositoryID)
+		return domain.ScheduleJobBlocker{}, false
+	}
+	var conflict *engine.AlignConflictError
+	if errors.As(err, &conflict) {
+		if repository, ok := h.repo.Repository(ctx.RepositoryID); ok {
+			return h.blockerFromConflict(job, repository, conflict, responsible.ID), true
+		}
+	}
+	return domain.ScheduleJobBlocker{
+		RepositoryID:   ctx.RepositoryID,
+		RepositoryName: ctx.Name,
+		Reason:         err.Error(),
+	}, true
 }
 
 // blockerFromConflict turns an AlignConflictError into a structured blocker
@@ -484,23 +650,6 @@ func (h *scheduleHandlers) blockerFromConflict(job domain.ScheduleJob, repo doma
 	return blocker
 }
 
-func (h *scheduleHandlers) issueRepository(issue domain.Issue) (domain.Repository, bool) {
-	id := strings.TrimSpace(issue.RepositoryID)
-	if id == "" {
-		if p, ok := h.repo.Project(issue.ProjectID); ok {
-			id = strings.TrimSpace(p.DefaultRepositoryID)
-		}
-	}
-	if id == "" {
-		return domain.Repository{}, false
-	}
-	repo, ok := h.repo.Repository(id)
-	if !ok || repo.ProjectID != issue.ProjectID {
-		return domain.Repository{}, false
-	}
-	return repo, true
-}
-
 func scheduledRepositoryContext(repo domain.Repository) domain.RepositoryContext {
 	integ := domain.NormalizeIntegrateBranch(repo.IntegrateBranch)
 	base := integ
@@ -522,6 +671,7 @@ func scheduledRepositoryContext(repo domain.Repository) domain.RepositoryContext
 }
 
 func (h *scheduleHandlers) startBaselineAlignRun(job domain.ScheduleJob, repo domain.Repository, conflict *engine.AlignConflictError, responsibleUserID int64) (string, error) {
+	lang := locale.Language(job.Language)
 	if h.engine == nil {
 		return "", fmt.Errorf("engine is not configured")
 	}
@@ -542,22 +692,32 @@ func (h *scheduleHandlers) startBaselineAlignRun(job domain.ScheduleJob, repo do
 	def := strings.TrimSpace(repo.DefaultBranch)
 	var blocksMD string
 	if conflict != nil {
-		blocksMD = conflict.RenderBlocks()
+		blocksMD = conflict.RenderBlocks(lang)
 	}
 	if blocksMD == "" {
-		blocksMD = "（冲突块内容未能提取，请以 git merge 实际输出为准）"
+		blocksMD = lang.Text("（冲突块内容未能提取，请以 git merge 实际输出为准）", "Conflict hunks could not be extracted. Use the actual git merge output.")
 	}
-	input := fmt.Sprintf(`对齐仓库 %s 的集成分支 %s 与默认分支 %s。冲突文件：%s。
+	input := fmt.Sprintf(lang.Text(`对齐仓库 %s 的集成分支 %s 与默认分支 %s。冲突文件：%s。
 
 ## 执行要求（严格，禁止只输出计划）
-1. 在当前工作分支执行 git fetch origin %s && git merge origin/%s
+1. 进入本次对齐仓库的检出目录，在当前工作分支执行 git fetch origin %s && git merge origin/%s
 2. 逐个解决下方列出的冲突块：原则是保留双方有效实现；不确定取舍时选择对业务影响最小的方案并在提交说明里标注
 3. 全部解决后 git add 并 git commit，提交说明必须列出冲突文件与每个文件的取舍
 4. 不要 push（平台在校验通过后自动推送并创建基线 MR）；不要改动默认分支 %s
 5. 后续 verify 节点会校验 HEAD 必须是合并提交、无未解决冲突和残留标记，未实际执行会被打回
 
 ## 冲突内容（ours=集成分支，theirs=默认分支）
-%s`, repo.Name, integ, def, files, def, def, def, blocksMD)
+%s`, `Align repository %s by merging integration branch %s with default branch %s. Conflicting files: %s.
+
+## Execution
+1. In the repository checkout on the current work branch, run git fetch origin %s && git merge origin/%s.
+2. Resolve each conflict, preserving working behavior from both sides. When uncertain, choose the option with less impact and explain the choice in the commit message.
+3. Stage the resolved files and create the merge commit. Name the conflicting files and explain how you resolved each.
+4. Leave pushing and creating the baseline merge request to the platform after verification. Leave the default branch %s intact.
+5. The verification node requires a real merge commit with no unresolved conflicts or conflict markers.
+
+## Conflict hunks (ours is the integration branch, theirs is the default branch)
+%s`), repo.Name, integ, def, files, def, def, def, blocksMD)
 	ctx := scheduledRepositoryContext(repo)
 	ctx.AlignOnly = true
 	ctx.WorkBranch = "agentflow/align-default"
@@ -565,6 +725,7 @@ func (h *scheduleHandlers) startBaselineAlignRun(job domain.ScheduleJob, repo do
 		ProjectID:         repo.ProjectID,
 		ResponsibleUserID: responsibleUserID,
 		ScheduleJobID:     job.ID,
+		Language:          job.Language,
 	})
 	if err != nil {
 		return "", err
@@ -572,7 +733,7 @@ func (h *scheduleHandlers) startBaselineAlignRun(job domain.ScheduleJob, repo do
 	return run.ID, nil
 }
 
-const baselineAlignWorkflowVersion = 7
+const baselineAlignWorkflowVersion = 8
 
 func alignWorkflowUsesPlatformAgent(wf domain.WorkflowDefinition) bool {
 	for _, n := range wf.Nodes {
@@ -623,7 +784,7 @@ func (h *scheduleHandlers) ensureBaselineAlignWorkflow(_ domain.ScheduleJob) boo
 			return true
 		}
 	}
-	if _, ok := h.repo.Sandbox("local"); !ok {
+	if _, ok := h.repo.Sandbox(repo.DefaultSandboxProfileID); !ok {
 		return false
 	}
 	now := time.Now().UTC()
@@ -634,10 +795,14 @@ func (h *scheduleHandlers) ensureBaselineAlignWorkflow(_ domain.ScheduleJob) boo
 		Version:          baselineAlignWorkflowVersion,
 		Status:           "published",
 		Description:      "定时任务开工前把默认分支合入集成分支。全平台共用对齐角色实际执行 merge，平台校验后自动合入基线，无需人工确认。",
-		SandboxProfileID: "local",
+		SandboxProfileID: repo.DefaultSandboxProfileID,
 		Nodes: []domain.WorkflowNode{
 			{ID: "resolve", Name: "解决冲突", Type: "agent", AgentID: engine.BaselineAlignAgentID, MaxAttempts: 2, MaxReworks: 2, RejectTo: "resolve", Position: domain.Position{X: 80, Y: 80}},
-			{ID: "verify", Name: "校验真实合并", Type: "script", ScriptLanguage: "shell", Script: baselineAlignVerifyScript, MaxAttempts: 1, MaxReworks: 2, OnFailure: "reject", RejectTo: "resolve", Position: domain.Position{X: 360, Y: 80}},
+			{
+				ID: "verify", Name: "校验真实合并", Type: "script",
+				ScriptLanguage: "shell", Script: baselineAlignVerifyScript, ExecutionScope: domain.ExecutionScopeRepositories,
+				MaxAttempts: 1, MaxReworks: 2, OnFailure: "reject", RejectTo: "resolve", Position: domain.Position{X: 360, Y: 80},
+			},
 		},
 		Edges: []domain.WorkflowEdge{
 			{ID: "e-align-1", Source: "resolve", Target: "verify"},
@@ -668,8 +833,8 @@ func (h *scheduleHandlers) activeAlignRunID(repoID string) (string, bool) {
 	if repoID == "" {
 		return "", false
 	}
-	for _, run := range h.repo.Runs() {
-		if run.WorkflowID != engine.BaselineAlignWorkflowID || run.Repository.RepositoryID != repoID {
+	for _, run := range h.repo.ActiveWorkflowRuns(engine.BaselineAlignWorkflowID) {
+		if run.Repository.RepositoryID != repoID {
 			continue
 		}
 		if run.Status == "running" || run.Status == "waiting" {
@@ -684,12 +849,21 @@ func (h *scheduleHandlers) cancelStaleAlignRuns(repoID string) {
 	if repoID == "" || h.engine == nil {
 		return
 	}
-	for _, run := range h.repo.Runs() {
-		if run.WorkflowID != engine.BaselineAlignWorkflowID || run.Repository.RepositoryID != repoID {
+	for _, run := range h.repo.ActiveWorkflowRuns(engine.BaselineAlignWorkflowID) {
+		if run.Repository.RepositoryID != repoID {
 			continue
 		}
 		if run.Status == "running" || run.Status == "waiting" {
 			_ = h.engine.Cancel(run.ID)
 		}
 	}
+}
+
+// withScheduleNextRun fills the computed nextRunAt shown as 下次执行 in the UI.
+func withScheduleNextRun(job domain.ScheduleJob) domain.ScheduleJob {
+	job.NextRunAt = nil
+	if next, ok := schedule.NextRunAt(job); ok && !next.IsZero() {
+		job.NextRunAt = &next
+	}
+	return job
 }

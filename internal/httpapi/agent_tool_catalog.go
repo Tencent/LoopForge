@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"agentflow/internal/knowledge"
 	"context"
 	"encoding/json"
 	"errors"
@@ -271,27 +272,23 @@ func tapdInnerToolAllowed(mode AgentToolMode, name string) bool {
 
 func (h *agentToolGateway) buildCatalog(ctx context.Context, session *AgentToolSession) []agentToolDescriptor {
 	if session != nil && session.RuntimeMode == domain.AssistantModeWorkspace {
-		out := workspaceIntegrationCatalog(session)
+		out := append(workspaceIntegrationCatalog(session), h.knowledgeReferenceCatalog(ctx, session)...)
+		if h.memoryToolOffered(session) {
+			out = append(out, memoryToolDescriptor())
+		}
 		for i, tool := range out {
 			if tool.Name == "workbench_workspace_open" {
 				out[i] = h.workspaceOpenDescriptorFor(session)
 			}
 		}
-		for _, server := range session.MCPServers {
-			if !session.SelectedMCPIDs[server.ID] {
+		for _, upstream := range h.catalogUpstreams(ctx, session) {
+			if upstream.err != nil {
 				continue
 			}
-			kind := classifyClarifyMCP(server)
-			if kind == "agentflow" {
-				continue
-			}
+			server, kind, tools := upstream.server, upstream.kind, upstream.tools
 			prefix := kind
 			if kind == "other" {
 				prefix = sanitizeAgentToolNamespace(server.ID, server.Name)
-			}
-			tools, err := h.listUpstreamTools(ctx, session, server)
-			if err != nil {
-				continue
 			}
 			for _, tool := range tools {
 				out = append(out, agentToolDescriptor{Name: namespaceAgentTool(prefix, tool.Name), Description: tool.Description, InputSchema: defaultToolSchema(tool.InputSchema), OutputSchema: tool.OutputSchema, Annotations: tool.Annotations, Kind: kind, ServerID: server.ID, UpstreamName: tool.Name})
@@ -301,6 +298,9 @@ func (h *agentToolGateway) buildCatalog(ctx context.Context, session *AgentToolS
 	}
 	if session == nil {
 		return nil
+	}
+	if session.sopDesigner() {
+		return sopDesignerCatalog(session)
 	}
 	session.mu.Lock()
 	if session.terminalOnly || session.Mode == AgentToolReport {
@@ -312,23 +312,26 @@ func (h *agentToolGateway) buildCatalog(ctx context.Context, session *AgentToolS
 		session.mu.Unlock()
 		return out
 	}
+	clarifyRepos := len(session.clarifyRepos) > 0
 	session.mu.Unlock()
 
 	out := make([]agentToolDescriptor, 0, 16)
+	if session.Mode == AgentToolClarify && clarifyRepos {
+		out = append(out, clarifySourceTools...)
+	}
 	seen := map[string]bool{}
-	for _, server := range session.MCPServers {
-		kind := classifyClarifyMCP(server)
+	for _, upstream := range h.catalogUpstreams(ctx, session) {
+		server, kind := upstream.server, upstream.kind
 		prefix := kind
 		if kind == "other" {
 			prefix = sanitizeAgentToolNamespace(server.ID, server.Name)
 		}
-		tools, err := h.listUpstreamTools(ctx, session, server)
-		if err != nil {
+		if err := upstream.err; err != nil {
 			logAgentToolEvent("catalog-hide", "mode="+string(session.Mode), "kind="+kind, "err="+truncateRunes(err.Error(), 120))
 			session.diagnostics().platform("mcp.upstream_catalog_failed", "外部 MCP 服务 "+server.Name+"（"+kind+"）拉取工具列表失败："+err.Error(), session.User)
 			continue
 		}
-		for _, tool := range tools {
+		for _, tool := range upstream.tools {
 			if !agentToolNameAllowed(session.Mode, kind, tool.Name) {
 				continue
 			}
@@ -393,7 +396,7 @@ func (h *agentToolGateway) buildCatalog(ctx context.Context, session *AgentToolS
 			schema, _ := json.Marshal(platformToolInputSchema(op))
 			writePolicy := "平台写入工具（已授权直接执行）："
 			if session.ExecMode.ReviewWrites {
-				writePolicy = "平台写入工具（执行前独立 AI 审查，未批准时交给用户确认）："
+				writePolicy = "平台写入工具（执行前由独立 AI 审查并直接决定放行或拒绝，无需人工确认）："
 			}
 			out = append(out, agentToolDescriptor{
 				Name:         ns,
@@ -409,18 +412,63 @@ func (h *agentToolGateway) buildCatalog(ctx context.Context, session *AgentToolS
 		if strings.TrimSpace(session.SpaceID) != "" {
 			out = append(out, publishArtifactDescriptor(session, false))
 		}
+		if h.memoryToolOffered(session) {
+			out = append(out, memoryToolDescriptor())
+		}
 	}
 	// Platform mode offers only the way into the workspace; everything done in
 	// it (files, commands, git, PRs) happens after the handoff.
 	if len(mainBotWorkspaceTools(session)) > 0 {
 		out = append(out, h.workspaceOpenDescriptorFor(session))
 	}
+	out = append(out, h.knowledgeReferenceCatalog(ctx, session)...)
 	out = append(out, mainBotBrowserTools(session)...)
 	out = append(out, terminalToolDescriptors(session.Mode, session.ExecMode)...)
 	session.mu.Lock()
 	session.catalog = append([]agentToolDescriptor{}, out...)
 	session.mu.Unlock()
 	return out
+}
+
+type catalogUpstream struct {
+	server domain.MCPServerDefinition
+	kind   string
+	tools  []mcpclient.Tool
+	err    error
+}
+
+// Discover independent MCPs concurrently so one slow handshake does not hold
+// up the next. Keep results in server order for tool names shared by two MCPs.
+func (h *agentToolGateway) catalogUpstreams(ctx context.Context, session *AgentToolSession) []catalogUpstream {
+	var entries []catalogUpstream
+	for _, server := range session.MCPServers {
+		kind := classifyClarifyMCP(server)
+		if session.RuntimeMode == domain.AssistantModeWorkspace && (!session.SelectedMCPIDs[server.ID] || kind == "agentflow") {
+			continue
+		}
+		entries = append(entries, catalogUpstream{server: server, kind: kind})
+	}
+	if len(entries) < 2 {
+		if len(entries) == 1 {
+			entries[0].tools, entries[0].err = h.listUpstreamTools(ctx, session, entries[0].server)
+		}
+		return entries
+	}
+	jobs := make(chan *catalogUpstream, len(entries))
+	for i := range entries {
+		jobs <- &entries[i]
+	}
+	close(jobs)
+	var workers sync.WaitGroup
+	for range min(4, len(entries)) {
+		workers.Go(func() {
+			for entry := range jobs {
+				entry.tools, entry.err = h.listUpstreamTools(ctx, session, entry.server)
+			}
+		})
+	}
+	workers.Wait()
+	return entries
 }
 
 func (h *agentToolGateway) listUpstreamTools(ctx context.Context, session *AgentToolSession, server domain.MCPServerDefinition) ([]mcpclient.Tool, error) {
@@ -432,7 +480,7 @@ func (h *agentToolGateway) listUpstreamTools(ctx context.Context, session *Agent
 	if server.Scope != "personal" && session.Mode == AgentToolClarify {
 		caller = h.clarifyMCPUser(domain.Issue{ProjectID: session.ProjectID}, session.User)
 	}
-	bound, err := bindAssistantMCP(server, caller)
+	bound, err := bindAssistantMCP(h.repo, server, caller)
 	if err != nil {
 		return nil, err
 	}
@@ -538,4 +586,78 @@ func mcpToolTextResult(text string, isError bool) map[string]any {
 		"content": []map[string]any{{"type": "text", "text": text}},
 		"isError": isError,
 	}
+}
+
+func (h *agentToolGateway) knowledgeReferenceCatalog(ctx context.Context, s *AgentToolSession) []agentToolDescriptor {
+	var out []agentToolDescriptor
+	if len(s.KnowledgeRefs) == 0 {
+		return out
+	}
+	exec := h.deps.executor()
+	if exec == nil {
+		return out
+	}
+	ctx, cancel := context.WithTimeout(ctx, knowledge.CallTimeout)
+	defer cancel()
+	for _, ref := range s.KnowledgeRefs {
+		if ctx.Err() != nil {
+			break
+		}
+		conn, tools, err := exec.ReferenceTools(ctx, s.UserID, ref)
+		if err != nil {
+			logAgentToolEvent("knowledge-catalog-err", "mode="+string(s.Mode), "connector="+ref.ConnectorID, "err="+truncateRunes(err.Error(), 160))
+			s.diagnostics().platform("knowledge.unavailable", ref.ConnectorID+"："+err.Error(), s.User)
+			continue
+		}
+		if len(tools) == 0 {
+			logAgentToolEvent("knowledge-catalog-empty", "mode="+string(s.Mode), "connector="+ref.ConnectorID, "type="+conn.Type)
+			s.diagnostics().platform("knowledge.empty_tools", ref.ConnectorID+"：未发现声明为只读（readOnlyHint）的工具", s.User)
+			continue
+		}
+		ns := knowledgeToolNamespace(ref.ConnectorID)
+		for _, tool := range tools {
+			out = append(out, agentToolDescriptor{
+				Name:         ns + "__" + tool.Name,
+				Kind:         "knowledge",
+				ServerID:     ref.ConnectorID,
+				UpstreamName: tool.Name,
+				InputSchema:  defaultToolSchema(tool.InputSchema),
+				OutputSchema: tool.OutputSchema,
+				Annotations:  tool.Annotations,
+				Description:  knowledgeToolDescription(conn.Name, conn.Type, conn.ID, tool.Name, tool.Description),
+			})
+		}
+	}
+	return out
+}
+
+// sopDesignerCatalog is the LOOP designer's whole tool set: the read-only
+// platform tools it needs to look up roles and LOOPs, the schema reader and the
+// terminal reply tool. External MCPs, workspace and browser tools are left
+// out, so a designer turn can only end in a workflows_save draft.
+func sopDesignerCatalog(session *AgentToolSession) []agentToolDescriptor {
+	session.mu.Lock()
+	terminalOnly := session.terminalOnly
+	session.mu.Unlock()
+	if terminalOnly {
+		return terminalToolDescriptors(session.Mode, session.ExecMode)
+	}
+	out := make([]agentToolDescriptor, 0, len(sopDesignerReadTools)+3)
+	for _, name := range sopDesignerReadTools {
+		op, ok := assistantPublicOperations[name]
+		if !ok || !op.ReadOnly {
+			continue
+		}
+		schema, _ := json.Marshal(platformToolInputSchema(op))
+		out = append(out, agentToolDescriptor{
+			Name:         namespaceAgentTool("agentflow", name),
+			Description:  op.Description + " (" + op.Method + " " + op.Path + ")",
+			InputSchema:  schema,
+			Kind:         "agentflow",
+			UpstreamName: name,
+		})
+	}
+	out = append(out, agentToolDescriptor{Name: "workbench_tool_schema", Description: "读取平台工具的准确参数契约。提交 workflows_save 草稿前先读取它的 schema；不要猜字段或参数包装。", InputSchema: json.RawMessage(`{"type":"object","properties":{"name":{"type":"string"}},"required":["name"],"additionalProperties":false}`), Kind: "workbench"})
+	out = append(out, terminalToolDescriptors(session.Mode, session.ExecMode)...)
+	return out
 }

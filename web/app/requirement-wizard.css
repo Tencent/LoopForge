@@ -105,13 +105,34 @@
 @keyframes reqSpin { to { transform: rotate(360deg); } }
 
 /* ---------- ① Chat Composer ---------- */
+#requirementModal .req-title-field { margin-bottom: 12px; }
 #requirementModal .req-chat-composer {
+  position: relative;
   border: 1px solid color-mix(in srgb, var(--hui-border-strong) 70%, transparent);
   border-radius: 20px;
   background: var(--hui-surface);
   box-shadow: 0 2px 10px color-mix(in srgb, var(--hui-text) 2.5%, transparent);
   transition: border-color .16s, box-shadow .16s;
 }
+#requirementModal .req-chat-composer.is-dragover {
+  border-color: var(--hui-accent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--hui-accent) 14%, transparent);
+}
+#requirementModal .req-drop-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 20;
+  display: none;
+  place-items: center;
+  border-radius: inherit;
+  background: color-mix(in srgb, var(--hui-accent-soft) 92%, var(--hui-surface));
+  border: 1.5px dashed var(--hui-accent);
+  color: var(--hui-accent);
+  font-size: 13px;
+  font-weight: 500;
+  pointer-events: none;
+}
+#requirementModal .req-chat-composer.is-dragover .req-drop-overlay { display: grid; }
 #requirementModal .req-chat-composer:focus-within {
   border-color: color-mix(in srgb, var(--hui-accent) 45%, transparent);
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--hui-accent) 6%, transparent);
@@ -136,16 +157,35 @@
 }
 #requirementModal .req-chat-composer textarea::placeholder { color: color-mix(in srgb, var(--hui-muted) 80%, transparent); }
 #requirementModal .req-chat-composer.is-compact textarea { min-height: 64px; padding: 12px 14px 4px; font-size: 14px; }
+#requirementModal .req-markdown-preview {
+  box-sizing: border-box;
+  min-height: 148px;
+  max-height: 260px;
+  padding: 16px 18px 6px;
+  overflow: auto;
+}
+#requirementModal .req-preview-empty { color: var(--hui-muted); }
+#requirementModal .req-attachments {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 0;
+  padding: 6px 14px 8px;
+  list-style: none;
+}
 #requirementModal .req-composer-toolbar {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 6px;
+  gap: 4px;
   min-height: 44px;
   padding: 4px 8px 8px;
   color: var(--hui-muted);
   font-size: 12px;
 }
 #requirementModal .req-toolbar-sp { flex: 1; }
+#requirementModal .req-markdown-hint { min-width: 0; }
+#requirementModal #reqPreviewToggle[aria-pressed="true"] { background: var(--hui-accent-soft); color: var(--hui-accent); }
 #requirementModal .req-count { padding-right: 6px; color: var(--hui-tertiary); font-variant-numeric: tabular-nums; }
 
 /* ghost 选择器：外层容器无边框，只有触发按钮在悬浮/展开时带一层框 */
@@ -225,6 +265,12 @@
 
 /* ---------- 表单通用 ---------- */
 #requirementModal .req-field { min-width: 0; }
+#requirementModal .req-workflow-preview { margin-top:8px; color:var(--hui-secondary); font-size:12px; }
+#requirementModal .req-workflow-preview > summary { width:fit-content; cursor:pointer; }
+#requirementModal .req-workflow-preview h3 { margin:10px 0 4px; font-size:12px; color:var(--hui-text); }
+#requirementModal .req-workflow-preview :is(ol, ul) { margin:4px 0; padding-inline-start:20px; }
+#requirementModal .req-workflow-preview p { margin:4px 0; }
+#requirementModal .req-workflow-check { margin-top:8px; }
 #requirementModal .req-f-label {
   display: flex;
   align-items: center;
@@ -349,7 +395,7 @@
   color: #fff;
 }
 #requirementModal .req-choice.is-on .req-choice-ind { border-color: var(--hui-accent); background: var(--hui-accent); }
-/* ---------- SOP 与建单位置 ---------- */
+/* ---------- LOOP 与建单位置 ---------- */
 #requirementModal .req-form { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-top: 18px; }
 #requirementModal .req-wide { grid-column: 1 / -1; }
 #requirementModal .req-dest { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }

@@ -10,6 +10,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"strings"
@@ -48,6 +49,17 @@ func WithObserver(ctx context.Context, observer Observer) context.Context {
 	return context.WithValue(ctx, observerKey{}, observer)
 }
 
+// SerializeObserver lets concurrent commands share an existing callback
+// without requiring their caller to add synchronization.
+func SerializeObserver(ctx context.Context) context.Context {
+	observer := observerFrom(ctx)
+	if observer == nil {
+		return ctx
+	}
+	var mu sync.Mutex
+	return WithObserver(ctx, func(ev Event) { mu.Lock(); defer mu.Unlock(); observer(ev) })
+}
+
 func observerFrom(ctx context.Context) Observer {
 	observer, _ := ctx.Value(observerKey{}).(Observer)
 	return observer
@@ -66,6 +78,9 @@ type Options struct {
 	TimeoutEnv string
 	// Redact scrubs secrets from every line before it is kept or reported.
 	Redact func(string) string
+	// OnLine receives each nonempty line after redaction, independently of
+	// the throttled progress events. The callback should return promptly.
+	OnLine func(string)
 }
 
 const (
@@ -74,11 +89,40 @@ const (
 	waitDelay     = 5 * time.Second
 )
 
+// WithinTimeout shares the configured command budget across its preparation
+// stages. An earlier caller deadline still takes precedence.
+func WithinTimeout(ctx context.Context, opts Options, work func(context.Context) error) error {
+	if opts.Timeout <= 0 {
+		return work(ctx)
+	}
+	started := time.Now()
+	ctx, cancel := context.WithTimeoutCause(ctx, opts.Timeout, errTimeout)
+	defer cancel()
+	err := work(ctx)
+	if err != nil && !Stopped(err) {
+		return stopError(context.Cause(ctx), opts, time.Since(started), err)
+	}
+	return err
+}
+
 // Run starts the command build returns and waits for it. build receives the
 // context to bind with exec.CommandContext; Run owns Stdout and Stderr.
 // The returned text is the redacted tail of the output; on failure the error
 // says why (exit, stall, timeout) and does not repeat that tail.
 func Run(ctx context.Context, build func(context.Context) *exec.Cmd, opts Options) (string, error) {
+	return RunWithOutput(ctx, func(ctx context.Context, out io.Writer) error {
+		cmd := build(ctx)
+		killGroup(cmd)
+		cmd.Stdout, cmd.Stderr = out, out
+		// Git and Docker helpers can keep pipes open after cancellation.
+		cmd.WaitDelay = waitDelay
+		return cmd.Run()
+	}, opts)
+}
+
+// RunWithOutput watches a process launched by an execution environment that
+// streams output to a writer and observes cancellation on the supplied context.
+func RunWithOutput(ctx context.Context, run func(context.Context, io.Writer) error, opts Options) (string, error) {
 	observer := observerFrom(ctx)
 	emit := func(kind Kind, message string, elapsed time.Duration) {
 		if observer != nil {
@@ -95,25 +139,22 @@ func Run(ctx context.Context, build func(context.Context) *exec.Cmd, opts Option
 	started := time.Now()
 	out := &lineWriter{redact: opts.Redact, last: started}
 	out.onLine = func(line string, now time.Time) {
+		if opts.OnLine != nil {
+			opts.OnLine(line)
+		}
 		if now.Sub(out.lastEmit) < progressEvery {
 			return
 		}
 		out.lastEmit = now
 		emit(Progress, opts.Label+"："+line, now.Sub(started))
 	}
-	cmd := build(runCtx)
-	killGroup(cmd)
-	cmd.Stdout, cmd.Stderr = out, out
-	// git and docker leave helpers holding the pipes after a kill; do not
-	// wait on them forever.
-	cmd.WaitDelay = waitDelay
 	emit(Started, "正在"+opts.Label, 0)
 
 	done := make(chan struct{})
 	if opts.Stall > 0 {
 		go watchStall(runCtx, cancel, out, opts.Stall, done)
 	}
-	err := cmd.Run()
+	err := run(runCtx, out)
 	close(done)
 	out.flush()
 	elapsed := time.Since(started)
@@ -169,7 +210,18 @@ type StoppedError struct {
 	err    error
 }
 
-func (e *StoppedError) Error() string { return e.reason + ": " + e.err.Error() }
+// RemoteStoppedError retains a remote watchdog's full diagnostic when the
+// original process error is unavailable on this host.
+func RemoteStoppedError(message string) *StoppedError {
+	return &StoppedError{reason: message}
+}
+
+func (e *StoppedError) Error() string {
+	if e.err == nil {
+		return e.reason
+	}
+	return e.reason + ": " + e.err.Error()
+}
 func (e *StoppedError) Unwrap() error { return e.err }
 
 // Stopped reports whether err comes from a command Run killed for a stall or

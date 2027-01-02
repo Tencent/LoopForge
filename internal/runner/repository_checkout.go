@@ -13,12 +13,49 @@ import (
 	"agentflow/internal/runtime"
 )
 
+var repositoryCheckoutLocks gitwork.WorkspaceLocks
+
+// lockRepositoryCheckout serializes repository preparation (clone, fetch,
+// branch checkout, baseline recording, and local git identity writes) per
+// canonical target directory so parallel nodes sharing a checkout do not race
+// on .git/index.lock or .git/config.lock. Waiting honors ctx cancellation, and
+// idle entries are removed when the last holder or waiter leaves.
+func lockRepositoryCheckout(ctx context.Context, workspace string) (func(), error) {
+	return repositoryCheckoutLocks.Lock(ctx, workspace)
+}
+
+// checkoutRepositoryForPreparation prepares workspace for repository. Callers
+// must hold lockRepositoryCheckout for workspace; internal helpers such as
+// cloneRepository and refreshCleanRepository must not re-acquire the lock.
 func checkoutRepositoryForPreparation(ctx context.Context, workspace string, repository *domain.RunnerRepository, refresh bool) error {
 	if repository.RequireExistingWorkBranch && strings.TrimSpace(repository.WorkBranch) == "" {
 		return fmt.Errorf("继续已有分支时必须指定工作分支")
 	}
 	if repository.CreateNewWorkBranch && repository.RequireExistingWorkBranch {
 		return fmt.Errorf("工作分支不能既继续已有分支又新建")
+	}
+	if repository.PreserveCheckout {
+		if !gitwork.HasWorkspaceExecutor(ctx) {
+			return fmt.Errorf("shared checkout preparation requires the LOOP sandbox")
+		}
+		existing, err := gitwork.ExistingSOPCheckout(ctx, workspace, repository.CloneURL)
+		if err != nil {
+			return err
+		}
+		if existing && !repository.RequireExistingWorkBranch {
+			if err := runtime.RestoreLegacyProjectAgentConfig(ctx, workspace); err != nil {
+				return err
+			}
+			if repository.CreateNewWorkBranch {
+				repoCtx := repositoryGitContext(ctx, *repository)
+				if _, created := gitwork.RevParse(repoCtx, workspace, "refs/heads/"+repository.WorkBranch); !created {
+					if err := gitwork.RequireNewRemoteWorkBranch(repoCtx, workspace, repository.WorkBranch); err != nil {
+						return err
+					}
+				}
+			}
+			return gitwork.ContinueSOPCheckout(ctx, workspace, repository.WorkBranch)
+		}
 	}
 	info, err := os.Lstat(filepath.Join(workspace, ".git"))
 	if os.IsNotExist(err) {
@@ -33,7 +70,8 @@ func checkoutRepositoryForPreparation(ctx context.Context, workspace string, rep
 	if err := runtime.RestoreLegacyProjectAgentConfig(ctx, workspace); err != nil {
 		return err
 	}
-	if _, ok := gitwork.RevParse(ctx, workspace, "HEAD"); !ok {
+	head, ok := gitwork.RevParse(ctx, workspace, "HEAD")
+	if !ok {
 		// A killed clone leaves .git before there are refs or checked-out files.
 		// Never remove an index, refs or source files from a damaged checkout.
 		if err := removeIncompleteClone(ctx, workspace); err != nil {
@@ -48,6 +86,17 @@ func checkoutRepositoryForPreparation(ctx context.Context, workspace string, rep
 		// The name was validated when this checkout was created; reusing it only
 		// needs the local branch, because the remote copy is the one we pushed.
 		return checkoutCreatedRepositoryBranch(ctx, workspace, repository)
+	}
+	ref, branch := strings.TrimSpace(repository.Ref), strings.TrimSpace(repository.WorkBranch)
+	if ref != "" && branch != "" && branch != ref {
+		repoCtx := repositoryGitContext(ctx, *repository)
+		if _, created := gitwork.RevParse(repoCtx, workspace, "refs/heads/"+branch); !created {
+			// An interrupted fresh clone can have a base checkout without the
+			// generated branch. Finish it if it is still at the base.
+			if base, _ := gitwork.RevParse(repoCtx, workspace, "refs/remotes/origin/"+ref); head == base {
+				return checkoutGeneratedRepositoryBranch(repoCtx, workspace, branch, true)
+			}
+		}
 	}
 	if refresh {
 		return refreshCleanRepository(ctx, workspace, repository)

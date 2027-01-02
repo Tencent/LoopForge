@@ -1,18 +1,20 @@
 // Requirement lifecycle: create, list/filter/paginate, edit, comment,
-// clarification, SOP binding, dispatch into a real run, close and reopen, and
+// clarification, LOOP binding, dispatch into a real run, close and reopen, and
 // deleting a local requirement and its settled execution history.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { api, get, post, put, list, track, cleanup, ensureProject, waitFor, waitRun } from '../lib/api.mjs';
-import { cfg } from '../lib/env.mjs';
-import { createWorkflow, script, approval, trackRun } from '../lib/fixtures.mjs';
+import { cfg, requireToken } from '../lib/env.mjs';
+import { createWorkflow, createRepository, repoSkip, script, approval, trackRun } from '../lib/fixtures.mjs';
 
 const P = cfg.projectId;
 let issue;
 let workflowId;
+let repositoryId;
 
 before(async () => {
   await ensureProject();
+  if (!repoSkip) repositoryId = await createRepository('issue-repo');
   workflowId = await createWorkflow('issue-sop', [script('hello', 'echo "issue-run-ok $AGENTFLOW_RUN_ID"')]);
 });
 after(cleanup);
@@ -31,6 +33,7 @@ test('create validates required fields and assigns the caller', async () => {
   issue = await post('/api/issues', {
     projectId: P, title: `E2E 需求 ${cfg.runTag}`, description: '自动化实测创建，会被删除。\n\n验收：脚本输出 issue-run-ok。',
     priority: 'medium', kind: 'requirement', status: 'todo', workflowId,
+    ...(repositoryId ? { repositoryIds: [repositoryId] } : {}),
   });
   removeLater(issue.id);
   assert.ok(issue.id && issue.number > 0);
@@ -51,6 +54,80 @@ test('list supports project filter, search and pagination', async () => {
 });
 
 const detailOf = async id => get(`/api/issues/${id}`);
+
+test('creates a Markdown requirement and serves its attached image to authenticated users', async () => {
+  const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGPQc/8PAAIbAXVXkdKiAAAAAElFTkSuQmCC', 'base64');
+  const description = '## Reproduction\n\nSee the **attached image**.';
+  const form = new FormData();
+  form.set('issue', JSON.stringify({ projectId: P, kind: 'requirement', title: `E2E requirement image ${cfg.runTag}`, description }));
+  form.append('images', new Blob([png], { type: 'image/png' }), 'reproduction.png');
+
+  const created = await post('/api/issues', form);
+  removeLater(created.id);
+  const detail = await detailOf(created.id);
+  assert.equal(detail.issue.description, description);
+  assert.equal(detail.images.length, 1);
+  const [image] = detail.images;
+  assert.ok(image.id);
+  assert.equal(image.name, 'reproduction.png');
+
+  const path = `/api/issues/${created.id}/images/${image.id}`;
+  await get(path, { auth: false, expect: 401 });
+  const response = await fetch(cfg.base + path, {
+    headers: { Authorization: `Bearer ${requireToken()}` },
+    signal: AbortSignal.timeout(15_000),
+  });
+  assert.equal(response.status, 200);
+  assert.equal(response.headers.get('content-type'), 'image/png');
+  assert.deepEqual(Buffer.from(await response.arrayBuffer()), png);
+
+  const catalog = await get(`/api/issues/${created.id}/clarify-models`);
+  assert.ok(Array.isArray(catalog.engines) && catalog.engines.length > 0);
+});
+
+test('uploads, serves in an opaque sandbox, downloads and deletes an HTML prototype attachment', async () => {
+  const html = '<!doctype html><html><body><h1>E2E Prototype</h1><button>Go</button></body></html>';
+  const form = new FormData();
+  form.append('attachments', new Blob([html], { type: 'text/html' }), 'prototype.html');
+
+  const added = await post(`/api/issues/${issue.id}/attachments`, form, { expect: 201 });
+  assert.ok(Array.isArray(added) && added.length === 1);
+  const [att] = added;
+  assert.ok(att.id);
+  assert.equal(att.name, 'prototype.html');
+  assert.equal(att.kind, 'html');
+
+  const listed = await get(`/api/issues/${issue.id}/attachments`);
+  assert.ok(Array.isArray(listed) && listed.some(item => item.id === att.id));
+
+  const path = `/api/issues/${issue.id}/attachments/${att.id}`;
+  await get(path, { auth: false, expect: 401 });
+
+  const preview = await fetch(cfg.base + path, {
+    headers: { Authorization: `Bearer ${requireToken()}` },
+    signal: AbortSignal.timeout(15_000),
+  });
+  assert.equal(preview.status, 200);
+  assert.match(preview.headers.get('content-type') || '', /^text\/html\b/i);
+  const csp = preview.headers.get('content-security-policy') || '';
+  assert.match(csp, /sandbox allow-scripts allow-forms/);
+  assert.doesNotMatch(csp, /allow-same-origin/);
+  assert.equal(preview.headers.get('x-frame-options'), 'SAMEORIGIN');
+  assert.equal(await preview.text(), html);
+
+  const download = await fetch(`${cfg.base}${path}?download=1`, {
+    headers: { Authorization: `Bearer ${requireToken()}` },
+    signal: AbortSignal.timeout(15_000),
+  });
+  assert.equal(download.status, 200);
+  assert.equal(download.headers.get('content-type'), 'application/octet-stream');
+  assert.match(download.headers.get('content-disposition') || '', /attachment/i);
+  assert.equal(download.headers.get('content-security-policy'), "default-src 'none'");
+  assert.equal(await download.text(), html);
+
+  await api('DELETE', path, undefined, { expect: 204 });
+  await api('GET', path, undefined, { expect: 404 });
+});
 
 test('edit keeps identity and records an operation', async () => {
   const { issue: current } = await detailOf(issue.id);
@@ -77,7 +154,7 @@ test('unsupported sub-resource methods answer 404, unknown issue 404', async () 
   await api('DELETE', '/api/issues/issue-does-not-exist', undefined, { expect: 404 });
 });
 
-test('requirement view and SOP binding round-trip', async () => {
+test('requirement view and LOOP binding round-trip', async () => {
   const requirement = await get(`/api/issues/${issue.id}/requirement`);
   assert.ok(requirement);
   const sops = await get(`/api/issues/${issue.id}/sops`);
@@ -99,7 +176,7 @@ test('clarification is optional: no score endpoint, no auto-start on create', as
   assert.ok(!c.status && !c.gated && c.score === undefined, `a new requirement must not be scored or auto-clarified: ${JSON.stringify(c)}`);
 });
 
-test('dispatch starts a run linked to the issue and it succeeds', async () => {
+test('dispatch starts a run linked to the issue and it succeeds', { skip: repoSkip }, async () => {
   const task = await post(`/api/issues/${issue.id}/dispatch`, { workflowId });
   assert.ok(task);
   const runs = await waitFor('issue run to appear', async () => {
@@ -109,6 +186,7 @@ test('dispatch starts a run linked to the issue and it succeeds', async () => {
   const runId = runs[0].id || runs[0].runId;
   trackRun(runId);
   const run = await waitRun(runId, r => r.status === 'succeeded', { timeoutMs: 240_000, label: 'succeeded' });
+  assert.equal(run.repositories?.[0]?.repositoryId, repositoryId);
   const logs = await api('GET', `/api/runs/${run.id}/logs.txt`, undefined, { raw: true });
   assert.match(logs.text, /issue-run-ok/);
   const operations = (await detailOf(issue.id)).issue.operations || [];
@@ -138,10 +216,10 @@ test('deleting a separate draft issue returns 204 and removes it',async()=>{
  await api('GET',`/api/issues/${draft.id}`,undefined,{expect:404});
 });
 
-// waitingIssue dispatches a fresh requirement onto a SOP that stops at a human gate.
+// waitingIssue dispatches a fresh requirement onto a LOOP that stops at a human gate.
 async function waitingIssue(label) {
   const gated = await createWorkflow(label, [script('prep', 'echo prep'), approval('gate', 'prep')]);
-  const created = await post('/api/issues', { projectId: P, title: `E2E 删除需求 ${cfg.runTag}`, description: 'e2e 删除用例', workflowId: gated });
+  const created = await post('/api/issues', { projectId: P, title: `E2E 删除需求 ${cfg.runTag}`, description: 'e2e 删除用例', workflowId: gated, repositoryIds: [repositoryId] });
   removeLater(created.id);
   await post(`/api/issues/${created.id}/dispatch`, { workflowId: gated });
   const [first] = await waitFor('issue run to appear', async () => {
@@ -155,6 +233,7 @@ async function waitingIssue(label) {
 }
 
 test('delete: execution history requires force; a waiting run blocks deletion', {
+  skip: repoSkip,
   todo: 'POST /api/runs/:id/cancel tears the sandbox down inside the request (docker rm -f of the agentflow-run-*-scripts sidecar, up to dockerTeardownTimeout=60s); under nested Docker that rm hangs, so the call outlives the 60s client timeout',
 }, async () => {
   // Listing settles task status before the detail affordance is shown.
@@ -198,7 +277,7 @@ test('delete: execution history requires force; a waiting run blocks deletion', 
 
 // Delete settles the dispatch task from its run first (like close), so it
 // does not need a list call to sync tasks.
-test('delete right after the run is cancelled, without listing issues first', async () => {
+test('delete right after the run is cancelled, without listing issues first', { skip: repoSkip }, async () => {
   const doomed = await waitingIssue('issue-delete-now');
   await post(`/api/runs/${doomed.runId}/cancel`, {});
   await waitRun(doomed.runId, r => r.status === 'cancelled', { label: 'cancelled' });

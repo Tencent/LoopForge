@@ -1,7 +1,9 @@
 package engine
 
 import (
+	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -49,7 +51,7 @@ func overlaps(a, b *domain.NodeRun) bool {
 // starts without waiting for its slow sibling (no wave barrier).
 func TestParallelBranchesExecuteConcurrently(t *testing.T) {
 	t.Parallel()
-	wf := domain.WorkflowDefinition{ID: "parallel-overlap", Name: "parallel overlap", SandboxProfileID: "local",
+	wf := domain.WorkflowDefinition{ID: "parallel-overlap", Name: "parallel overlap", SandboxProfileID: "test-native",
 		Nodes: []domain.WorkflowNode{
 			scriptNode("start", "true"),
 			scriptNode("left", "sleep 1.5"),
@@ -87,7 +89,7 @@ func TestParallelBranchesExecuteConcurrently(t *testing.T) {
 // the sibling finishes and its successor still runs before the run fails.
 func TestSchedulerWaitsForRunningSiblingBeforeSettling(t *testing.T) {
 	t.Parallel()
-	wf := domain.WorkflowDefinition{ID: "parallel-fail-wait", Name: "parallel fail wait", SandboxProfileID: "local",
+	wf := domain.WorkflowDefinition{ID: "parallel-fail-wait", Name: "parallel fail wait", SandboxProfileID: "test-native",
 		Nodes: []domain.WorkflowNode{
 			scriptNode("start", "true"),
 			scriptNode("broken", "exit 3"),
@@ -115,7 +117,7 @@ func TestSchedulerWaitsForRunningSiblingBeforeSettling(t *testing.T) {
 // works; the run only waits once nothing is in flight.
 func TestWaitingBranchDoesNotStopRunningSibling(t *testing.T) {
 	t.Parallel()
-	wf := domain.WorkflowDefinition{ID: "parallel-wait-sibling", Name: "parallel wait sibling", SandboxProfileID: "local",
+	wf := domain.WorkflowDefinition{ID: "parallel-wait-sibling", Name: "parallel wait sibling", SandboxProfileID: "test-native",
 		Nodes: []domain.WorkflowNode{
 			scriptNode("start", "true"),
 			{ID: "gate", Name: "gate", Type: "approval"},
@@ -151,7 +153,7 @@ func TestWaitingBranchDoesNotStopRunningSibling(t *testing.T) {
 // more as a new attempt.
 func TestReworkResetsRunningSiblingWithoutDoubleCommit(t *testing.T) {
 	t.Parallel()
-	wf := domain.WorkflowDefinition{ID: "parallel-rework", Name: "parallel rework", SandboxProfileID: "local",
+	wf := domain.WorkflowDefinition{ID: "parallel-rework", Name: "parallel rework", SandboxProfileID: "test-native",
 		Nodes: []domain.WorkflowNode{
 			scriptNode("start", "true"),
 			{ID: "gate", Name: "gate", Type: "approval", RejectTo: "start", MaxReworks: 3},
@@ -194,7 +196,7 @@ func TestReworkResetsRunningSiblingWithoutDoubleCommit(t *testing.T) {
 // committed twice and the run completes.
 func TestPauseThenImmediateResumeParallelBranches(t *testing.T) {
 	t.Parallel()
-	wf := domain.WorkflowDefinition{ID: "parallel-pause", Name: "parallel pause", SandboxProfileID: "local",
+	wf := domain.WorkflowDefinition{ID: "parallel-pause", Name: "parallel pause", SandboxProfileID: "test-native",
 		Nodes: []domain.WorkflowNode{
 			scriptNode("start", "true"),
 			scriptNode("left", "sleep 1"),
@@ -242,11 +244,12 @@ func TestKeyedLocksSerializeOnlySameKey(t *testing.T) {
 	case <-time.After(2 * time.Second):
 		t.Fatal("different key blocked")
 	}
-	acquiredA := make(chan struct{})
+	acquiredA, releasedA := make(chan struct{}), make(chan struct{})
 	go func() {
 		release := locks.lock("a")
 		close(acquiredA)
 		release()
+		close(releasedA)
 	}()
 	select {
 	case <-acquiredA:
@@ -259,6 +262,9 @@ func TestKeyedLocksSerializeOnlySameKey(t *testing.T) {
 	case <-time.After(2 * time.Second):
 		t.Fatal("same key never released")
 	}
+	// The second holder releases after signalling; wait for it before
+	// checking that no entry is left.
+	<-releasedA
 	locks.mu.Lock()
 	defer locks.mu.Unlock()
 	if len(locks.locks) != 0 {
@@ -274,11 +280,11 @@ func TestNodeControlKeyIsolatesChildSOP(t *testing.T) {
 		t.Fatal("owner keys must stay unchanged")
 	}
 	if gateResultPath(nodeControlKey(parent, "dev"), 1) == gateResultPath(nodeControlKey(child, "dev"), 1) {
-		t.Fatal("child SOP gate result path collides with the parent's")
+		t.Fatal("child LOOP gate result path collides with the parent's")
 	}
 	artifact := domain.Artifact{NodeID: "dev", Name: "spec", MediaType: "text/markdown"}
 	if artifactInputRelPath(parent, artifact) == artifactInputRelPath(child, artifact) {
-		t.Fatal("child SOP input path collides with the parent's")
+		t.Fatal("child LOOP input path collides with the parent's")
 	}
 }
 
@@ -287,7 +293,7 @@ func TestNodeControlKeyIsolatesChildSOP(t *testing.T) {
 // "running" with a cancelled branch nobody schedules.
 func TestRetryAfterCancelResumesCancelledParallelSibling(t *testing.T) {
 	t.Parallel()
-	wf := domain.WorkflowDefinition{ID: "parallel-cancel-retry", Name: "parallel cancel retry", SandboxProfileID: "local",
+	wf := domain.WorkflowDefinition{ID: "parallel-cancel-retry", Name: "parallel cancel retry", SandboxProfileID: "test-native",
 		Nodes: []domain.WorkflowNode{
 			scriptNode("start", "true"),
 			scriptNode("left", "sleep 1"),
@@ -330,7 +336,7 @@ func TestRetryAfterCancelResumesCancelledParallelSibling(t *testing.T) {
 // revive fix, or by another path) settles instead of spinning forever.
 func TestSchedulerSettlesRunWithCancelledNode(t *testing.T) {
 	t.Parallel()
-	wf := domain.WorkflowDefinition{ID: "parallel-cancelled-settle", Name: "parallel cancelled settle", SandboxProfileID: "local",
+	wf := domain.WorkflowDefinition{ID: "parallel-cancelled-settle", Name: "parallel cancelled settle", SandboxProfileID: "test-native",
 		Nodes: []domain.WorkflowNode{scriptNode("left", "true"), scriptNode("right", "true")},
 	}
 	e, s := parallelTestEngine(t, wf)
@@ -351,5 +357,102 @@ func TestSchedulerSettlesRunWithCancelledNode(t *testing.T) {
 	got, _ := s.Run(run.ID)
 	if got.Nodes["left"].Status != "succeeded" || got.Nodes["right"].Status != "cancelled" {
 		t.Fatalf("left=%s right=%s", got.Nodes["left"].Status, got.Nodes["right"].Status)
+	}
+}
+
+func TestSharedDesignReworkRequiresNewReviewEvidence(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		interrupted bool
+		rewrite     bool
+	}{
+		{name: "old-file"},
+		{name: "unarchived-file", interrupted: true},
+		{name: "rewritten-file", rewrite: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			backend := scriptNode("backend", `set -eu
+if [ -f impl.txt ]; then
+  test "$(cat impl.txt)" = v1
+  printf v2 > impl.txt
+else
+  printf v1 > impl.txt
+fi`)
+			review := scriptNode("review", `if [ "$(cat impl.txt)" = v1 ]; then printf report > review.md; fi`)
+			if tc.interrupted {
+				review.Script = `if [ "$(cat impl.txt)" = v1 ]; then printf report > review.md; exec sleep 30; fi`
+			}
+			if tc.rewrite {
+				review.Script = `set -eu
+if [ -f review.md ]; then
+  touch -r review.md .review-mtime
+  printf report > review.md
+  touch -r .review-mtime review.md
+else
+  printf report > review.md
+fi`
+			}
+			review.ArtifactOutputs = []domain.ArtifactContract{{Name: "review", Path: "review.md", Required: true}}
+			wf := domain.WorkflowDefinition{
+				ID: "shared-design-evidence-" + tc.name, Name: tc.name, SandboxProfileID: "test-native",
+				Nodes: []domain.WorkflowNode{
+					scriptNode("design", "true"), backend, review,
+					{ID: "frontend", Name: "frontend", Type: "approval", RejectTo: "design", MaxReworks: 1},
+					scriptNode("summary", "test -f .agentflow/inputs/review/review.md"),
+				},
+				Edges: []domain.WorkflowEdge{
+					edge("design", "backend"), edge("backend", "review"), edge("design", "frontend"),
+					edge("review", "summary"), edge("frontend", "summary"),
+				},
+			}
+			engine, store := parallelTestEngine(t, wf)
+			run, err := engine.Start(wf.ID, "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			waitRun(t, store, run.ID, 15*time.Second, func(live domain.Run) bool {
+				if live.Nodes["frontend"].Status != "waiting_approval" {
+					return false
+				}
+				if tc.interrupted {
+					report, _ := os.ReadFile(filepath.Join(engine.RunWorkspace(run.ID), "review.md"))
+					return live.Nodes["review"].Status == "running" && string(report) == "report"
+				}
+				return live.Nodes["review"].Status == "succeeded"
+			})
+			if err := engine.Reject(run.ID, domain.RejectRequest{NodeID: "frontend", TargetID: "design", Reason: "update common design"}); err != nil {
+				t.Fatal(err)
+			}
+			waitRun(t, store, run.ID, 30*time.Second, func(run domain.Run) bool {
+				return run.Nodes["design"].Attempt == 2 && run.Nodes["frontend"].Status == "waiting_approval"
+			})
+			if err := engine.Approve(run.ID, "frontend", ""); err != nil {
+				t.Fatal(err)
+			}
+			status := "failed"
+			if tc.rewrite {
+				status = "succeeded"
+			}
+			waitFor(t, store, run.ID, status)
+			got, _ := store.Run(run.ID)
+			if got.Nodes["design"].ReworkCount != 1 || got.Nodes["backend"].Attempt != 2 || got.Nodes["review"].Attempt != 2 {
+				t.Fatalf("missing shared ancestor replay: %+v", got.Nodes)
+			}
+			if tc.rewrite {
+				if got.Nodes["summary"].Status != "succeeded" {
+					t.Fatal("fresh review output did not reach the join")
+				}
+			} else {
+				if !strings.Contains(got.Nodes["review"].Error, "重新生成") || got.Nodes["summary"].Attempt != 0 {
+					t.Fatalf("stale file passed review or let the join start: %+v", got.Nodes)
+				}
+				for _, artifact := range got.Artifacts {
+					if artifact.NodeID == "review" && artifact.Name == "review" && (tc.interrupted || artifact.Attempt != 1) {
+						t.Fatalf("the old file was archived again: %+v", artifact)
+					}
+				}
+			}
+		})
 	}
 }

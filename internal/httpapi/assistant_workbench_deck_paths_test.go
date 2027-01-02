@@ -46,9 +46,11 @@ func TestFilterRecentRegularFiles(t *testing.T) {
 	}
 }
 
-func TestTempDirDeckFiles(t *testing.T) {
+func TestRecentDeckPathsInConversation(t *testing.T) {
 	root := t.TempDir()
-	t.Setenv("TMPDIR", root)
+	for _, key := range []string{"TMPDIR", "TMP", "TEMP"} {
+		t.Setenv(key, root)
+	}
 	mk := func(rel string) string {
 		path := filepath.Join(root, rel)
 		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
@@ -59,26 +61,30 @@ func TestTempDirDeckFiles(t *testing.T) {
 		}
 		return path
 	}
-	top := mk("top.PPTX")
-	mk("notes.txt")
-	inPPT := mk("my-ppt-job/deck.pptx")
-	inSlide := mk("Slides/a/b.pptx")
-	inLF := mk("loopforge-x/c.pptx")
-	mk("unrelated/d.pptx")
+	// Even matching names in the host temp directory are unrelated.
+	mk("top.PPTX")
+	mk("my-ppt-job/deck.pptx")
+	mk("Slides/a/b.pptx")
+	mk("loopforge-build/c.pptx")
 
-	got, err := tempDirDeckFiles()
-	if err != nil {
+	ws := mk("session/ws/nested/deck.PPTX")
+	private := mk("session/home/tmp/file.pptx")
+	old := mk("session/ws/old.pptx")
+	now := time.Now()
+	if err := os.Chtimes(old, now.Add(-time.Hour), now.Add(-time.Hour)); err != nil {
 		t.Fatal(err)
 	}
-	slices.Sort(got)
-	want := []string{inSlide, inLF, inPPT, top}
-	slices.Sort(want)
-	if !slices.Equal(got, want) {
-		t.Fatalf("temp decks=%v want %v", got, want)
+	check := func() {
+		t.Helper()
+		got := recentDeckPathsIn(filepath.Join(root, "session"), now, time.Time{})
+		if !slices.Equal(got, []string{ws, private}) {
+			t.Fatalf("expected only fresh session decks, got %v", got)
+		}
 	}
-
-	t.Setenv("TMPDIR", filepath.Join(root, "does-not-exist"))
-	if _, err := tempDirDeckFiles(); err == nil {
-		t.Fatal("expected error for missing temp dir")
+	check()
+	// The modification window also applies when host temp is unavailable.
+	for _, key := range []string{"TMPDIR", "TMP", "TEMP"} {
+		t.Setenv(key, filepath.Join(root, "does-not-exist"))
 	}
+	check()
 }

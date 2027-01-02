@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -63,8 +64,9 @@ func TestAssistantTitleModelReusesSessionModelOnOtherCLIs(t *testing.T) {
 		{"pi:deepseek-v4-flash", "minimal"},
 		{"opencode:glm-5", "low"},
 		{"kimi:kimi-k3", ""},
-		{"dsh:deepseek-v4-pro", ""},
-		{"zcode:glm-5.3", ""},
+		{"kimi:k3.1-pro", "low"},
+		{"dsh:deepseek-v4-pro", "none"},
+		{"zcode:glm-5.3", "low"},
 	} {
 		model, effort := assistantTitleModel(context.Background(), domain.User{}, tc.model, nil)
 		if model != tc.model || effort != tc.wantEffort {
@@ -115,9 +117,9 @@ func TestAssistantPromptTitleMatchesTruncation(t *testing.T) {
 
 func TestGeneratedTitleReplacesSOPDisplayTitle(t *testing.T) {
 	view := runSessionView{assistantConversation: domain.AssistantSession{Title: "梳理积分商城", TitleGenerated: true, Shared: true, RunID: "run-1"}}
-	applyRunSessionMeta(&view, repo.SidebarRunMeta{WorkflowID: "wf-1", WorkflowName: "发布检查 SOP", Status: "running"}, repo.SidebarIssue{}, 1, true)
+	applyRunSessionMeta(&view, repo.SidebarRunMeta{WorkflowID: "wf-1", WorkflowName: "发布检查 LOOP", Status: "running"}, repo.SidebarIssue{}, 1, true)
 	if view.DisplayTitle != "" || view.SOPName == "" {
-		t.Fatalf("summary should be the visible title, SOP stays available: %+v", view)
+		t.Fatalf("summary should be the visible title, LOOP stays available: %+v", view)
 	}
 }
 
@@ -127,7 +129,9 @@ func TestScheduleAssistantTitleWritesSummary(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(st.Close)
+	var calls atomic.Int32
 	h := &assistantHandlers{deps: &deps{repo: st}, titleSummary: func(context.Context, domain.User, string) (string, error) {
+		calls.Add(1)
 		return "积分商城梳理", nil
 	}}
 	id := "schedule-title"
@@ -136,7 +140,17 @@ func TestScheduleAssistantTitleWritesSummary(t *testing.T) {
 		t.Fatal(err)
 	}
 	old, _ := st.AssistantSession(1, id)
-	h.scheduleAssistantTitle(context.Background(), 1, domain.User{ID: 1}, old, id, []domain.AssistantMessage{{Role: "user", Content: prompt + "，请按模块列出缺口"}}, assistantChatDefaultModel, nil)
+	start := h.prepareAssistantTitle(context.Background(), 1, domain.User{ID: 1}, old, id, []domain.AssistantMessage{{Role: "user", Content: prompt + "，请按模块列出缺口"}}, assistantChatDefaultModel, nil)
+	if start == nil || calls.Load() != 0 {
+		t.Fatal("expected a deferred title")
+	}
+	for _, kind := range []string{"status", "thinking", "answer", "text", "tool"} {
+		if ready := assistantTitleReady("thought", assistantStreamEvent{Kind: kind}); ready != (kind != "status") {
+			t.Fatalf("unexpected title start for %q", kind)
+		}
+	}
+	start()
+	start()
 	deadline := time.Now().Add(2 * time.Second)
 	var got domain.AssistantSession
 	for time.Now().Before(deadline) {
@@ -146,7 +160,7 @@ func TestScheduleAssistantTitleWritesSummary(t *testing.T) {
 		}
 		time.Sleep(15 * time.Millisecond)
 	}
-	if got.Title != "积分商城梳理" || !got.TitleGenerated {
+	if got.Title != "积分商城梳理" || !got.TitleGenerated || calls.Load() != 1 {
 		t.Fatalf("summary not stored: %+v", got)
 	}
 }

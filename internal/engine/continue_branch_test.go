@@ -112,14 +112,14 @@ func TestContinueExistingBranchRequiresCompatibleRunner(t *testing.T) {
 	}
 	e := &Engine{repo: st}
 	repositories := []domain.RepositoryContext{{RepositoryID: "repo", WorkBranch: "feature/continue", RequireExistingWorkBranch: true}}
-	if err := e.requireWorkBranchCapabilities("old", repositories); err == nil {
+	if err := e.requireRunnerRepositoryCapabilities("old", repositories); err == nil {
 		t.Fatal("an older runner must not silently ignore the existing-branch requirement")
 	}
-	if err := e.requireWorkBranchCapabilities("new", repositories); err != nil {
+	if err := e.requireRunnerRepositoryCapabilities("new", repositories); err != nil {
 		t.Fatal(err)
 	}
 	repositories[0].RequireExistingWorkBranch = false
-	if err := e.requireWorkBranchCapabilities("old", repositories); err != nil {
+	if err := e.requireRunnerRepositoryCapabilities("old", repositories); err != nil {
 		t.Fatalf("creating a new branch must stay compatible with older runners: %v", err)
 	}
 }
@@ -139,10 +139,79 @@ func TestCreateWorkBranchRequiresCompatibleRunner(t *testing.T) {
 	}
 	e := &Engine{repo: st}
 	repositories := []domain.RepositoryContext{{RepositoryID: "repo", WorkBranch: "feature/caller", CreateNewWorkBranch: true}}
-	if err := e.requireWorkBranchCapabilities("old", repositories); err == nil {
+	if err := e.requireRunnerRepositoryCapabilities("old", repositories); err == nil {
 		t.Fatal("an older runner must not silently ignore the create-branch requirement")
 	}
-	if err := e.requireWorkBranchCapabilities("new", repositories); err != nil {
+	if err := e.requireRunnerRepositoryCapabilities("new", repositories); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestGitHTTPRepositoryRequiresCompatibleRunner(t *testing.T) {
+	t.Parallel()
+	st, err := repo.OpenTest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(st.Close)
+	for _, runner := range []domain.Runner{
+		{ID: "base", RunnerVersion: domain.RunnerVersionConversationSOPWorkspace},
+		{ID: "http", RunnerVersion: domain.RunnerVersionGitPlainHTTP},
+	} {
+		if err := st.PutRunner(runner); err != nil {
+			t.Fatal(err)
+		}
+	}
+	e := &Engine{repo: st}
+	repositories := []domain.RepositoryContext{{Provider: domain.RepositoryProviderHTTP}}
+	if err := e.requireRunnerRepositoryCapabilities("base", repositories); err == nil || err.Error() != domain.RunnerGitPlainHTTPUpgradeMessage {
+		t.Fatalf("expected a plaintext support upgrade error, got %v", err)
+	}
+	if err := e.requireRunnerRepositoryCapabilities("http", repositories); err != nil {
+		t.Fatal(err)
+	}
+	repositories[0].Provider = domain.RepositoryProviderHTTPS
+	if err := e.requireRunnerRepositoryCapabilities("base", repositories); err != nil {
+		t.Fatalf("the base runner should still support HTTPS: %v", err)
+	}
+}
+
+func TestExplicitBaseBranchRequiresCompatibleRunner(t *testing.T) {
+	repositories := []domain.RepositoryContext{{RepositoryID: "repo", BaseBranch: "release/1.0", ExplicitBaseBranch: true}}
+	for _, version := range []string{"0.9.1", "0.13.8", "0.13.9"} {
+		err := runnerRepositoryCapabilityError(domain.Runner{RunnerVersion: version}, repositories)
+		if err == nil || !strings.Contains(err.Error(), "0.13.10") {
+			t.Fatalf("Runner %s should require an upgrade to 0.13.10: %v", version, err)
+		}
+	}
+	if err := runnerRepositoryCapabilityError(domain.Runner{RunnerVersion: "0.13.10"}, repositories); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestResumeExplicitBaseBranchUsesLatestRemoteHead(t *testing.T) {
+	source, remote := selectedBranchTestRemote(t)
+	const base = "release/1.0"
+	const work = "fix/requirement"
+	mustGit(t, source, "checkout", "-b", base, "master")
+	mustGit(t, source, "push", remote, "refs/heads/"+base)
+	workspace := t.TempDir()
+	// Simulate a stopped preparation after cloning and creating the local
+	// baseline but before creating the run's work branch.
+	mustGit(t, workspace, "clone", "--single-branch", "--branch", base, remote, ".")
+	mustGit(t, workspace, "checkout", "-b", "agentflow-base")
+
+	gitCommitFile(t, source, "release-change.txt", "new release content\n")
+	mustGit(t, source, "push", remote, "refs/heads/"+base)
+	ctx := context.Background()
+	repository := domain.RepositoryContext{RepositoryID: "repo", CloneURL: remote, DefaultBranch: "master",
+		BaseBranch: base, ExplicitBaseBranch: true, WorkBranch: work, CreateNewWorkBranch: true}
+	if err := prepareRepository(ctx, workspace, repository); err != nil {
+		t.Fatal(err)
+	}
+	head, _ := gitRevParse(ctx, workspace, "refs/heads/"+work)
+	want, _ := gitRevParse(ctx, source, "refs/heads/"+base)
+	if head == "" || head != want {
+		t.Fatalf("resumed work branch starts at %s, want current release tip %s", head, want)
 	}
 }

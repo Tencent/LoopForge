@@ -103,8 +103,11 @@ func parseField(raw string, min, max int) (uint64, error) {
 		if start < min || end > max || start > end {
 			return 0, fmt.Errorf("超出 %d-%d", min, max)
 		}
-		for n := start; n <= end; n += step {
+		for n := start; ; n += step {
 			bits |= 1 << uint(n)
+			if step > end-n {
+				break
+			}
 		}
 	}
 	if bits == 0 {
@@ -137,10 +140,14 @@ func Next(expr string, after time.Time) (time.Time, error) {
 	if err != nil {
 		return time.Time{}, err
 	}
+	return sched.Next(after)
+}
+
+func (c Schedule) Next(after time.Time) (time.Time, error) {
 	cursor := after.In(Location).Truncate(time.Minute).Add(time.Minute)
 	limit := cursor.Add(366 * 24 * time.Hour)
 	for t := cursor; t.Before(limit); t = t.Add(time.Minute) {
-		if sched.Matches(t) {
+		if c.Matches(t) {
 			return t.UTC(), nil
 		}
 	}

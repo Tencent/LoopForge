@@ -94,17 +94,17 @@ func TestRoutedBundleScansEachArchiveOnce(t *testing.T) {
 	svc := &Service{store: st, cfg: Config{MaxFiles: limits.MaxFiles, MaxCompressed: limits.MaxCompressed, MaxExpanded: limits.MaxExpanded}}
 	req := httptest.NewRequest("GET", "/preview/tok/", nil)
 	for range 2 {
-		if !svc.routedBundle(req, domain.RunPreview{StorageKey: "spa"}) {
+		if !svc.routedBundle(req, domain.RunPreview{StorageKey: "spa"}, "") {
 			t.Fatal("a bundle with a router must boot on the app path")
 		}
-		if svc.routedBundle(req, domain.RunPreview{ContentSHA256: "static"}) {
+		if svc.routedBundle(req, domain.RunPreview{ContentSHA256: "static"}, "") {
 			t.Fatal("a bundle without a router must keep the preview path")
 		}
 	}
 	if st.opens["spa"] != 1 || st.opens["static"] != 1 {
 		t.Fatalf("each bundle must be scanned once: %v", st.opens)
 	}
-	if !svc.routedBundle(req, domain.RunPreview{StorageKey: "gone"}) {
+	if !svc.routedBundle(req, domain.RunPreview{StorageKey: "gone"}, "") {
 		t.Fatal("an unreadable bundle must fall back to the router behaviour")
 	}
 }
@@ -319,6 +319,25 @@ const settle = () => new Promise(resolve => setTimeout(resolve, 0));
   await idle.fire('load');
   idle.elapse();
   assert.equal(idle.location.pathname, prefix + '/skills', 'a router that never starts gives the address back');
+
+  const devPrefix = '/devpreview/test/8000';
+  const dev = open(devPrefix + '/route?q#top', {idx: 4}, routedCode.replace(prefix, devPrefix));
+  assert.equal(dev.location.pathname, '/route');
+  dev.window.__AGENTFLOW_DEV_SERVER__ = {prefix: devPrefix, oversizedScript: true};
+  await dev.fire('load');
+  await settle();
+  assert.equal(dev.location.href, origin + devPrefix + '/route?q#top', 'failed dev bundle restores the preview address');
+  assert.deepEqual(dev.history.state, {idx: 4});
+
+  const importing = open(devPrefix + '/late', null, routedCode.replace(prefix, devPrefix));
+  importing.window.__AGENTFLOW_DEV_SERVER__ = {prefix: devPrefix};
+  await importing.fire('load');
+  await settle();
+  assert.equal(importing.location.pathname, '/late', 'a delayed app reads its own route');
+  importing.window.__AGENTFLOW_DEV_SERVER__.oversizedScript = true;
+  await importing.fire('af-preview-oversized-script');
+  await settle();
+  assert.equal(importing.location.pathname, devPrefix + '/late', 'a failed dynamic import restores the preview address');
 
   const page = open(prefix + '/about?x=1', null, staticCode);
   assert.equal(page.location.pathname, prefix + '/about', 'pages without a router keep their address');

@@ -181,10 +181,7 @@ func (d *Daemon) applyManagedCLIUpdate(ctx context.Context, provider string) dom
 			switch result.Status {
 			case "updated":
 				d.refreshRuntimes(ctx)
-				select {
-				case d.heartbeatWake <- struct{}{}:
-				default:
-				}
+				d.wakeHeartbeat()
 				return domain.RunnerMaintenanceResult{Status: "updated", Version: result.To}
 			case "unchanged":
 				return domain.RunnerMaintenanceResult{Status: "current", Version: result.From}

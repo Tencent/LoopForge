@@ -55,6 +55,22 @@ func TestDevServerPipeScriptRelaysHTTP(t *testing.T) {
 	}
 }
 
+func TestDialExecPortDrainsFailedHandshakeDiagnostic(t *testing.T) {
+	if _, err := exec.LookPath("node"); err != nil {
+		t.Skip("node not installed")
+	}
+	// Fill multiple pipe buffers before exiting without a ready byte.
+	const script = `process.stderr.write("x".repeat(128*1024) + "ECONNREFUSED"); process.exitCode = 2`
+	conn, err := dialExecPort(t.Context(), "node", "-e", script)
+	if err == nil {
+		conn.Close()
+		t.Fatal("connected without a handshake")
+	}
+	if err.Error() != strings.Repeat("x", 128*1024)+"ECONNREFUSED" {
+		t.Fatalf("incomplete handshake diagnostic (%d bytes)", len(err.Error()))
+	}
+}
+
 func TestHandleDevServerHTTPThroughEndpoint(t *testing.T) {
 	dev := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/plain")
