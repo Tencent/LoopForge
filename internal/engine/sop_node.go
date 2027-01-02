@@ -206,7 +206,7 @@ func (e *Engine) executeSOPNode(ctx context.Context, runID string, wf domain.Wor
 		return
 	}
 	if finished.Status != "succeeded" {
-		cause := fmt.Errorf(lang.Text("子 LOOP %s %s", "Child LOOP %s finished with status %s."), childID, finished.Status)
+		cause := fmt.Errorf(lang.Text("子 LOOP %s %s：%s", "Child LOOP %s finished with status %s: %s."), childID, finished.Status, childFailureDetail(finished, lang))
 		if finished.Status == "failed" {
 			cause = e.sopFailure(ctx, cause, finished.ID, node, attempt, lang)
 		}
@@ -249,6 +249,36 @@ func (e *Engine) executeSOPNode(ctx context.Context, runID string, wf domain.Wor
 			Message: artifact.Name, Attributes: map[string]any{"artifactId": artifact.ID, "path": artifact.Path, "childRunId": finished.ID},
 		})
 	}
+}
+
+// childFailureDetail keeps the actionable child failure on the parent node.
+// Without this, a parent only reported "child LOOP failed" and hid the node
+// and runner error that the operator needs to recover the run.
+func childFailureDetail(run domain.Run, lang locale.Language) string {
+	parts := make([]string, 0, 3)
+	for _, node := range run.WorkflowSnapshot.Nodes {
+		nr := run.Nodes[node.ID]
+		if nr == nil || nr.Status != "failed" {
+			continue
+		}
+		detail := strings.TrimSpace(nr.Error)
+		if detail == "" {
+			detail = lang.Text("未记录具体错误", "no error details were recorded")
+		}
+		if nr.Attempt > 0 {
+			detail = fmt.Sprintf(lang.Text("第 %d 次：%s", "attempt %d: %s"), nr.Attempt, detail)
+		}
+		parts = append(parts, node.Name+"："+detail)
+	}
+	if len(parts) == 0 {
+		return lang.Text("未记录失败节点和具体错误", "no failed node or error details were recorded")
+	}
+	const maxDetail = 1600
+	detail := strings.Join(parts, "；")
+	if len([]rune(detail)) > maxDetail {
+		detail = string([]rune(detail)[:maxDetail]) + "…"
+	}
+	return detail
 }
 
 func (e *Engine) guardSOPCycle(parent domain.Run, childWorkflowID string) error {
