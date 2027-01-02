@@ -52,7 +52,7 @@ func ReportPrompt(run domain.Run, request domain.NotificationReportRequest) stri
 	for _, n := range run.WorkflowSnapshot.Nodes {
 		if nr := run.Nodes[n.ID]; nr != nil {
 			_, output, _ := domain.ParseNotificationResult(nr.Output)
-			nodes = append(nodes, node{n.Name, nr.Status, domain.NotificationText(output, nodeLimit), domain.NotificationText(nr.Error, 1000)})
+			nodes = append(nodes, node{n.Name, nr.Status, domain.NotificationText(output, nodeLimit), domain.NotificationText(nr.NotificationError(lang), 1000)})
 		}
 	}
 	for _, a := range run.Artifacts {
