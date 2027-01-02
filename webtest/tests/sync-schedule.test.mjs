@@ -635,16 +635,22 @@ test('project trigger config loads and updates the one saved configuration witho
   assert.equal(f.elements.id.value,'trigger-existing');
   assert.equal(f.elements.cron.value,'0 9 * * 1-5');
   assert.equal(f.elements.enabled.checked,false);
-  assert.equal(f.elements.name.closest('[data-schedule-kind]').hidden,true);
+  assert.equal(f.elements.name.value,'Saved trigger');
+  assert.equal(f.elements.name.closest('[hidden]'),null);
+  assert.equal(f.elements.name.required,true);
   assert.equal(f.elements.assistantPrompt.required,false);
   assert.equal(f.hidden,false);
   assert.equal(app.document.querySelector('#scheduleJobList [data-edit-schedule]'),null);
   assert.equal(app.document.querySelector('#scheduleJobList [data-delete-schedule]'),null);
+  f.elements.name.value='Renamed trigger';
   f.elements.maxDispatch.value='5';
   f.dispatchEvent(new app.window.Event('submit',{bubbles:true,cancelable:true}));
   await settle(4);
   const write=app.router.calls.find(c=>c.method==='PUT'&&c.path==='/api/schedule-jobs');
   assert.equal(write.body.id,'trigger-existing');
+  assert.equal(write.body.name,'Renamed trigger');
+  assert.equal(write.body.workflowId,'flow-1');
+  assert.equal(write.body.cron,'0 9 * * 1-5');
   assert.equal(write.body.maxDispatch,5);
   assert.equal(app.router.calls.filter(c=>c.method==='POST'&&c.path==='/api/schedule-jobs').length,0);
 });
@@ -669,7 +675,7 @@ test('first trigger save reuses its id on reopen while AI schedules retain indep
   await app.evaluate("openScheduleJobModal('assistant')");
   assert.equal(f.elements.id.value,'');
   assert.equal(f.elements.name.value,'');
-  assert.equal(f.elements.name.closest('[data-schedule-kind]').hidden,false);
+  assert.equal(f.elements.name.closest('[hidden]'),null);
 });
 
 test('save closes its own editor after success, retains input after failure and prevents duplicate submissions',async t=>{

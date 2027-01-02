@@ -557,7 +557,7 @@ function syncScheduleJobKind(){
   f.elements.workflowId.required=kind==='dispatch';
   f.elements.maxDispatch.disabled=kind==='assistant';
   f.elements.assistantPrompt.required=kind==='assistant'&&!f.elements.sharedTaskId?.value;
-  f.elements.name.required=kind==='assistant';
+  f.elements.name.required=true;
   const assistant=kind==='assistant';
   f.elements.timeoutMinutes.disabled=!assistant;
   $('#scheduleModalTitle').textContent=assistant?'AI 定时任务':'触发配置';

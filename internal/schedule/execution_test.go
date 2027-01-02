@@ -76,6 +76,44 @@ func TestExecutionsRecordEachRunWithTrace(t *testing.T) {
 	}
 }
 
+func TestExecutionKeepsJobNameAtRunTime(t *testing.T) {
+	st, err := repo.OpenTest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(st.Close)
+	job := domain.ScheduleJob{ID: "rename-job", Name: "需求自动派发（每15分钟）", ProjectID: "platform", WorkflowID: "wf", Enabled: true}
+	if err := st.PutScheduleJob(job); err != nil {
+		t.Fatal(err)
+	}
+	svc := New(st, tracker.NewService(), nil)
+	svc.SetRunDispatcher(func(domain.ScheduleJob, domain.Issue, string) (string, error) { return "", nil })
+
+	first, err := svc.RunNow(job.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	job.Name = "需求自动派发"
+	if err := st.PutScheduleJob(job); err != nil {
+		t.Fatal(err)
+	}
+	second, err := svc.RunJob(job.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	byTrace := map[string]string{}
+	for _, exec := range st.ScheduleJobExecutions(repo.ScheduleJobExecutionQuery{JobIDs: []string{job.ID}}) {
+		byTrace[exec.TraceID] = exec.JobName
+	}
+	if byTrace[first.LastTraceID] != "需求自动派发（每15分钟）" {
+		t.Fatalf("historical execution name = %q", byTrace[first.LastTraceID])
+	}
+	if byTrace[second.LastTraceID] != "需求自动派发" {
+		t.Fatalf("new execution name = %q", byTrace[second.LastTraceID])
+	}
+}
+
 func TestRecoverFailsExecutionsFromStoppedProcess(t *testing.T) {
 	st, err := repo.OpenTest()
 	if err != nil {
