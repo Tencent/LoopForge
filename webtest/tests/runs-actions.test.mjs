@@ -450,3 +450,34 @@ test('run activation waits for workspace restoration, deduplicates intent, and f
   assert.equal(app.document.querySelector('[data-run-activation-status]'), null);
   assert.equal(app.document.querySelector('[data-retry-node]').disabled, false);
 });
+
+test('run eval only offers to append non-empty text to a resolvable target', async (t) => {
+  const app = await loadApp();
+  t.after(app.close);
+  const rows = structuredClone(app.evaluate(`(() => {
+    const run = { workflowSnapshot: { nodes: [{ id: 'n1', agentId: 'ag1' }] } };
+    const rec = { facts: { editableCatalog: { agents: [{ id: 'ag1', name: 'Worker' }] } } };
+    const cases = [
+      {},
+      { text: '   \\n\\t' },
+      { set: { text: ' ', instructionsDelta: '\\t' } },
+      { set: { text: 5, instructionsDelta: false } },
+      { targetId: '', text: 'No target' },
+      { text: 'Always run tests' },
+      { targetId: '', nodeId: 'n1', set: { text: ' ', instructionsDelta: 'Check diff' } },
+      { action: 'append_instructions', set: { text: 'Check status' } }
+    ];
+    return cases.map((extra, index) => {
+      const item = { id: 'r' + index, target: 'agent', action: 'append_task_prompt', targetId: 'ag1', ...extra };
+      return runEvalRecHTML(run, rec, item, index);
+    });
+  })()`));
+
+  for (const html of rows.slice(0, 5)) {
+    assert.doesNotMatch(html, /data-apply-eval/);
+  }
+  for (const [index, text] of ['Always run tests', 'Check diff', 'Check status'].entries()) {
+    assert.match(rows[index + 5], new RegExp('data-apply-eval="r' + (index + 5) + '"'));
+    assert.ok(rows[index + 5].includes(text));
+  }
+});
