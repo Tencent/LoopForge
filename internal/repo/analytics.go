@@ -10,6 +10,7 @@ import (
 
 	"agentflow/internal/domain"
 	"agentflow/internal/gitwork"
+	"agentflow/internal/observability"
 	"gorm.io/gorm"
 )
 
@@ -814,16 +815,36 @@ func (r *AnalyticsRepo) accumulateToolSignals(out map[string]analyticsRunSignals
 		Succeeded int    `gorm:"column:succeeded"`
 		Failed    int    `gorm:"column:failed"`
 	}
-	successExpr := "CASE WHEN json_extract(payload, '$.tool.success') IS NOT NULL THEN json_extract(payload, '$.tool.success') ELSE (CASE WHEN lower(coalesce(json_extract(payload, '$.level'), '')) = 'error' THEN 0 ELSE 1 END) END"
-	filter := "json_extract(payload, '$.category') = ? AND json_extract(payload, '$.name') = ? AND json_extract(payload, '$.phase') = ?"
-	if r.isMySQL() {
-		successExpr = "CASE WHEN JSON_EXTRACT(payload, '$.tool.success') IS NOT NULL THEN JSON_EXTRACT(payload, '$.tool.success') ELSE (LOWER(COALESCE(JSON_UNQUOTE(JSON_EXTRACT(payload, '$.level')), '')) <> 'error') END"
-		filter = "JSON_UNQUOTE(JSON_EXTRACT(payload, '$.category')) = ? AND JSON_UNQUOTE(JSON_EXTRACT(payload, '$.name')) = ? AND JSON_UNQUOTE(JSON_EXTRACT(payload, '$.phase')) = ?"
+	// Narrow the indexed run batch before grouping. A finish without a call ID
+	// is an independent observation, even if the tool and timestamp match.
+	field := r.sqlPayloadJSONText
+	callID := func(path string) string {
+		value := field(path)
+		if r.isMySQL() {
+			// JSON_UNQUOTE would turn a JSON null into the literal ID "null".
+			value = "CASE WHEN JSON_TYPE(JSON_EXTRACT(payload, '$." + path + "')) = 'STRING' THEN " + value + " END"
+		}
+		return "NULLIF(TRIM(" + value + "), '')"
 	}
+	events := r.DB.Table("run_telemetry").
+		Select(strings.Join([]string{
+			"run_id", "seq", field("nodeId") + " AS node_id", field("context.attempt") + " AS attempt",
+			field("sessionId") + " AS session_id", field("source.adapter") + " AS source_adapter",
+			"COALESCE(" + callID("toolCallId") + ", " + callID("tool.callId") + ") AS call_id",
+			// SQLite extracts booleans as 1/0, MySQL as true/false.
+			"COALESCE(CAST(" + field("tool.success") + " AS CHAR) IN ('1','true'), LOWER(COALESCE(" + field("level") + ", '')) <> 'error') AS ok",
+		}, ", ")).
+		Where("run_id IN ? AND "+field("category")+" = ? AND "+field("name")+" = ? AND "+field("phase")+" = ?", batch, "tool", "tool.call", "finish")
+
+	// Prefer executor results, falling back to side channels only for calls
+	// without a primary result. A failure wins ties within either group.
+	side := []string{observability.AdapterHooks, observability.AdapterLegacyHooks, observability.AdapterOTEL, observability.AdapterLegacyOTEL}
+	calls := r.DB.Table("(?) AS finishes", events).
+		Select("run_id, COALESCE(MIN(CASE WHEN source_adapter IN ? THEN NULL ELSE ok END), MIN(ok)) AS succeeded", side).
+		Group("run_id, node_id, attempt, session_id, call_id, CASE WHEN call_id IS NULL THEN seq END")
 	var rows []toolRow
-	if err := r.DB.Table("run_telemetry").
-		Select("run_id, SUM("+successExpr+") AS succeeded, SUM(1-("+successExpr+")) AS failed").
-		Where("run_id IN ? AND "+filter, batch, "tool", "tool.call", "finish").
+	if err := r.DB.Table("(?) AS calls", calls).
+		Select("run_id, SUM(succeeded) AS succeeded, COUNT(*) - SUM(succeeded) AS failed").
 		Group("run_id").
 		Scan(&rows).Error; err != nil {
 		return
