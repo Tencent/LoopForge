@@ -224,8 +224,9 @@ func codeBuddyAuthFailure(user domain.User, text string) error {
 }
 
 // Claude Code adds tools CodeBuddy does not have. Task is its subagent tool,
-// so it stays available for project roles.
-const claudeAssistantDisallowedTools = "Bash,PowerShell,Monitor,Write,Edit,MultiEdit,NotebookEdit,WebFetch,WebSearch,KillShell,CronCreate,CronList,CronDelete,EnterWorktree,ExitWorktree,Workflow,ScheduleWakeup,DesignSync,RemoteTrigger,PushNotification"
+// so it stays available for project roles. Read, Glob, and Grep are disallowed
+// in non-workspace platform mode so the process cannot read outside its session root.
+const claudeAssistantDisallowedTools = "Bash,PowerShell,Monitor,Write,Edit,MultiEdit,NotebookEdit,Read,Glob,Grep,WebFetch,WebSearch,KillShell,CronCreate,CronList,CronDelete,EnterWorktree,ExitWorktree,Workflow,ScheduleWakeup,DesignSync,RemoteTrigger,PushNotification"
 
 // assistantClaudeSessionID maps a chat CLI session ID onto the UUID Claude
 // Code requires. The mapping is stable, so --resume finds the transcript.
