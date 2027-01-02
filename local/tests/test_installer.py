@@ -1,10 +1,12 @@
+import json
 import os
+import shutil
 import stat
 import subprocess
 import sys
 import tempfile
 import unittest
-from contextlib import redirect_stdout
+from contextlib import contextmanager, redirect_stdout
 from io import StringIO
 from pathlib import Path
 
@@ -343,6 +345,135 @@ class InstallerTests(unittest.TestCase):
             self.assertEqual(0, written)
             self.assertGreater(unchanged, 0)
             self.assertTrue(hook.stat().st_mode & stat.S_IXUSR)
+
+
+class AdapterRefreshTests(unittest.TestCase):
+    ADAPTERS = ("claude", "cursor")
+    SKILLS = ("devflow", "devflow-clarify-requirements")
+    INSTALLER = "devflow/scripts/install_adapter.py"
+    KEY_FILES = ("devflow/SKILL.md", INSTALLER, "devflow-clarify-requirements/SKILL.md")
+
+    @contextmanager
+    def workspace(self, adapter):
+        """Use a disposable copy of the skills as upstream; a red run can destroy it."""
+        with tempfile.TemporaryDirectory() as temporary:
+            upstream = Path(temporary) / "upstream"
+            shutil.copytree(ROOT / "skills", upstream)
+            project = Path(temporary) / "project"
+            project.mkdir()
+            yield upstream, project, project / f".{adapter}/skills"
+
+    def run_adapter(self, skills, adapter, project, *flags):
+        result = subprocess.run(
+            [
+                sys.executable, str(skills / self.INSTALLER),
+                "--adapter", adapter, "--project-root", ".", *flags,
+            ],
+            cwd=str(project), check=False, capture_output=True, text=True,
+        )
+        self.assertEqual(0, result.returncode, result.stderr)
+        return result.stdout.split()
+
+    def contents(self, skills):
+        found = {}
+        for relative in self.KEY_FILES:
+            try:
+                found[relative] = (skills / relative).read_text(encoding="utf-8")
+            except OSError as exc:
+                found[relative] = f"unreadable: {exc.strerror}"
+        return found
+
+    def ledger(self, skills):
+        path = skills.parent / ".devflow-managed-skills.json"
+        return json.loads(path.read_text(encoding="utf-8"))["skills"]
+
+    def write_ledger(self, skills, adapter, modes):
+        path = skills.parent / ".devflow-managed-skills.json"
+        payload = {"version": 1, "adapter": adapter, "skills": modes}
+        path.write_text(json.dumps(payload), encoding="utf-8")
+
+    def assert_reported(self, output, status):
+        for name in self.SKILLS:
+            self.assertIn(f"{name}={status}", output)
+
+    def assert_self_refresh_preserves(self, adapter, project, skills, *flags):
+        before = self.contents(skills)
+        links = {name: (skills / name).is_symlink() for name in self.SKILLS}
+        modes = self.ledger(skills)
+        output = self.run_adapter(skills, adapter, project, "--refresh-managed", *flags)
+        self.assertEqual(before, self.contents(skills))
+        self.assertEqual(links, {name: (skills / name).is_symlink() for name in self.SKILLS})
+        self.assert_reported(output, "preserved")
+        self.assertEqual(modes, self.ledger(skills))
+
+    def test_adapter_self_refresh_preserves_copied_skills(self):
+        for adapter in self.ADAPTERS:
+            with self.subTest(adapter=adapter), self.workspace(adapter) as paths:
+                upstream, project, skills = paths
+                self.run_adapter(upstream, adapter, project, "--copy-skills")
+                self.assert_self_refresh_preserves(adapter, project, skills)
+
+    def test_adapter_self_refresh_with_copy_skills_preserves_copied_skills(self):
+        for adapter in self.ADAPTERS:
+            with self.subTest(adapter=adapter), self.workspace(adapter) as paths:
+                upstream, project, skills = paths
+                self.run_adapter(upstream, adapter, project, "--copy-skills")
+                manifest = (skills / "manifest.json").read_bytes()
+                self.assert_self_refresh_preserves(adapter, project, skills, "--copy-skills")
+                self.assertEqual(manifest, (skills / "manifest.json").read_bytes())
+
+    def test_adapter_self_refresh_preserves_mixed_copied_and_linked_skills(self):
+        for adapter in self.ADAPTERS:
+            with self.subTest(adapter=adapter), self.workspace(adapter) as paths:
+                upstream, project, skills = paths
+                self.run_adapter(upstream, adapter, project, "--copy-skills")
+                linked = skills / "devflow-clarify-requirements"
+                shutil.rmtree(linked)
+                linked.symlink_to(upstream / linked.name, target_is_directory=True)
+                self.write_ledger(skills, adapter, {"devflow": "copied", linked.name: "linked"})
+                self.assert_self_refresh_preserves(adapter, project, skills)
+
+    def test_adapter_refresh_through_linked_skills_root_preserves_upstream(self):
+        for adapter in self.ADAPTERS:
+            with self.subTest(adapter=adapter), self.workspace(adapter) as paths:
+                upstream, project, skills = paths
+                skills.parent.mkdir()
+                skills.symlink_to(upstream, target_is_directory=True)
+                self.write_ledger(skills, adapter, {name: "linked" for name in self.SKILLS})
+                before = self.contents(upstream)
+                self.assert_self_refresh_preserves(adapter, project, skills)
+                self.assertEqual(before, self.contents(upstream))
+                self.assertTrue(skills.is_symlink())
+
+    def test_adapter_refresh_converts_linked_skills_to_copies(self):
+        for adapter in self.ADAPTERS:
+            with self.subTest(adapter=adapter), self.workspace(adapter) as paths:
+                upstream, project, skills = paths
+                self.run_adapter(upstream, adapter, project)
+                self.assertTrue(all((skills / name).is_symlink() for name in self.SKILLS))
+                before = self.contents(upstream)
+                output = self.run_adapter(
+                    upstream, adapter, project, "--copy-skills", "--refresh-managed"
+                )
+                self.assert_reported(output, "copied")
+                self.assertFalse(any((skills / name).is_symlink() for name in self.SKILLS))
+                self.assertEqual(before, self.contents(skills))
+                self.assertEqual(before, self.contents(upstream))
+                self.assertEqual({name: "copied" for name in self.SKILLS}, self.ledger(skills))
+
+    def test_adapter_refresh_updates_copied_skills_from_upstream(self):
+        for adapter in self.ADAPTERS:
+            with self.subTest(adapter=adapter), self.workspace(adapter) as paths:
+                upstream, project, skills = paths
+                self.run_adapter(upstream, adapter, project, "--copy-skills")
+                for name in self.SKILLS:
+                    with (upstream / name / "SKILL.md").open("a", encoding="utf-8") as stream:
+                        stream.write("\nupstream update\n")
+                output = self.run_adapter(
+                    upstream, adapter, project, "--copy-skills", "--refresh-managed"
+                )
+                self.assert_reported(output, "copied")
+                self.assertEqual(self.contents(upstream), self.contents(skills))
 
 
 if __name__ == "__main__":
