@@ -2,6 +2,7 @@ package domain
 
 import (
 	"fmt"
+	"regexp"
 	"strings"
 )
 
@@ -22,6 +23,12 @@ func gateMode(gate VerificationGate) string {
 	return mode
 }
 
+// gitCmdRe matches "git" (or "git.exe") at a word boundary, plus ".git/"
+// references. Using \b avoids false positives from words that contain "git"
+// as a substring (e.g. "legit") and catches forms the old substring checks
+// missed: bare "git", trailing "git", "/usr/bin/git", and "git.exe".
+var gitCmdRe = regexp.MustCompile(`\bgit(?:\.exe)?\b|\.git/`)
+
 // CommandNeedsRepository reports whether a gate command inspects or mutates a
 // git checkout and therefore belongs in executionScope=repositories.
 func CommandNeedsRepository(command string) bool {
@@ -32,7 +39,7 @@ func CommandNeedsRepository(command string) bool {
 	if cmd == "" {
 		return false
 	}
-	return strings.Contains(cmd, "git ") || strings.Contains(cmd, "git\t") || strings.Contains(cmd, ".git/") || strings.Contains(cmd, "$(git")
+	return gitCmdRe.MatchString(cmd)
 }
 
 func rewriteRepositoryWorkspaceRefs(command string) string {
