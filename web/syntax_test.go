@@ -88,6 +88,8 @@ const isScriptWorkflowNode = node => node?.type==='script'||node?.type==='comman
 const cachedRun = () => null;
 let projectWritable = true;
 const issueProjectWritable = () => projectWritable;
+eval(code.slice(code.indexOf('function turnsExhausted('), code.indexOf('function waitingFieldHTML(')));
+eval(code.slice(code.indexOf('function runRecoveryKind('), code.indexOf('function runRecoveryGuidance(')));
 eval(code.slice(code.indexOf('function normalizeRunStatus('), code.indexOf('function runStatus(')));
 eval(code.slice(code.indexOf('function canRerunFromNode('), code.indexOf('function afRerunFromNode(')));
 eval(code.slice(code.indexOf('function issueActionButtons('), code.indexOf('function setIssueRunFilter(')));
@@ -108,6 +110,8 @@ assert.deepEqual(runNodeChoices(chained).map(n=>n.id),['first']);
 assert.equal(canRerunFromHere(chained,'first'),true);
 assert.equal(canRerunFromHere(chained,'second'),false);
 assert.deepEqual(runNodeChoices({...chained,status:'waiting',nodes:{first:{status:'waiting_approval'},second:{status:'pending'}}}).map(n=>n.id),['first']);
+const question={status:'waiting_approval',activity:'等待人工确认',gateResult:{decision:'human',actionRequired:'请选择交付方式'}};
+assert.deepEqual(runNodeChoices({...chained,status:'waiting',nodes:{first:question,second:{status:'pending'}}}),[]);
 assert.equal(canRerunFromHere({...chained,status:'waiting',nodes:{first:{status:'waiting_approval'},second:{status:'pending'}}},'second'),false);
 assert.deepEqual(runNodeChoices({...chained,nodes:{first:{status:'succeeded'},second:{status:'failed'}}}).map(n=>n.id),['first','second']);
 assert.equal(canRerunFromHere({...chained,nodes:{first:{status:'succeeded'},second:{status:'failed'}}},'second'),true);
@@ -2470,10 +2474,12 @@ const nr = {status:'waiting_approval', activity:'等待人工确认', gateResult
 }};
 const html = humanDecisionPanelHTML('run-1','summary',nr,node,[node]);
 assert.match(html, /approval-question/);
-assert.match(html, /需要你确认/);
-assert.match(html, /你的答复（可选）/);
+assert.match(html, /需要你回答/);
+assert.match(html, /你的答复（必填）/);
+assert.match(html, /data-submit-answer/);
+assert.doesNotMatch(html, /data-approve/);
 assert.match(html, /<details class="approval-evidence">/);
-assert.ok(html.indexOf('data-approve') < html.indexOf('class="approval-evidence"'), 'questions and actions precede collapsed evidence');
+assert.ok(html.indexOf('data-submit-answer') < html.indexOf('class="approval-evidence"'), 'questions and actions precede collapsed evidence');
 assert.match(html, /请打开流水线 &lt;build&gt; 判断失败原因/);
 assert.match(html, /Agent 判断依据/);
 assert.match(html, /合流检查 block=true/);
@@ -2485,12 +2491,21 @@ assert.ok(html.indexOf('MR 559 未合并') < html.indexOf('class="approval-evide
 assert.ok(html.indexOf('合流检查失败') < html.indexOf('class="approval-evidence"'));
 assert.match(html, /合流检查失败/);
 assert.match(html, /build 241981168/);
-assert.match(html, /确认通过，继续下游/);
+assert.match(html, /提交答案并继续/);
 const callout = approvalCalloutHTML(node, nr, [node]);
-assert.match(callout, /需要你确认/);
+assert.match(callout, /需要你回答/);
+assert.match(callout, /data-submit-answer/);
+assert.doesNotMatch(callout, /data-approve/);
 assert.match(callout, /请打开流水线 &lt;build&gt; 判断失败原因/);
 assert.match(callout, /等待人工确认/);
+const routed = humanDecisionPanelHTML('run-1','summary',{...nr,gateResult:{...nr.gateResult,route:['review']}},node,[node]);
+assert.match(routed, /需要你确认/);
+assert.match(routed, /你的答复（可选）/);
+assert.match(routed, /确认通过，继续下游/);
+assert.doesNotMatch(routed, /data-submit-answer/);
 const bare = humanDecisionPanelHTML('run-1','summary',{status:'waiting_approval'},node,[node]);
+assert.match(bare, /确认通过，继续下游/);
+assert.doesNotMatch(bare, /data-submit-answer/);
 assert.doesNotMatch(bare, /class="approval-evidence"/);
 assert.match(bare, /请核对交付物和依据，再决定下一步。/);
 // Decision controls follow the server's run write guard (projectMemberWrites).
@@ -2515,11 +2530,11 @@ for (const [label, run] of [
   ['requirement project fallback', runIn('', 'iss-team')],
 ]) {
   assert.equal(canDecideRun(run), true, label);
-  assert.match(decide(run), /确认通过，继续下游/, label);
+  assert.match(decide(run), /提交答案并继续/, label);
 }
 assert.equal(canDecideRun(runIn('watch')), false);
 assert.match(decide(runIn('watch')), /你是该项目的只读成员/);
-assert.doesNotMatch(decide(runIn('watch')), /确认通过/);
+assert.doesNotMatch(decide(runIn('watch')), /data-submit-answer|确认通过/);
 assert.equal(canDecideRun(runIn('', 'iss-watch')), false, 'requirement project fallback applies to viewers');
 assert.equal(canDecideRun(runIn('other')), false);
 assert.match(decide(runIn('other')), /你不是该项目的成员/);

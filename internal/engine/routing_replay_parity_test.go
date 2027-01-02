@@ -40,6 +40,9 @@ func TestRoutingReplayFrontendParity(t *testing.T) {
 const fs = require('node:fs');
 const cases = JSON.parse(fs.readFileSync('testdata/routing_replay_cases.json', 'utf8'));
 const code = fs.readFileSync('../../web/app/issues.js', 'utf8');
+const approvals = fs.readFileSync('../../web/app/approvals.js', 'utf8');
+eval(approvals.slice(approvals.indexOf('function turnsExhausted('), approvals.indexOf('function waitingFieldHTML(')));
+eval(approvals.slice(approvals.indexOf('function runRecoveryKind('), approvals.indexOf('function runRecoveryGuidance(')));
 const state = {data:{workflows:[]}};
 const start = code.indexOf('function runNodeChoices(');
 const end = code.indexOf('function runNodeAllowsContext(');

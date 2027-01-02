@@ -2,7 +2,68 @@
 function waitingNodeId(run){return run.status==='queued'?undefined:Object.keys(run.nodes||{}).find(id=>run.nodes[id]?.status==='waiting_approval')}
 function turnsExhausted(nr){
   if(nr?.recoveryState)return nr.recoveryState==='retry_decision_required';
+  if(nr?.gateResult?.decision==='human'&&['等待人工确认','Waiting for human confirmation'].includes(nr.activity))return false;
   return /max turns|轮次用尽|是否重试/i.test(`${nr?.error||''} ${nr?.activity||''}`);
+}
+// Match a question, not a manual gate, an approval of a submitted route or
+// a recovery state carrying a stale result from an earlier attempt.
+function needsNodeAnswer(nr,node){
+  const gate=nr?.gateResult;
+  return node?.type==='agent'&&nr?.status==='waiting_approval'&&gate?.decision==='human'&&
+    (!nr.activity||['等待人工确认','Waiting for human confirmation'].includes(nr.activity))&&
+    !!String(gate.actionRequired||'').trim()&&!gate.route?.length&&!nr.routeDecision&&!turnsExhausted(nr)&&!runRecoveryKind(nr);
+}
+let answerGroupSequence=0;
+function waitingFieldHTML(nr,node){
+  if(isScriptWorkflowNode(node))return '';
+  if(!needsNodeAnswer(nr,node))return humanContextFieldHTML(nr?.gateResult?.actionRequired||nr?.gateResult?.findings?.length||node?.taskPrompt);
+  const options=nr.gateResult.answerOptions||[],name='node-answer-'+(++answerGroupSequence);
+  const choices=options.length?`<fieldset class="node-answer-options"><legend data-i18n-data>${lfT('请选择一项（必填）','Choose one (required)')}</legend>
+    ${options.map(label=>`<label><input type="radio" data-answer-option name="${name}" value="${escapeHTML(label)}" required><span data-i18n-data>${escapeHTML(label)}</span></label>`).join('')}
+  </fieldset>`:'';
+  const label=options.length?lfT('补充说明（可选）','Additional details (optional)'):lfT('你的答复（必填）','Your answer (required)');
+  const placeholder=options.length?lfT('如有其他要求，请在这里补充','Add any other requirements here'):lfT('请回答上面的问题','Answer the question above');
+  return `${choices}<label class="human-context-field"><span class="human-context-label" data-i18n-data>${label}</span><textarea data-human-context ${options.length?'':'required'} rows="${options.length?2:3}" data-i18n-data-attrs="placeholder" placeholder="${placeholder}"></textarea></label>`;
+}
+function readNodeAnswer(root){
+  const note=root.querySelector('[data-human-context]').value.trim();
+  if(!root.querySelector('[data-answer-option]'))return note;
+  const choice=root.querySelector('[data-answer-option]:checked')?.value;
+  return choice?[choice,note].filter(Boolean).join('\n'):'';
+}
+function restoreAnswerChoice(root,value){
+  if(!value)return;
+  const option=Array.from(root.querySelectorAll('[data-answer-option]')).find(input=>input.value===value);
+  if(option)option.checked=true;
+}
+function nodeAnswerKey(button){
+  const {retryNode,node,attempt,reworks}=button.dataset;
+  return JSON.stringify([retryNode,node,attempt,reworks]);
+}
+function captureNodeAnswers(host){
+  const answers=new Map();
+  for(const button of host.querySelectorAll('[data-submit-answer]')){
+    const panel=button.closest('[data-human-context-root]');
+    answers.set(nodeAnswerKey(button),{note:panel.querySelector('[data-human-context]').value,choice:panel.querySelector('[data-answer-option]:checked')?.value});
+  }
+  return answers;
+}
+function restoreNodeAnswers(host,answers){
+  for(const button of host.querySelectorAll('[data-submit-answer]')){
+    const draft=answers.get(nodeAnswerKey(button));
+    if(!draft)continue;
+    const panel=button.closest('[data-human-context-root]');
+    panel.querySelector('[data-human-context]').value=draft.note;
+    restoreAnswerChoice(panel,draft.choice);
+  }
+}
+function bindNodeAnswers(host){
+  host.querySelectorAll('[data-submit-answer]').forEach(button=>{
+    const root=button.closest('[data-human-context-root]');
+    const update=()=>{button.disabled=!!button.dataset.activationDisabled||button.hasAttribute('aria-busy')||!readNodeAnswer(root)};
+    root.querySelectorAll('[data-answer-option],[data-human-context]').forEach(input=>input.oninput=input.onchange=update);
+    update();
+  });
 }
 function humanContextFieldHTML(question=false){
   const label=question?lfT('你的答复（可选）','Your answer (optional)'):lfT('给后续步骤的说明（可选）','Notes for the next steps (optional)');
@@ -26,8 +87,9 @@ function reworkTarget(node,nodes,workflow){
 }
 function queuedRunActionBlocked(runId){if(cachedRun(runId)?.status!=='queued')return false;toast(lfT('运行正在排队，请先取消排队','This run is queued — cancel the queue first'),'err');return true}
 function waitingActionButtons(runId,nodeId,nr,node,nodes,run=cachedRun(runId),small=true){
-  if(!runAcceptsApproval(run)||nr?.status!=='waiting_approval'||runRecoveryKind(nr))return '';
+  if(!runAcceptsApproval(run)||run?.approvalDetailMissing||nr?.status!=='waiting_approval'||runRecoveryKind(nr))return '';
   const size=small?' small':'';
+  if(needsNodeAnswer(nr,node))return `<button type="button" class="button primary${size}" disabled data-submit-answer data-retry-node="${escapeHTML(runId)}" data-node="${escapeHTML(nodeId)}" data-attempt="${Number(nr.attempt)||0}" data-reworks="${Number(nr.reworkCount)||0}" data-i18n-data>${lfT('提交答案并继续','Submit answer and continue')}</button>`;
   if(turnsExhausted(nr))return `<button class="button primary${size}" data-retry-node="${escapeHTML(runId)}" data-node="${escapeHTML(nodeId)}">重试本节点</button><button class="button danger-outline${size}" data-decline-retry="${escapeHTML(runId)}" data-node="${escapeHTML(nodeId)}">不重试</button>`;
   const target=reworkTarget(node,nodes,run?.workflowSnapshot);
   const rework=target?`<button class="button ghost${size}" data-reject="${escapeHTML(runId)}" data-node="${escapeHTML(nodeId)}" data-target="${escapeHTML(target.id)}" data-target-name="${escapeHTML(target.name)}" data-i18n-data>${lfT('退回上游「'+escapeHTML(target.name)+'」并重跑后续','Send back to “'+escapeHTML(target.name)+'” and rerun downstream')}</button>`:'';
@@ -188,7 +250,7 @@ function approvalQuestionHTML(nr,run,node,nodeId=node?.id){
   const items=(gate?.findings||[]).map(f=>String(f.title||'').trim()).filter(Boolean);
   const why=!question&&!summary&&!items.length&&node?.type==='approval'?approvalWaitReason(run,node.id):approvalFailureReason(nr,node);
   return `<div class="approval-question">
-    ${question?`<b data-i18n-data>${lfT('需要你确认','Your decision is needed')}</b><p data-i18n-data>${escapeHTML(question)}</p>`:''}
+    ${question?`<b data-i18n-data>${needsNodeAnswer(nr,node)?lfT('需要你回答','Your answer is needed'):lfT('需要你确认','Your decision is needed')}</b><p data-i18n-data>${escapeHTML(question)}</p>`:''}
     ${summary&&summary!==question?`<div class="approval-summary"><b data-i18n-data>${lfT('结果摘要','Result summary')}</b><p data-i18n-data>${escapeHTML(summary)}</p></div>`:''}
     ${items.length?`<div><b data-i18n-data>${lfT('待答事项','Items to answer')}</b><ul class="callout-findings" data-i18n-data>${items.map(item=>`<li>${escapeHTML(item)}</li>`).join('')}</ul></div>`:''}
     ${why?`<div class="callout-section"><strong class="callout-label" data-i18n-data>${lfT('为什么需要人工确认','Why approval is needed')}</strong><p class="callout-text" data-i18n-data>${escapeHTML(why)}</p></div>`:''}
@@ -198,6 +260,7 @@ function approvalQuestionHTML(nr,run,node,nodeId=node?.id){
   </div>`;
 }
 function approvalActionScopeHTML(nr,node){
+  if(needsNodeAnswer(nr,node))return `<p class="approval-action-scope" role="status" data-i18n-data>${lfT('AI 将根据你的答复继续处理当前节点。','The agent will continue this step using your answer.')}</p>`;
   const note=turnsExhausted(nr)
     ? lfT('重试会重新执行此步骤。选择不重试会将其标记为失败。','Retry runs this step again. Declining marks it as failed.')
     : isScriptWorkflowNode(node)
@@ -427,7 +490,7 @@ function bindApprovalReminders(){
 function humanDecisionPanelHTML(runId,nodeId,nr,node,nodes,run=cachedRun(runId)){
   if(run?.status==='queued')return '';
   if(run&&!run.pauseRequested&&runRecoveryKind(nr))return failedNodeRecoveryCalloutHTML(runId,node||{id:nodeId},nr,{run});
-  const field=isScriptWorkflowNode(node)?'':humanContextFieldHTML(nr?.gateResult?.actionRequired||nr?.gateResult?.findings?.length||node?.taskPrompt);
+  const field=waitingFieldHTML(nr,node);
   const buttons=waitingActionButtons(runId,nodeId,nr,node,nodes,run);
   const actions=!nodeDecisionBlock(run,nodeId)?(buttons?`${field}<div class="ap-buttons">${buttons}</div>${approvalActionScopeHTML(nr,node)}`:''):runReadOnlyHTML(run,nodeId);
   return `<div class="human-decision" data-human-context-root>${approvalQuestionHTML(nr,run,node,nodeId)}${approvalReviewLinksHTML(run,node)}${actions}${humanGateSectionsHTML(nr,node)}</div>`;
@@ -665,7 +728,7 @@ function pausedRunPanelHTML(run,{advanced=false}={}){
 function approvalCalloutHTML(node,nr,nodes,run=state.activeRun){
   nodes=nodes||state.activeRun?.workflowSnapshot?.nodes||[];
   if(run&&!run.pauseRequested&&runRecoveryKind(nr))return failedNodeRecoveryCalloutHTML(run.id,node,nr,{run});
-  const field=isScriptWorkflowNode(node)?'':humanContextFieldHTML(nr?.gateResult?.actionRequired||nr?.gateResult?.findings?.length||node?.taskPrompt);
+  const field=waitingFieldHTML(nr,node);
   const nodeTitle=escapeHTML(node?.name||node?.id||'当前节点');
   const gate=nr?.gateResult;
   const buttons=waitingActionButtons(run?.id||'',node?.id||'',nr,node,nodes,run,false);
@@ -674,10 +737,46 @@ function approvalCalloutHTML(node,nr,nodes,run=state.activeRun){
   const approvalKey=JSON.stringify([node?.id,nr?.attempt||0,nr?.reworkCount||0,gate?.decision||'']);
   return `<div class="approval-callout human" data-human-context-root data-run-approval="${escapeHTML(approvalKey)}"><div class="callout-head"><div class="callout-title-row"><span class="callout-badge human">待确认</span><b class="callout-title">${title}</b><span class="callout-node-name">${lfT('步骤：','Step: ')}<b data-i18n-data>${nodeTitle}</b></span></div></div>${approvalQuestionHTML(nr,run,node,node?.id)}${approvalReviewLinksHTML(run,node)}${actions}${humanGateSectionsHTML(nr,node)}</div>`;
 }
+async function submitNodeAnswer(runId,nodeId,button){
+  if(button.disabled)return;
+  const root=button.closest('[data-human-context-root]'),context=readNodeAnswer(root);
+  if(!context)return;
+  if(new Blob([context]).size>8000)return toast(lfT('答案超过 8000 字节，请精简后重新提交。','Answer exceeds 8000 bytes. Shorten it and try again.'),'err');
+  const expected={status:'waiting_approval',attempt:Number(button.dataset.attempt),reworkCount:Number(button.dataset.reworks)};
+  const status=root.querySelector('[role="status"].approval-action-scope');
+  const controls=root.querySelectorAll('[data-human-context],[data-answer-option]');
+  button.disabled=true;
+  button.setAttribute('aria-busy','true');
+  controls.forEach(input=>input.disabled=true);
+  status.textContent=lfT('正在提交答案…','Submitting answer…');
+  let accepted=false;
+  try{
+    const receipt=await requestRunActivation(runId,'retry',{nodeId,context,expected,reason:lfT('回答节点问题','Answer the step question')});
+    if(receipt?.ok!==true)throw new Error(lfT('无法确认提交结果，请刷新运行状态。','Submission not confirmed. Refresh the run status.'));
+    accepted=true;
+    status.textContent=lfT('答案已提交，正在更新状态…','Answer submitted. Updating status…');
+    const run=await syncRunControlState(runId);
+    const message=run.status==='queued'?lfT('答案已提交，正在排队。','Answer submitted. Waiting in the queue.'):
+      run.status==='running'?lfT('AI 正在处理你的答复。','The agent is processing your answer.'):lfT('答案已提交。','Answer submitted.');
+    status.textContent=message;
+    toast(message,'ok');
+    void renderApprovals(true);
+    if(state.drawerOpen&&state.issueDetailData?.run?.id===runId)openIssueDetail(state.issueDetailData.issue.id,'sop');
+  }catch(err){
+    status.textContent=accepted?lfT('答案已提交，请刷新查看运行状态。','Answer submitted. Refresh the run for its status.'):err.message;
+    toast(status.textContent,'err');
+    if(!accepted){
+      button.removeAttribute('aria-busy');
+      controls.forEach(input=>input.disabled=false);
+      button.disabled=!readNodeAnswer(root);
+    }
+  }
+}
 async function retryWaitingNode(runId,nodeId,fromEl){
   if(queuedRunActionBlocked(runId))return;
   const issue=(state.data.issues||[]).find(i=>i.id===issueIdForRun(runId))||state.issueDetailData?.issue;
   const blocked=issueExecutionBlocked(issue);if(blocked)return toast(blocked,'err');
+  if(fromEl?.hasAttribute('data-submit-answer'))return submitNodeAnswer(runId,nodeId,fromEl);
   const nr=cachedRun(runId)?.nodes?.[nodeId];
   const reason=turnsExhausted(nr)?'对话轮次用尽后人工确认重试':(nr?.status==='failed'||runRecoveryKind(nr)?'恢复执行，重试当前节点':'人工确认重试本节点');
   const context=readHumanContext(fromEl);
@@ -750,6 +849,7 @@ async function refreshRunSOP(runId){
 }
 function bindWaitingActions(root){
   if(!root)return;
+  bindNodeAnswers(root);
   bindReviewArtifactActions(root);
   root.querySelectorAll('[data-approve]').forEach(b=>b.onclick=()=>approveRun(b.dataset.approve,b.dataset.node,b));
   root.querySelectorAll('[data-reject]').forEach(b=>b.onclick=()=>rejectRun(b.dataset.reject,b.dataset.node,b));
@@ -815,9 +915,9 @@ function approvalNodeDef(r){
   return (r?.workflowSnapshot?.nodes||[]).find(n=>n.id===nodeId)||null;
 }
 function approvalSelectable(r){
-  if(!r||r.status!=='waiting'||!runAcceptsApproval(r))return false;
+  if(!r||r.approvalDetailMissing||r.status!=='waiting'||!runAcceptsApproval(r))return false;
   const nodeId=waitingNodeId(r),nr=r.nodes?.[nodeId];
-  if(nodeDecisionBlock(r,nodeId))return false;
+  if(nodeDecisionBlock(r,nodeId)||needsNodeAnswer(nr,approvalNodeDef(r)))return false;
   return !!nodeId&&nr?.status==='waiting_approval'&&!turnsExhausted(nr)&&!runRecoveryKind(nr);
 }
 function approvalSelectedRuns(items){
@@ -1015,7 +1115,7 @@ async function renderApprovals(background=false){
   if(!background){try{const ticket=issueSnapshotTicket(),[runs,tasks,issues]=await Promise.all([api('/api/runs'),api('/api/tasks'),api('/api/issues')]);applyIssueSnapshot(ticket,{runs,tasks,issues})}catch(e){toast(e.message,'err')}}
   const rows=(await Promise.all(approvalWaitingRuns().map(async summary=>{
     const cached=cachedRun(summary.id);
-    if(cached?.workflowSnapshot?.id && (cached.artifacts?.length||0)===(summary.artifactCount||0) &&
+    if(cached?.workflowSnapshot?.id && (cached===summary||approvalNodeDef(cached)?.type!=='agent') && (cached.artifacts?.length||0)===(summary.artifactCount||0) &&
       (!summary.artifactCount || cached.updatedAt===summary.updatedAt)){
       return {...cached,...summary,workflowSnapshot:cached.workflowSnapshot,artifacts:cached.artifacts};
     }
@@ -1027,7 +1127,7 @@ async function renderApprovals(background=false){
         return full;
       }
     }catch(e){}
-    return summary;
+    return approvalNodeDef(summary)?summary:{...summary,approvalDetailMissing:true};
   }))).filter(r=>r.status==='waiting');
   const groups=approvalGroups(rows),items=groups.flatMap(group=>group.current);
   $('#approvalLiveState').classList.toggle('active',items.length>0);
@@ -1044,6 +1144,7 @@ async function renderApprovals(background=false){
   host.querySelectorAll('[data-ap-note-key]').forEach(card=>{
     const field=card.querySelector('[data-human-context]');
     if(field)drafts.set(card.dataset.apNoteKey,{
+      choice:card.querySelector('[data-answer-option]:checked')?.value,
       value:field.value,focused:document.activeElement===field,
       start:field.selectionStart,end:field.selectionEnd,direction:field.selectionDirection
     });
@@ -1054,6 +1155,7 @@ async function renderApprovals(background=false){
     const field=card.querySelector('[data-human-context]');
     if(!draft||!field)return;
     field.value=draft.value;
+    restoreAnswerChoice(card,draft.choice);
     if(draft.focused){
       field.focus({preventScroll:true});
       field.setSelectionRange(draft.start,draft.end,draft.direction);

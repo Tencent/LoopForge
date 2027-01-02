@@ -10,6 +10,8 @@ import (
 	"sort"
 	"strings"
 	"unicode/utf8"
+
+	"agentflow/internal/domain"
 )
 
 const Version = "1.0.0"
@@ -40,6 +42,7 @@ type gateResult struct {
 	Decision       string          `json:"decision"`
 	Reason         string          `json:"reason"`
 	ActionRequired string          `json:"actionRequired"`
+	AnswerOptions  []string        `json:"answerOptions,omitempty"`
 	Summary        string          `json:"summary"`
 	Findings       []finding       `json:"findings"`
 	Route          json.RawMessage `json:"route,omitempty"`
@@ -53,8 +56,13 @@ var inputSchema = map[string]any{
 		"decision":       map[string]any{"type": "string", "enum": []string{"pass", "rework", "fail", "human"}},
 		"reason":         map[string]any{"type": "string", "minLength": 1, "maxLength": maxTextLen},
 		"actionRequired": map[string]any{"type": "string", "maxLength": maxTextLen},
-		"summary":        map[string]any{"type": "string", "maxLength": maxTextLen},
-		"route":          map[string]any{"oneOf": []any{map[string]any{"type": "string", "minLength": 1, "maxLength": maxRouteLabelLen}, map[string]any{"type": "array", "maxItems": maxRouteLabels, "items": map[string]any{"type": "string", "minLength": 1, "maxLength": maxRouteLabelLen}}}},
+		"answerOptions": map[string]any{
+			"type": "array", "minItems": 2, "maxItems": domain.MaxAnswerOptions, "uniqueItems": true,
+			"items":       map[string]any{"type": "string", "minLength": 1, "maxLength": domain.MaxAnswerLabelLen},
+			"description": "Optional, for human questions without a route. Offer mutually exclusive, self-contained answers in display order. The person picks one and may add a note. Keep actionRequired understandable to text-only clients.",
+		},
+		"summary": map[string]any{"type": "string", "maxLength": maxTextLen},
+		"route":   map[string]any{"oneOf": []any{map[string]any{"type": "string", "minLength": 1, "maxLength": maxRouteLabelLen}, map[string]any{"type": "array", "maxItems": maxRouteLabels, "items": map[string]any{"type": "string", "minLength": 1, "maxLength": maxRouteLabelLen}}}},
 		"findings": map[string]any{
 			"type": "array", "maxItems": maxFindings,
 			"items": map[string]any{
@@ -173,7 +181,7 @@ func decodeResult(raw json.RawMessage) (gateResult, string) {
 	if len(raw) == 0 || json.Unmarshal(raw, &fields) != nil || fields == nil {
 		return gateResult{}, "arguments must be an object"
 	}
-	allowed := map[string]bool{"decision": true, "reason": true, "actionRequired": true, "summary": true, "findings": true, "route": true}
+	allowed := map[string]bool{"decision": true, "reason": true, "actionRequired": true, "answerOptions": true, "summary": true, "findings": true, "route": true}
 	var unknown []string
 	for key := range fields {
 		if !allowed[key] {
@@ -202,6 +210,9 @@ func decodeResult(raw json.RawMessage) (gateResult, string) {
 	if err := json.Unmarshal(raw, &result); err != nil {
 		return gateResult{}, "arguments must match the submit_gate_result schema"
 	}
+	if _, present := fields["answerOptions"]; present && result.AnswerOptions == nil {
+		return gateResult{}, "answerOptions must be an array"
+	}
 	if problem := normalizeResult(&result); problem != "" {
 		return gateResult{}, problem
 	}
@@ -209,6 +220,9 @@ func decodeResult(raw json.RawMessage) (gateResult, string) {
 }
 
 func normalizeResult(result *gateResult) string {
+	if err := domain.NormalizeAnswerOptions(result.AnswerOptions, result.Decision, len(result.Route) > 0); err != nil {
+		return err.Error()
+	}
 	if len(result.Route) > 0 {
 		var labels []string
 		var label string

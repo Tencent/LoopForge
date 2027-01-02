@@ -59,6 +59,8 @@ func TestAgentGateRequiresFreshValidStableFile(t *testing.T) {
 		}
 		write(`{"decision":"human","reason":"incomplete"}`)
 		expectRunning(time.Second)
+		write(`{"decision":"human","reason":"ask","actionRequired":"Choose","answerOptions":["A"," A "]}`)
+		expectRunning(time.Second)
 		write(valid)
 		expectRunning(150 * time.Millisecond)
 		write("{")

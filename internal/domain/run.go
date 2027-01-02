@@ -165,6 +165,7 @@ type NodeRun struct {
 	Status          string          `json:"status"`
 	Attempt         int             `json:"attempt"`
 	ReworkCount     int             `json:"reworkCount"`
+	AnswerCount     int             `json:"answerCount,omitempty"`
 	SandboxID       string          `json:"sandboxId,omitempty"`
 	Output          string          `json:"output,omitempty"`
 	OutputTail      string          `json:"outputTail,omitempty"`
@@ -214,7 +215,12 @@ func (n *NodeRun) Question() string {
 	if n.Activity != "等待人工确认" && n.Activity != "Waiting for human confirmation" {
 		return ""
 	}
-	return strings.TrimSpace(n.GateResult.ActionRequired)
+	question := strings.TrimSpace(n.GateResult.ActionRequired)
+	if question != "" && len(n.GateResult.AnswerOptions) > 0 {
+		// Text-only clients must see the same choices as form clients.
+		return question + "\n- " + strings.Join(n.GateResult.AnswerOptions, "\n- ")
+	}
+	return question
 }
 
 // GateResult is the structured terminal decision submitted by an Agent through
@@ -223,6 +229,7 @@ type GateResult struct {
 	Decision       string        `json:"decision"` // pass, rework, fail, human
 	Reason         string        `json:"reason"`
 	ActionRequired string        `json:"actionRequired,omitempty"`
+	AnswerOptions  []string      `json:"answerOptions,omitempty"`
 	Summary        string        `json:"summary,omitempty"`
 	Findings       []GateFinding `json:"findings,omitempty"`
 	Route          RouteValues   `json:"route,omitempty"`
@@ -232,8 +239,19 @@ type GateResult struct {
 // monitor and the engine that applies it to a node.
 func ParseGateResult(raw []byte) (*GateResult, error) {
 	var result GateResult
-	if err := json.Unmarshal(raw, &result); err != nil {
+	// Preserve the difference between an omitted field and explicit null,
+	// matching the MCP schema even for directly written result files.
+	wire := struct {
+		*GateResult
+		AnswerOptions json.RawMessage `json:"answerOptions"`
+	}{GateResult: &result}
+	if err := json.Unmarshal(raw, &wire); err != nil {
 		return nil, fmt.Errorf("submit_gate_result payload is invalid: %w", err)
+	}
+	if wire.AnswerOptions != nil {
+		if err := json.Unmarshal(wire.AnswerOptions, &result.AnswerOptions); err != nil || result.AnswerOptions == nil {
+			return nil, fmt.Errorf("answerOptions must be an array of strings")
+		}
 	}
 	result.Decision = strings.ToLower(strings.TrimSpace(result.Decision))
 	result.Reason = strings.TrimSpace(result.Reason)
@@ -249,6 +267,9 @@ func ParseGateResult(raw []byte) (*GateResult, error) {
 	}
 	if result.Decision == "human" && result.ActionRequired == "" {
 		return nil, fmt.Errorf("submit_gate_result actionRequired is required for human decisions")
+	}
+	if err := NormalizeAnswerOptions(result.AnswerOptions, result.Decision, result.Route != nil); err != nil {
+		return nil, err
 	}
 	if len(result.Route) > 0 && result.Decision != "pass" && result.Decision != "human" {
 		return nil, fmt.Errorf("submit_gate_result route is only valid with pass or human decisions")

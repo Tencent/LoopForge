@@ -1604,7 +1604,7 @@ function runNodeChoices(r){
     return true;
   };
   for(const n of defs){
-    if(!r.nodes?.[n.id]||!upstreamReady(n.id))continue;
+    if(!r.nodes?.[n.id]||needsNodeAnswer(r.nodes[n.id],n)||!upstreamReady(n.id))continue;
     seen.add(n.id);
     out.push({id:n.id,name:n.name||n.id,type:n.type||'',status:r.nodes?.[n.id]?.status||'pending'});
   }

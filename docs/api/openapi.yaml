@@ -4137,7 +4137,7 @@ paths:
     post:
       tags: [Runs]
       operationId: retryRunNode
-      description: With Prefer respond-async, a reclaimed workspace returns 202 workspaceRestore while restoring. Poll GET /api/runs/{runId}/workspace/restore, then repeat the decision when ready. Only 200 confirms the retry started.
+      description: Also answers a pending agent question on the same node. Send the nonblank answer in context, not reason, with the displayed expected attempt. With Prefer respond-async, a reclaimed workspace returns 202 workspaceRestore while restoring. Poll GET /api/runs/{runId}/workspace/restore, then repeat the decision when ready. Only 200 confirms the retry started.
       parameters:
         - in: header
           name: Prefer
@@ -4156,6 +4156,16 @@ paths:
                   type: string
                 reason:
                   type: string
+                context:
+                  type: string
+                  description: For agent questions, a required answer (up to 8000 UTF-8 bytes). For a choice, send the selected label followed by an optional note on a new line.
+                expected:
+                  type: object
+                  required: [status, attempt, reworkCount]
+                  properties:
+                    status: {type: string}
+                    attempt: {type: integer}
+                    reworkCount: {type: integer}
       responses:
         "200":
           $ref: "#/components/responses/Ok"
@@ -6789,6 +6799,21 @@ components:
           type: string
         attempt:
           type: integer
+        answerCount:
+          type: integer
+          description: Number of human answers submitted for this step, not a count of failures.
+        gateResult:
+          type: object
+          additionalProperties: true
+          properties:
+            actionRequired: {type: string}
+            answerOptions:
+              type: array
+              description: Optional mutually exclusive answers for a human question without a route. No option is preselected.
+              minItems: 2
+              maxItems: 10
+              uniqueItems: true
+              items: {type: string, minLength: 1, maxLength: 60}
         reworkCount:
           type: integer
         output:

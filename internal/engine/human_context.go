@@ -12,6 +12,21 @@ const maxHumanContextBytes = 8000
 const maxHumanHistoryBytes = 65535 // runs.human_context is a MySQL TEXT column.
 const humanContextSeparator = "\n\n---\n"
 
+// An explicit pending route is a decision to approve, not a request to
+// re-execute the agent. Manual gates, recovery and pauses stay independent.
+func needsNodeAnswer(r domain.Run, nodeID string) bool {
+	n := r.Nodes[nodeID]
+	if !r.AcceptsApproval() || n.Question() == "" || len(n.GateResult.Route) != 0 || n.RouteDecision != nil || n.EffectiveRecoveryState() != domain.RunRecoveryNone {
+		return false
+	}
+	for _, def := range r.WorkflowSnapshot.Nodes {
+		if def.ID == nodeID {
+			return def.Type == "agent"
+		}
+	}
+	return false
+}
+
 func composeHumanFeedback(reason, context string) string {
 	reason = strings.TrimSpace(reason)
 	context = strings.TrimSpace(context)
