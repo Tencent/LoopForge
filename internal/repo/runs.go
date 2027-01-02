@@ -2375,6 +2375,10 @@ func (r *RunsRepo) QueryRunTelemetry(runID, nodeID, adapter string, after, befor
 			raws, hasMore, err = page(adapterFilterFor(adapter, payloadAdapterSQL))
 		}
 		if err != nil {
+			var mysqlErr *mysql.MySQLError
+			if errors.As(err, &mysqlErr) && mysqlErr.Number == 1054 && strings.Contains(mysqlErr.Message, "'adapter'") {
+				return TelemetryPage{}, fmt.Errorf("run_telemetry.adapter is missing. Ask the database operator to check existing columns and apply only missing statements from migrations/001_run_obs_generated_columns.sql: %w", err)
+			}
 			return TelemetryPage{}, err
 		}
 		out := make([]domain.TelemetryEvent, 0, len(raws))
