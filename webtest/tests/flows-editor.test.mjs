@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { loadApp, sampleBootstrap } from '../lib/load-app.mjs';
+import { readFile } from 'node:fs/promises';
+import path from 'node:path';
+import { loadApp, sampleBootstrap, WEB_ROOT } from '../lib/load-app.mjs';
 
 test('a single-step template copied with null edges can be restored and edited', async t => {
   const shell = sampleBootstrap();
@@ -651,4 +653,220 @@ test('saving from check view avoids clearing check panel and fits canvas on retu
       return left>=0&&left+244*zoom<=$('#canvas').clientWidth&&top>=0&&top+132*zoom<=$('#canvas').clientHeight;
     })
   `), 'returning to canvas fits the newly arranged nodes');
+});
+
+function parseTranslate(el) {
+  const m = /translate\(\s*([-\d.]+)[,\s]+([-\d.]+)\s*\)/.exec(el.getAttribute('transform') || '');
+  assert.ok(m, `missing translate() on ${el.outerHTML}`);
+  return { x: Number(m[1]), y: Number(m[2]) };
+}
+
+function cubicAt([p0, p1, p2, p3], t) {
+  const u = 1 - t;
+  return {
+    x: u*u*u*p0.x + 3*u*u*t*p1.x + 3*u*t*t*p2.x + t*t*t*p3.x,
+    y: u*u*u*p0.y + 3*u*u*t*p1.y + 3*u*t*t*p2.y + t*t*t*p3.y,
+  };
+}
+
+function minDistanceToPath(d, pt) {
+  const tokens = d.match(/[MLC]|-?\d*\.?\d+(?:e[-+]?\d+)?/gi) || [];
+  let i = 0;
+  let cmd = '';
+  let cur = { x: 0, y: 0 };
+  let min = Infinity;
+  const num = () => Number(tokens[i++]);
+  while (i < tokens.length) {
+    if (/^[MLC]$/i.test(tokens[i])) cmd = tokens[i++];
+    if (cmd === 'M') {
+      cur = { x: num(), y: num() };
+      cmd = 'L';
+    } else if (cmd === 'L') {
+      const next = { x: num(), y: num() };
+      const vx = next.x - cur.x, vy = next.y - cur.y;
+      const lenSq = vx*vx + vy*vy || 1;
+      const t = Math.max(0, Math.min(1, ((pt.x - cur.x)*vx + (pt.y - cur.y)*vy) / lenSq));
+      min = Math.min(min, Math.hypot(pt.x - (cur.x + t*vx), pt.y - (cur.y + t*vy)));
+      cur = next;
+    } else if (cmd === 'C') {
+      const p1 = { x: num(), y: num() }, p2 = { x: num(), y: num() }, p3 = { x: num(), y: num() };
+      const seg = [cur, p1, p2, p3];
+      for (let s = 0; s <= 400; s++) {
+        const q = cubicAt(seg, s / 400);
+        min = Math.min(min, Math.hypot(pt.x - q.x, pt.y - q.y));
+      }
+      cur = p3;
+    }
+  }
+  return min;
+}
+
+function pathMidpoint(d) {
+  const m = /^M\s+([-\d.]+)\s+([-\d.]+)\s+C\s+([-\d.]+)\s+([-\d.]+),\s*([-\d.]+)\s+([-\d.]+),\s*([-\d.]+)\s+([-\d.]+)$/.exec(d.trim());
+  assert.ok(m, `unexpected cubic path: ${d}`);
+  return cubicAt([
+    { x: Number(m[1]), y: Number(m[2]) },
+    { x: Number(m[3]), y: Number(m[4]) },
+    { x: Number(m[5]), y: Number(m[6]) },
+    { x: Number(m[7]), y: Number(m[8]) },
+  ], 0.5);
+}
+
+test('edge delete button sits on the rendered curve for horizontal, steep vertical, loopback, and labeled edges', async (t) => {
+  const app = await loadApp();
+  t.after(app.close);
+  app.evaluate(`
+    switchView('flow');
+    state.workflow={id:'edge-geom',projectId:'project-1',name:'Edge geometry',status:'draft',nodes:[
+      {id:'h1',name:'H1',type:'script',position:{x:0,y:100}},
+      {id:'h2',name:'H2',type:'script',position:{x:400,y:100}},
+      {id:'s1',name:'S1',type:'script',position:{x:0,y:500}},
+      {id:'s2',name:'S2',type:'script',position:{x:320,y:100}},
+      {id:'b1',name:'B1',type:'script',position:{x:600,y:300}},
+      {id:'b2',name:'B2',type:'script',position:{x:100,y:520}},
+      {id:'short1',name:'Short1',type:'script',position:{x:0,y:800}},
+      {id:'short2',name:'Short2',type:'script',position:{x:320,y:869}},
+      {id:'sd1',name:'SD1',type:'script',position:{x:0,y:920}},
+      {id:'sd2',name:'SD2',type:'script',position:{x:320,y:920}},
+      {id:'cw1',name:'CW1',type:'script',position:{x:0,y:1080}},
+      {id:'cw2',name:'CW2',type:'script',position:{x:600,y:1080}},
+      {id:'cs1',name:'CS1',type:'script',position:{x:0,y:1480}},
+      {id:'cs2',name:'CS2',type:'script',position:{x:320,y:1130}},
+      {id:'rw-src',name:'RWS',type:'script',rejectTo:'rw-tgt',position:{x:500,y:1780}},
+      {id:'rw-tgt',name:'RWT',type:'script',position:{x:100,y:1780}},
+      {id:'rn-src',name:'RNS',type:'script',rejectTo:'rn-tgt',position:{x:0,y:2080}},
+      {id:'rn-tgt',name:'RNT',type:'script',position:{x:280,y:1980}},
+      {id:'rf-src',name:'RFS',type:'script',rejectTo:'rf-tgt',position:{x:0,y:2480}},
+      {id:'rf-tgt',name:'RFT',type:'script',position:{x:360,y:2230}}
+    ],edges:[
+      {id:'horiz',source:'h1',target:'h2'},
+      {id:'steep',source:'s1',target:'s2'},
+      {id:'back',source:'b1',target:'b2'},
+      {id:'short-lbl',source:'short1',target:'short2',condition:{type:'route',values:['ok']}},
+      {id:'short-diag',source:'sd1',target:'sd2',condition:{type:'route',values:['ok']}},
+      {id:'cond-wide',source:'cw1',target:'cw2',condition:{type:'route',values:['ok']}},
+      {id:'cond-steep',source:'cs1',target:'cs2',condition:{type:'route',values:['ok']}}
+    ]};
+    // jsdom has no layout engine, so stub offsetWidth via a deterministic metric cache.
+    flowNodeMetrics.cache=new Map(state.workflow.nodes.map(n=>[n.id,{w:244,h:132,ok:96,rj:120}]));
+    renderEdges();
+  `);
+
+  for (const id of ['horiz', 'steep', 'back']) {
+    const g = app.document.querySelector(`#edges .fd-e[data-edge="${id}"]`);
+    const d = g.querySelector('.fd-e-path').getAttribute('d');
+    const del = parseTranslate(g.querySelector('.fd-e-del'));
+    const mid = pathMidpoint(d);
+    assert.ok(Math.hypot(del.x - mid.x, del.y - mid.y) < 0.01, `${id}: expected delete at curve midpoint ${JSON.stringify(mid)}, got ${JSON.stringify(del)}`);
+    assert.ok(minDistanceToPath(d, del) < 0.05, `${id}: delete button must sit on rendered curve`);
+  }
+
+  for (const id of ['short-diag', 'cond-wide', 'cond-steep']) {
+    const g = app.document.querySelector(`#edges .fd-e[data-edge="${id}"]`);
+    const d = g.querySelector('.fd-e-path').getAttribute('d');
+    const lbl = parseTranslate(g.querySelector('.fd-e-label'));
+    const del = parseTranslate(g.querySelector('.fd-e-del'));
+    assert.ok(minDistanceToPath(d, del) < 0.6, `${id}: labeled delete button must stay on curve`);
+    assert.ok(Math.abs(del.x - lbl.x) >= 76 || Math.abs(del.y - lbl.y) >= 21, `${id}: labeled delete button must clear the label pill`);
+  }
+
+  {
+    const g = app.document.querySelector('#edges .fd-e[data-edge="short-lbl"]');
+    const lbl = parseTranslate(g.querySelector('.fd-e-label'));
+    const del = parseTranslate(g.querySelector('.fd-e-del'));
+    assert.equal(del.x, lbl.x + 73, 'short stub labeled edge attaches delete button cleanly to the label pill');
+    assert.equal(del.y, lbl.y);
+  }
+
+  for (const from of ['rw-src', 'rn-src', 'rf-src']) {
+    const g = app.document.querySelector(`#edges .fd-e.rj[data-reject-from="${from}"]`);
+    const d = g.querySelector('.fd-e-path').getAttribute('d');
+    const lbl = parseTranslate(g.querySelector('.fd-e-label'));
+    const del = parseTranslate(g.querySelector('.fd-e-del'));
+    assert.ok(minDistanceToPath(d, del) < 0.6, `${from}: reject delete button must sit on rendered reject path`);
+    assert.ok(Math.abs(del.x - lbl.x) >= 41 || Math.abs(del.y - lbl.y) >= 21, `${from}: reject delete button must clear the reject pill`);
+  }
+});
+
+test('edge CSS keeps delete button visible and interactive on hover or selection and enables label hover', async () => {
+  const css = await readFile(path.join(WEB_ROOT, 'app', 'flow-canvas.css'), 'utf8');
+  assert.match(css, /\.fd-edges \.fd-e:hover \.fd-e-del,\s*#flowView \.fd-edges \.fd-e\.sel \.fd-e-del\{opacity:1;pointer-events:all\}/);
+  assert.match(css, /\.fd-edges \.fd-e-label\{pointer-events:all;cursor:pointer\}/);
+  assert.match(css, /\.fd-edges \.fd-e:hover \.fd-e-path,\s*#flowView \.fd-edges \.fd-e\.sel \.fd-e-path\{/);
+});
+
+test('clicking an edge keeps it selected after mouse leave and delete clears selection cleanly', async (t) => {
+  const app = await loadDuplicateEdgeDesigner(t);
+  const findEdge = (source) => app.document.querySelector(`#edges .fd-e[data-edge-source="${source}"][data-edge="shared"]`);
+
+  findEdge('right').querySelector('.fd-e-hit').dispatchEvent(new app.window.MouseEvent('click', { bubbles: true }));
+  assert.equal(app.evaluate('state.selectedNode'), 'right');
+  assert.ok(findEdge('right').classList.contains('sel'));
+  assert.ok(!findEdge('left').classList.contains('sel'), 'duplicate edge ID from another source must not be selected');
+
+  findEdge('right').dispatchEvent(new app.window.MouseEvent('mouseleave', { bubbles: false }));
+  findEdge('right').dispatchEvent(new app.window.MouseEvent('mouseout', { bubbles: true }));
+  app.evaluate('renderEdges()');
+  assert.ok(findEdge('right').classList.contains('sel'), 'selected edge stays marked after cursor leaves and edges re-render');
+
+  // Clicking the delete button on the selected edge removes only that edge and clears selection.
+  findEdge('right').querySelector('.fd-e-del').dispatchEvent(new app.window.MouseEvent('click', { bubbles: true }));
+  assert.equal(app.evaluate('state.selectedEdge'), null);
+  assert.equal(findEdge('right'), null);
+  assert.equal(app.evaluate(`state.workflow.edges.some(e=>e.id==='shared'&&e.source==='left')`), true);
+
+  // Undo restores the removed edge without re-selecting it.
+  app.evaluate('flowHistory.undo()');
+  assert.ok(findEdge('right'));
+  assert.ok(!findEdge('right').classList.contains('sel'));
+
+  // Selecting an edge and closing the drawer, clicking a node, or removing a connected node clears selection.
+  findEdge('left').querySelector('.fd-e-hit').dispatchEvent(new app.window.MouseEvent('click', { bubbles: true }));
+  assert.ok(findEdge('left').classList.contains('sel'));
+  app.evaluate('closeNodeDrawer()');
+  assert.equal(app.evaluate('state.selectedEdge'), null);
+  assert.ok(!findEdge('left').classList.contains('sel'));
+
+  findEdge('left').querySelector('.fd-e-hit').dispatchEvent(new app.window.MouseEvent('click', { bubbles: true }));
+  app.evaluate(`openNodeDrawer('other')`);
+  assert.equal(app.evaluate('state.selectedEdge'), null);
+  assert.ok(!findEdge('left').classList.contains('sel'));
+
+  findEdge('right').querySelector('.fd-e-hit').dispatchEvent(new app.window.MouseEvent('click', { bubbles: true }));
+  app.evaluate(`removeNode('right')`);
+  assert.equal(app.evaluate('state.selectedEdge'), null);
+});
+
+test('read-only workflows do not select edges on click', async (t) => {
+  const app = await loadApp();
+  t.after(app.close);
+  app.evaluate(`
+    switchView('flow');
+    state.workflow={id:'ro-edge',projectId:'other-project',shared:true,name:'RO',status:'published',nodes:[
+      {id:'a',name:'A',type:'script',position:{x:0,y:100}},
+      {id:'b',name:'B',type:'script',position:{x:400,y:100}}
+    ],edges:[{id:'e1',source:'a',target:'b'}]};
+    renderCanvas();
+  `);
+  const edge = app.document.querySelector('#edges .fd-e[data-edge="e1"]');
+  edge.querySelector('.fd-e-hit').dispatchEvent(new app.window.MouseEvent('click', { bubbles: true }));
+  assert.equal(app.evaluate('state.selectedEdge || null'), null);
+  assert.ok(!app.document.querySelector('#edges .fd-e[data-edge="e1"]').classList.contains('sel'));
+});
+
+test('clicking a labeled edge pill selects the edge and keeps it selected', async (t) => {
+  const app = await loadApp();
+  t.after(app.close);
+  app.evaluate(`
+    switchView('flow');
+    state.workflow={id:'label-edge',projectId:'project-1',name:'Label',status:'draft',nodes:[
+      {id:'a',name:'A',type:'script',position:{x:0,y:100}},
+      {id:'b',name:'B',type:'script',position:{x:600,y:100}}
+    ],edges:[{id:'e1',source:'a',target:'b',condition:{type:'route',values:['ok']}}]};
+    renderCanvas();
+  `);
+  const label = app.document.querySelector('#edges .fd-e[data-edge="e1"] .fd-e-label');
+  label.dispatchEvent(new app.window.MouseEvent('click', { bubbles: true }));
+  assert.equal(app.evaluate('state.selectedNode'), 'a');
+  assert.ok(app.document.querySelector('#edges .fd-e[data-edge="e1"]').classList.contains('sel'));
 });
