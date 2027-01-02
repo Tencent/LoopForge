@@ -22,6 +22,9 @@ func ValidateResourceID(id string) error {
 	if id == "" {
 		return errors.New("标识不能为空")
 	}
+	if id == "." || id == ".." {
+		return errors.New("标识不能为路径遍历片段（. 或 ..）")
+	}
 	if utf8.RuneCountInString(id) > MaxResourceIDLength {
 		return errors.New("标识不能超过 64 个字符")
 	}
