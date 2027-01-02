@@ -385,13 +385,14 @@ function highlightShell(src){
     let codePart=commentIdx>=0?line.slice(0, commentIdx):line;
     let comment=commentIdx>=0?line.slice(commentIdx):'';
 
-    let html=escapeHTML(codePart);
-    html=html.replace(/(&quot;[\s\S]*?&quot;|&#39;[\s\S]*?&#39;)/g, '<span class="tok-str">$1</span>');
+    const strings=[];
+    let html=escapeHTML(codePart).replace(/(&quot;[\s\S]*?&quot;|&#39;[\s\S]*?&#39;)/g,value=>{strings.push(value);return `\u0000${strings.length-1}\u0000`});
     html=html.replace(/(\$(?:[a-zA-Z_0-9]+|\{[^}]+\}|[?@*#0-9]))/g, '<span class="tok-var">$1</span>');
     html=html.replace(/\b(if|then|elif|else|fi|for|in|do|done|while|until|case|esac|function|return|exit|export|local|set|unset|shift|trap)\b/g, '<span class="tok-kw">$1</span>');
     html=html.replace(/\b(echo|cd|ls|grep|cat|rm|mkdir|cp|mv|chmod|chown|touch|test|git|go|python|node|npm|pnpm|yarn|pip|curl|wget|tar|zip|unzip|sed|awk|printf|tee|find|kill|ps|docker|source|read)\b/g, '<span class="tok-cmd">$1</span>');
     html=html.replace(/(\s)(-[a-zA-Z0-9_-]+)/g, '$1<span class="tok-op">$2</span>');
 
+    html=html.replace(/\u0000(\d+)\u0000/g,(m,i)=>`<span class="tok-str">${strings[Number(i)]}</span>`);
     if(comment){
       html+=`<span class="tok-comment">${escapeHTML(comment)}</span>`;
     }
@@ -414,14 +415,14 @@ function highlightPython(src){
 }
 
 function highlightJSON(src){
-  let html=escapeHTML(src);
-  html=html.replace(/(&quot;[\s\S]*?&quot;)(\s*:)?/g, (match, p1, p2)=>{
-    if(p2) return `<span class="tok-kw">${p1}</span>${p2}`;
-    return `<span class="tok-str">${p1}</span>`;
-  });
-  html=html.replace(/\b(true|false|null)\b/g, '<span class="tok-cmd">$1</span>');
-  html=html.replace(/\b(\d+(?:\.\d+)?)\b/g, '<span class="tok-num">$1</span>');
-  return html;
+  const tokens=/("(?:\\.|[^"\\])*"\s*:?)|\b(true|false|null)\b|(-?\b\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)/g;
+  let html='',offset=0;
+  for(const match of src.matchAll(tokens)){
+    const kind=match[1]?(match[1].endsWith(':')?'kw':'str'):match[2]?'cmd':'num';
+    html+=escapeHTML(src.slice(offset,match.index))+`<span class="tok-${kind}">${escapeHTML(match[0])}</span>`;
+    offset=match.index+match[0].length;
+  }
+  return html+escapeHTML(src.slice(offset));
 }
 
 function renderMarkdown(md, options={}){
