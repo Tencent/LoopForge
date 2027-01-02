@@ -21,7 +21,7 @@ type selectedSkill struct {
 }
 
 func compileSelectedSkill(agentRel string, skill domain.SkillDefinition, files map[string][]byte) (selectedSkill, error) {
-	id := safeID(skill.ID)
+	id := SkillName(skill.ID)
 	if id == "" {
 		return selectedSkill{}, fmt.Errorf("skill id is required")
 	}
