@@ -77,6 +77,20 @@ function showDisabledNotice() {
   if (mode === 'login' && new URLSearchParams(location.search).get('reason') === 'disabled') $('loginError').textContent = DISABLED_MESSAGE();
 }
 
+// After signing in, go back to the page that sent the user here (?return=,
+// e.g. the chat account binding page). Only a path on this site is taken:
+// a single leading "/", no "//", backslash or control characters, and the
+// same origin once resolved; anything else goes to the workbench.
+function loginReturnTarget() {
+  const raw = new URLSearchParams(location.search).get('return') || '';
+  if (!raw.startsWith('/') || raw.startsWith('//') || raw.length > 2048 || /[\\\u0000-\u001f\u007f]/.test(raw)) return '/';
+  try {
+    const target = new URL(raw, location.origin);
+    if (target.origin !== location.origin || target.pathname === '/login.html') return '/';
+    return target.pathname + target.search + target.hash;
+  } catch { return '/'; }
+}
+
 $('loginForm').onsubmit = async event => {
   event.preventDefault();
   const form = event.currentTarget, button = $('loginSubmit'), error = $('loginError');
@@ -94,6 +108,6 @@ $('loginForm').onsubmit = async event => {
     });
     const payload = await response.json().catch(() => ({}));
     if (!response.ok) throw new Error(authErrorMessage(response.status, payload, creating));
-    location.replace('/');
+    location.replace(loginReturnTarget());
   } catch (err) { error.textContent = err.message; button.disabled = false; }
 };
