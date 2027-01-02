@@ -11,8 +11,9 @@ import (
 )
 
 var (
-	ErrRunnerShareForbidden = errors.New("只有机器绑定人可以管理共享项目")
-	ErrRunnerProjectDenied  = errors.New("执行机器未向该项目共享，或你没有该项目的执行权限")
+	ErrRunnerInvalidManualProjects = errors.New("仅指定使用的项目必须在共享范围内")
+	ErrRunnerShareForbidden        = errors.New("只有机器绑定人可以管理共享项目")
+	ErrRunnerProjectDenied         = errors.New("执行机器未向该项目共享，或你没有该项目的执行权限")
 )
 
 func (r *RunnersRepo) lockRunner(tx *gorm.DB, id string) (runnerRow, error) {
@@ -36,7 +37,7 @@ func writableRunnerProject(project domain.Project, projectID string, userID int6
 	return project.ID == projectID && project.ArchivedAt == nil && project.HasWritableMember(userID)
 }
 
-// canAssignProjectRun checks current membership and sharing on the admission
+// canAssignProjectRun rechecks membership and auto-assignment on the admission
 // transaction's own connection. A nil runner represents the platform.
 func (r *RunnersRepo) canAssignProjectRun(tx *gorm.DB, ec domain.TelemetryContext, runner *domain.Runner) (bool, error) {
 	project, err := r.projects.projectWithMembersInTx(tx, ec.ProjectID)
@@ -50,7 +51,8 @@ func (r *RunnersRepo) canAssignProjectRun(tx *gorm.DB, ec domain.TelemetryContex
 		return false, nil
 	}
 	if runner != nil {
-		return runner.ID == ec.ExecutionRunnerID && runnerSharedByWritableOwner(*runner, project), nil
+		return runner.ID == ec.ExecutionRunnerID && !runner.ManualOnlyInProject(project.ID) &&
+			runnerSharedByWritableOwner(*runner, project), nil
 	}
 	if ec.ExecutionRunnerID == "" {
 		return true, nil
@@ -92,6 +94,7 @@ func canUseRunnerInConversation(projectID string, owned, shared, writable bool) 
 
 type RunnerProjectView struct {
 	domain.Runner
+	CanAutoAssign        bool               `json:"canAutoAssign"`
 	CanUseInProject      bool               `json:"canUseInProject,omitempty"`
 	CanUseInConversation bool               `json:"canUseInConversation"`
 	SupportsConversation bool               `json:"supportsConversation"`
@@ -109,6 +112,7 @@ func (r *RunnersRepo) RunnersForUser(userID int64, projectID string) []RunnerPro
 			out = append(out, RunnerProjectView{
 				Runner:               runner,
 				CanUseInProject:      shared,
+				CanAutoAssign:        shared && !runner.ManualOnlyInProject(projectID),
 				CanUseInConversation: canUseRunnerInConversation(projectID, owned, shared, writable),
 				SupportsConversation: runner.SupportsConversationCLI(),
 			})
@@ -120,12 +124,22 @@ func (r *RunnersRepo) RunnersForUser(userID int64, projectID string) []RunnerPro
 // SetRunnerSharedProjects replaces the grant list and clears preferences for
 // revoked projects in the same transaction.
 func (r *RunnersRepo) SetRunnerSharedProjects(id string, userID int64, projectIDs []string) error {
+	return r.SetRunnerProjectSharing(id, userID, projectIDs, nil)
+}
+
+func normalizedRunnerProjects(projectIDs []string) []string {
 	projectIDs = append([]string(nil), projectIDs...)
 	for i, id := range projectIDs {
 		projectIDs[i] = strings.TrimSpace(id)
 	}
 	slices.Sort(projectIDs)
-	projectIDs = slices.Compact(projectIDs)
+	return slices.Compact(projectIDs)
+}
+
+// SetRunnerProjectSharing updates both lists under the same lock. Older callers
+// omit manualOnly (nil); an explicit empty list opts every share back in.
+func (r *RunnersRepo) SetRunnerProjectSharing(id string, userID int64, projectIDs, manualOnly []string) error {
+	projectIDs = normalizedRunnerProjects(projectIDs)
 	for _, projectID := range projectIDs {
 		if _, writable := r.writableRunnerProject(projectID, userID); !writable {
 			return ErrRunnerProjectDenied
@@ -139,9 +153,22 @@ func (r *RunnersRepo) SetRunnerSharedProjects(id string, userID int64, projectID
 		if userID <= 0 || row.OwnerUserID == nil || *row.OwnerUserID != userID {
 			return ErrRunnerShareForbidden
 		}
+		if manualOnly == nil {
+			manualOnly = slices.DeleteFunc(runnerFromRow(row).ManualOnlyProjectIDs, func(project string) bool {
+				return !slices.Contains(projectIDs, project)
+			})
+		} else {
+			manualOnly = normalizedRunnerProjects(manualOnly)
+			for _, project := range manualOnly {
+				if !slices.Contains(projectIDs, project) {
+					return ErrRunnerInvalidManualProjects
+				}
+			}
+		}
 		if err := tx.Model(&runnerRow{}).Where("id = ?", id).Updates(map[string]any{
-			"shared_project_ids": jsonBytes(projectIDs),
-			"updated_at":         time.Now().UTC(),
+			"shared_project_ids":      jsonBytes(projectIDs),
+			"manual_only_project_ids": jsonBytes(manualOnly),
+			"updated_at":              time.Now().UTC(),
 		}).Error; err != nil {
 			return err
 		}

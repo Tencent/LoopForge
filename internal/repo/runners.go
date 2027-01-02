@@ -360,6 +360,12 @@ func runnerFromRow(row runnerRow) domain.Runner {
 	if len(row.SharedProjectIDs) > 0 {
 		_ = json.Unmarshal(row.SharedProjectIDs, &v.SharedProjectIDs)
 	}
+	if len(row.ManualOnlyProjectIDs) > 0 {
+		if err := json.Unmarshal(row.ManualOnlyProjectIDs, &v.ManualOnlyProjectIDs); err != nil {
+			// An unreadable restriction must not expand the automatic pool.
+			v.ManualOnlyProjectIDs = v.SharedProjectIDs
+		}
+	}
 	if len(row.LoginModels) > 0 {
 		_ = json.Unmarshal(row.LoginModels, &v.LoginModels)
 	}

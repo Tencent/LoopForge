@@ -40,12 +40,15 @@ func TestMySQLRunnerSharingPreservesGrantsAndClearsRevokedDefaults(t *testing.T)
 	if err := store.SetDefaultRunner(1, runner.ID, time.Now()); err != nil {
 		t.Fatal(err)
 	}
-	if err := store.SetRunnerSharedProjects(runner.ID, 1, projects); err != nil {
+	if err := store.SetRunnerProjectSharing(runner.ID, 1, projects, projects[:1]); err != nil {
 		t.Fatal(err)
 	}
 	runner.Status = domain.RunnerStatusOnline
 	if err := store.PutRunner(runner); err != nil {
 		t.Fatal(err)
+	}
+	if got, ok := store.Runner(runner.ID); !ok || !got.ManualOnlyInProject(projects[0]) || got.ManualOnlyInProject(projects[1]) {
+		t.Fatalf("runner update changed automatic assignment settings: %v", got.ManualOnlyProjectIDs)
 	}
 	for _, id := range projects {
 		if err := store.SetProjectDefaultRunner(2, id, runner.ID); err != nil {
@@ -66,6 +69,9 @@ func TestMySQLRunnerSharingPreservesGrantsAndClearsRevokedDefaults(t *testing.T)
 	}
 	if err := store.SetRunnerSharedProjects(runner.ID, 1, projects); err != nil {
 		t.Fatal(err)
+	}
+	if got, ok := store.Runner(runner.ID); !ok || len(got.ManualOnlyProjectIDs) != 0 {
+		t.Fatalf("regrant restored a revoked restriction: %v", got.ManualOnlyProjectIDs)
 	}
 	if got := store.ProjectDefaultRunner(2, projects[0]); got.ID != "" {
 		t.Fatalf("regrant restored revoked default: %+v", got)

@@ -225,6 +225,60 @@ func TestAutoAssignUnlimitedPlatformAndScope(t *testing.T) {
 	}
 }
 
+func TestAutoAssignManualOnlyShare(t *testing.T) {
+	f := newAutoAssignFixture(t)
+	general := f.machine("general", 2, false)
+	dedicated := f.machine("dedicated", 2, false)
+	for _, id := range []string{general.ID, dedicated.ID} {
+		f.limit(id, 1)
+		f.fixed("hold-"+id, id)
+	}
+	queued := f.start(f.wf.ID, f.ec)
+	f.state(queued.ID, "queued")
+	f.project("another")
+	projects := []string{f.ec.ProjectID, "another"}
+	if err := f.s.SetRunnerProjectSharing(dedicated.ID, 2, projects, projects[:1]); err != nil {
+		t.Fatal(err)
+	}
+	for _, includeOffline := range []bool{false, true} {
+		candidates := f.e.autoAssignCandidates(f.ec, includeOffline)
+		if len(candidates) != 1 || candidates[0].runner.ID != general.ID {
+			t.Fatalf("unexpected automatic candidates (includeOffline=%t): %+v", includeOffline, candidates)
+		}
+	}
+	f.state("hold-dedicated", "running")
+	f.release("hold-dedicated")
+	f.e.promoteQueuedRuns()
+	f.state(queued.ID, "queued")
+	next := f.start(f.wf.ID, f.ec)
+	f.state(next.ID, "queued")
+	// Explicit bindings still work while automatic requests wait.
+	fixed := f.ec
+	fixed.IssueRunnerID = dedicated.ID
+	run := f.start(f.wf.ID, fixed)
+	if run.Status != "running" || run.ExecutionContext.ExecutionRunnerID != dedicated.ID {
+		t.Fatalf("explicit selection: %s %+v", run.Status, run.ExecutionContext)
+	}
+	f.release(run.ID)
+	other := f.ec
+	other.ProjectID = "another"
+	run = f.start(f.wf.ID, other)
+	if run.Status != "running" || run.ExecutionContext.ExecutionRunnerID != dedicated.ID {
+		t.Fatalf("unrelated project: %s %+v", run.Status, run.ExecutionContext)
+	}
+	f.release(run.ID)
+	f.e.promoteQueuedRuns()
+	f.state(queued.ID, "queued")
+	if err := f.s.SetRunnerProjectSharing(dedicated.ID, 2, projects, []string{}); err != nil {
+		t.Fatal(err)
+	}
+	f.e.promoteQueuedRuns()
+	if got := f.state(queued.ID, "running"); got.ExecutionContext.ExecutionRunnerID != dedicated.ID {
+		t.Fatalf("re-enabled share: %+v", got.ExecutionContext)
+	}
+	f.state(next.ID, "queued")
+}
+
 func TestAutoAssignElasticPromotionMergesFixedFIFO(t *testing.T) {
 	for _, target := range []string{"platform", "shared"} {
 		t.Run(target, func(t *testing.T) {

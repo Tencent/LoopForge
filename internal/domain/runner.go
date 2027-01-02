@@ -371,6 +371,8 @@ type Runner struct {
 	OwnerUserID int64 `json:"ownerUserId,omitempty"`
 	// SharedProjectIDs holds the projects granted use of this machine by its owner.
 	SharedProjectIDs []string `json:"sharedProjectIds,omitempty"`
+	// ManualOnlyProjectIDs is the subset of shares excluded from automatic assignment.
+	ManualOnlyProjectIDs []string `json:"manualOnlyProjectIds,omitempty"`
 	// LoginModels contains the machine owner's saved account-login catalogs by CLI.
 	LoginModels      map[string][]CLIModel `json:"loginModels,omitempty"`
 	SessionTokenHash string                `json:"-"`
@@ -399,6 +401,11 @@ func PublicRunners(items []Runner) []Runner {
 
 func (r Runner) SharedWithProject(projectID string) bool {
 	return r.OwnerUserID > 0 && projectID != "" && slices.Contains(r.SharedProjectIDs, projectID)
+}
+
+// ManualOnlyInProject leaves fixed selections and conversations available.
+func (r Runner) ManualOnlyInProject(projectID string) bool {
+	return slices.Contains(r.ManualOnlyProjectIDs, projectID)
 }
 
 // SupportsExistingWorkBranch guards strict checkout and synchronization;

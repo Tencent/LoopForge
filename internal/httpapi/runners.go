@@ -230,8 +230,11 @@ func (h *runnersHandlers) runners(c *gin.Context) {
 	user, signedIn := h.requestUser(c.Request, true)
 	if !mine && projectID == "" && (!signedIn || h.isPlatformAdmin(c.Request)) {
 		list := domain.PublicRunners(h.repo.Runners())
-		if !signedIn {
-			for i := range list {
+		for i := range list {
+			if !signedIn || list[i].OwnerUserID != user.ID {
+				list[i].ManualOnlyProjectIDs = nil
+			}
+			if !signedIn {
 				list[i].SharedProjectIDs = nil
 				list[i].LoginModels = nil
 			}
@@ -278,6 +281,7 @@ func runnerViewForUser(runner domain.Runner, userID int64) domain.Runner {
 		return runner
 	}
 	runner.SharedProjectIDs = nil
+	runner.ManualOnlyProjectIDs = nil
 	runner.LoginModels = nil
 	runner.Labels = nil
 	for i := range runner.Runtimes {
@@ -359,7 +363,8 @@ func (h *runnersHandlers) runnerSharedProjectsSet(c *gin.Context) {
 		return
 	}
 	var input struct {
-		ProjectIDs []string `json:"projectIds"`
+		ProjectIDs           []string `json:"projectIds"`
+		ManualOnlyProjectIDs []string `json:"manualOnlyProjectIds"`
 	}
 	if !decode(c, &input) {
 		return
@@ -369,7 +374,11 @@ func (h *runnersHandlers) runnerSharedProjectsSet(c *gin.Context) {
 		return
 	}
 	id := strings.TrimSpace(c.Param("id"))
-	if err := h.repo.SetRunnerSharedProjects(id, user.ID, input.ProjectIDs); err != nil {
+	if err := h.repo.SetRunnerProjectSharing(id, user.ID, input.ProjectIDs, input.ManualOnlyProjectIDs); err != nil {
+		if errors.Is(err, repo.ErrRunnerInvalidManualProjects) {
+			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+			return
+		}
 		if errors.Is(err, repo.ErrRunnerProjectDenied) {
 			c.JSON(http.StatusForbidden, gin.H{"error": "只能共享给你有写权限的项目"})
 			return

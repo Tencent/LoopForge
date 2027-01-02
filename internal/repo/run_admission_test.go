@@ -781,6 +781,14 @@ func TestAutoAssignAdmissionTryClaimAndRecheck(t *testing.T) {
 	if cancelled, err := s.CancelQueuedRun("fixed-queued"); err != nil || !cancelled {
 		t.Fatalf("cancel fixed: %v, %v", cancelled, err)
 	}
+	// A previously planned candidate must be rechecked when claiming a slot.
+	if err := s.SetRunnerProjectSharing(runner.ID, owner, []string{project}, []string{project}); err != nil {
+		t.Fatal(err)
+	}
+	admit(false)
+	if err := s.SetRunnerProjectSharing(runner.ID, owner, []string{project}, []string{}); err != nil {
+		t.Fatal(err)
+	}
 	admit(true)
 	bound, _ := s.RunState(run.ID)
 	if bound.Status != "running" || bound.AdmissionState != "held" || !bound.ConcurrencyExempt || len(bound.Events) != 1 ||
@@ -796,6 +804,44 @@ func TestAutoAssignAdmissionTryClaimAndRecheck(t *testing.T) {
 	if bound.ExecutionContext.ExecutionRunnerID != runner.ID || bound.ExecutionContext.ExecutionMode != domain.ExecutionModeRunner ||
 		bound.ExecutionContext.ExecutionPool != domain.ExecutionPoolProjectAuto || runAdmissionBucketKey(bound) != key {
 		t.Fatalf("later write changed the frozen binding: %+v", bound.ExecutionContext)
+	}
+}
+
+func TestAutoAssignAdmissionRechecksManualOnlyAfterPlanning(t *testing.T) {
+	s := newTestRunner(t)
+	project := domain.Project{ID: "share", Name: "share", OwnerID: 2}
+	runner := domain.Runner{ID: "shared", OwnerUserID: 2, Status: domain.RunnerStatusOnline, RunnerVersion: domain.RunnerVersionDefaultSelection}
+	if err := s.PutProject(project); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.PutRunner(runner); err != nil {
+		t.Fatal(err)
+	}
+	projects := []string{project.ID}
+	if err := s.SetRunnerSharedProjects(runner.ID, 2, projects); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.EnqueueProjectAutoRun(autoAdmissionRun("queued", project.ID, 2)); err != nil {
+		t.Fatal(err)
+	}
+	planned := false
+	eval := &AutoAssignEvaluator{EvaluateAutoRun: func(run domain.Run, target string, candidate *domain.Runner) (AutoAssignPlan, bool) {
+		if candidate == nil {
+			return AutoAssignPlan{}, false
+		}
+		plan, ok := autoAdmissionPlan(run, target, candidate)
+		planned = true
+		if err := s.SetRunnerProjectSharing(candidate.ID, 2, projects, projects); err != nil {
+			t.Fatal(err)
+		}
+		return plan, ok
+	}}
+	ids, err := s.PromoteQueuedRunsWithAuto(eval)
+	if err != nil || !planned || len(ids) != 0 {
+		t.Fatalf("promotion after opt-out: planned=%t, ids=%v, err=%v", planned, ids, err)
+	}
+	if got, ok := s.RunState("queued"); !ok || got.Status != "queued" || got.ExecutionContext.ExecutionRunnerID != "" {
+		t.Fatalf("stale plan was applied: %s %+v", got.Status, got.ExecutionContext)
 	}
 }
 

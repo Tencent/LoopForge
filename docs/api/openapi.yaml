@@ -3488,6 +3488,36 @@ paths:
                 $ref: "#/components/schemas/OpenObject"
         "401":
           $ref: "#/components/responses/Unauthorized"
+  /api/runners/{runnerId}/shared-projects:
+    parameters:
+      - {name: runnerId, in: path, required: true, schema: {type: string}}
+    put:
+      tags: [Runners]
+      operationId: setRunnerSharedProjects
+      summary: Replace a runner owner's project shares and automatic assignment restrictions
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [projectIds]
+              properties:
+                projectIds:
+                  type: array
+                  items: {type: string}
+                  description: Writable projects to share with. An empty list revokes all shares.
+                manualOnlyProjectIds:
+                  type: array
+                  items: {type: string}
+                  description: Subset excluded from auto-assignment. Omit to preserve restrictions for retained shares or pass [] to clear them.
+      responses:
+        "200":
+          description: Sharing settings saved
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404": {$ref: "#/components/responses/NotFound"}
   /api/runners/{runnerId}/name:
     parameters:
       - {name: runnerId, in: path, required: true, schema: {type: string}}
