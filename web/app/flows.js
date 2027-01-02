@@ -1852,6 +1852,8 @@ async function cloneWorkflow(id){
   const projectId=state.projectFilter;
   if(!projectId)return toast(lfT('请先在顶部选择目标项目','Select the destination project at the top of the page first'));
   if(!issueProjectWritable(projectId))return toast(lfT('此项目仅可查看','Read-only access to this project'));
+  if(src.status==='archived')return toast(flowReadOnlyReason(src));
+  if(state.workflowDirty)return toast(lfT('请先保存或放弃画布修改','Save or discard your canvas changes first'));
   const project=(state.data.projects||[]).find(item=>item.id===projectId);
   const destination=project?.name||projectId;
   const name=await afPrompt({
@@ -1866,8 +1868,11 @@ async function cloneWorkflow(id){
   try{
     const copied=await api(`/api/workflows/${encodeURIComponent(src.id)}/clone`,{method:'POST',body:JSON.stringify({id:uid('sop'),name,owner:owner||'',projectId})});
     prepareWorkflowCopy(copied,catalogGeneric(src));
-    state.workflow=clone(copied);state.selectedNode=null;state.sopScope='project';markWorkflowClean();renderAll();
-    switchView('flow');
+    if(state.workflowDirty||state.projectFilter!==projectId)renderSOPCatalog();
+    else{
+      state.workflow=clone(copied);state.selectedNode=null;state.sopScope='project';markWorkflowClean();renderAll();
+      switchView('flow');
+    }
     notifyWorkflowCopy(await reloadCopiedWorkflowRoles(copied),copied);
   }catch(e){toast(e.message)}
 }

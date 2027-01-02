@@ -69,7 +69,7 @@ assert.strictEqual(count(own, 'class="sop-card-primary"'), 1, own);
 assert.ok(own.includes('data-open-sop="own"') && own.includes('>打开</button>'), own);
 assert.strictEqual(count(own, 'data-sop-menu="own"'), 1, own);
 assert.ok(own.includes('aria-haspopup="menu" aria-expanded="false"'), own);
-assert.ok(!/data-(share|delete)-workflow/.test(own), 'share and delete live in the ⋯ menu');
+assert.ok(!/data-(clone|share|delete)-workflow/.test(own), 'copy, share and delete live in the ⋯ menu');
 assert.ok(own.includes('<span class="is-bad"><b>1</b>失败</span>'), 'non-zero failures are red');
 assert.ok(own.includes('example-owner · v7 · 最近 T'), own);
 
@@ -108,6 +108,7 @@ assert.ok(viewerGeneric.includes('aria-label="查看通用模板：通用研发�
 assert.ok(!viewerGeneric.includes('data-adopt-generic') && !viewerGeneric.includes('data-sop-menu'), viewerGeneric);
 const viewerCopy = ctx.genericSOPCard(wf('gen2'));
 assert.ok(viewerCopy.includes('data-open-sop="copy"'), viewerCopy);
+assert.ok(!ctx.sopCardMenuHTML(wf('own')).includes('data-clone-workflow'), 'viewers cannot create copies');
 assert.match(ctx.sopCatalogEmptyMessage('project', false, true), /可以查看上方默认 LOOP/);
 assert.doesNotMatch(ctx.sopCatalogEmptyMessage('project', false, true), /可以.*复制/);
 assert.doesNotMatch(ctx.sopCatalogEmptyMessage('project', false, false), /新建|复制/);
@@ -119,9 +120,12 @@ ctx.state = initialState;
 
 // ---------- ⋯ menu items ----------
 const ownMenu = ctx.sopCardMenuHTML(wf('own'));
+assert.ok(ownMenu.includes('data-clone-workflow="own"') && ownMenu.includes('复制为草稿'), ownMenu);
+assert.ok(ctx.sopCardMenuHTML(wf('own-shared')).includes('data-clone-workflow="own-shared"'), 'a shared project draft can be copied locally');
+assert.ok(!ctx.sopCardMenuHTML({...wf('own'), status: 'archived'}).includes('data-clone-workflow'), 'restore archived LOOPs before copying');
 assert.ok(ownMenu.includes('data-share-workflow="own"') && ownMenu.includes('共享给其他项目'), ownMenu);
 assert.ok(ownMenu.includes('class="issue-popover-item danger" data-sop-action="delete" data-delete-workflow="own"'), ownMenu);
-assert.strictEqual(count(ownMenu, 'role="menuitem"'), 4, ownMenu);
+assert.strictEqual(count(ownMenu, 'role="menuitem"'), 5, ownMenu);
 assert.ok(ownMenu.includes('data-archive-workflow="own"') && ownMenu.includes('data-workflow-dependencies="own"'));
 assert.ok(ctx.sopCardMenuHTML(wf('own-shared')).includes('取消共享'));
 ctx.admin = false;

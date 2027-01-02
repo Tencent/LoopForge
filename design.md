@@ -486,7 +486,7 @@ AI 助手页（`#assistantView`，路由 `#/assistant`）在设置导航「管�
 
 | 卡片 | 主操作 | 菜单 |
 | --- | --- | --- |
-| 项目 LOOP | 「打开」（`data-open-sop`，进入设计器） | 共享给其他项目 / 取消共享（`toggleShare`）、红字「删除」（`deleteWorkflow`） |
+| 项目 LOOP | 「打开」（`data-open-sop`，进入设计器） | 查看运行依赖；可写时「复制为草稿」（`cloneWorkflow`，在本项目打开独立副本）、共享给其他项目 / 取消共享、归档；已归档时改为「恢复为草稿」；可写时另有红字「删除」 |
 | 共享 LOOP | 「复制到本项目」（`cloneWorkflow`） | 无，不渲染「⋯」 |
 | 通用模板 | 「复制到本项目」（`openGenericTemplateModal`）；已有副本时为「查看项目副本」 | 「直接运行」（`openRunModal`）；平台管理员另有「编辑模板」（`openGenericTemplateEditor`） |
 

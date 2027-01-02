@@ -411,6 +411,7 @@ function sopCatalogCard(w,metrics,live){
 }
 // --- 流程模板卡片 · ⋯ 菜单 -----------------------------------------------------
 const SOP_MENU_ACTIONS={
+  clone:{hook:'data-clone-workflow',run:id=>cloneWorkflow(id)},
   share:{hook:'data-share-workflow',run:id=>toggleShare('workflow',id)},
   archive:{hook:'data-archive-workflow',run:id=>changeWorkflowArchive(id,true)},
   restore:{hook:'data-restore-workflow',run:id=>changeWorkflowArchive(id,false)},
@@ -430,6 +431,7 @@ function sopCardMenuItems(w){
   if(!issueProjectWritable(w.projectId))return actions;
   if(w.status==='archived')actions.push({action:'restore',label:lfT('恢复为草稿','Restore as draft'),icon:'refresh'});
   else actions.push(
+    {action:'clone',label:lfT('复制为草稿','Copy as draft'),icon:'copy'},
     {action:'share',label:w.shared?'取消共享':'共享给其他项目',icon:w.shared?'close':'arrow-up'},
     {action:'archive',label:lfT('归档','Archive'),icon:'layers'});
   return [...actions,'-',{action:'delete',label:'删除',icon:'trash',danger:true}];
