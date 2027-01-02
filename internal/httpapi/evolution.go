@@ -230,7 +230,7 @@ func (h *evolutionHandlers) overview(c *gin.Context) {
 			}
 		}
 	}
-	out.SOPs = h.buildSOPSummaries(projectID, days)
+	out.SOPs = h.buildSOPSummaries(locale.Request(c.Request), projectID, days)
 	c.JSON(http.StatusOK, out)
 }
 

@@ -766,3 +766,15 @@ test('rendered English views leave no Chinese product copy', async (t) => {
   })()`);
   assert.deepEqual([...left], []);
 });
+
+test('English rework limit messages preserve the step and agent explanation', async (t) => {
+  const window = await englishWindow();
+  t.after(() => window.close());
+  const reason = '范围待确认。\nPreserve the original details.';
+  const message = `上游节点 plan 返工次数已用尽（MaxReworks=2），无法再次打回，等待人工决策（批准=接受当前结果继续下游）。Agent 理由：${reason}`;
+  const expected = `Step plan reached its rework limit (2) and cannot be sent back again. Approve only if you accept the current result. Agent reason: ${reason}`;
+  assert.equal(window.lfTranslate(message), expected);
+  assert.equal(window.lfTranslate(expected), expected);
+  assert.equal(window.lfTranslate(`返工预算耗尽，等待人工决策：${reason}`), `No rework attempts remain. Waiting for a decision: ${reason}`);
+  assert.equal(window.lfTranslate('返工预算耗尽，等待人工决策'), 'No rework attempts remain. Waiting for a decision.');
+});

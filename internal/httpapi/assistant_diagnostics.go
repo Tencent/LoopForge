@@ -508,10 +508,20 @@ func sanitizeAssistantDiagnostic(text string, user domain.User, limit int) strin
 	return truncateRunes(text, limit)
 }
 
+func englishDiagnosticToolError(message string) string {
+	if message == diagnosticToolFailureWithoutDetails {
+		return "The tool reported a failure without providing details."
+	}
+	return message
+}
+
 func englishDiagnosticTimeline(timeline []domain.AssistantDiagnosticEvent) []domain.AssistantDiagnosticEvent {
 	events := slices.Clone(timeline)
 	for i := range events {
 		event := &events[i]
+		if event.Kind == "tool.failed" {
+			event.Message = englishDiagnosticToolError(event.Message)
+		}
 		if event.Source != "platform" {
 			continue
 		}
@@ -557,6 +567,10 @@ func (h *assistantHandlers) generationDiagnostics(c *gin.Context) {
 	}
 	if lang := locale.Request(c.Request); lang == locale.English {
 		report.Timeline = englishDiagnosticTimeline(report.Timeline)
+		report.Tools = slices.Clone(report.Tools)
+		for i := range report.Tools {
+			report.Tools[i].Error = englishDiagnosticToolError(report.Tools[i].Error)
+		}
 		if report.Failure != nil {
 			failure := localizeAssistantFailure(lang, *report.Failure)
 			report.Failure = &failure

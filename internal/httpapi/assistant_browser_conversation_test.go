@@ -1,10 +1,11 @@
 package httpapi
 
 import (
-	"context"
 	"errors"
 	"strings"
 	"testing"
+
+	"agentflow/internal/locale"
 )
 
 // The browser runs on the machine that holds the workspace: the task run of a
@@ -34,15 +35,26 @@ func TestMainBotBrowserWithoutWorkspacePointsToWorkspaceOpen(t *testing.T) {
 	h, owner := workbenchFixture(t)
 	gateway := &agentToolGateway{deps: h.deps}
 	s := &AgentToolSession{Mode: AgentToolAssistant, ProjectID: "workbench", UserID: owner.ID, User: owner, ChatSessionID: "chat-no-workspace", ChatOwnerID: owner.ID}
-	result, err := gateway.callMainBotBrowser(context.Background(), s, mainBotBrowserPrefix+"snapshot", nil)
-	if err != nil {
-		t.Fatalf("missing workspace must be a readable tool result, got %v", err)
-	}
-	content, _ := result["content"].([]map[string]any)
-	if result["isError"] != true || len(content) == 0 {
-		t.Fatalf("result = %+v", result)
-	}
-	if text, _ := content[0]["text"].(string); !strings.Contains(text, "workbench_workspace_open") {
-		t.Fatalf("browser without a workspace must point to workbench_workspace_open: %q", text)
+	for _, tc := range []struct {
+		lang locale.Language
+		want string
+	}{
+		{locale.English, "This conversation has no workspace"},
+		{locale.Chinese, "本对话还没有工作区"},
+	} {
+		t.Run(string(tc.lang), func(t *testing.T) {
+			result, err := gateway.callMainBotBrowser(locale.WithContext(t.Context(), tc.lang), s, mainBotBrowserPrefix+"snapshot", nil)
+			if err != nil {
+				t.Fatalf("missing workspace must be a readable tool result, got %v", err)
+			}
+			content, _ := result["content"].([]map[string]any)
+			if result["isError"] != true || len(content) == 0 {
+				t.Fatalf("result = %+v", result)
+			}
+			text, _ := content[0]["text"].(string)
+			if !strings.HasPrefix(text, tc.want) || !strings.Contains(text, "workbench_workspace_open") || !strings.Contains(text, "workbench_browser_navigate") {
+				t.Fatalf("browser without a workspace must give localized recovery steps: %q", text)
+			}
+		})
 	}
 }

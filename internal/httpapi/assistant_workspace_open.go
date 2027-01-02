@@ -288,18 +288,18 @@ func (h *agentToolGateway) openConversationWorkspace(ctx context.Context, s *Age
 		// Reusing the bound workspace switched nothing, so there is no binding
 		// to restore: keep it for the next attempt.
 		if bound.Reused {
-			return "", fmt.Errorf("工作区已绑定（%s），但准备时失败：%w", run.ID, err)
+			return "", fmt.Errorf(lang.Text("工作区已绑定（%s），但准备时失败：%w", "Workspace %s is still bound, but preparation failed: %w"), run.ID, err)
 		}
 		active, rollbackErr := h.rollbackConversationWorkspaceBinding(ctx, s, bound)
 		switch {
 		case rollbackErr != nil:
-			return "", fmt.Errorf("工作区 %s 准备失败：%v。恢复绑定失败：%w", run.ID, err, rollbackErr)
+			return "", fmt.Errorf(lang.Text("工作区 %s 准备失败：%v。恢复绑定失败：%w", "Could not prepare workspace %s: %v. Could not restore the previous binding: %w"), run.ID, err, rollbackErr)
 		case bound.Created:
-			return "", fmt.Errorf("工作区准备失败（已放弃这个工作区）：%w", err)
+			return "", fmt.Errorf(lang.Text("工作区准备失败（已放弃这个工作区）：%w", "Workspace preparation failed. The new workspace was discarded: %w"), err)
 		case active == bound.Previous:
-			return "", fmt.Errorf("打开工作区 %s 失败（已恢复原绑定）：%w", run.ID, err)
+			return "", fmt.Errorf(lang.Text("打开工作区 %s 失败（已恢复原绑定）：%w", "Could not open workspace %s. The previous binding was restored: %w"), run.ID, err)
 		default:
-			return "", fmt.Errorf("打开工作区 %s 失败：%w", run.ID, err)
+			return "", fmt.Errorf(lang.Text("打开工作区 %s 失败：%w", "Could not open workspace %s: %w"), run.ID, err)
 		}
 	}
 	out["files"] = json.RawMessage(truncateJSONForTool(tree, 6000))

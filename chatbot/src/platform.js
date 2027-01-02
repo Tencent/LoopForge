@@ -1,4 +1,4 @@
-import { uiText } from "./display-copy.js";
+import { displayCopy, uiText } from "./display-copy.js";
 
 export const isWorkflowDocument = (name) => /\.(?:md|markdown|txt|ya?ml|json)$/i.test(name || "");
 
@@ -54,7 +54,7 @@ const verbs = {
   restore: "恢复",
 };
 export const actionName = (tool) => {
-  if (actionNames[tool]) return actionNames[tool];
+  if (Object.hasOwn(actionNames, tool)) return displayCopy(actionNames[tool]);
   const match = tool?.match(/^(.*)_([^_]+)$/);
   return match && entities[match[1]] && verbs[match[2]]
     ? verbs[match[2]] + entities[match[1]]

@@ -10,6 +10,7 @@ import (
 	"agentflow/internal/application"
 	"agentflow/internal/domain"
 	"agentflow/internal/engine"
+	"agentflow/internal/locale"
 	"agentflow/internal/mcpserver"
 )
 
@@ -175,7 +176,7 @@ func (h *agentToolGateway) mainBotWorkspaceLease(ctx context.Context, s *AgentTo
 		return ctx, restored, release, err
 	}
 	if err := h.engine.MaterializeConversationWorkspace(ctx, runID); err != nil {
-		return ctx, nil, release, fmt.Errorf("准备工作区失败：%w", err)
+		return ctx, nil, release, fmt.Errorf(locale.FromContext(ctx).Text("准备工作区失败：%w", "Could not prepare the workspace: %w"), err)
 	}
 	// The generation's lease only covers the task of a task conversation.
 	token := ""

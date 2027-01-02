@@ -14,6 +14,7 @@ import (
 
 	"agentflow/internal/domain"
 	"agentflow/internal/engine"
+	"agentflow/internal/locale"
 	"agentflow/internal/notification"
 	"agentflow/internal/repo"
 	"agentflow/internal/runtime"
@@ -286,6 +287,44 @@ func TestConversationWorkspaceOpenPreparesRunnerCheckout(t *testing.T) {
 	defer mu.Unlock()
 	if len(operations) < 2 || operations[0] != domain.RunnerWorkspaceOperationPrepare || operations[1] != domain.RunnerWorkspaceOperationTree {
 		t.Fatalf("checkout must precede listing: %v", operations)
+	}
+}
+
+func TestConversationWorkspaceOpenLocalizesDiscardedWorkspace(t *testing.T) {
+	h, owner, s := chatSandboxFixture(t)
+	target := domain.AssistantExecutionTarget{Pool: domain.ExecutionModeRunner, RunnerID: "test-runner"}
+	if err := h.repo.PutRunner(domain.Runner{ID: target.RunnerID, OwnerUserID: owner.ID, Status: domain.RunnerStatusOnline, RunnerVersion: domain.RunnerVersionConversationWorkspace}); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.repo.PutAssistantSession(owner.ID, domain.AssistantSession{ID: s.ChatSessionID, ProjectID: s.ProjectID, ExecutionTarget: &target}); err != nil {
+		t.Fatal(err)
+	}
+	const detail = "test workspace preparation error"
+	h.engine.WorkspaceCheckpointTransport = func(_ context.Context, _ domain.Run, _ domain.RunnerWorkspaceRequest) (domain.RunnerWorkspaceResponse, error) {
+		return domain.RunnerWorkspaceResponse{Status: 500, Error: detail}, nil
+	}
+	gateway := &agentToolGateway{deps: h.deps}
+	for _, tc := range []struct {
+		lang locale.Language
+		want string
+	}{
+		{locale.English, "Workspace preparation failed. The new workspace was discarded:"},
+		{locale.Chinese, "工作区准备失败（已放弃这个工作区）："},
+	} {
+		t.Run(string(tc.lang), func(t *testing.T) {
+			ctx := locale.WithContext(t.Context(), tc.lang)
+			_, err := gateway.openConversationWorkspace(ctx, s, map[string]any{"sandboxProfileId": "business"})
+			if err == nil || !strings.HasPrefix(err.Error(), tc.want) || !strings.Contains(err.Error(), detail) {
+				t.Fatalf("expected localized workspace error with runner detail, got %v", err)
+			}
+			if tc.lang == locale.English && locale.ContainsHan(err.Error()) {
+				t.Fatalf("untranslated platform error: %v", err)
+			}
+			stored, _ := h.repo.AssistantSession(owner.ID, s.ChatSessionID)
+			if s.workspaceRunID != "" || stored.WorkspaceRunID != "" {
+				t.Fatalf("failed workspace remained bound: session=%q stored=%q", s.workspaceRunID, stored.WorkspaceRunID)
+			}
+		})
 	}
 }
 

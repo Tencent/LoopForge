@@ -12,6 +12,7 @@ import (
 
 	"agentflow/internal/application"
 	"agentflow/internal/domain"
+	"agentflow/internal/locale"
 	"agentflow/internal/mcpserver"
 )
 
@@ -20,7 +21,7 @@ const mainBotBrowserPrefix = "workbench_browser_"
 // errMainBotBrowserNoWorkspace keeps the ordinary conversation case
 // actionable: the browser runs on an execution machine, which only exists once
 // the conversation has a workspace.
-var errMainBotBrowserNoWorkspace = errors.New("本对话还没有工作区，浏览器没有可运行的执行机：先调用 workbench_workspace_open 打开一个工作区，再用 workbench_browser_navigate 打开页面")
+var errMainBotBrowserNoWorkspace = errors.New("browser requires a workspace")
 
 // mainBotBrowserRun is the run whose workspace hosts the browser: the task run
 // of a task conversation, or the temporary workspace Main Bot opened in an
@@ -142,7 +143,10 @@ func (h *agentToolGateway) callMainBotBrowser(ctx context.Context, s *AgentToolS
 	runID, runErr := mainBotBrowserRun(s)
 	if runErr != nil {
 		if errors.Is(runErr, errMainBotBrowserNoWorkspace) {
-			return mcpToolTextResult(runErr.Error(), true), nil
+			return mcpToolTextResult(locale.FromContext(ctx).Text(
+				"本对话还没有工作区，浏览器没有可运行的执行机：先调用 workbench_workspace_open 打开一个工作区，再用 workbench_browser_navigate 打开页面",
+				"This conversation has no workspace, so the browser has no machine to run on. Call workbench_workspace_open first, then use workbench_browser_navigate to open the page.",
+			), true), nil
 		}
 		return nil, runErr
 	}
