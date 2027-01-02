@@ -55,7 +55,7 @@ func (h *authHandlers) authSetup(c *gin.Context) {
 		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "无法读取注册状态"})
 		return
 	}
-	c.JSON(http.StatusOK, gin.H{"needsSetup": needsSetup, "signupEnabled": allowed})
+	c.JSON(http.StatusOK, gin.H{"needsSetup": needsSetup, "signupEnabled": allowed, "githubLogin": githubLoginEnabled()})
 }
 
 const welcomeProjectID = "welcome"
