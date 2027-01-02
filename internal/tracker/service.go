@@ -991,6 +991,9 @@ func (s *Service) WriteBackClarification(store IssueStoreAdapter, issue domain.I
 // --- TAPD Stories ---
 
 type tapdStory struct {
+	workitemTypeID string
+	statusLabel    string
+
 	ID            string `json:"id"`
 	Name          string `json:"name"`
 	Description   string `json:"description"`
@@ -1016,7 +1019,7 @@ type tapdStory struct {
 const (
 	// owner is required: stories and tasks use the TAPD handler as the platform
 	// assignee. TAPD omits any field that is not requested.
-	tapdStoryFields = "id,name,description,status,owner,priority,iteration_id,created,modified"
+	tapdStoryFields = "id,name,description,status,workitem_type_id,owner,priority,iteration_id,created,modified"
 	tapdBugFields   = "id,title,description,status,current_owner,severity,priority,iteration_id,created,modified"
 	tapdTaskFields  = "id,name,description,status,owner,priority_label,story_id,iteration_id,created,modified"
 )
@@ -1217,12 +1220,14 @@ func (s *Service) pullTAPDPool(client *MCPClient, store IssueStoreAdapter, pool 
 	}
 
 	count := 0
+	statusMaps := make(tapdStoryStatusMaps)
 	for _, st := range stories {
 		st.ID = strings.TrimSpace(st.ID)
 		if st.ID == "" || seen[st.ID] {
 			continue
 		}
 		seen[st.ID] = true
+		statusMaps.resolve(client, pool.WorkspaceID, &st)
 		if _, err := s.upsertTAPDStory(store, pool.ProjectID, pool.WorkspaceID, st, 0, false); err != nil {
 			log.Printf("sync tapd story %s: %v", st.ID, err)
 			continue
@@ -1317,6 +1322,9 @@ func (s *Service) ImportTAPDStory(store IssueStoreAdapter, projectID, rawURL str
 	st, err := pickTAPDRecord(raw, ref.Kind, ref.StoryID)
 	if err != nil {
 		return domain.Issue{}, err
+	}
+	if ref.Kind == "story" {
+		make(tapdStoryStatusMaps).resolve(client, ref.WorkspaceID, &st)
 	}
 	issue, err := s.upsertTAPDByKind(store, ref.Kind, projectID, ref.WorkspaceID, st, fallbackUserID, true)
 	if err != nil {
@@ -1484,6 +1492,9 @@ func (s *Service) upsertTAPDRecord(store IssueStoreAdapter, projectID, workspace
 		assignee = st.CurrentOwner
 	}
 	status := tapdStatusToStatus(st.Status)
+	if st.statusLabel != "" {
+		status = tapdStatusToStatus(st.statusLabel)
+	}
 	priority := tapdPriority(st.Priority)
 	if kind == "bug" {
 		status = tapdBugStatusToStatus(st.Status)
@@ -1733,7 +1744,9 @@ func parseTAPDRecords(raw, kind string) ([]tapdStory, error) {
 		return []tapdStory{}, nil
 	}
 	var value any
-	if err := json.Unmarshal([]byte(trimmed), &value); err != nil {
+	decoder := json.NewDecoder(strings.NewReader(trimmed))
+	decoder.UseNumber() // Preserve numeric workitem IDs larger than 2^53.
+	if err := decoder.Decode(&value); err != nil || strings.TrimSpace(trimmed[decoder.InputOffset():]) != "" {
 		return nil, fmt.Errorf("%s", compactTAPDMessage(trimmed))
 	}
 	records := uniqueTAPDStories(collectTAPDStories(value))
@@ -1863,6 +1876,9 @@ func collectTAPDStories(value any) []tapdStory {
 				encoded, _ := json.Marshal(item)
 				var story tapdStory
 				if json.Unmarshal(encoded, &story) == nil {
+					if category := item["workitem_type_id"]; category != nil {
+						story.workitemTypeID = strings.TrimSpace(fmt.Sprint(category))
+					}
 					if story.Name == "" {
 						story.Name = fmt.Sprint(item["title"])
 					}
@@ -1944,15 +1960,74 @@ func gongfengPriority(p *int) string {
 	}
 }
 
+// Scoped to one workspace pull or import. Cache failed lookups too, so an
+// unavailable workflow tool doesn't cause a request per story.
+type tapdStoryStatusMaps map[struct{ workspace, category string }]map[string]string
+
+func (maps tapdStoryStatusMaps) resolve(client *MCPClient, workspace string, st *tapdStory) {
+	code := strings.ToLower(strings.TrimSpace(st.Status))
+	if !strings.HasPrefix(code, "status_") {
+		return
+	}
+	category := st.workitemTypeID
+	if category == "0" {
+		category = ""
+	}
+	key := struct{ workspace, category string }{workspace, category}
+	labels, ok := maps[key]
+	if !ok {
+		args := map[string]any{"workspace_id": workspace, "system": "story"}
+		if category != "" {
+			args["workitem_type_id"] = category
+		}
+		raw, err := client.CallTool("proxy_execute_tool", map[string]any{
+			"tool_name": "workflows_status_map_get",
+			"tool_args": args,
+		})
+		if err != nil {
+			log.Printf("TAPD workflows_status_map_get failed; using backlog for custom story states")
+		} else if labels = parseTAPDStatusMap(raw); labels == nil {
+			log.Printf("TAPD workflows_status_map_get returned an invalid or unsuccessful response; using backlog")
+		}
+		maps[key] = labels
+	}
+	st.statusLabel = labels[code]
+}
+
+// Some gateways unwrap the TAPD data object. Never accept labels from a
+// failed response, even if the gateway included a partial mapping.
+func parseTAPDStatusMap(raw string) map[string]string {
+	var fields map[string]any
+	if json.Unmarshal([]byte(raw), &fields) != nil || fields == nil {
+		return nil
+	}
+	if status, ok := fields["status"]; ok && status != float64(1) && status != "1" {
+		return nil
+	}
+	if data, ok := fields["data"]; ok {
+		fields, _ = data.(map[string]any)
+		if fields == nil {
+			return nil
+		}
+	}
+	labels := make(map[string]string)
+	for code, value := range fields {
+		if label, ok := value.(string); ok {
+			labels[strings.ToLower(strings.TrimSpace(code))] = label
+		}
+	}
+	return labels
+}
+
 func tapdStatusToStatus(status string) string {
 	switch strings.ToLower(strings.TrimSpace(status)) {
-	case "open", "开发中", "开发-中":
+	case "open", "开发中", "开发-中", "实现中", "进行中", "研发中":
 		return "in_progress"
-	case "resolved", "已解决":
+	case "resolved", "已解决", "待评审", "评审中":
 		return "in_review"
 	case "closed", "已关闭":
 		return "closed"
-	case "done", "status_4", "合入", "已合入", "已完成", "完成":
+	case "done", "合入", "已合入", "已完成", "完成":
 		return "done"
 	case "rejected", "已拒绝":
 		return "cancelled"

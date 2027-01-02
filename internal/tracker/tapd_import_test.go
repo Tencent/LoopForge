@@ -241,6 +241,11 @@ func TestSyncTAPDStoryDoesNotScoreOrGate(t *testing.T) {
 
 func mockTAPDStoriesGateway(t *testing.T, payload string) *httptest.Server {
 	t.Helper()
+	return mockTAPDGatewayResponse(t, func(json.RawMessage) string { return payload })
+}
+
+func mockTAPDGatewayResponse(t *testing.T, respond func(json.RawMessage) string) *httptest.Server {
+	t.Helper()
 	var initialized atomic.Bool
 	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var req struct {
@@ -262,7 +267,7 @@ func mockTAPDStoriesGateway(t *testing.T, payload string) *httptest.Server {
 			if !initialized.Load() {
 				t.Fatal("tool called before initialized")
 			}
-			escaped, _ := json.Marshal(payload)
+			escaped, _ := json.Marshal(respond(req.Params))
 			fmt.Fprintf(w, `{"jsonrpc":"2.0","id":%d,"result":{"content":[{"type":"text","text":%s}]}}`, req.ID, escaped)
 		default:
 			t.Fatalf("unexpected method %q", req.Method)
