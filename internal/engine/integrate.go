@@ -253,6 +253,34 @@ func (e *Engine) requeueIntegrationConflict(id, targetBranch string, files []str
 	}
 	reset := descendants(r.WorkflowSnapshot, target)
 	reset[target] = true
+	resetDependentRepairs(r.WorkflowSnapshot, r, reset)
+	from := r.Nodes[target].RoutedReworkFrom
+	if r.Nodes[target].Status == "skipped" {
+		from = ""
+		var reason error
+		for i := len(r.WorkflowSnapshot.Nodes) - 1; i >= 0; i-- {
+			gate := r.WorkflowSnapshot.Nodes[i]
+			if strings.TrimSpace(gate.RejectTo) != target {
+				continue
+			}
+			if gateRun := r.Nodes[gate.ID]; gateRun == nil || gateRun.Status != "succeeded" {
+				continue
+			}
+			if err := checkRoutedRework(r.WorkflowSnapshot, r, gate.ID, target); err != nil {
+				reason = err
+				continue
+			}
+			from = gate.ID
+			reason = nil
+			break
+		}
+		if from == "" {
+			if reason != nil {
+				return reason
+			}
+			return fmt.Errorf("integration repair target %s was skipped and has no executed rejectTo gate", target)
+		}
+	}
 	targetBranch = strings.TrimSpace(targetBranch)
 	if targetBranch == "" {
 		targetBranch = r.Repository.IntegrateBranch
@@ -272,9 +300,11 @@ func (e *Engine) requeueIntegrationConflict(id, targetBranch string, files []str
 				nr.ChildRunID = ""
 				nr.FinishedAt = time.Time{}
 				if n == target {
+					nr.RoutedReworkFrom = from
 					nr.ReworkCount++
 					nr.Feedback = feedback
 				} else {
+					nr.RoutedReworkFrom = ""
 					nr.Feedback = ""
 				}
 			}

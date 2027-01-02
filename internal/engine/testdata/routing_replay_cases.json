@@ -666,5 +666,169 @@
     },
     "target": "target",
     "expected": true
+  },
+  {
+    "name": "routed rework target accepts unselected route",
+    "workflow": {
+      "id": "wf",
+      "nodes": [
+        {
+          "id": "router",
+          "type": "agent"
+        },
+        {
+          "id": "dev",
+          "type": "agent"
+        },
+        {
+          "id": "fix",
+          "type": "agent"
+        }
+      ],
+      "edges": [
+        {
+          "id": "dev-edge",
+          "source": "router",
+          "target": "dev",
+          "condition": {
+            "type": "route",
+            "values": [
+              "dev"
+            ]
+          }
+        },
+        {
+          "id": "fix-edge",
+          "source": "router",
+          "target": "fix",
+          "condition": {
+            "type": "route",
+            "values": [
+              "fix"
+            ]
+          }
+        }
+      ]
+    },
+    "nodes": {
+      "router": {
+        "status": "succeeded",
+        "routeDecision": {
+          "selectedEdges": {
+            "id:dev-edge": true,
+            "id:fix-edge": false
+          },
+          "edgeKeyVersion": 1
+        }
+      },
+      "dev": {
+        "status": "succeeded"
+      },
+      "fix": {
+        "status": "failed",
+        "routedReworkFrom": "gate"
+      }
+    },
+    "target": "fix",
+    "expected": true
+  },
+  {
+    "name": "routed rework target still requires route decision",
+    "workflow": {
+      "id": "wf",
+      "nodes": [
+        {
+          "id": "router",
+          "type": "agent"
+        },
+        {
+          "id": "fix",
+          "type": "agent"
+        }
+      ],
+      "edges": [
+        {
+          "id": "fix-edge",
+          "source": "router",
+          "target": "fix",
+          "condition": {
+            "type": "route",
+            "values": [
+              "fix"
+            ]
+          }
+        }
+      ]
+    },
+    "nodes": {
+      "router": {
+        "status": "succeeded"
+      },
+      "fix": {
+        "status": "failed",
+        "routedReworkFrom": "gate"
+      }
+    },
+    "target": "fix",
+    "expected": false
+  },
+  {
+    "name": "routed rework target still rejects skipped ancestor",
+    "workflow": {
+      "id": "wf",
+      "nodes": [
+        {
+          "id": "router",
+          "type": "agent"
+        },
+        {
+          "id": "fix",
+          "type": "agent",
+          "joinRule": "all_success"
+        },
+        {
+          "id": "extra",
+          "type": "agent"
+        }
+      ],
+      "edges": [
+        {
+          "id": "fix-edge",
+          "source": "router",
+          "target": "fix",
+          "condition": {
+            "type": "route",
+            "values": [
+              "fix"
+            ]
+          }
+        },
+        {
+          "id": "extra-edge",
+          "source": "extra",
+          "target": "fix"
+        }
+      ]
+    },
+    "nodes": {
+      "router": {
+        "status": "succeeded",
+        "routeDecision": {
+          "selectedEdges": {
+            "id:fix-edge": false
+          },
+          "edgeKeyVersion": 1
+        }
+      },
+      "fix": {
+        "status": "failed",
+        "routedReworkFrom": "gate"
+      },
+      "extra": {
+        "status": "skipped"
+      }
+    },
+    "target": "fix",
+    "expected": false
   }
 ]

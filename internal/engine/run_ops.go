@@ -425,7 +425,14 @@ func (e *Engine) rejectBy(actorUserID int64, runID string, req domain.RejectRequ
 		return fmt.Errorf("reject target not found")
 	}
 	for _, n := range wf.Nodes {
-		if n.ID == req.NodeID && n.MaxReworks > 0 && r.Nodes[target].ReworkCount >= n.MaxReworks {
+		if n.ID != req.NodeID {
+			continue
+		}
+		limit := n.MaxReworks
+		if n.RejectTo == target && (r.Nodes[target].RoutedReworkFrom != "" || r.Nodes[target].Status == "skipped" && gateReworkReject(true, r.Nodes[n.ID])) {
+			limit = max(1, limit)
+		}
+		if limit > 0 && r.Nodes[target].ReworkCount >= limit {
 			return fmt.Errorf("rework limit reached")
 		}
 	}
@@ -440,9 +447,23 @@ func (e *Engine) rejectBy(actorUserID int64, runID string, req domain.RejectRequ
 		}
 		reset[req.NodeID] = true
 	}
+	// Only an explicit rework verdict of a failed gate may activate the
+	// configured skipped ancestor, or retarget an already activated routed
+	// repair to the gate that now reviews it. A pending gate can carry a stale
+	// verdict. Never grant a route override to an arbitrary manual target.
+	if target != req.NodeID && gateReworkReject(true, r.Nodes[req.NodeID]) &&
+		r.Nodes[req.NodeID].Status == "failed" &&
+		nodesByID(wf)[req.NodeID].RejectTo == target &&
+		(r.Nodes[target].Status == "skipped" || r.Nodes[target].RoutedReworkFrom != "") {
+		if err := checkRoutedRework(wf, r, req.NodeID, target); err != nil {
+			return err
+		}
+		r.Nodes[target].RoutedReworkFrom = req.NodeID
+	}
 	if !workflowUpstreamSucceeded(wf, r, target) {
 		return fmt.Errorf("reject target %s has unfinished upstream nodes", target)
 	}
+	resetDependentRepairs(wf, r, reset)
 	markLegacyRoutingReplays(&r, reset)
 	overlayLatestNodeBindings(e.repo, &r, reset)
 	var stale []string
@@ -469,6 +490,7 @@ func (e *Engine) rejectBy(actorUserID int64, runID string, req domain.RejectRequ
 				nr.ReworkCount++
 				nr.Feedback = recordHumanContext(&r, req.NodeID, req.Reason, req.Context)
 			} else {
+				nr.RoutedReworkFrom = ""
 				nr.Feedback = ""
 			}
 		}
@@ -642,6 +664,14 @@ func (e *Engine) retryContext(ctx context.Context, runID, nodeID, reason, humanC
 	}
 	reset := descendants(r.WorkflowSnapshot, nodeID)
 	reset[nodeID] = true
+	resetDependentRepairs(r.WorkflowSnapshot, r, reset)
+	// Only these branches are truly invalidated. Nodes revived below are
+	// appended to reset for execution, but a repair activated before a
+	// cancellation keeps its route so it is not skipped when it reruns.
+	invalid := make(map[string]bool, len(reset))
+	for id := range reset {
+		invalid[id] = true
+	}
 	wholeWorkflow := len(reset) >= len(r.WorkflowSnapshot.Nodes)
 	// Revive parallel branches interrupted by cancellation, without treating
 	// them as part of the whole-workflow checkout reset.
@@ -724,6 +754,7 @@ func (e *Engine) retryContext(ctx context.Context, runID, nodeID, reason, humanC
 			}
 			nr.Status = "pending"
 			nr.RouteDecision, nr.SkipReason = nil, ""
+			nr.GateResult = nil
 			nr.Error = ""
 			nr.Output = ""
 			nr.ChildRunID = ""
@@ -735,6 +766,9 @@ func (e *Engine) retryContext(ctx context.Context, runID, nodeID, reason, humanC
 			if id == nodeID {
 				nr.Feedback = note
 			} else {
+				if invalid[id] {
+					nr.RoutedReworkFrom = ""
+				}
 				nr.Feedback = ""
 			}
 		}

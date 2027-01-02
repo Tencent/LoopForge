@@ -315,8 +315,113 @@ func jsonPointer(value any, pointer string) (any, bool) {
 	return value, true
 }
 
+// routedReworkInputs identifies the selected sibling work reviewed by the
+// gate, excluding the repair itself and reviews that will be run again. A
+// repair branch that was activated successfully is also reviewed input for a
+// later repair on the same route.
+func routedReworkInputs(wf domain.WorkflowDefinition, run domain.Run, target string) map[string]bool {
+	nr := run.Nodes[target]
+	if nr == nil || nr.RoutedReworkFrom == "" {
+		return nil
+	}
+	routers := map[string]bool{}
+	nodes := nodesByID(wf)
+	for _, edge := range wf.Edges {
+		if edge.Target == target && (edge.Condition != nil || nodes[edge.Source].DefaultTarget == target) {
+			routers[edge.Source] = true
+		}
+	}
+	reset, reviewed := descendants(wf, target), ancestors(wf, nr.RoutedReworkFrom)
+	inputs := map[string]bool{}
+	for i, edge := range wf.Edges {
+		if !routers[edge.Source] || edge.Target == target || !reviewed[edge.Target] {
+			continue
+		}
+		router := run.Nodes[edge.Source]
+		if router == nil || router.RouteDecision == nil {
+			continue
+		}
+		conditional := edge.Condition != nil || nodes[edge.Source].DefaultTarget == edge.Target
+		if conditional && !routeEdgeSelected(router.RouteDecision, edge, i) {
+			branchTarget := run.Nodes[edge.Target]
+			if branchTarget == nil || branchTarget.RoutedReworkFrom == "" || branchTarget.Status != "succeeded" {
+				continue
+			}
+		}
+		branch := descendants(wf, edge.Target)
+		branch[edge.Target] = true
+		for id := range branch {
+			if id != target && reviewed[id] && !reset[id] {
+				inputs[id] = true
+			}
+		}
+	}
+	return inputs
+}
+
+// A replay invalidates repairs based on the previous development attempt.
+// Resetting one repair can invalidate a later repair that consumes its
+// branch, so iterate to a fixed point.
+func resetDependentRepairs(wf domain.WorkflowDefinition, run domain.Run, reset map[string]bool) {
+	for {
+		changed := false
+		for id, nr := range run.Nodes {
+			if nr == nil || nr.RoutedReworkFrom == "" || reset[id] {
+				continue
+			}
+			for source := range routedReworkInputs(wf, run, id) {
+				if reset[source] {
+					reset[id] = true
+					for child := range descendants(wf, id) {
+						reset[child] = true
+					}
+					changed = true
+					break
+				}
+			}
+		}
+		if !changed {
+			return
+		}
+	}
+}
+
+// A gate can override a routing choice, but cannot manufacture an input
+// from a skipped predecessor or a router that never made a decision.
+func checkRoutedRework(wf domain.WorkflowDefinition, run domain.Run, gate, target string) error {
+	if !ancestors(wf, gate)[target] {
+		return fmt.Errorf("返工目标 %s 不是 %s 的上游节点", target, gate)
+	}
+	nodes := nodesByID(wf)
+	unselected := false
+	for i, edge := range wf.Edges {
+		if edge.Target != target {
+			continue
+		}
+		up := run.Nodes[edge.Source]
+		if up == nil || up.Status != "succeeded" {
+			return fmt.Errorf("返工目标 %s 缺少上游节点 %s 的成功输入", target, edge.Source)
+		}
+		if edge.Condition == nil && nodes[edge.Source].DefaultTarget != target {
+			continue
+		}
+		if up.RouteDecision == nil {
+			return fmt.Errorf("%s", missingRouteDecisionMessage(edge.Source))
+		}
+		if !routeEdgeSelected(up.RouteDecision, edge, i) {
+			unselected = true
+		}
+	}
+	if !unselected {
+		return fmt.Errorf("返工目标 %s 并非因路由未选中而跳过", target)
+	}
+	return nil
+}
+
 // nodeReadiness waits for all incoming decisions before deciding whether to skip.
 func nodeReadiness(wf domain.WorkflowDefinition, run domain.Run, node domain.WorkflowNode) (ready, skip bool, reason string) {
+	nr := run.Nodes[node.ID]
+	routedRework := nr != nil && nr.RoutedReworkFrom != ""
 	incoming, selected, skipped := 0, 0, 0
 	var reasons []string
 	for i, edge := range wf.Edges {
@@ -348,7 +453,7 @@ func nodeReadiness(wf domain.WorkflowDefinition, run domain.Run, node domain.Wor
 				if up.RouteDecision == nil {
 					return false, false, ""
 				}
-				if !routeEdgeSelected(up.RouteDecision, edge, i) {
+				if !routedRework && !routeEdgeSelected(up.RouteDecision, edge, i) {
 					skipped++
 					if edge.Condition != nil && edge.Condition.Type == "artifact" {
 						reasons = append(reasons, fmt.Sprintf("%s 的产物 %s 字段 %s 未匹配条件 %s", edge.Source, edge.Condition.Artifact, edge.Condition.Pointer, edge.Condition.Equals))

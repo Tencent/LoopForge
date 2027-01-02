@@ -1575,6 +1575,7 @@ function runNodeChoices(r){
   const out=[];
   const upstreamReady=id=>{
     const node=defs.find(n=>n.id===id),incoming=(wf.edges||[]).map((edge,index)=>({...edge,index})).filter(e=>e.target===id);
+    const routedRework=!!r.nodes?.[id]?.routedReworkFrom;
     let selected=0,skipped=0;
     for(const edge of incoming){
       const upstream=r.nodes?.[edge.source];
@@ -1585,7 +1586,7 @@ function runNodeChoices(r){
         const decision=upstream.routeDecision;
         if(!decision)return false;
         const key=decision.edgeKeyVersion? (edge.id?'id:'+edge.id:'index:'+edge.index):String(edge.index);
-        if(!decision?.selectedEdges?.[key]){skipped++;continue}
+        if(!routedRework&&!decision?.selectedEdges?.[key]){skipped++;continue}
       }
       selected++;
     }

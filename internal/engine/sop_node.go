@@ -287,6 +287,9 @@ func (e *Engine) guardSOPCycle(parent domain.Run, childWorkflowID string) error 
 func sopChildInput(parent domain.Run, node domain.WorkflowNode) string {
 	input := strings.TrimSpace(parent.Input)
 	prior := ancestors(parent.WorkflowSnapshot, node.ID)
+	for id := range routedReworkInputs(parent.WorkflowSnapshot, parent, node.ID) {
+		prior[id] = true
+	}
 	var names []string
 	seen := map[string]bool{}
 	for _, art := range parent.Artifacts {

@@ -187,6 +187,13 @@ func upstreamNodeOutputs(wf domain.WorkflowDefinition, node domain.WorkflowNode,
 			upstream = append(upstream, fmt.Sprintf("[%s]\n%s", edge.Source, source.Output))
 		}
 	}
+	if inputs := routedReworkInputs(wf, run, node.ID); len(inputs) > 0 {
+		for _, n := range wf.Nodes {
+			if source := run.Nodes[n.ID]; inputs[n.ID] && source != nil && source.Status == "succeeded" && source.Output != "" {
+				upstream = append(upstream, fmt.Sprintf("[%s]\n%s", n.ID, source.Output))
+			}
+		}
+	}
 	return upstream
 }
 

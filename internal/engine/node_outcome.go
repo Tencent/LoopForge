@@ -91,6 +91,15 @@ func (e *Engine) nodeFailedAt(runID string, node domain.WorkflowNode, attempt, g
 		}
 		if !configurationFailure && allowReject && nr.Status == "failed" && node.RejectTo != "" &&
 			r.Nodes[node.RejectTo] != nil && !reworkBudget {
+			// An activated repair is re-verified here too, not only when this
+			// failure would retarget a skipped ancestor.
+			if gateReworkReject(allowReject, nr) && (r.Nodes[node.RejectTo].Status == "skipped" || r.Nodes[node.RejectTo].RoutedReworkFrom != "") {
+				if reason := checkRoutedRework(workflowForRun(e.repo, *r), *r, node.ID, node.RejectTo); reason != nil {
+					nr.Error += "；" + reason.Error()
+					e.event(r, node.ID, "gate.rework.blocked", reason.Error())
+					return
+				}
+			}
 			rejectFrom = NodeExpectation{NodeID: node.ID, Status: previousStatus, Attempt: nr.Attempt, ReworkCount: nr.ReworkCount}
 		}
 	}

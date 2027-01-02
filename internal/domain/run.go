@@ -193,6 +193,10 @@ type NodeRun struct {
 	// artifact router whose original role configuration was not recorded.
 	LegacyRoutingReplay bool `json:"legacyRoutingReplay,omitempty"`
 
+	// RoutedReworkFrom identifies the gate that explicitly activated a
+	// previously unselected branch. The original route stays immutable.
+	RoutedReworkFrom string `json:"routedReworkFrom,omitempty"`
+
 	// SOPBindingFailed protects an existing child from automatic retry or
 	// rework by an ancestor when this attempt could not recover its outcome.
 	SOPBindingFailed bool `json:"sopBindingFailed,omitempty"`
