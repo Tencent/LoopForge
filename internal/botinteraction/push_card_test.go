@@ -595,3 +595,86 @@ func TestDraftCardAcceptsLOOPAndLegacySOPNote(t *testing.T) {
 		}
 	}
 }
+
+func TestPushCardCompactModeAcrossFeishuDingTalkAndPlainText(t *testing.T) {
+	store, err := repo.OpenTest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	includeDetails := false
+	bot := domain.NotificationBot{ID: "bot-fs-compact", Channel: domain.BotChannelFeishu, BotID: "cli_compact", ProjectID: "p", OwnerID: 1, Enabled: true, InteractionEnabled: true, IncludeNotificationDetails: &includeDetails}
+	if err := store.SaveNotificationBot(bot, "secret"); err != nil {
+		t.Fatal(err)
+	}
+	run := domain.Run{
+		ID:               "r-compact",
+		Status:           "waiting",
+		WorkflowID:       "wf",
+		ExecutionContext: domain.TelemetryContext{ProjectID: "p"},
+		WorkflowSnapshot: domain.WorkflowDefinition{ID: "wf", Name: "交付", Nodes: []domain.WorkflowNode{{ID: "prep", Name: "准备"}, {ID: "n", Name: "人工确认", Type: "agent", RejectTo: "prep"}}},
+		Nodes: map[string]*domain.NodeRun{
+			"n": {
+				NodeID:  "n",
+				Status:  "waiting_approval",
+				Attempt: 1,
+				Error:   "SECRET_LONG_ERROR_DETAIL",
+				GateResult: &domain.GateResult{
+					Summary:        "DETAILED_GATE_SUMMARY",
+					Reason:         "DETAILED_GATE_REASON",
+					ActionRequired: "DETAILED_ACTION_REQUIRED",
+				},
+			},
+		},
+	}
+	if err := store.PutRun(run); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	delivery := domain.NotificationDelivery{ID: "d-compact", ProjectID: "p", BotID: bot.ID, RunID: run.ID, NodeID: "n", SourceName: "人工确认", Attempt: 1, EventType: "waiting", TargetID: "ou_1", TargetType: "single", Content: "需求：登录优化", Status: "sent", CreatedAt: now, NextAttemptAt: now}
+	if err := store.CreateNotificationDelivery(delivery); err != nil {
+		t.Fatal(err)
+	}
+	service := New(store)
+	const runURL = "https://platform.example/#/runs/r-compact"
+	card := service.PushCardFor(delivery, delivery.Content, runURL)
+	if card == nil || card.Reason != "" || card.Required != "" || !strings.Contains(card.Body, "进入 LOOP 查看详情") || len(card.Actions) != 3 || card.DetailsURL != runURL {
+		t.Fatalf("compact card = %+v", card)
+	}
+
+	feishu := string(feishuCardJSON(card))
+	for _, forbidden := range []string{"DETAILED_GATE_SUMMARY", "DETAILED_GATE_REASON", "DETAILED_ACTION_REQUIRED", "SECRET_LONG_ERROR_DETAIL", "原因："} {
+		if strings.Contains(feishu, forbidden) {
+			t.Fatalf("feishu compact card leaked %q: %s", forbidden, feishu)
+		}
+	}
+	for _, want := range []string{"进入 LOOP 查看详情", `"url":"` + runURL + `"`, `"af_action":"approve"`, `"af_action":"retry"`, `"af_action":"reject"`} {
+		if !strings.Contains(feishu, want) {
+			t.Fatalf("feishu compact card missing %q: %s", want, feishu)
+		}
+	}
+
+	dingtalk := dingtalkCardParams(card)
+	if strings.Contains(dingtalk["content"], "**原因**") || strings.Contains(dingtalk["content"], "DETAILED_GATE") {
+		t.Fatalf("dingtalk compact card leaked details: %+v", dingtalk)
+	}
+	if !strings.Contains(dingtalk["content"], "进入 LOOP 查看详情") || dingtalk["detail_url"] != runURL || dingtalk["show_approve"] != "true" || dingtalk["show_reject"] != "true" {
+		t.Fatalf("dingtalk compact card missing link or buttons: %+v", dingtalk)
+	}
+
+	plain := card.PlainText()
+	if strings.Contains(plain, "原因：") || !strings.Contains(plain, "进入 LOOP 查看详情") || !strings.Contains(plain, runURL) {
+		t.Fatalf("plain compact text = %q", plain)
+	}
+
+	// Node questions still show the question text and answer button in compact mode.
+	run.Nodes["n"].Activity = "等待人工确认"
+	run.Nodes["n"].GateResult = &domain.GateResult{Decision: "human", Reason: "DETAILED_GATE_REASON", ActionRequired: "是否开启短信登录？"}
+	if err := store.PutRun(run); err != nil {
+		t.Fatal(err)
+	}
+	qCard := service.PushCardFor(delivery, delivery.Content, runURL)
+	if qCard == nil || qCard.Required != "是否开启短信登录？" || len(qCard.Actions) != 1 || qCard.Actions[0].Key != "answer" || qCard.Reason != "" {
+		t.Fatalf("compact question card = %+v", qCard)
+	}
+}

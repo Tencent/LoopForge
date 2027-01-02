@@ -50,6 +50,23 @@ func WorkflowNotifications(w WorkflowDefinition) []NotificationBinding {
 	return []NotificationBinding{*selected}
 }
 
+// NodeReminderTemplate returns the standard reminder template for waiting or
+// failed run notifications. When includeDetails is false, error/output details
+// are omitted in favor of a concise notice with the LOOP detail link.
+func NodeReminderTemplate(scope string, includeDetails bool, languages ...locale.Language) string {
+	lang := locale.Chinese
+	if len(languages) > 0 {
+		lang = languages[0]
+	}
+	if !includeDetails {
+		if scope == "run" {
+			return lang.Text("### {{status}}\n需求：{{issue.title}}\nLOOP：{{workflow}}\n查看详情：{{url}}", "### {{status}}\nRequirement: {{issue.title}}\nLOOP: {{workflow}}\nView details: {{url}}")
+		}
+		return lang.Text("### {{status}}\n需求：{{issue.title}}\nLOOP：{{workflow}}\n节点：{{node}}\n查看详情：{{url}}", "### {{status}}\nRequirement: {{issue.title}}\nLOOP: {{workflow}}\nNode: {{node}}\nView details: {{url}}")
+	}
+	return lang.Text("### {{status}}\n需求：{{issue.title}}\nLOOP：{{workflow}}\n节点：{{node}}\n{{error}}\n查看详情：{{url}}", "### {{status}}\nRequirement: {{issue.title}}\nLOOP: {{workflow}}\nNode: {{node}}\n{{error}}\nView details: {{url}}")
+}
+
 // Node reminders always use platform status and never reuse an AI completion report.
 func NodeReminderBindings(bindings []NotificationBinding, languages ...locale.Language) []NotificationBinding {
 	lang := locale.Chinese
@@ -59,7 +76,7 @@ func NodeReminderBindings(bindings []NotificationBinding, languages ...locale.La
 	out := []NotificationBinding{}
 	for _, b := range bindings {
 		events := []string{"waiting", "failed"}
-		out = append(out, NotificationBinding{BotID: b.BotID, Mentions: b.Mentions, Events: events, Scope: "node", WaitingPolicy: "actionable", Template: lang.Text("### {{status}}\n需求：{{issue.title}}\nLOOP：{{workflow}}\n节点：{{node}}\n{{error}}\n查看详情：{{url}}", "### {{status}}\nRequirement: {{issue.title}}\nLOOP: {{workflow}}\nNode: {{node}}\n{{error}}\nView details: {{url}}")})
+		out = append(out, NotificationBinding{BotID: b.BotID, Mentions: b.Mentions, Events: events, Scope: "node", WaitingPolicy: "actionable", Template: NodeReminderTemplate("node", true, lang)})
 	}
 	return out
 }
