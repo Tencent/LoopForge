@@ -111,7 +111,8 @@ func (r *ProjectsRepo) ProjectJoinRequests(projectIDs []string, userID int64, st
 
 // ReviewProjectJoinRequest settles a pending request. Approval adds the
 // applicant with role in the same transaction. Membership and reviewer
-// permissions are checked again while the project is locked.
+// permissions are checked again while the project is locked. As in writeProject,
+// READ COMMITTED keeps empty member ranges for unrelated projects independent.
 func (r *ProjectsRepo) ReviewProjectJoinRequest(id, reviewerID int64, admin, approve bool, role string) (domain.ProjectJoinRequest, error) {
 	var out projectJoinRequestRow
 	err := r.DB.Transaction(func(tx *gorm.DB) error {
@@ -177,7 +178,7 @@ func (r *ProjectsRepo) ReviewProjectJoinRequest(id, reviewerID int64, admin, app
 			}
 		}
 		return tx.Save(&out).Error
-	})
+	}, r.admissionTxOptions()...)
 	if err != nil {
 		return domain.ProjectJoinRequest{}, err
 	}

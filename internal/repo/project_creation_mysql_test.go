@@ -44,16 +44,21 @@ func projectCreationTestStore(t *testing.T, isolation string) *Store {
 	return store
 }
 
-func synchronizeProjectCreateReads(t *testing.T, store *Store, ids []string) {
+func synchronizeCreateReads(t *testing.T, store *Store, table string, ids []string) {
 	t.Helper()
 	// Coordinate only the initial reads. Retried transactions must continue normally.
 	var arrivals atomic.Int32
+	t.Cleanup(func() {
+		if count := arrivals.Load(); count != 2 {
+			t.Errorf("%s: got %d initial reads for two creates, want no retries", table, count)
+		}
+	})
 	ready := make(chan struct{})
 	deadline, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	t.Cleanup(cancel)
-	if err := store.DB.Callback().Query().After("gorm:query").Register("test:project-creation-gap", func(tx *gorm.DB) {
-		if tx.Statement.Table != "projects" || !errors.Is(tx.Error, gorm.ErrRecordNotFound) ||
-			len(tx.Statement.Vars) == 0 {
+	if err := store.DB.Callback().Query().After("gorm:query").Register("test:concurrent-create", func(tx *gorm.DB) {
+		_, locked := tx.Statement.Clauses["FOR"]
+		if tx.Statement.Table != table || !locked || tx.RowsAffected != 0 || len(tx.Statement.Vars) == 0 {
 			return
 		}
 		id, ok := tx.Statement.Vars[0].(string)
@@ -68,7 +73,7 @@ func synchronizeProjectCreateReads(t *testing.T, store *Store, ids []string) {
 			select {
 			case <-ready:
 			case <-deadline.Done():
-				tx.AddError(errors.New("both project creations did not reach the initial read"))
+				tx.AddError(errors.New("both creates did not reach the initial read"))
 			}
 		}
 	}); err != nil {
@@ -90,9 +95,8 @@ func TestMySQLConcurrentProjectCreates(t *testing.T) {
 		}
 	})
 
-	// Hold both first transactions after locking the same gap between project
-	// IDs. A retry must run through the normal transaction without this barrier.
-	synchronizeProjectCreateReads(t, store, ids)
+	// Both reads should miss in the same primary-key gap without locking it.
+	synchronizeCreateReads(t, store, "projects", ids)
 
 	results := make(chan error, len(projects))
 	for _, project := range projects {
@@ -129,7 +133,7 @@ func TestMySQLConcurrentProjectCreatesWithSameID(t *testing.T) {
 			t.Error(err)
 		}
 	})
-	synchronizeProjectCreateReads(t, store, []string{id})
+	synchronizeCreateReads(t, store, "projects", []string{id})
 
 	type result struct {
 		name string
@@ -162,5 +166,88 @@ func TestMySQLConcurrentProjectCreatesWithSameID(t *testing.T) {
 	}
 	if project, ok := store.Project(id); !ok || project.Name != created[0] {
 		t.Fatalf("the stored project must match the successful create: %+v", project)
+	}
+}
+
+func TestMySQLConcurrentProjectMemberSaves(t *testing.T) {
+	st := projectCreationTestStore(t, "REPEATABLE-READ")
+	prefix := fmt.Sprintf("members-%d-", time.Now().UnixNano())
+	ids := []string{prefix + "a", prefix + "b"}
+	t.Cleanup(func() {
+		st.DB.Where("project_id IN ?", ids).Delete(&projectMemberRow{})
+		st.DB.Where("id IN ?", ids).Delete(&projectRow{})
+	})
+	var projects []domain.Project
+	for i, id := range ids {
+		if err := st.CreateProject(domain.Project{ID: id, Name: id}); err != nil {
+			t.Fatal(err)
+		}
+		p, ok := st.Project(id)
+		if !ok {
+			t.Fatal("project missing")
+		}
+		p.Members = []domain.ProjectMember{{UserID: int64(i + 1), Role: "member"}}
+		projects = append(projects, p)
+	}
+	synchronizeCreateReads(t, st, "project_members", ids)
+	done := make(chan error, 2)
+	for _, p := range projects {
+		go func() { done <- st.PutProject(p) }()
+	}
+	for range projects {
+		if err := <-done; err != nil {
+			t.Error(err)
+		}
+	}
+	for _, p := range projects {
+		saved, ok := st.Project(p.ID)
+		if !ok || len(saved.Members) != 1 || saved.Members[0].UserID != p.Members[0].UserID {
+			t.Errorf("member mismatch for %s", p.ID)
+		}
+	}
+}
+
+func TestMySQLConcurrentFirstMemberApprovals(t *testing.T) {
+	st := projectCreationTestStore(t, "REPEATABLE-READ")
+	if err := st.DB.AutoMigrate(&issueRow{}, &projectJoinRequestRow{}); err != nil {
+		t.Fatal(err)
+	}
+	prefix := fmt.Sprintf("join-%d-", time.Now().UnixNano())
+	ids := []string{prefix + "a", prefix + "b"}
+	t.Cleanup(func() {
+		st.DB.Where("project_id IN ?", ids).Delete(&projectJoinRequestRow{})
+		st.DB.Where("project_id IN ?", ids).Delete(&projectMemberRow{})
+		st.DB.Where("id IN ?", ids).Delete(&projectRow{})
+	})
+	var reqs []domain.ProjectJoinRequest
+	for i, id := range ids {
+		if err := st.CreateProject(domain.Project{ID: id, Name: id, OwnerID: int64(i + 1)}); err != nil {
+			t.Fatal(err)
+		}
+		req, err := st.CreateProjectJoinRequest(id, int64(i+21), "member", "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		reqs = append(reqs, req)
+	}
+	synchronizeCreateReads(t, st, "project_members", ids)
+	results := make(chan error, len(reqs))
+	for i, req := range reqs {
+		go func() {
+			_, err := st.ReviewProjectJoinRequest(req.ID, int64(i+1), false, true, "member")
+			results <- err
+		}()
+	}
+	for range reqs {
+		if err := <-results; err != nil {
+			t.Error(err)
+		}
+	}
+	for _, req := range reqs {
+		saved, ok := st.ProjectJoinRequest(req.ID)
+		p, found := st.Project(req.ProjectID)
+		if !ok || !found || saved.Status != domain.JoinRequestApproved || domain.ProjectMemberRole(p, req.UserID) != "member" {
+			t.Error("approval and membership should both persist")
+		}
 	}
 }

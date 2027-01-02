@@ -215,8 +215,7 @@ func (r *AssistantRepo) generationClock() any {
 	return time.Now().UTC()
 }
 
-// BeginAssistantGeneration may lock a session that does not exist yet; two
-// first messages to new sessions can deadlock on that gap and are retried.
+// A first message writes the session and claims its generation atomically.
 func (r *AssistantRepo) BeginAssistantGeneration(g domain.AssistantGeneration, pending ...domain.AssistantSession) error {
 	return r.BeginAssistantGenerationAtVersion(g, nil, pending...)
 }
@@ -237,6 +236,9 @@ func (r *AssistantRepo) BeginAssistantGenerationAtVersion(g domain.AssistantGene
 			}
 			if len(pending) > 0 {
 				next := pending[0]
+				if assistantRecordID(next.ID) != g.SessionID {
+					return ErrAssistantSessionVersion
+				}
 				next.ExecutionTargetLocked = true
 				// A pending turn can carry a title read before the user renamed it.
 				next.TitleEdited = false
@@ -258,7 +260,7 @@ func (r *AssistantRepo) BeginAssistantGenerationAtVersion(g domain.AssistantGene
 				base := *r.deps
 				base.DB = tx
 				scoped.deps = &base
-				if err := scoped.putAssistantSession(g.UserID, next, g.ClientRequestID); err != nil {
+				if err := scoped.writeAssistantSession(g.UserID, next, old, g.ClientRequestID); err != nil {
 					return err
 				}
 			} else if session.ID != "" {
@@ -296,7 +298,7 @@ func (r *AssistantRepo) BeginAssistantGenerationAtVersion(g domain.AssistantGene
 				}
 			}
 			return checkpointAssistantDiagnostics(tx, g, nil)
-		})
+		}, r.admissionTxOptions()...)
 	})
 }
 func (r *AssistantRepo) CheckpointAssistantGeneration(g domain.AssistantGeneration, diagnostics ...domain.AssistantDiagnostics) error {

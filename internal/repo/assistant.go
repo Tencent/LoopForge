@@ -268,13 +268,14 @@ func (r *AssistantRepo) PutAssistantSessionAtVersion(userID int64, v domain.Assi
 			if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
 				return err
 			}
+			old := decodeAssistantSession(row)
 			if expected != nil {
 				// A concurrent create must not replace an existing transcript.
 				if expected.ID == "" {
 					if err == nil {
 						return ErrAssistantSessionVersion
 					}
-				} else if err != nil || !sameAssistantTranscript(decodeAssistantSession(row), *expected) {
+				} else if err != nil || !sameAssistantTranscript(old, *expected) {
 					return ErrAssistantSessionVersion
 				}
 			}
@@ -282,15 +283,13 @@ func (r *AssistantRepo) PutAssistantSessionAtVersion(userID int64, v domain.Assi
 			base := *r.deps
 			base.DB = tx
 			scoped.deps = &base
-			return scoped.putAssistantSession(userID, v)
-		})
+			return scoped.writeAssistantSession(userID, v, old, "")
+		}, r.admissionTxOptions()...)
 	})
 }
 
-// retryAssistantDeadlock runs a transaction that locks a possibly missing
-// session row. Locking two missing IDs can deadlock their shared InnoDB index
-// gap. MySQL has rolled back the entire victim transaction, so retry only that
-// explicit error; unknown commit/connection failures are not replayed.
+// Retry only transactions explicitly rolled back by MySQL. Never replay
+// unknown commit or connection failures.
 func (r *AssistantRepo) retryAssistantDeadlock(transaction func() error) error {
 	var err error
 	for attempt := 0; attempt < 6; attempt++ {
@@ -379,7 +378,18 @@ func (r *AssistantRepo) SetAssistantSessionTitle(userID int64, id, projectID, ti
 	})
 }
 
-func (r *AssistantRepo) putAssistantSession(userID int64, v domain.AssistantSession, acceptedRequest ...string) error {
+func (r *AssistantRepo) putAssistantSession(userID int64, v domain.AssistantSession) error {
+	var row assistantSessionRow
+	err := r.DB.Where("id = ?", assistantRecordID(v.ID)).Take(&row).Error
+	if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
+		return err
+	}
+	return r.writeAssistantSession(userID, v, decodeAssistantSession(row), "")
+}
+
+// Use the same row that was checked under FOR UPDATE. At READ COMMITTED a
+// missing ID is not reserved: a competing insert must never become an update.
+func (r *AssistantRepo) writeAssistantSession(userID int64, v, old domain.AssistantSession, acceptedRequest string) error {
 	if userID <= 0 {
 		return errors.New("assistant session user is required")
 	}
@@ -387,11 +397,10 @@ func (r *AssistantRepo) putAssistantSession(userID int64, v domain.AssistantSess
 	if v.ID == "" {
 		return errors.New("assistant session id is required")
 	}
-	if existing, ok := r.sessionByID(v.ID); ok && existing.UserID != userID {
-		return errors.New("assistant session belongs to another user")
-	}
-	old, exists := r.AssistantSession(userID, v.ID)
-	if exists {
+	if old.ID != "" {
+		if old.UserID != userID {
+			return errors.New("assistant session belongs to another user")
+		}
 		if old.ProjectID == "" && strings.TrimSpace(v.ProjectID) != "" && (old.WorkspaceRunID != "" || len(old.OwnWorkspaceRunIDs) != 0) {
 			return ErrAssistantPersonalWorkspaceProject
 		}
@@ -412,7 +421,7 @@ func (r *AssistantRepo) putAssistantSession(userID int64, v domain.AssistantSess
 	}
 
 	now := time.Now().UTC().Truncate(time.Millisecond)
-	if old, ok := r.AssistantSession(userID, v.ID); ok && !old.CreatedAt.IsZero() {
+	if old.ID != "" && !old.CreatedAt.IsZero() {
 		v.CreatedAt = old.CreatedAt
 		if !now.After(old.UpdatedAt) {
 			now = old.UpdatedAt.Add(time.Millisecond)
@@ -492,13 +501,13 @@ func (r *AssistantRepo) putAssistantSession(userID int64, v domain.AssistantSess
 	}
 	// Admission receipts are server-owned and survive later transcript writes.
 	v.RecentClientRequestIDs = old.RecentClientRequestIDs
-	if len(acceptedRequest) > 0 && acceptedRequest[0] != "" {
+	if acceptedRequest != "" {
 		const maxReceipts = 32
 		receipts := v.RecentClientRequestIDs
 		if len(receipts) >= maxReceipts {
 			receipts = receipts[len(receipts)-maxReceipts+1:]
 		}
-		v.RecentClientRequestIDs = append(receipts, acceptedRequest[0])
+		v.RecentClientRequestIDs = append(receipts, acceptedRequest)
 	}
 	v.UserID = userID
 	// The latest reply and its read state are projections for the history
@@ -509,7 +518,7 @@ func (r *AssistantRepo) putAssistantSession(userID int64, v domain.AssistantSess
 	if err := r.saveAssistantActivity(&v, old.Messages); err != nil {
 		return err
 	}
-	return upsert(r.DB, "assistant_sessions", map[string]any{
+	values := map[string]any{
 		"id":         v.ID,
 		"user_id":    userID,
 		"project_id": strings.TrimSpace(v.ProjectID),
@@ -520,7 +529,15 @@ func (r *AssistantRepo) putAssistantSession(userID int64, v domain.AssistantSess
 		"payload":    encodeAssistantSession(v),
 		"created_at": timePtr(v.CreatedAt),
 		"updated_at": timePtr(v.UpdatedAt),
-	})
+	}
+	if old.ID == "" {
+		err := r.DB.Table("assistant_sessions").Create(values).Error
+		if errors.Is(err, gorm.ErrDuplicatedKey) {
+			return ErrAssistantSessionVersion
+		}
+		return err
+	}
+	return upsert(r.DB, "assistant_sessions", values)
 }
 
 func (r *AssistantRepo) SetAssistantSessionArchived(userID int64, id string, archived bool) error {
@@ -762,14 +779,6 @@ func (r *AssistantRepo) DeleteAssistantTask(userID int64, id string) error {
 		return fmt.Errorf("assistant task not found")
 	}
 	return nil
-}
-
-func (r *AssistantRepo) sessionByID(id string) (domain.AssistantSession, bool) {
-	var row assistantSessionRow
-	if err := r.DB.Table("assistant_sessions").Where("id = ?", id).Take(&row).Error; err != nil {
-		return domain.AssistantSession{}, false
-	}
-	return decodeAssistantSession(row), true
 }
 
 func (r *AssistantRepo) taskByID(id string) (domain.AssistantTask, bool) {
