@@ -5,6 +5,7 @@ import (
 	"agentflow/internal/locale"
 	"agentflow/internal/repo"
 	"context"
+	"encoding/json"
 	"fmt"
 	"log"
 	"sort"
@@ -1085,12 +1086,11 @@ func (e *Engine) RefreshRunSOP(runID string) error {
 	if previousVersion == latest.Version && previousRevision == latest.Revision {
 		return nil
 	}
-	// A route decision refers to edges in the frozen snapshot. Replacing that
-	// graph while preserving completed nodes could activate the wrong branch.
-	for _, nr := range r.Nodes {
-		if nr != nil && nr.RouteDecision != nil {
-			return fmt.Errorf("cannot refresh SOP after a routing decision; start a new run")
-		}
+	// A route decision refers to edges in the frozen snapshot. Allow refresh
+	// when every decided node keeps identical outgoing edges and defaultTarget;
+	// reject if the branching topology of a decided node changed.
+	if !routeDecisionsCompatible(r.WorkflowSnapshot, latest, r.Nodes) {
+		return fmt.Errorf("cannot refresh SOP after a routing decision; start a new run")
 	}
 	// An Agent can be waiting for approval after it has submitted a route value
 	// but before the decision is materialised. Treat that pending value exactly
@@ -1190,6 +1190,44 @@ func isUserPausedNode(nr *domain.NodeRun) bool {
 	}
 	activity := strings.ToLower(nr.Activity)
 	return strings.Contains(nr.Activity, "用户暂停") || strings.Contains(activity, "paused by user")
+}
+
+func routeDecisionsCompatible(oldWF, newWF domain.WorkflowDefinition, nodes map[string]*domain.NodeRun) bool {
+	oldNodes := nodesByID(oldWF)
+	newNodes := nodesByID(newWF)
+	for id, nr := range nodes {
+		if nr == nil || nr.RouteDecision == nil {
+			continue
+		}
+		oldNode, okOld := oldNodes[id]
+		newNode, okNew := newNodes[id]
+		if !okOld || !okNew || oldNode.DefaultTarget != newNode.DefaultTarget {
+			return false
+		}
+		oldEdges := outgoingEdgeSnapshots(oldWF, id)
+		newEdges := outgoingEdgeSnapshots(newWF, id)
+		if len(oldEdges) != len(newEdges) {
+			return false
+		}
+		for i := range oldEdges {
+			if oldEdges[i] != newEdges[i] {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+func outgoingEdgeSnapshots(wf domain.WorkflowDefinition, source string) []string {
+	var out []string
+	for _, edge := range wf.Edges {
+		if edge.Source != source {
+			continue
+		}
+		raw, _ := json.Marshal(edge)
+		out = append(out, string(raw))
+	}
+	return out
 }
 
 // pauseCheckpoints lists the nodes the resume flow treats as pause landing
