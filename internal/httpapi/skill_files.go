@@ -131,7 +131,7 @@ func (h *catalogHandlers) skillFiles(c *gin.Context) {
 		if i < len(logicalPaths) && strings.TrimSpace(logicalPaths[i]) != "" {
 			name = logicalPaths[i]
 		}
-		if strings.EqualFold(path.Ext(name), ".zip") {
+		if strings.EqualFold(path.Ext(name), ".zip") && !strings.ContainsAny(name, `/\`) {
 			extracted, err := readSkillZip(header, seen, domain.SkillFileMaxBytes)
 			if err != nil {
 				reject(err)
