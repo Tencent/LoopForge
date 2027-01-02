@@ -62,12 +62,12 @@ func TestCodexMCPServerArgsMinimalStdio(t *testing.T) {
 }
 
 func TestCodexConfigArgsBindsHeadersPerServer(t *testing.T) {
-	t.Setenv("LOOPFORGE_TEST_MCP_TOKEN", "test-platform-token")
+	t.Setenv("AGENTFLOW_MCP_TOKEN", "test-platform-token")
 	t.Setenv("AGENTFLOW_MCP_USERNAME", "test-user")
 	servers := []domain.MCPServerDefinition{
 		{
 			ID: "agentflow-platform", Transport: "http", URL: "https://platform.example/mcp",
-			Headers: map[string]string{"Authorization": "Bearer ${secret:LOOPFORGE_TEST_MCP_TOKEN}"},
+			Headers: map[string]string{"Authorization": "Bearer ${secret:AGENTFLOW_MCP_TOKEN}"},
 		},
 		{
 			ID: "docs", Transport: "http", URL: "https://mcp.example/x",

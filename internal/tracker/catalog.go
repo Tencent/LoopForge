@@ -1,6 +1,7 @@
 package tracker
 
 import (
+	"errors"
 	"fmt"
 	"maps"
 	"net/url"
@@ -15,6 +16,7 @@ type mcpBinding struct {
 	URL     string
 	Headers map[string]string
 	Source  string
+	Err     error
 }
 
 func bindTrackerMCP(kind string, cfg domain.SyncConfig, servers []domain.MCPServerDefinition, envToken string) mcpBinding {
@@ -34,7 +36,11 @@ func bindTrackerMCP(kind string, cfg domain.SyncConfig, servers []domain.MCPServ
 		if u := strings.TrimSpace(catalog.URL); u != "" {
 			out.URL = u
 		}
-		if hdrs, err := runtime.ResolveMCPHeaders(catalog); err == nil && len(hdrs) > 0 {
+		hdrs, err := runtime.ResolveMCPHeaders(catalog)
+		if err != nil && !errors.Is(err, runtime.ErrMCPHeaderSecretEmpty) {
+			return mcpBinding{Err: err}
+		}
+		if len(hdrs) > 0 {
 			out.Headers = maps.Clone(hdrs)
 			out.Source = "catalog:" + catalog.ID
 		}
@@ -47,7 +53,11 @@ func bindTrackerMCP(kind string, cfg domain.SyncConfig, servers []domain.MCPServ
 				gfURL = strings.TrimSpace(cfg.GongfengMCPURL)
 			}
 			if out.URL != "" && sameMCPHost(out.URL, gfURL) {
-				if hdrs, err := runtime.ResolveMCPHeaders(gf); err == nil && headerHas(hdrs, "Authorization") {
+				hdrs, err := runtime.ResolveMCPHeaders(gf)
+				if err != nil && !errors.Is(err, runtime.ErrMCPHeaderSecretEmpty) {
+					return mcpBinding{Err: err}
+				}
+				if headerHas(hdrs, "Authorization") {
 					out.Headers = maps.Clone(hdrs)
 					out.Source = "catalog:" + gf.ID + "+tapd-url"
 				}
@@ -99,6 +109,9 @@ func bindProjectUserTrackerMCP(kind string, cfg domain.SyncConfig, servers []dom
 		}
 	}
 	binding := bindTrackerMCP(kind, cfg, projectServers, "")
+	if binding.Err != nil {
+		return binding, binding.Err
+	}
 	if strings.TrimSpace(binding.URL) == "" {
 		return binding, fmt.Errorf("项目 %s 未配置 %s MCP 地址", projectID, trackerDisplayName(kind))
 	}
