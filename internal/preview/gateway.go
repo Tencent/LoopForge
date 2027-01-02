@@ -51,7 +51,11 @@ func (s *Service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	prefix := PreviewBasePath(token)
 	if strings.TrimSuffix(r.URL.Path, "/") == prefix && !strings.HasSuffix(r.URL.Path, "/") {
-		http.Redirect(w, r, prefix+"/", http.StatusFound)
+		target := prefix + "/"
+		if r.URL.RawQuery != "" {
+			target += "?" + r.URL.RawQuery
+		}
+		http.Redirect(w, r, target, http.StatusFound)
 		return
 	}
 	session, preview, ok := s.LookupSession(token)
@@ -80,8 +84,10 @@ func (s *Service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if rel == site {
 			rel = entry
 		}
-	} else if rel == "" || !multi && strings.HasSuffix(r.URL.Path, "/") {
+	} else if rel == "" {
 		rel = entry
+	} else if !multi && strings.HasSuffix(r.URL.Path, "/") {
+		rel = path.Join(rel, "index.html")
 	}
 	spaFallback := preview.SPAFallback && (!multi || site != "")
 	body, name, err := s.memberBytes(r, preview, rel, entry, spaFallback)
@@ -100,7 +106,11 @@ func (s *Service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		// The picker can change when the platform updates, independent of the archive timestamp.
 		modified = time.Time{}
 	} else if ext == ".html" || ext == ".htm" {
-		body = rewritePreviewHTML(body, prefix, backend, s.routedBundle(r, preview, site))
+		member := name
+		if multi {
+			member = "index.html"
+		}
+		body = rewritePreviewDocument(body, prefix, backend, s.routedBundle(r, preview, site), member)
 		if site != "" {
 			// A site's backend can change while a session URL stays valid.
 			modified = time.Time{}
@@ -291,10 +301,20 @@ func acceptsHTML(r *http.Request) bool {
 }
 
 func rewritePreviewHTML(body []byte, prefix, backend string, routed bool) []byte {
+	return rewritePreviewDocument(body, prefix, backend, routed, "index.html")
+}
+
+// Resolve relative assets beside the actual archive document, while root URLs
+// and client-side routes remain relative to the whole preview.
+func rewritePreviewDocument(body []byte, prefix, backend string, routed bool, member string) []byte {
 	if len(body) > maxRewrittenHTML {
 		return body
 	}
-	html := injectBaseTag(string(body), prefix)
+	base := prefix
+	if dir := path.Dir(member); dir != "." {
+		base = (&url.URL{Path: prefix + "/" + dir}).EscapedPath()
+	}
+	html := injectBaseTag(string(body), base)
 	html = rewriteReferrerMeta(html)
 	html = injectPreviewViewport(html)
 	html = injectPreviewBackend(html, prefix, backend)
