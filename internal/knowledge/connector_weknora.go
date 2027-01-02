@@ -222,7 +222,7 @@ func WeKnoraReadOnlyToolDefinitions() []mcpclient.Tool {
 		},
 		{
 			Name:        WeKnoraToolReadDocument,
-			Description: "Read a document's text chunks in order by knowledge_id.",
+			Description: "Read a document's text chunks in order by knowledge_id (the document id returned by search_knowledge or list_documents, not a [[knowledge:ev_...]] citation id).",
 			InputSchema: json.RawMessage(`{"type":"object","properties":{"knowledge_id":{"type":"string","description":"Document ID"},"offset":{"type":"integer","description":"0-based chunk offset"},"limit":{"type":"integer","description":"Chunks per page (default 20, max 100)"},"query":{"type":"string","description":"Optional case-insensitive keywords to filter chunks"}},"required":["knowledge_id"]}`),
 			Annotations: readOnlyAnn,
 		},
@@ -665,6 +665,9 @@ func (c *weknoraConnector) execListDocs(ctx context.Context, kbID, keyword strin
 func (c *weknoraConnector) execReadDoc(ctx context.Context, docID string, offset, limit int, query string, scope SourceScope) (CallResult, error) {
 	if docID == "" {
 		return CallResult{Status: domain.KnowledgeStatusUnavailable}, apperr.New(apperr.Invalid, "knowledge_id 不能为空")
+	}
+	if strings.HasPrefix(strings.ToLower(docID), "ev_") {
+		return CallResult{Status: domain.KnowledgeStatusUnavailable}, apperr.New(apperr.Invalid, "knowledge_id 不能使用 [[knowledge:ev_...]] 证据引用编号；请先用 search_knowledge 或 list_documents 获取文档 ID")
 	}
 	if offset < 0 {
 		offset = 0
