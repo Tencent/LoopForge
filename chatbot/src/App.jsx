@@ -74,6 +74,14 @@ import { elementTitle } from "./element-context.js";
 import HarnessIcon from "./HarnessIcon";
 import QueuedMessages from "./QueuedMessages";
 import "./message-queue.css";
+import "./selection-quote.css";
+import {
+  MAX_QUOTES,
+  formatMessageWithQuotes,
+  normalizeSelectionQuote,
+  quotePreviewLabel,
+  splitLeadingQuotes,
+} from "./selection-quote.js";
 import ConversationStatusIcon from "./ConversationStatusIcon";
 import { SidebarSection } from "./SidebarPreview";
 import SlidingTabs from "./SlidingTabs";
@@ -121,7 +129,12 @@ const draftApprovalScope = (slot, projectId) =>
 const maxMessageAttachments = 8;
 const incompleteDownload = /\.(?:crdownload|part|partial|download)$/i;
 const workflowDraftRequest = "请把已确认的流程存为当前项目的 LOOP 草稿，交给我确认。";
-const draftSnapshot = ({ text, attachments, references }) => JSON.stringify({ text, attachments, references });
+const draftSnapshot = ({ text, attachments, references, quotes }) =>
+  JSON.stringify(
+    quotes?.length
+      ? { text, attachments, references, quotes }
+      : { text, attachments, references },
+  );
 const sidebarWidthKey = "agentflow.sidebarWidth";
 const sidebarLayoutKey = "agentflow.sidebarLayoutVersion";
 const sidebarLayoutVersion = "grasp-reference-v3";
@@ -497,6 +510,7 @@ export default function App() {
     [pinnedOpen, setPinnedOpen] = useState(true),
     [pins, setPins] = useState({}),
     [text, setText] = useState(""),
+    [quotes, setQuotes] = useState([]),
     [attachments, setAttachments] = useState([]),
     [pendingAttachments, setPendingAttachments] = useState([]),
     [imagePreview, setImagePreview] = useState(null),
@@ -554,7 +568,7 @@ export default function App() {
   const draftKeyPrefix = `agentflow.native-chat.draft.${chat.user?.id || "guest"}.`;
   const draftKey = draftKeyPrefix + (chat.activeId || newDraftSlot);
   const visibleDraft = useRef(null);
-  visibleDraft.current = { key: draftKey, text, attachments, references };
+  visibleDraft.current = { key: draftKey, text, attachments, references, quotes };
   const approvalOwner = realChat.user?.isGuest ? "guest" : realChat.user?.id;
   const { readOptions: readApproval, saveOptions: saveApproval } = useComposerOptions(approvalOwner);
   const approvalScope = chat.activeId
@@ -590,6 +604,7 @@ export default function App() {
       draftOrigin.current = null;
       setMention(null);
       setText("");
+      setQuotes([]);
       setAttachments([]);
       setReferences([]);
       if (input.current) input.current.style.height = "";
@@ -887,6 +902,7 @@ export default function App() {
     if (!chat.user) return;
     const value = readJSON(draftKey, {});
     setText(value.text || "");
+    setQuotes(Array.isArray(value.quotes) ? value.quotes : []);
     setAttachments(value.attachments || []);
     setReferences(value.references || []);
     draftOrigin.current = value.copiedFrom || null;
@@ -896,9 +912,10 @@ export default function App() {
     if (!chat.user || draftReady.current !== draftKey) return;
     persistDraft(draftKey, {
       text, attachments, references,
+      ...(quotes.length ? { quotes } : {}),
       ...(draftOrigin.current && { copiedFrom: draftOrigin.current }),
     });
-  }, [text, attachments, references, draftKey, chat.user?.id]);
+  }, [text, quotes, attachments, references, draftKey, chat.user?.id]);
   // A requirement handed over by the workbench ("创建并去对话澄清") opens a
   // new conversation with the requirement already @-mentioned. It waits for
   // the new conversation's draft to load so the draft does not overwrite it.
@@ -1115,7 +1132,8 @@ export default function App() {
     if (!chat.ready || !hasComposerExecutor || uploading || composerLoading || draftReady.current !== draftKey ||
         (!chat.activeId && savingDraftApproval.current)) return;
     follow.current = true;
-    const snapshot = draftSnapshot({ text, attachments, references });
+    const snapshot = draftSnapshot({ text, attachments, references, quotes });
+    const outboundText = formatMessageWithQuotes(quotes, text);
     const draftApproval = chat.activeId ? null : { owner: approvalOwner, scope: approvalScope, mode: approval, snapshot };
     const copiedFrom = draftOrigin.current;
     if (draftApproval) savingDraftApproval.current = draftApproval;
@@ -1126,7 +1144,7 @@ export default function App() {
       saveApproval(sessionApprovalScope(saved), { mode: savedApprovalMode });
     } : undefined;
     const ok = await chat.send({
-      text,
+      text: outboundText,
       attachments,
       references,
       approvalMode: isWorkflowDraftRequest ? "confirm" : approval,
@@ -1154,12 +1172,17 @@ export default function App() {
           draftOrigin.current = null;
         const stored = readJSON(draftKey, null);
         if (stored && JSON.stringify(stored.copiedFrom) === origin) {
-          const { text, attachments, references } = stored;
-          persistDraft(draftKey, { text, attachments, references });
+          const { text, attachments, references, quotes: storedQuotes } = stored;
+          persistDraft(draftKey, {
+            text,
+            attachments,
+            references,
+            ...(storedQuotes?.length ? { quotes: storedQuotes } : {}),
+          });
         }
       }
     } else if (visible.key === savedDraftKey && draftReady.current === savedDraftKey &&
-        !visible.text && !visible.attachments.length && !visible.references.length) {
+        !visible.text && !visible.quotes?.length && !visible.attachments.length && !visible.references.length) {
       // The session was saved but the first message was rejected. Keep its
       // content in the visible conversation so the user can retry.
       draftOrigin.current = {
@@ -1299,6 +1322,25 @@ export default function App() {
       return;
     }
     setReferences((old) => [...old, ref]);
+    requestAnimationFrame(() => input.current?.focus());
+  }
+  function addSelectionQuote(rawQuote) {
+    const normalized = normalizeSelectionQuote(rawQuote);
+    if (!normalized) return;
+    if (quotes.includes(normalized)) {
+      requestAnimationFrame(() => input.current?.focus());
+      return;
+    }
+    if (quotes.length >= MAX_QUOTES) {
+      chat.setError(
+        uiText(
+          `每轮最多添加 ${MAX_QUOTES} 段引用文本。`,
+          `You can quote up to ${MAX_QUOTES} snippets per turn.`,
+        ),
+      );
+      return;
+    }
+    setQuotes((old) => (old.includes(normalized) || old.length >= MAX_QUOTES ? old : [...old, normalized]));
     requestAnimationFrame(() => input.current?.focus());
   }
   const [sidebarTab, setSidebarTab] = useState("personal");
@@ -2485,6 +2527,7 @@ export default function App() {
             live={chat.live}
             busy={chat.busy}
             generation={chat.generation}
+            onQuoteSelection={!chat.readOnly && !isViewingScheduled ? addSelectionQuote : null}
             renderMessage={(message, index) =>
                 isProposalTimeout(message, messages[index - 1]) ? null : confirmationCaption(message, messages[index - 1]) ? (
                   <div
@@ -2540,7 +2583,24 @@ export default function App() {
                             </span>
                             <MessageTime messages={messages} index={index} />
                           </div>
-                          <div className="user-bubble" data-i18n-skip="">{message.content}</div>
+                          <div className="user-bubble" data-i18n-skip="">
+                            {(() => {
+                              const parsed = splitLeadingQuotes(message.content);
+                              if (!parsed.quotes.length) return message.content;
+                              return (
+                                <>
+                                  <div className="user-bubble-quotes">
+                                    {parsed.quotes.map((quoted, qi) => (
+                                      <blockquote key={qi} className="user-bubble-quote">
+                                        {quoted}
+                                      </blockquote>
+                                    ))}
+                                  </div>
+                                  {parsed.body ? <div>{parsed.body}</div> : null}
+                                </>
+                              );
+                            })()}
+                          </div>
                           {message.references?.length ? (
                             <div className="message-references">
                               {message.references.map((ref) => (
@@ -2869,8 +2929,32 @@ export default function App() {
                   onSendNow={chat.sendNow}
                 />
                 <div className="composer">
-                  {attachments.length || pendingAttachments.length ? (
+                  {quotes.length || attachments.length || pendingAttachments.length ? (
                     <div className="composer-attachments">
+                      {quotes.map((quote, idx) => {
+                        const preview = quotePreviewLabel(quote);
+                        return (
+                          <span
+                            key={`quote-${idx}-${preview}`}
+                            className="composer-attachment-file composer-quote-chip"
+                            title={quote}
+                          >
+                            <span className="composer-quote-bar" aria-hidden="true" />
+                            <span className="composer-attachment-name" data-i18n-skip="">
+                              {preview}
+                            </span>
+                            <button
+                              type="button"
+                              aria-label={uiText(`移除引用 ${preview}`, `Remove quote ${preview}`)}
+                              onClick={() =>
+                                setQuotes((old) => old.filter((_, i) => i !== idx))
+                              }
+                            >
+                              <HarnessIcon name="close" size={13} />
+                            </button>
+                          </span>
+                        );
+                      })}
                       {pendingAttachments.map((a) => (
                         <span
                           key={a.id}
@@ -3106,7 +3190,7 @@ export default function App() {
                         <HarnessIcon name="chat-stop" size={14} />
                       </button>
                     ) : null}
-                    {!chat.busy || text.trim() || attachments.length ? (
+                    {!chat.busy || text.trim() || quotes.length || attachments.length ? (
                       <button
                         className="send-button"
                         aria-label={chat.busy ? "排队发送" : "发送消息"}
@@ -3119,7 +3203,7 @@ export default function App() {
                           chat.submitting ||
                           chat.machineSaving ||
                           composerLoading ||
-                          (!text.trim() && !attachments.length) ||
+                          (!text.trim() && !quotes.length && !attachments.length) ||
                           uploading
                         }
                         onClick={submit}
