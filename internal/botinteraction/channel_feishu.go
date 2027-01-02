@@ -216,13 +216,19 @@ func feishuEvent(ev *larkim.P2MessageReceiveV1) (InboundEvent, bool) {
 	default:
 		out.ChatType = deref(msg.ChatType)
 	}
-	if out.MsgType == "text" {
+	switch out.MsgType {
+	case "text":
 		var content struct {
 			Text string `json:"text"`
 		}
 		if json.Unmarshal([]byte(deref(msg.Content)), &content) == nil {
 			out.Text = content.Text
 		}
+	case "post":
+		// Rich-text (post) messages carry text, links and @s inside a nested
+		// document; extract the readable text so they are handled like text
+		// instead of being rejected as an unsupported message type.
+		out.Text = feishuPostText(deref(msg.Content))
 	}
 	// Group messages count only when they @ a bot (without the "all group
 	// messages" permission Feishu delivers nothing else). The @ placeholders

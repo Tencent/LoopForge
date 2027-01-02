@@ -350,3 +350,62 @@ func TestFeishuGroupMentionMapping(t *testing.T) {
 		t.Fatal("mention without type not counted")
 	}
 }
+
+func TestFeishuPostTextExtraction(t *testing.T) {
+	content := `{"title":"报错","content":[[{"tag":"text","text":"登录时 "},{"tag":"a","text":"点击这里","href":"https://example.com"},{"tag":"at","user_name":"张三","user_id":"ou_user"},{"tag":"img","image_key":"img_1"}],[{"tag":"text","text":"第二段"}]]}`
+	var ev larkim.P2MessageReceiveV1
+	if err := json.Unmarshal([]byte(feishuEventJSON("evt-post", "cli_app", "tenant-1", "om_post", "p2p", "post", content)), &ev); err != nil {
+		t.Fatal(err)
+	}
+	got, ok := feishuEvent(&ev)
+	if !ok || got.MsgType != "post" {
+		t.Fatalf("post event = %+v ok=%v", got, ok)
+	}
+	want := "报错\n登录时 点击这里 (https://example.com)\n第二段\n（图片暂未读取）"
+	if got.Text != want {
+		t.Fatalf("post text = %q want %q", got.Text, want)
+	}
+	// An unexpected default locale still yields its text instead of an empty body.
+	if got := feishuPostText(`{"ja_jp":{"content":[[{"tag":"text","text":"本文"}]]}}`); got != "本文" {
+		t.Fatalf("ja_jp post = %q", got)
+	}
+	// An empty preferred locale must not shadow a later one that has text.
+	if got := feishuPostText(`{"zh_cn":{"content":[]},"en_us":{"content":[[{"tag":"text","text":"body"}]]}}`); got != "body" {
+		t.Fatalf("empty zh_cn post = %q", got)
+	}
+	// A post made only of a video/file attachment is surfaced, not dropped.
+	if got := feishuPostText(`{"content":[[{"tag":"media","file_key":"v"}]]}`); got != "（暂未读取的附件）" {
+		t.Fatalf("media-only post = %q", got)
+	}
+	// Inline non-attachment tags keep readable text and are not counted as
+	// skipped attachments.
+	if got := feishuPostText(`{"content":[[{"tag":"code_block","text":"fmt.Println()"}],[{"tag":"emotion","emoji_type":"SMILE"}]]}`); got != "fmt.Println()" {
+		t.Fatalf("inline tags post = %q", got)
+	}
+	// An image-only post still yields a readable note instead of an empty body.
+	if got := feishuPostText(`{"content":[[{"tag":"img","image_key":"i"}]]}`); got != "（图片暂未读取）" {
+		t.Fatalf("image-only post = %q", got)
+	}
+	// A localized payload is unwrapped to its first locale.
+	if got := feishuPostText(`{"zh_cn":{"title":"标题","content":[[{"tag":"text","text":"正文"}]]}}`); got != "标题\n正文" {
+		t.Fatalf("localized post = %q", got)
+	}
+	// A group post that @s a bot still triggers through message.mentions.
+	group, _ := json.Marshal(map[string]any{
+		"schema": "2.0",
+		"header": map[string]any{"event_id": "evt-gp", "event_type": "im.message.receive_v1", "app_id": "cli_app", "tenant_key": "tk"},
+		"event": map[string]any{
+			"sender": map[string]any{"sender_id": map[string]any{"open_id": "ou_sender"}, "sender_type": "user"},
+			"message": map[string]any{"message_id": "om_gp", "chat_id": "oc_group", "chat_type": "group", "message_type": "post",
+				"content":  `{"content":[[{"tag":"text","text":"看下"},{"tag":"at","user_name":"LoopForge","user_id":"ou_bot"}]]}`,
+				"mentions": []map[string]any{{"key": "@_user_1", "name": "LoopForge", "mentioned_type": "bot"}}},
+		},
+	})
+	var gev larkim.P2MessageReceiveV1
+	if err := json.Unmarshal(group, &gev); err != nil {
+		t.Fatal(err)
+	}
+	if g, ok := feishuEvent(&gev); !ok || !g.Mentioned || strings.TrimSpace(g.Text) == "" {
+		t.Fatalf("group post mention = %+v ok=%v", g, ok)
+	}
+}
