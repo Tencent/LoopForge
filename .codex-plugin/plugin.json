@@ -1,0 +1,46 @@
+{
+  "name": "loopforge",
+  "version": "0.4.3",
+  "description": "Install, operate, and extend LoopForge — self-hosted coding-agent workspaces, LOOPs, and the public HTTP/MCP API.",
+  "author": {
+    "name": "Tencent LoopForge",
+    "url": "https://github.com/Tencent/LoopForge"
+  },
+  "homepage": "https://github.com/Tencent/LoopForge",
+  "repository": "https://github.com/Tencent/LoopForge",
+  "license": "MIT",
+  "keywords": [
+    "loopforge",
+    "agentflow",
+    "coding-agents",
+    "loops",
+    "workflows",
+    "self-hosted",
+    "docker",
+    "mcp",
+    "sandbox"
+  ],
+  "skills": "./skills/",
+  "interface": {
+    "displayName": "LoopForge",
+    "shortDescription": "Self-hosted coding-agent workspaces and LOOPs",
+    "longDescription": "LoopForge is a self-hosted workspace where teams ship software with coding agents. Use these skills to install and manage a Docker deployment with ./start.sh (including mirrors, upgrades, offline image transfer, and source builds), follow platform architecture boundaries when contributing, run the documented test and vet commands, and call the public HTTP or MCP API against a running instance. Also includes the report-workflow-usage skill for idempotent external workflow usage reporting into project insights.",
+    "developerName": "Tencent",
+    "category": "Developer Tools",
+    "capabilities": [
+      "Read",
+      "Write"
+    ],
+    "websiteURL": "https://github.com/Tencent/LoopForge",
+    "supportURL": "https://github.com/Tencent/LoopForge/issues",
+    "defaultPrompt": [
+      "Install LoopForge with ./start.sh and open the printed URL",
+      "Upgrade this LoopForge deployment with ./start.sh pull",
+      "Run the platform contribution checks from CONTRIBUTING.md"
+    ],
+    "brandColor": "#526ce8",
+    "composerIcon": "./assets/loopforge-logo.png",
+    "logo": "./assets/loopforge-logo.png",
+    "screenshots": []
+  }
+}

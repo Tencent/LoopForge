@@ -242,6 +242,22 @@ New installations listen on all interfaces and target a trusted team. Read the [
 | Check functional coverage and release readiness | [Validation record](docs/validation.md) · [Acceptance matrix](docs/testing/acceptance-matrix.md) · [Release review](docs/release-readiness.md) |
 | Understand source provenance and maintenance | [Public scope](docs/open-source-scope.md) · [Upstream synchronization](docs/upstream-sync.md) |
 
+### Agent skills marketplace
+
+This repository ships an agent-agnostic plugin marketplace at [`.agents/plugins/marketplace.json`](.agents/plugins/marketplace.json) with skills for install/ops, platform contribution, and external workflow usage reporting. Install from a clone or GitHub source your agent supports; for example:
+
+```bash
+# Codex CLI
+codex plugin marketplace add Tencent/LoopForge
+codex plugin add loopforge@loopforge
+
+# Claude Code
+/plugin marketplace add Tencent/LoopForge
+/plugin install loopforge@loopforge
+```
+
+Skills live under [`skills/`](skills/). There is no Cursor-specific plugin manifest.
+
 ## Community
 
 Scan the QR code to join the LoopForge community group.
