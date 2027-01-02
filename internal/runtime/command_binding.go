@@ -186,6 +186,16 @@ func bindCommand(ctx context.Context, sandbox Sandbox, workspace string, command
 			return CommandSpec{}, fmt.Errorf("unsupported credential binding %q", binding)
 		}
 	}
+	// Script nodes and verification gates are user-authored shell commands, and
+	// the UI promises "Shell (bash/sh)". Images whose /bin/sh is dash (Debian,
+	// for example node:22-bookworm) reject bash syntax such as "set -o
+	// pipefail" before the script body runs, so relay those payloads through
+	// bash when present and keep sh as the fallback. The relay is composed
+	// after the credential bindings, so an injected MCP preamble is executed by
+	// bash as well instead of being defined in the sh process it replaces.
+	if command.Provider == "script" || command.Provider == "verification" {
+		bound.Argv = PreferBashShellArgv(bound.Argv)
+	}
 	if command.HookOutput != "" {
 		bound.environment["AGENTFLOW_HOOK_OUTPUT"] = command.HookOutput
 	}
