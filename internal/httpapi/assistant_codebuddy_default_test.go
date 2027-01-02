@@ -96,6 +96,7 @@ func TestCodeBuddyEnterpriseCredentialsAndProbe(t *testing.T) {
 	const script = `#!/bin/sh
 set -eu
 if [ "${1:-}" = --help ] || [ "${3:-}" = --help ]; then
+  test -z "${CODEBUDDY_API_KEY:-}"
   printf '%s\n' 'Currently supported: (codewise-chat)'
   exit 0
 fi
@@ -127,6 +128,8 @@ printf '%s\n' '{"type":"result","result":"OK"}'
 					_, _ = io.WriteString(w, `{"code":0,"data":{"models":[{"id":"other-agent-model"},{"id":"second","name":"Second"},{"id":"first","name":"First"}],"agents":[{"name":"cli","models":["default","first","second","first"]}]}}`)
 				case "/offline/v3/config":
 					w.WriteHeader(http.StatusServiceUnavailable)
+			case "/no-catalog/v3/config":
+				w.WriteHeader(http.StatusNotFound)
 				case "/denied/v3/config":
 					w.WriteHeader(http.StatusUnauthorized)
 				case "/redirect/v3/config":
@@ -161,6 +164,7 @@ printf '%s\n' '{"type":"result","result":"OK"}'
 			if err := json.Unmarshal([]byte(raw), &models); err != nil || len(models.Models) != 2 || models.Models[0].ID != "first" || models.Models[0].Name != "First" || models.Models[1].ID != "second" {
 				t.Fatalf("enterprise catalog did not follow the published CLI models: %s", raw)
 			}
+			send(http.MethodPost, "/cli-models/probe", map[string]any{"engine": "codebuddy", "baseUrl": service.URL + "/no-catalog"}, http.StatusOK, `"source":"cli"`)
 			for suffix, want := range map[string]string{"/offline": "HTTP 503", "/denied": "credential_rejected", "/redirect": "HTTP 302"} {
 				raw := send(http.MethodPost, "/cli-models/probe", map[string]any{"engine": "codebuddy", "baseUrl": service.URL + suffix}, http.StatusOK, want)
 				if strings.Contains(raw, "codewise-chat") || strings.Contains(raw, `"source":"official"`) {

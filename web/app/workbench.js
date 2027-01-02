@@ -399,13 +399,13 @@ function startCredentialCatalogDrag(event,grip){
   window.addEventListener('pointermove',move);window.addEventListener('pointerup',end);window.addEventListener('pointercancel',end);
 }
 function credentialCatalogProbeHTML(catalog,kind){
-  const probe=catalog.probe,current=new Set(readCredentialCatalog(catalog).map(model=>model.id)),followAll=!current.size;
+  const probe=catalog.probe,current=new Set(readCredentialCatalog(catalog).map(model=>model.id)),followAll=!current.size&&probe.source!=='cli';
   const items=probe.models.map(model=>{
     const listed=current.has(model.id),checked=followAll||listed;
     return `<label class="credential-catalog-pick" data-pick="${escapeHTML((model.id+' '+(model.name||'')).toLowerCase())}"><input type="checkbox" value="${escapeHTML(model.id)}"${checked?' checked':''}><code>${escapeHTML(model.id)}</code>${model.name&&model.name!==model.id?`<small>${escapeHTML(model.name)}</small>`:''}${listed?'<em>已在目录</em>':''}</label>`;
   }).join('');
   const protocol=catalog.closest('.credential-editor-form')?.querySelector('select[name="protocol"]')?.value||catalog.dataset.catalogProtocol;
-  const sources={builtin:'CLI 内置模型',official:'来自官方服务',runner:'来自这台机器的账号登录',enterprise:lfT('来自企业服务','From the enterprise service')};
+  const sources={builtin:'CLI 内置模型',official:'来自官方服务',runner:'来自这台机器的账号登录',enterprise:lfT('来自企业服务','From the enterprise service'),cli:lfT('CLI 候选模型，请勾选网关允许的模型','CLI suggestions. Select models allowed by your gateway.')};
   const source=sources[probe.source]||lfT(`来自 Base URL 的 ${escapeHTML(credentialModelsEndpoint(kind,protocol))}`,`From Base URL ${escapeHTML(credentialModelsEndpoint(kind,protocol))}`);
   return `<div class="credential-catalog-probe-top"><span class="credential-input is-plain is-search">${credentialGlyph('search',14)}<input data-catalog-search placeholder="搜索模型" aria-label="搜索模型" autocomplete="off" spellcheck="false"></span><span class="credential-catalog-picked" data-catalog-picked></span><button type="button" class="credential-btn link credential-ink" data-catalog-act="toggle-all">全选</button></div>
     <div class="credential-catalog-probe-list" role="group" aria-label="可用模型">${items}</div>

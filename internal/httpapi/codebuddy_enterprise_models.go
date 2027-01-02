@@ -16,6 +16,8 @@ const codeBuddyEnterpriseModelLimit = 100
 
 type codeBuddyEnterpriseCatalogUnavailable struct{ error }
 
+var errCodeBuddyEnterpriseCatalogNotFound = errors.New("CodeBuddy 企业配置接口返回 HTTP 404")
+
 // CodeBuddy loads the enterprise catalog from its product configuration.
 // The CLI's --help output also includes fallback models on a failed fetch,
 // so it cannot tell us which models the enterprise actually published.
@@ -42,6 +44,9 @@ func discoverEnterpriseCodeBuddyModels(ctx context.Context, apiKey, baseURL stri
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
+		if resp.StatusCode == http.StatusNotFound {
+			return nil, errCodeBuddyEnterpriseCatalogNotFound
+		}
 		err := fmt.Errorf("CodeBuddy 企业配置接口返回 HTTP %d", resp.StatusCode)
 		if resp.StatusCode >= 500 && resp.StatusCode < 600 {
 			return nil, codeBuddyEnterpriseCatalogUnavailable{err}

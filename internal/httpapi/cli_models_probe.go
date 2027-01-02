@@ -205,6 +205,15 @@ func probeEnterpriseCodeBuddyModels(ctx context.Context, credential runtime.Code
 	}
 	models, err := discoverEnterpriseCodeBuddyModels(ctx, credential.APIKey, credential.BaseURL)
 	if err != nil {
+		if errors.Is(err, errCodeBuddyEnterpriseCatalogNotFound) {
+			// Offer the local CLI catalog as suggestions. Do not pass the
+			// enterprise key to discovery or claim the gateway supports them.
+			suggestions := codeBuddyDiscoveredModels(discoverCLIModels(ctx, credential.InternetEnvironment, ""))
+			if len(suggestions) != 0 {
+				return cliModelProbeResult{Models: cliModelsWithEfforts(assistantEngineCodeBuddy, cliModelsOf(suggestions), ""), Source: "cli"}
+			}
+			return cliModelProbeResult{Code: "enterprise_catalog_unavailable", Error: err.Error()}
+		}
 		var unavailable codeBuddyEnterpriseCatalogUnavailable
 		if errors.As(err, &unavailable) {
 			return cliModelProbeResult{Code: "enterprise_catalog_unavailable", Error: err.Error()}
