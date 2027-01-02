@@ -3,6 +3,7 @@ package web
 import (
 	"io/fs"
 	"os"
+	"os/exec"
 	"path"
 	"regexp"
 	"strings"
@@ -32,6 +33,71 @@ func TestNativeChatFrameHasNoTitleTooltip(t *testing.T) {
 	}
 	if strings.Contains(string(bundle), "frame.title=") {
 		t.Error("app bundle must not assign frame.title on the chat frame")
+	}
+}
+
+func TestNativeChatDocumentClickClosesProfilePopover(t *testing.T) {
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node not installed")
+	}
+	script := `
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const vm = require('node:vm');
+const bundle = fs.readFileSync(process.argv[1], 'utf8');
+function source(name) {
+  const match = new RegExp('^(?:async )?function ' + name + '\\(', 'm').exec(bundle);
+  assert(match, name);
+  const tail = bundle.slice(match.index);
+  const next = /\n(?:async )?function |\n(?:let|const) [A-Za-z]/.exec(tail);
+  return next ? tail.slice(0, next.index) : tail;
+}
+const classes = new Set(['is-open']);
+let expanded = 'true';
+let closes = 0;
+const profileWrap = {classList: {remove(name) { classes.delete(name); closes++; }}};
+const userBadge = {setAttribute(name, value) { assert.equal(name, 'aria-expanded'); expanded = value; closes++; }};
+const frameWindow = {};
+const frame = {dataset: {src: 'native'}, contentWindow: frameWindow, addEventListener() {}};
+const listeners = new Map();
+const elements = {'#userProfileWrap': profileWrap, '#userBadge': userBadge, '#chatNextFrame': frame};
+const context = {
+  assert, URL,
+  $: selector => elements[selector] || null,
+  window: {addEventListener(type, listener) { listeners.set(type, listener); }},
+  location: {origin: 'https://loopforge.test'},
+  history: {replaceState() {}},
+  document: {body: {classList: {contains: () => false}}},
+  state: {data: {projects: []}},
+  nativeChatProjectId: () => 'p1',
+  postNativeChatProject() {},
+  postPendingChatIssueMention() {},
+  finishBootLoader() {},
+};
+vm.createContext(context);
+vm.runInContext(source('closeUserProfilePopover'), context);
+vm.runInContext(source('mountNativeChat'), context);
+context.mountNativeChat();
+const receive = listeners.get('message');
+function send(origin, window, type = 'agentflow-document-click') {
+  classes.add('is-open');
+  expanded = 'true';
+  const before = closes;
+  receive({origin, source: window, data: {type}});
+  return closes - before;
+}
+assert.equal(send(context.location.origin, frameWindow), 2);
+assert.equal(classes.has('is-open'), false);
+assert.equal(expanded, 'false');
+assert.equal(send('https://attacker.invalid', frameWindow), 0);
+assert.equal(send(context.location.origin, {}), 0);
+assert.equal(send(context.location.origin, frameWindow, 'agentflow-chat-layout'), 0);
+assert.equal(classes.has('is-open'), true);
+`
+	out, err := exec.Command(node, "-e", script, appBundlePath(t)).CombinedOutput()
+	if err != nil {
+		t.Fatalf("native chat outside-click bridge failed: %v\n%s", err, out)
 	}
 }
 
