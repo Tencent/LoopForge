@@ -493,6 +493,27 @@ func TestMCPOAuthFeishuRefreshRotatesOnceUnderConcurrency(t *testing.T) {
 	srv := httptest.NewServer(fake)
 	t.Cleanup(srv.Close)
 
+	// The connector keeps the approved Feishu endpoints; only the transport
+	// sends the token call to the local fake.
+	preset, ok := FindOAuthPreset("feishu")
+	if !ok {
+		t.Fatal("missing feishu preset")
+	}
+	client := oauthHTTPClient()
+	original := client.Transport
+	client.Transport = roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		if r.URL.String() != preset.TokenURL {
+			return nil, fmt.Errorf("unexpected OAuth request to %s", r.URL)
+		}
+		local, err := http.NewRequestWithContext(r.Context(), r.Method, srv.URL+"/token", r.Body)
+		if err != nil {
+			return nil, err
+		}
+		local.Header = r.Header.Clone()
+		return original.RoundTrip(local)
+	})
+	t.Cleanup(func() { client.Transport = original })
+
 	store := newMemoryConnectorStore()
 	svc := NewService(store, func() string { return "fs" })
 	ctx := context.Background()
@@ -506,14 +527,14 @@ func TestMCPOAuthFeishuRefreshRotatesOnceUnderConcurrency(t *testing.T) {
 			"oauthPreset":       "feishu",
 			"oauthTokenHeader":  "X-Lark-MCP-UAT",
 			"oauthTokenPrefix":  "",
-			"oauthTokenUrl":     srv.URL + "/token",
-			"oauthAuthorizeUrl": srv.URL + "/authorize",
+			"oauthTokenUrl":     preset.TokenURL,
+			"oauthAuthorizeUrl": preset.AuthorizeURL,
 		}},
 		Secret: domain.KnowledgeConnectorSecret{
 			Token:                "at-0",
 			RefreshToken:         "rt-0",
 			ExpiresAt:            time.Now().Add(10 * time.Second).UTC().Format(time.RFC3339),
-			OAuthTokenURL:        srv.URL + "/token",
+			OAuthTokenURL:        preset.TokenURL,
 			OAuthClientID:        "feishu-app",
 			OAuthTokenAuthMethod: "json_body",
 		},

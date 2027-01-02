@@ -133,6 +133,9 @@ func (mcpFactory) ValidateAndNormalize(endpoint string, cfg domain.KnowledgeConn
 		return "", cfg, secret, apperr.New(apperr.Invalid, "oauthMode 取值无效")
 	}
 	if mode != OAuthModeNone {
+		if err := validateOAuthPresetEndpoints(cfg, secret.OAuthTokenURL); err != nil {
+			return "", cfg, secret, err
+		}
 		for _, raw := range []string{
 			firstNonEmpty(secret.OAuthTokenURL, cfg.Extra["oauthTokenUrl"]),
 			cfg.Extra["oauthAuthorizeUrl"],

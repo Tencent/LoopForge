@@ -271,6 +271,9 @@ func (s *Service) UpdateConnector(_ context.Context, ownerUserID int64, id strin
 	if keepExistingSecret && strings.TrimSpace(existing.Endpoint) != "" && !sameConnectorEndpoint(existing.Endpoint, endpoint) {
 		return domain.KnowledgeConnector{}, apperr.New(apperr.Invalid, "修改连接器地址时必须重新填写凭据或清空旧凭据")
 	}
+	if keepExistingSecret && changesOAuthPreset(existing.Config, cfg) {
+		return domain.KnowledgeConnector{}, apperr.New(apperr.Invalid, "修改 OAuth 授权方式或预设时必须重新填写凭据或清空旧凭据")
+	}
 
 	var sealed string
 	switch {
@@ -347,15 +350,7 @@ func (s *Service) CheckConnector(ctx context.Context, ownerUserID int64, id stri
 		endpoint := saved.Endpoint
 		cfg := saved.Config
 		var secret domain.KnowledgeConnectorSecret
-		hasSavedSecret := strings.TrimSpace(saved.SecretEnc) != ""
-		if hasSavedSecret {
-			opened, err := OpenSecret(ownerUserID, saved.ID, saved.SecretEnc)
-			if err != nil {
-				return CheckResult{ConnectorID: id, OK: false, Error: err.Error()}
-			}
-			secret = opened
-		}
-		useSavedSecret := hasSavedSecret
+		useSavedSecret := strings.TrimSpace(saved.SecretEnc) != ""
 		if override != nil {
 			if strings.TrimSpace(override.Type) != "" {
 				typ = override.Type
@@ -366,20 +361,32 @@ func (s *Service) CheckConnector(ctx context.Context, ownerUserID int64, id stri
 			if override.Config != nil {
 				cfg = *override.Config
 			}
+			if err := validateOAuthPresetEndpoints(cfg, override.Secret.OAuthTokenURL); err != nil {
+				return CheckResult{ConnectorID: id, OK: false, Error: err.Error()}
+			}
 			if override.ClearSecret {
-				secret = domain.KnowledgeConnectorSecret{}
 				useSavedSecret = false
 			} else if override.Secret.HasCredential() {
 				secret = override.Secret
 				useSavedSecret = false
 			}
 		}
+		if useSavedSecret {
+			if changesOAuthPreset(saved.Config, cfg) {
+				return CheckResult{ConnectorID: id, OK: false, Error: "修改 OAuth 授权方式或预设进行测试时必须重新填写凭据"}
+			}
+			opened, err := openOAuthSecret(ownerUserID, saved, "")
+			if err != nil {
+				return CheckResult{ConnectorID: id, OK: false, Error: err.Error()}
+			}
+			secret = opened
+		}
 		f, ok := s.registry.Factory(typ)
 		if !ok {
 			return CheckResult{ConnectorID: id, OK: false, Error: fmt.Sprintf("不支持的知识库连接器类型 %q", typ)}
 		}
 		factory = f
-		normEndpoint, normCfg, normSecret, err := factory.ValidateAndNormalize(endpoint, cfg, secret, hasSavedSecret && useSavedSecret)
+		normEndpoint, normCfg, normSecret, err := factory.ValidateAndNormalize(endpoint, cfg, secret, useSavedSecret)
 		if err != nil {
 			return CheckResult{ConnectorID: id, OK: false, Error: err.Error()}
 		}
@@ -483,9 +490,9 @@ func (s *Service) resolveConnector(ownerUserID int64, id string, requireEnabled 
 	if !ok {
 		return domain.KnowledgeConnector{}, nil, apperr.New(apperr.Unavailable, fmt.Sprintf("不支持的知识库连接器类型 %q", saved.Type))
 	}
-	secret, err := OpenSecret(ownerUserID, saved.ID, saved.SecretEnc)
+	secret, err := openOAuthSecret(ownerUserID, saved, "")
 	if err != nil {
-		return domain.KnowledgeConnector{}, nil, apperr.New(apperr.Unavailable, err.Error())
+		return domain.KnowledgeConnector{}, nil, err
 	}
 	spec := ConnectorSpec{
 		ID:          saved.ID,
@@ -521,6 +528,11 @@ func (s *Service) evictInstance(ownerUserID int64, id string) {
 
 func instanceKey(ownerUserID int64, id string) string {
 	return fmt.Sprintf("%d:%s", ownerUserID, strings.TrimSpace(id))
+}
+
+func changesOAuthPreset(from, to domain.KnowledgeConnectorConfig) bool {
+	return oauthMode(from) == OAuthModePreset && (oauthMode(to) != OAuthModePreset ||
+		!strings.EqualFold(strings.TrimSpace(from.Extra["oauthPreset"]), strings.TrimSpace(to.Extra["oauthPreset"])))
 }
 
 func sameConnectorEndpoint(a, b string) bool {
