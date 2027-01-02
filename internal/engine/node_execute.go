@@ -989,6 +989,10 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 	maxIterations := 1
 	loopOnExhausted := "fail"
 	loopFeedback := ""
+	// Last error line the executor wrote during the current invocation, e.g. a
+	// quota/credential failure that the bare "exit status 1" would hide from
+	// the human asked to decide what to do next.
+	execFailureOutput := ""
 	invocationSeq := 0
 	requiresSubmit := false
 	var runOnce func(string) (string, error)
@@ -1114,6 +1118,13 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 			defer releaseAgent()
 			if reported != nil {
 				reported.reset()
+			}
+			execFailureOutput = ""
+			runSink := func(event domain.TelemetryEvent) {
+				if detail := execFailureDetail(event); detail != "" {
+					execFailureOutput = detail
+				}
+				sink(event)
 			}
 			current, _ := e.repo.RunProgress(runID)
 			if legacyRunner {
@@ -1566,16 +1577,15 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 				if !shouldCommitNodeOutcome(*r, nr, executionGeneration, executionAttempt, false) {
 					return
 				}
-				nr.Output, nr.Error, nr.Status, nr.Activity, nr.FinishedAt = output, err.Error(), "waiting_approval", lang.Text("等待人工确认", "Waiting for human confirmation"), time.Now().UTC()
+				reason := humanDecisionReason(lang, node, nr.GateResult, err, execFailureOutput)
+				activity := lang.Text("等待人工确认", "Waiting for human confirmation")
+				if nr.GateResult != nil && strings.TrimSpace(nr.GateResult.ActionRequired) != "" {
+					activity = lang.Text("等待人工确认：", "Waiting for human confirmation: ") + clipHumanGateDetail(nr.GateResult.ActionRequired)
+				}
+				nr.Output, nr.Error, nr.Status, nr.Activity, nr.FinishedAt = output, reason, "waiting_approval", activity, time.Now().UTC()
 				nr.RecoveryState = domain.RunRecoveryForError(err)
 				markKnowledgeReadsCited(nr.KnowledgeReads, executionAttempt, output, frozen)
-				message := lang.Text("Agent 请求人工确认", "The agent requested human confirmation.")
-				if nr.GateResult != nil && strings.TrimSpace(nr.GateResult.ActionRequired) != "" {
-					message += "：" + nr.GateResult.ActionRequired
-				} else if detail := strings.TrimSpace(nr.Error); detail != "" {
-					message += "：" + clipHumanGateDetail(detail)
-				}
-				e.event(r, node.ID, "gate.waiting", message)
+				e.event(r, node.ID, "gate.waiting", lang.Text("Agent 请求人工确认：", "The agent requested human confirmation: ")+clipHumanGateDetail(reason))
 			}) {
 				return
 			}
@@ -1588,10 +1598,12 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 				if !shouldCommitNodeOutcome(*r, nr, executionGeneration, executionAttempt, false) {
 					return
 				}
-				nr.Output, nr.Error, nr.Status, nr.FinishedAt = output, err.Error(), "waiting_approval", time.Now().UTC()
+				reason := humanLoopExhaustedReason(lang, node, lastIteration, maxIterations, failedAction, err, execFailureOutput)
+				activity := humanLoopExhaustedActivity(lang, lastIteration, maxIterations, failedAction)
+				nr.Output, nr.Error, nr.Status, nr.Activity, nr.FinishedAt = output, reason, "waiting_approval", activity, time.Now().UTC()
 				nr.RecoveryState = domain.RunRecoveryForError(err)
 				markKnowledgeReadsCited(nr.KnowledgeReads, executionAttempt, output, frozen)
-				e.event(r, node.ID, "agent.loop.exhausted", agentLoopHumanMessage(lang, lastIteration, maxIterations, failedAction)+err.Error())
+				e.event(r, node.ID, "agent.loop.exhausted", lang.Text("转人工判断：", "Human decision requested: ")+reason)
 			}) {
 				return
 			}
@@ -1665,6 +1677,7 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 		if manualGateName != "" {
 			nr.Status = "waiting_approval"
 			nr.RecoveryState = domain.RunRecoveryNone
+			nr.Activity = lang.Text("等待人工验证：", "Waiting for manual verification: ") + manualGateName
 			nr.FinishedAt = time.Now().UTC()
 			e.event(r, node.ID, "gate.waiting", lang.Text("等待人工验证：", "Waiting for manual verification: ")+manualGateName)
 		} else {
@@ -1913,4 +1926,151 @@ func agentLoopHumanMessage(lang locale.Language, iterations, maxIterations int, 
 		return fmt.Sprintf(lang.Text("Agent 第 %d 轮执行失败，未进入自修正，转人工判断：", "The agent failed on attempt %d. Requesting a human decision: "), iterations)
 	}
 	return fmt.Sprintf(lang.Text("Agent 第 %d 轮门禁未通过（失败策略为 %s），未进入自修正，转人工判断：", "The gate failed on attempt %d with failure policy %s. Requesting a human decision: "), iterations, failedAction)
+}
+
+// execFailureDetail keeps the last error line the executor wrote during one
+// invocation so a human hand-off can name the failure (expired quota, missing
+// credential, ...) instead of only the process exit status.
+func execFailureDetail(event domain.TelemetryEvent) string {
+	if event.Category != "process" || event.Level != "error" || event.Name == "process.finished" {
+		return ""
+	}
+	msg := strings.Join(strings.Fields(event.Message), " ")
+	if msg == "" || isBareExitStatus(msg) {
+		return ""
+	}
+	const limit = 400
+	if len(msg) > limit {
+		msg = msg[:limit] + "…"
+	}
+	return msg
+}
+
+func isBareExitStatus(text string) bool {
+	text = strings.TrimSpace(text)
+	if !strings.HasPrefix(text, "exit status ") {
+		return false
+	}
+	code := strings.TrimPrefix(text, "exit status ")
+	if code == "" {
+		return false
+	}
+	for _, r := range code {
+		if r < '0' || r > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+func clipHumanWaitDetail(detail string) string {
+	detail = strings.Join(strings.Fields(detail), " ")
+	const limit = 800
+	if len(detail) <= limit {
+		return detail
+	}
+	return detail[:limit] + "…"
+}
+
+// summarizeExecError extracts the decisive detail from an execution error.
+// Gate command failures embed the command output (findings JSON, stderr) after
+// "exit status N (...)"; keeping only that detail avoids burying the reason
+// behind the command line.
+func summarizeExecError(err error) string {
+	if err == nil {
+		return ""
+	}
+	text := strings.Join(strings.Fields(err.Error()), " ")
+	if i := strings.Index(text, "exit status "); i >= 0 {
+		rest := text[i:]
+		if j := strings.Index(rest, "("); j >= 0 && strings.HasSuffix(rest, ")") {
+			detail := strings.TrimSpace(strings.TrimSuffix(rest[j+1:], ")"))
+			if detail != "" && detail != "no command output" {
+				return detail
+			}
+		}
+	}
+	return text
+}
+
+// waitErrorDetail picks the best available failure detail from the execution
+// error and the executor's own error output.
+func waitErrorDetail(lang locale.Language, err error, execDetail string) string {
+	detail := summarizeExecError(err)
+	if (detail == "" || isBareExitStatus(detail)) && execDetail != "" {
+		detail = execDetail
+	}
+	if detail == "" {
+		detail = lang.Text("未记录失败原因，请查看该节点的 Worker 日志", "No failure detail was recorded; check the step's Worker logs")
+	}
+	return clipHumanWaitDetail(detail)
+}
+
+// humanActionGuidance spells out what each approval action does to the run so
+// the operator can choose deliberately.
+func humanActionGuidance(lang locale.Language, node domain.WorkflowNode) string {
+	text := lang.Text("可选操作：确认通过＝接受当前结果继续下游；重跑本节点＝重新执行本节点", "Available actions: Approve = accept the current result and continue downstream; Retry = run this step again")
+	if strings.TrimSpace(node.RejectTo) != "" {
+		text += fmt.Sprintf(lang.Text("；退回上游「%s」＝打回该步骤重做", "; Send back to “%s” = reopen that step"), node.RejectTo)
+	}
+	return text
+}
+
+func humanLoopExhaustedActivity(lang locale.Language, iterations, maxIterations int, failedAction string) string {
+	switch {
+	case failedAction == "":
+		return fmt.Sprintf(lang.Text("第 %d 轮执行失败，等待人工判断", "Attempt %d failed; waiting for a human decision"), iterations)
+	case failedAction == "loop" && iterations >= maxIterations:
+		return fmt.Sprintf(lang.Text("门禁连续 %d 轮未通过，等待人工判断", "Gates failed %d times; waiting for a human decision"), maxIterations)
+	default:
+		return lang.Text("门禁未通过，等待人工判断", "Gate failed; waiting for a human decision")
+	}
+}
+
+// humanLoopExhaustedReason explains why a looping Agent stopped for a person:
+// which attempt failed, whether a gate or the executor failed, the decisive
+// detail, and what each decision does next.
+func humanLoopExhaustedReason(lang locale.Language, node domain.WorkflowNode, iterations, maxIterations int, failedAction string, err error, execDetail string) string {
+	detail := waitErrorDetail(lang, err, execDetail)
+	var reason string
+	switch {
+	case failedAction == "":
+		reason = fmt.Sprintf(lang.Text("第 %d 轮执行失败（未进入自修正）：%s", "Attempt %d failed before self-correction: %s"), iterations, detail)
+	case failedAction == "loop" && iterations >= maxIterations:
+		reason = fmt.Sprintf(lang.Text("门禁连续 %d 轮未通过（自修正次数已耗尽）：%s", "Gates failed on %d consecutive attempts (self-correction limit reached): %s"), iterations, detail)
+	default:
+		reason = fmt.Sprintf(lang.Text("第 %d 轮门禁未通过（失败策略为 %s，未进入自修正）：%s", "The gate failed on attempt %d with policy %s before self-correction: %s"), iterations, failedAction, detail)
+	}
+	end := lang.Text("。", ". ")
+	return reason + end + humanActionGuidance(lang, node) + end
+}
+
+// humanDecisionReason explains a human-decision hand-off: the Agent's pending
+// question and assessment, plus any objective execution detail.
+func humanDecisionReason(lang locale.Language, node domain.WorkflowNode, gate *domain.GateResult, err error, execDetail string) string {
+	parts := make([]string, 0, 4)
+	if gate != nil {
+		if action := strings.TrimSpace(gate.ActionRequired); action != "" {
+			parts = append(parts, lang.Text("需要确认：", "Needs your decision: ")+clipHumanGateDetail(action))
+		}
+		if reason := strings.TrimSpace(gate.Reason); reason != "" {
+			parts = append(parts, lang.Text("Agent 说明：", "Agent note: ")+clipHumanWaitDetail(reason))
+		}
+		if summary := strings.TrimSpace(gate.Summary); summary != "" {
+			parts = append(parts, lang.Text("摘要：", "Summary: ")+clipHumanWaitDetail(summary))
+		}
+	}
+	detail := summarizeExecError(err)
+	if (detail == "" || isBareExitStatus(detail)) && execDetail != "" {
+		detail = execDetail
+	}
+	if detail != "" && !isBareExitStatus(detail) {
+		parts = append(parts, lang.Text("执行信息：", "Execution detail: ")+clipHumanWaitDetail(detail))
+	}
+	if len(parts) == 0 {
+		parts = append(parts, lang.Text("Agent 请求人工确认，未记录具体原因，请查看节点产物与日志", "The agent requested human confirmation without recording a reason; check the deliverables and logs"))
+	}
+	sep := lang.Text("；", "; ")
+	end := lang.Text("。", ". ")
+	return strings.Join(parts, sep) + end + humanActionGuidance(lang, node) + end
 }

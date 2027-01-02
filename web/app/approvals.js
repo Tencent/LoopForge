@@ -186,13 +186,18 @@ function approvalQuestionHTML(nr,run,node,nodeId=node?.id){
   const question=exhausted?lfT('是否重试当前节点？','Retry this step?'):requested;
   const summary=String(gate?.summary||'').trim();
   const items=(gate?.findings||[]).map(f=>String(f.title||'').trim()).filter(Boolean);
+  const why=!question&&!summary&&!items.length&&node?.type==='approval'?approvalWaitReason(run,node.id):'';
+  // 转人工原因：循环耗尽/执行器失败/门禁未过时 Agent 节点没有 gateResult 可展示，
+  // 由引擎写入的错误与活动说明为什么停下、各操作分别会做什么。
+  const humanReason=node?.type==='approval'?'':((exhausted||(!question&&!summary&&!items.length))?String(nr?.error||nr?.activity||'').trim():'');
   const why=!question&&!summary&&!items.length&&node?.type==='approval'?approvalWaitReason(run,node.id):approvalFailureReason(nr,node);
   return `<div class="approval-question">
+    ${humanReason?`<div class="callout-section"><strong class="callout-label" data-i18n-data>${lfT('转人工原因','Why this step needs a human')}</strong><p class="callout-text" data-i18n-data>${escapeHTML(humanReason)}</p></div>`:''}
     ${question?`<b data-i18n-data>${lfT('需要你确认','Your decision is needed')}</b><p data-i18n-data>${escapeHTML(question)}</p>`:''}
     ${summary&&summary!==question?`<div class="approval-summary"><b data-i18n-data>${lfT('结果摘要','Result summary')}</b><p data-i18n-data>${escapeHTML(summary)}</p></div>`:''}
     ${items.length?`<div><b data-i18n-data>${lfT('待答事项','Items to answer')}</b><ul class="callout-findings" data-i18n-data>${items.map(item=>`<li>${escapeHTML(item)}</li>`).join('')}</ul></div>`:''}
     ${why?`<div class="callout-section"><strong class="callout-label" data-i18n-data>${lfT('为什么需要人工确认','Why approval is needed')}</strong><p class="callout-text" data-i18n-data>${escapeHTML(why)}</p></div>`:''}
-    ${!question&&!summary&&!items.length&&!why?`<p data-i18n-data>${lfT('请核对交付物和依据，再决定下一步。','Review the deliverables and evidence before deciding how to continue.')}</p>`:''}
+    ${!question&&!summary&&!items.length&&!why&&!humanReason?`<p data-i18n-data>${lfT('请核对交付物和依据，再决定下一步。','Review the deliverables and evidence before deciding how to continue.')}</p>`:''}
     ${nodeApproversHTML(run,nodeId)}
     ${clarificationEvidenceHTML(run)}
   </div>`;

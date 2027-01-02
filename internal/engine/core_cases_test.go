@@ -530,3 +530,45 @@ func TestAgentLoopMessagesDescribeExecutorFailures(t *testing.T) {
 		t.Fatalf("exhausted message = %q", got)
 	}
 }
+
+func TestHumanWaitReasonsNameFailureAndActions(t *testing.T) {
+	event := domain.TelemetryEvent{Category: "process", Name: "process.stderr", Level: "error", Message: "ActionRequiredError:  Your team has reached its usage limit\n"}
+	if got := execFailureDetail(event); got != "ActionRequiredError: Your team has reached its usage limit" {
+		t.Fatalf("execFailureDetail = %q", got)
+	}
+	if got := execFailureDetail(domain.TelemetryEvent{Category: "process", Name: "process.finished", Level: "error", Message: "exit status 1"}); got != "" {
+		t.Fatalf("finished event captured %q", got)
+	}
+	if got := execFailureDetail(domain.TelemetryEvent{Category: "process", Name: "process.stderr", Level: "info", Message: "progress"}); got != "" {
+		t.Fatalf("non-error stderr captured %q", got)
+	}
+
+	reason := humanLoopExhaustedReason(locale.Chinese, domain.WorkflowNode{ID: "triage", RejectTo: "propose"}, 1, 3, "", errors.New("exit status 1"), "ActionRequiredError: Your team has reached its usage limit")
+	for _, want := range []string{"第 1 轮执行失败", "Your team has reached its usage limit", "确认通过", "退回上游「propose」"} {
+		if !strings.Contains(reason, want) {
+			t.Fatalf("executor wait reason missing %q: %s", want, reason)
+		}
+	}
+	if activity := humanLoopExhaustedActivity(locale.Chinese, 3, 3, "loop"); !strings.Contains(activity, "门禁连续 3 轮未通过") {
+		t.Fatalf("exhausted activity = %q", activity)
+	}
+
+	gateErr := errors.New(`verification dr-design-review command "gpd-rnd gate-run --stage design-review": exit status 1 ({"ok":false,"findings":[{"rule":"gate.no-change"}]})`)
+	reason = humanLoopExhaustedReason(locale.Chinese, domain.WorkflowNode{ID: "design-review"}, 3, 3, "loop", gateErr, "stderr noise")
+	for _, want := range []string{"门禁连续 3 轮未通过", "gate.no-change"} {
+		if !strings.Contains(reason, want) {
+			t.Fatalf("gate wait reason missing %q: %s", want, reason)
+		}
+	}
+	if strings.Contains(reason, "stderr noise") || strings.Contains(reason, "verification dr-design-review") {
+		t.Fatalf("gate wait reason kept noise: %s", reason)
+	}
+
+	gate := &domain.GateResult{Decision: "human", ActionRequired: "确认是否豁免", Reason: "存在未覆盖项", Summary: "覆盖 8/9"}
+	reason = humanDecisionReason(locale.Chinese, domain.WorkflowNode{ID: "accept"}, gate, errors.New("exit status 1"), "")
+	for _, want := range []string{"需要确认：确认是否豁免", "Agent 说明：存在未覆盖项", "摘要：覆盖 8/9", "确认通过"} {
+		if !strings.Contains(reason, want) {
+			t.Fatalf("decision wait reason missing %q: %s", want, reason)
+		}
+	}
+}
