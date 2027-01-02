@@ -212,6 +212,20 @@ const assistantWorkspaceFallbackStatus = "工作区启动失败，已回到平�
 
 const assistantWorkspaceFallbackPrompt = "工作区启动失败。本轮请用平台工具继续处理用户请求，如实说明仍需工作区的步骤。后续轮次有需要时可重新打开工作区。"
 
+// Runner diagnostics can include private paths and command arguments.
+// Surface only the recognized Docker failure in the conversation.
+func assistantWorkspaceFallbackNotice(err error, lang locale.Language) string {
+	status := lang.Text(assistantWorkspaceFallbackStatus, "The workspace could not start. Continuing in platform mode.")
+	switch {
+	case runtime.DockerHostGatewayUnsupported(err.Error()):
+		return status + lang.Text(" Docker 拒绝了 host-gateway，请检查执行机器的 Docker 网桥或配置工作区回调地址。", " Docker rejected host-gateway. Check the execution machine's Docker bridge or configure the workspace relay address.")
+	case runtime.DockerInitUnavailable(err.Error()):
+		return status + lang.Text(" 执行机器缺少 docker-init 或不支持 --init，请检查 Docker 安装。", " The execution machine lacks docker-init or support for --init. Check its Docker installation.")
+	default:
+		return status
+	}
+}
+
 // Recovery requires a workspace-specific failure and confirmation that the
 // CLI did not run. A lost runner response cannot provide that confirmation.
 func assistantWorkspaceStartupFailed(ctx context.Context, err error) bool {

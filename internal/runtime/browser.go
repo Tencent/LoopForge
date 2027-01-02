@@ -267,11 +267,12 @@ func (s *dockerSandbox) ensureBrowser(ctx context.Context, runID string, sink Ev
 	out, inspectErr := exec.CommandContext(ctx, "docker", "inspect", "-f", "{{.State.Running}}|{{.Config.Image}}|{{index .Config.Labels \""+browserRunLabel+"\"}}", name).Output()
 	if inspectErr != nil || strings.TrimSpace(string(out)) != "true|"+image+"|"+runID {
 		_ = exec.CommandContext(ctx, "docker", "rm", "-f", name).Run()
-		args := []string{"run", "-d", "--name", name, "--init",
-			"--label", browserRunLabel + "=" + runID, "--label", browserOwnerLabel + "=" + s.name,
-			"--network", "container:" + s.name, "--cap-drop=ALL", "--security-opt", "no-new-privileges",
-			"--shm-size", "512m", "-v", s.workspace + ":/workspace", "-w", "/workspace",
-			"-e", "AGENTFLOW_BROWSER_OUTPUT=/workspace/.agentflow/browser", "-e", "AGENTFLOW_BROWSER_SCALE=" + BrowserDeviceScale(), image}
+		args := s.dockerRunArgs("-d", "--name", name)
+		args = append(args,
+			"--label", browserRunLabel+"="+runID, "--label", browserOwnerLabel+"="+s.name,
+			"--network", "container:"+s.name, "--cap-drop=ALL", "--security-opt", "no-new-privileges",
+			"--shm-size", "512m", "-v", s.workspace+":/workspace", "-w", "/workspace",
+			"-e", "AGENTFLOW_BROWSER_OUTPUT=/workspace/.agentflow/browser", "-e", "AGENTFLOW_BROWSER_SCALE="+BrowserDeviceScale(), image)
 		if out, err := exec.CommandContext(ctx, "docker", args...).CombinedOutput(); err != nil {
 			return domain.MCPServerDefinition{}, fmt.Errorf("启动浏览器容器失败: %w: %s", err, tailOutput(out))
 		}

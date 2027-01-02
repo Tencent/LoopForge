@@ -227,6 +227,7 @@ func TestDockerSandboxPreparesPrivilegedCgroup(t *testing.T) {
 		}{
 			{name: "privileged create", privileged: true, wantCreate: true},
 			{name: "privileged reuse", privileged: true, reuse: true, cgroupns: "private", wantCreate: false},
+			{name: "privileged unknown cgroupns recreated", privileged: true, reuse: true, wantCreate: true},
 			{name: "privileged host cgroupns recreated", privileged: true, reuse: true, cgroupns: "host", wantCreate: true},
 			{name: "unprivileged create", privileged: false, wantCreate: true},
 		} {
@@ -340,10 +341,12 @@ func TestDockerSandboxUsesRelayNetworkOnlyWhenRequested(t *testing.T) {
 		conversation       bool
 		runnerLoginRelay   bool
 		invalidRelayConfig bool
+		networkDisabled    bool
 		wantNetwork        string
 	}{
 		{name: "LOOP with private home", privateHome: true, wantNetwork: "sop-network"},
 		{name: "LOOP ignores invalid conversation settings", privateHome: true, invalidRelayConfig: true, wantNetwork: "sop-network"},
+		{name: "disabled network", conversation: true, networkDisabled: true, invalidRelayConfig: true, wantNetwork: "none"},
 		{name: "conversation", conversation: true, wantNetwork: "chat-network"},
 		{name: "Codex login relay", runnerLoginRelay: true, wantNetwork: "chat-network"},
 	} {
@@ -364,7 +367,7 @@ func TestDockerSandboxUsesRelayNetworkOnlyWhenRequested(t *testing.T) {
 				requirements.ConversationRoot = t.TempDir()
 			}
 			ctx := context.Background()
-			sandbox, err := createDocker(ctx, "network-policy", workspace, domain.SandboxProfile{Driver: "docker"}, requirements, domain.DockerfileDefinition{Content: "FROM scratch"})
+			sandbox, err := createDocker(ctx, "network-policy", workspace, domain.SandboxProfile{Driver: "docker", NetworkDisabled: tc.networkDisabled}, requirements, domain.DockerfileDefinition{Content: "FROM scratch"})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -377,11 +380,14 @@ func TestDockerSandboxUsesRelayNetworkOnlyWhenRequested(t *testing.T) {
 				t.Fatal(err)
 			}
 			args := string(data)
+			if strings.Count(args, "\n--init\n") != 1 {
+				t.Fatalf("supported Docker should use --init: %s", args)
+			}
 			if strings.Count(args, "\n--network\n") != 1 || !strings.Contains(args, "\n--network\n"+tc.wantNetwork+"\n") {
 				t.Fatalf("docker create used the wrong network: %s", args)
 			}
 			usesGateway := strings.Contains(args, "\n--add-host\nhost.docker.internal:host-gateway\n")
-			if usesGateway != (tc.conversation || tc.runnerLoginRelay) {
+			if usesGateway != (!tc.networkDisabled && (tc.conversation || tc.runnerLoginRelay)) {
 				t.Fatalf("docker create host gateway = %v for %s", usesGateway, tc.name)
 			}
 		})
