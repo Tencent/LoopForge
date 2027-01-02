@@ -7,6 +7,18 @@ import (
 	"agentflow/internal/domain"
 )
 
+// ResolveClaudeCodeCredential returns the Claude Code executor's credential:
+// from the bound model provider when one is selected, otherwise from the
+// legacy per-executor fields. The provider's wire protocol is carried through
+// so the binding can adapt it (Messages↔Chat Completions) when needed.
+func ResolveClaudeCodeCredential(user domain.User) ProviderCredential {
+	cred := ProviderCredential{APIKey: user.ClaudeCodeAPIKey, BaseURL: user.ClaudeCodeBaseURL}
+	if provider, ok := user.ProviderByID(user.ClaudeCodeProviderID); ok {
+		cred = ProviderCredential{APIKey: provider.APIKey, BaseURL: provider.BaseURL, Protocol: provider.Protocol, Models: provider.Models}
+	}
+	return cred
+}
+
 // BindClaudeCodeCredential selects exactly one authentication variable for a
 // personal key or gateway token. A runner's local login stays independent.
 func BindClaudeCodeCredential(env map[string]string, credential, baseURL string) bool {
@@ -28,7 +40,12 @@ func BindClaudeCodeCredential(env map[string]string, credential, baseURL string)
 
 // BindClaudeCodeEndpoint configures the Anthropic Messages endpoint and its
 // provider-specific protocol options for both local and runner invocations.
+// DeepSeek's OpenAI-compatible paths are normalized to its Anthropic Messages
+// endpoint so an already-saved Base URL keeps working after this correction.
 func BindClaudeCodeEndpoint(env map[string]string, baseURL string) {
+	if normalized, err := domain.NormalizeClaudeCodeBaseURL(baseURL); err == nil {
+		baseURL = normalized
+	}
 	baseURL = strings.TrimSpace(baseURL)
 	if baseURL == "" {
 		baseURL = "https://api.anthropic.com"

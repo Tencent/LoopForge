@@ -59,7 +59,7 @@ func assistantProviderCredentials(user domain.User) runtime.RunCredentials {
 	return runtime.RunCredentials{
 		CodeBuddy:  runtime.CodeBuddyUserCredential(user),
 		Codex:      runtime.ProviderCredential{APIKey: user.CodexAPIKey, BaseURL: user.CodexBaseURL},
-		ClaudeCode: runtime.ProviderCredential{APIKey: user.ClaudeCodeAPIKey, BaseURL: user.ClaudeCodeBaseURL},
+		ClaudeCode: runtime.ResolveClaudeCodeCredential(user),
 		Extra:      runtime.ExtraRunCredentials(user.ID),
 		AgentCLI:   runtime.AgentCLIUserCredentials(user),
 	}

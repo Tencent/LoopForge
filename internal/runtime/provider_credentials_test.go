@@ -120,6 +120,13 @@ func TestClaudeCodeEndpointOnlyDisablesToolSearchForDeepSeek(t *testing.T) {
 		{" https://api.deepseek.com/anthropic ", "https://api.deepseek.com/anthropic", "false", "1"},
 		{"", "https://api.anthropic.com", "auto", ""},
 		{"https://api.deepseek.com.example.org/anthropic", "https://api.deepseek.com.example.org/anthropic", "auto", ""},
+		// DeepSeek's OpenAI-compatible paths are normalized to its Anthropic
+		// Messages endpoint at bind time, so already-saved configs keep working.
+		{"https://api.deepseek.com", "https://api.deepseek.com/anthropic", "false", "1"},
+		{"https://api.deepseek.com/v1", "https://api.deepseek.com/anthropic", "false", "1"},
+		{"https://api.deepseek.com/v1/chat/completions", "https://api.deepseek.com/anthropic", "false", "1"},
+		// Non-DeepSeek hosts are left untouched.
+		{"https://gateway.example.com/v1", "https://gateway.example.com/v1", "auto", ""},
 	} {
 		env := map[string]string{"ENABLE_TOOL_SEARCH": "auto"}
 		BindClaudeCodeEndpoint(env, tt.baseURL)

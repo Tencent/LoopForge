@@ -127,6 +127,9 @@ const CREDENTIAL_KINDS=[
     note:'未填写 Base URL 时连接 DeepSeek 官方服务。',protocols:[['chat','Chat Completions'],['responses','Responses'],['messages','Messages（Anthropic）']]}),
   agentCliCredentialKind('zcode',{name:'ZCode',logo:'glm',baseUrl:'https://open.bigmodel.cn/api/anthropic',
     note:'未填写 Base URL 时连接智谱 BigModel 的 Anthropic 兼容服务（Messages）。',protocols:[['messages','Messages（Anthropic）'],['chat','Chat Completions'],['responses','Responses']]}),
+  {key:'modelProviders',group:'model',name:'模型后端',short:'共享模型后端',logo:'claude',monochrome:true,
+    use:'一处配置 OpenAI/Anthropic 兼容后端（Base URL + 协议 + Key + 模型目录），多个执行器复用；执行器与后端协议不一致时平台自动做 Messages ↔ Chat Completions 转换',
+    dialog:()=>openModelProviders(),action:'管理后端'},
 ];
 function agentCliCredentialKind(cli,o){
   const field=`agentCli.${cli}.`,configurable=!!o.protocols;
