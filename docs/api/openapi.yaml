@@ -3588,6 +3588,11 @@ paths:
           required: false
           schema: {type: string, enum: [me]}
           description: When set to me, only runs the current user is responsible for are returned.
+        - name: sort
+          in: query
+          required: false
+          schema: {type: string, enum: [createdAt, updatedAt], default: createdAt}
+          description: Sort filtered runs descending by creation or update time before pagination. Equal update times retain creation-time and ID descending order.
         - name: limit
           in: query
           required: false
@@ -6126,6 +6131,10 @@ components:
           type: integer
         hasMore:
           type: boolean
+        sort:
+          type: string
+          enum: [createdAt, updatedAt]
+          description: Sort order when explicitly requested.
     IssueListPage:
       type: object
       required: [items, total, offset, limit, hasMore]

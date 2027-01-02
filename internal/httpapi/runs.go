@@ -6,6 +6,7 @@ import (
 	"mime"
 	"net/http"
 	"path"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -130,6 +131,7 @@ type runListPage struct {
 	Offset  int          `json:"offset"`
 	Limit   int          `json:"limit"`
 	HasMore bool         `json:"hasMore"`
+	Sort    string       `json:"sort,omitempty"`
 }
 
 func (h *runsHandlers) runs(c *gin.Context) {
@@ -172,6 +174,13 @@ func (h *runsHandlers) runs(c *gin.Context) {
 		ids := map[string]bool{}
 		for _, id := range assistantResultFields(c.Query("ids")) {
 			ids[id] = true
+		}
+		sortBy := strings.TrimSpace(c.Query("sort"))
+		switch sortBy {
+		case "", "createdAt", "updatedAt":
+		default:
+			c.JSON(http.StatusBadRequest, gin.H{"error": "sort 必须为 createdAt 或 updatedAt"})
+			return
 		}
 		_, paged := c.GetQuery("limit")
 		limit, offset := 0, 0
@@ -235,6 +244,14 @@ func (h *runsHandlers) runs(c *gin.Context) {
 			}
 			visible = append(visible, run)
 		}
+		if sortBy == "updatedAt" {
+			// The repository already orders headers by CreatedAt and ID
+			// descending. Preserve that deterministic order for update ties
+			// and sort before slicing or loading child rows.
+			sort.SliceStable(visible, func(i, j int) bool {
+				return visible[i].UpdatedAt.After(visible[j].UpdatedAt)
+			})
+		}
 		total := len(visible)
 		end := total
 		if paged {
@@ -255,7 +272,7 @@ func (h *runsHandlers) runs(c *gin.Context) {
 			c.JSON(http.StatusOK, summaries)
 			return
 		}
-		c.JSON(http.StatusOK, runListPage{Items: summaries, Total: total, Offset: offset, Limit: limit, HasMore: end < total})
+		c.JSON(http.StatusOK, runListPage{Items: summaries, Total: total, Offset: offset, Limit: limit, HasMore: end < total, Sort: sortBy})
 		return
 	}
 	if r.Method == http.MethodPost {
