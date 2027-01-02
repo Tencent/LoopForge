@@ -595,3 +595,19 @@ func TestDraftCardAcceptsLOOPAndLegacySOPNote(t *testing.T) {
 		}
 	}
 }
+
+// A draft whose requirement has several repositories lists them on the card
+// instead of a single-choice drop-down; the LOOP stays selectable.
+func TestDraftCardListsSeveralRepositories(t *testing.T) {
+	sop := &domain.BotDraftSOP{DefaultName: "研发交付", RepositoryID: "repo-api", RepositoryNames: []string{"api-server", "web-console"}, Workflows: []domain.BotDraftSOPOption{{ID: "wf-fix", Name: "缺陷修复"}}}
+	card := draftCard(domain.BotPendingDraft{ID: "d", Status: repo.BotDraftPending, Summary: "1. 保存需求：登录优化（仓库：api-server、web-console）（LOOP：项目默认 · 研发交付）", SOP: sop}, "", "https://platform.example")
+	if len(card.Selects) != 1 || card.Selects[0].Key != DraftActionSOP {
+		t.Fatalf("selects = %+v", card.Selects)
+	}
+	if row := card.Rows[len(card.Rows)-1]; row[0] != "仓库" || row[1] != "api-server、web-console（更换请在平台确认）" || card.Rows[0][1] != "1. 保存需求：登录优化" {
+		t.Fatalf("rows = %+v", card.Rows)
+	}
+	if sop.AllowsRepository("repo-api") || sop.AllowsRepository(domain.BotDraftDefaultSOP) {
+		t.Fatal("a card pick may narrow several repositories")
+	}
+}

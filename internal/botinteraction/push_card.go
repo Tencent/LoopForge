@@ -460,7 +460,10 @@ func draftCard(draft domain.BotPendingDraft, reply, publicURL string) *PushCard 
 		card.Rows = append(card.Rows, [2]string{"操作", op})
 	}
 	if draft.SOP != nil {
-		if len(draft.SOP.Repositories) > 0 {
+		if names := draft.SOP.RepositoryNames; len(names) > 1 {
+			// Several repositories: shown, changed on the platform page.
+			card.Rows = append(card.Rows, [2]string{"仓库", strings.Join(names, "、") + "（更换请在平台确认）"})
+		} else if len(draft.SOP.Repositories) > 0 {
 			def := "不绑定仓库（项目未设默认仓库）"
 			if draft.SOP.DefaultRepositoryName != "" {
 				def = "项目默认仓库（" + draft.SOP.DefaultRepositoryName + "）"
