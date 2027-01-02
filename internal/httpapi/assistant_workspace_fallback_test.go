@@ -18,6 +18,125 @@ import (
 	"agentflow/internal/runtime"
 )
 
+func TestConversationStartsInPlatformAfterWorkspaceReclaim(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		cleaned  bool
+		approval string
+	}{
+		{name: "reclaimed workspace with assisted approval", cleaned: true, approval: AssistantApprovalAssisted},
+		{name: "reclaimed workspace with manual approval", cleaned: true, approval: AssistantApprovalConfirm},
+		{name: "waiting workspace that has not been reclaimed", approval: AssistantApprovalAssisted},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h, user, target, workspaceID := workspaceStartupFixture(t, "")
+			if tc.cleaned {
+				seedSavedSOPCheckpoint(t, h.repo, workspaceID, map[string]string{"notes.txt": "keep my work"})
+				run, ok := h.repo.RunState(workspaceID)
+				if !ok {
+					t.Fatal("workspace fixture is missing")
+				}
+				run.WorkspaceCleanedAt = time.Now().UTC()
+				if err := h.repo.PutRun(run); err != nil {
+					t.Fatal(err)
+				}
+				// A Runner can already have restored the files while the saved
+				// binding still records reclamation. If the chat starts there,
+				// let it succeed so the startup-error fallback cannot mask the bug.
+				transport := h.engine.WorkspaceCheckpointTransport
+				h.engine.WorkspaceCheckpointTransport = func(ctx context.Context, run domain.Run, request domain.RunnerWorkspaceRequest) (domain.RunnerWorkspaceResponse, error) {
+					if request.Operation == domain.RunnerWorkspaceOperationCheckpointStatus {
+						return domain.RunnerWorkspaceResponse{Status: http.StatusOK}, nil
+					}
+					return transport(ctx, run, request)
+				}
+			}
+			conversation := domain.AssistantSession{
+				ID: "workspace-reclaimed", ProjectID: "workbench", WorkspaceRunID: workspaceID,
+				ExecutionTarget: &target,
+				Messages:        []assistantMessage{{Role: "user", Content: "旧问题"}, {Role: "assistant", Content: "旧回复"}},
+			}
+			if err := h.repo.PutAssistantSession(user.ID, conversation); err != nil {
+				t.Fatal(err)
+			}
+			if err := h.repo.SetAssistantRuntimeMode(user.ID, conversation.ID, conversation.ProjectID, domain.AssistantModeWorkspace); err != nil {
+				t.Fatal(err)
+			}
+			var mu sync.Mutex
+			var starts []string
+			var catalog []byte
+			fakeRunnerConnection(t, h.runnerControls, target.RunnerID, func(envelope domain.RunnerWorkspaceRequest) domain.RunnerWorkspaceResponse {
+				var req runtime.ConversationProcessRequest
+				if err := json.Unmarshal(envelope.Conversation, &req); err != nil {
+					return domain.RunnerWorkspaceResponse{Status: http.StatusBadRequest, Error: err.Error()}
+				}
+				result := runtime.ConversationProcessResult{ID: req.ID, Root: req.SourceRoot}
+				switch req.Operation {
+				case "start":
+					session, ok := agentToolSessions.get(req.Token)
+					if !ok {
+						return domain.RunnerWorkspaceResponse{Status: http.StatusBadRequest, Error: "missing tool session"}
+					}
+					gateway := &agentToolGateway{deps: h.deps}
+					list := gateway.handleRPC(withAgentToolToken(context.Background(), req.Token), session, agentToolRPCRequest{ID: 1, Method: "tools/list"})
+					mu.Lock()
+					starts = append(starts, envelope.RunID)
+					catalog, _ = json.Marshal(list)
+					mu.Unlock()
+				case "poll":
+					result.Done = true
+					result.Sequence = 1
+					result.Events = []domain.TelemetryEvent{{Name: "process.stdout", Message: `{"type":"result","result":"收到。"}`}}
+				}
+				payload, _ := json.Marshal(result)
+				return domain.RunnerWorkspaceResponse{Status: http.StatusOK, Payload: payload}
+			})
+			const question = "请保存一条 LOOP"
+			body, _ := json.Marshal(assistantRequest{
+				SessionID: conversation.ID, ProjectID: conversation.ProjectID, ApprovalMode: tc.approval,
+				Messages: append(slices.Clone(conversation.Messages), assistantMessage{Role: "user", Content: question}),
+			})
+			c, response := workbenchContext(user, "POST", "/api/assistant/generations", bytes.NewBuffer(body))
+			h.startGeneration(c)
+			if response.Code != http.StatusAccepted {
+				t.Fatalf("start generation: %d %s", response.Code, response.Body.String())
+			}
+			g := waitGeneration(t, h, user.ID, conversation.ID, func(g domain.AssistantGeneration) bool {
+				return g.Status != "" && g.Status != "running"
+			}, 30*time.Second)
+			if g.Status != "completed" {
+				t.Fatalf("generation failed: %s (%+v)", g.Status, g.Failure)
+			}
+			wantMode, wantWorkspace := domain.AssistantModeWorkspace, workspaceID
+			if tc.cleaned {
+				wantMode, wantWorkspace = domain.AssistantModePlatform, ""
+				if g.RuntimeMode != wantMode || g.WorkspaceRunID != workspaceID {
+					t.Errorf("published mode = %q, binding = %q; want platform with %q", g.RuntimeMode, g.WorkspaceRunID, workspaceID)
+				}
+			}
+			saved, ok := h.repo.AssistantSession(user.ID, conversation.ID)
+			if !ok || saved.Mode() != wantMode || saved.WorkspaceRunID != workspaceID || saved.Execution() != target {
+				t.Errorf("saved mode = %q, binding = %q, target = %+v; want %q, %q, %+v", saved.Mode(), saved.WorkspaceRunID, saved.Execution(), wantMode, workspaceID, target)
+			}
+			if len(saved.Messages) != 4 || saved.Messages[0].Content != conversation.Messages[0].Content ||
+				saved.Messages[1].Content != conversation.Messages[1].Content || saved.Messages[2].Content != question {
+				t.Fatal("conversation history was not preserved")
+			}
+			mu.Lock()
+			defer mu.Unlock()
+			if !slices.Equal(starts, []string{wantWorkspace}) {
+				t.Errorf("CLI starts used workspaces %q, want exactly one start with %q", starts, wantWorkspace)
+			}
+			if got := bytes.Contains(catalog, []byte(`"name":"agentflow__workflows_save"`)); got != (tc.cleaned && tc.approval == AssistantApprovalAssisted) {
+				t.Errorf("unexpected direct LOOP save tool visibility: %t", got)
+			}
+			if got := bytes.Contains(catalog, []byte(`"name":"workbench_tool_schema"`)); got != tc.cleaned {
+				t.Errorf("unexpected platform tool schema visibility: %t", got)
+			}
+		})
+	}
+}
+
 func TestConversationWorkspaceStartupRecovery(t *testing.T) {
 	for _, tc := range []struct {
 		name          string
