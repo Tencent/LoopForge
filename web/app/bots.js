@@ -1,5 +1,5 @@
 function loadBotModels(){return window.AgentFlowAssistantModels?.load?.()||Promise.resolve()}
-function botModelPickerHTML(){return `<div class="feature-model-picker" id="botModelPicker">${globalThis.AgentFlowAssistantModels?.featurePickerHTML('model')||''}</div>`}
+function botModelPickerHTML(){return `<div class="feature-model-picker" id="botModelPicker">${globalThis.AgentFlowAssistantModels?.featurePickerHTML('model','effort')||''}</div>`}
 // Project-scoped enterprise chat notifications.
 const botUI={projectId:'',items:[],deliveries:[],selected:null,sessions:[],query:'',loading:false,error:'',busy:false,busyAction:'',revision:0,tab:'list',step:1,recordsTab:'deliveries',interactionBotId:'',interaction:null,interactionLoading:false,interactionError:'',testResult:'',flashId:'',motion:null,animations:[],shownCount:null,shownError:'',watchTimer:0,watchCount:0,deletingId:''};
 const BOT_TABS=['list','edit','records'],BOT_STEPS=[[1,'填写凭据'],[2,'选择接收会话'],[3,'发送测试']],BOT_TENANT_STEPS=[[1,'填写凭据'],[2,'企业确认'],[3,'通知接收人']];
@@ -34,7 +34,7 @@ function canManageBot(bot){
 function botStepAllowed(bot,step){if(botWebhook(bot))return step===1||(step===2&&!!bot?.id);if(botChannel(bot)!=='wecom')return step===1||(step===2&&!!bot?.id)||(step===3&&!!bot?.id&&bot?.tenantState==='locked');return step===1||(step===2&&!!bot?.id)||(step===3&&!!bot?.id&&!!bot?.target&&!bot._targetChanged)}
 function botStepDone(bot,step){if(botWebhook(bot))return step===1&&!!bot?.id;if(botChannel(bot)!=='wecom')return step===1?!!bot?.id:step===2?bot?.tenantState==='locked':step===3&&!!bot?.target?.verifiedAt&&!bot._targetChanged;return step===1?!!bot?.id:step===2?botStepAllowed(bot,3):false}
 function botStoredBot(bot){return bot?.id?botUI.items.find(b=>b.id===bot.id):null}
-function botCredentialsDirty(bot){const stored=botStoredBot(bot);if(!stored)return !!bot;const modelID=value=>(value||'').replace(/^codebuddy:/,'');return !!bot._secret||(bot.name||'')!==(stored.name||'')||(bot.botId||'')!==(stored.botId||'')||modelID(bot.model)!==modelID(stored.model)||!!bot.enabled!==!!stored.enabled||!!bot.interactionEnabled!==!!stored.interactionEnabled||botWriteApproval(bot)!==botWriteApproval(stored)||(bot._tenantKey!==undefined&&bot._tenantKey.trim()!==(stored.tenantExpected||''))||(bot._cardTemplateId!==undefined&&bot._cardTemplateId.trim()!==(stored.cardTemplateId||''))}
+function botCredentialsDirty(bot){const stored=botStoredBot(bot);if(!stored)return !!bot;const modelID=value=>(value||'').replace(/^codebuddy:/,'');return !!bot._secret||(bot.name||'')!==(stored.name||'')||(bot.botId||'')!==(stored.botId||'')||modelID(bot.model)!==modelID(stored.model)||(bot.effort||'')!==(stored.effort||'')||!!bot.enabled!==!!stored.enabled||!!bot.interactionEnabled!==!!stored.interactionEnabled||botWriteApproval(bot)!==botWriteApproval(stored)||(bot._tenantKey!==undefined&&bot._tenantKey.trim()!==(stored.tenantExpected||''))||(bot._cardTemplateId!==undefined&&bot._cardTemplateId.trim()!==(stored.cardTemplateId||''))}
 // Legacy WeCom records without the field keep automatic execution.
 function botWriteApproval(bot){return bot?.writeApproval||(botChannel(bot)==='wecom'&&bot?.id?'auto':'readonly')}
 
@@ -75,7 +75,8 @@ function botRowHTML(bot){
  const id=escapeHTML(bot.id),name=escapeHTML(bot.name),manage=canManageBot(bot),wecom=botChannel(bot)==='wecom';
  const target=wecom||bot.target?botTargetHTML(bot.target):`<span class="bot-target">${botTenantBadge(bot.tenantState)}</span>`;
  const model=globalThis.AgentFlowAssistantModels?.concreteModelId(bot.model)??bot.model;
- const sub=[wecom?'':escapeHTML(botChannelLabel(bot.channel)),escapeHTML(model||''),bot.interactionEnabled?({readonly:'已启用对话（只读）',confirm:'已启用对话（网页确认）'}[botWriteApproval(bot)]||'已启用对话'):''].filter(Boolean).join(' · ');
+ const effort=model&&bot.effort?(globalThis.AgentFlowAssistantModels?.effortLabel?.(bot.effort)||bot.effort):'';
+ const sub=[wecom?'':escapeHTML(botChannelLabel(bot.channel)),escapeHTML([model,effort].filter(Boolean).join(' · ')),bot.interactionEnabled?({readonly:'已启用对话（只读）',confirm:'已启用对话（网页确认）'}[botWriteApproval(bot)]||'已启用对话'):''].filter(Boolean).join(' · ');
  return `<tr data-bot-row="${id}"><td><div class="bot-row-main"><span class="bot-glyph">${botIcon('robot')}</span><span class="bot-row-text"><b class="bot-row-name">${name}</b><small class="bot-row-sub">${sub}</small><small class="bot-row-target">${target}</small></span></div></td><td class="bot-col-target">${target}</td><td>${botEnabledBadge(bot.enabled)}</td><td class="bot-col-sub">${botHealthBadge(bot.health)}</td><td class="bot-col-actions"><div class="bot-row-actions"><button type="button" class="hui-icon-btn" data-bot-edit="${id}" aria-label="编辑 ${name}" title="编辑">${botIcon('edit')}</button>${manage?`<button type="button" class="hui-icon-btn is-danger" data-bot-delete="${id}" aria-label="删除 ${name}" title="删除">${botIcon('trash')}</button>`:''}</div></td></tr>`;
 }
 function botListHTML(items){
@@ -425,7 +426,9 @@ function bindBotEditor(host){
  const form=host.querySelector('#botForm');
  if(form){
   const ready=window.AgentFlowAssistantModels?.bindFeaturePicker(form.querySelector('#botModelPicker'),{
-    model:botUI.selected?.model,keepSaved:true,readOnly:form.querySelector('fieldset').disabled
+    // Only a level the user picks (or a model change, which resets it) is
+    // sent: a catalog that fails or lacks the saved level keeps it.
+    model:botUI.selected?.model,effort:botUI.selected?.effort||'',onEffortChange:level=>{if(botUI.selected){botUI.selected.effort=level;botUI.selected._effortTouched=true}},keepSaved:true,readOnly:form.querySelector('fieldset').disabled
   });
   form.oninput=event=>{event.target.removeAttribute?.('aria-invalid');captureBotDraft(host)};form.onchange=()=>captureBotDraft(host);
   form.onsubmit=async event=>{
@@ -453,7 +456,7 @@ function bindBotEditor(host){
     toast('请先选择模型','warn');return;
    }
    const stored=botStoredBot(bot);
-   const payload={projectId,name:bot.name,channel:botChannel(bot),botId:bot.botId,enabled:bot.enabled,model:bot.model,interactionEnabled:bot.interactionEnabled,writeApproval:botWriteApproval(bot),secret:form.elements.secret.value};
+   const payload={projectId,name:bot.name,channel:botChannel(bot),botId:bot.botId,enabled:bot.enabled,model:bot.model,...(bot._effortTouched||!bot.id?{effort:bot.effort||''}:{}),interactionEnabled:bot.interactionEnabled,writeApproval:botWriteApproval(bot),secret:form.elements.secret.value};
    if(stored)payload.configVersion=stored.configVersion;
    if(dingtalk){payload.tenantKey=(form.elements.tenantKey?.value||'').trim();payload.cardTemplateId=(form.elements.cardTemplateId?.value||'').trim()}
    if(bot.id&&!payload.secret&&bot.botId===botStoredBot(bot)?.botId&&bot._targetChanged)payload.targetId=bot.target?.id||'';

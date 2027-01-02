@@ -534,6 +534,8 @@ Object.assign(window.LF_I18N_EN, {
   "配置向量模型": "Configure embedding model",
   "尚未配置向量模型？可直接在此一键添加": "No embedding model yet? Add one inline here",
   "内置向量模型配置（Embedding）": "Built-in Embedding Model Configuration",
+  "默认档位": "Default effort",
+  "选择思考档位": "Choose reasoning effort",
   "模型来源": "Model source",
   "OpenAI 兼容接口（Remote API）": "OpenAI-compatible API (Remote)",
   "本地 Ollama（Local）": "Local Ollama (Local)",
