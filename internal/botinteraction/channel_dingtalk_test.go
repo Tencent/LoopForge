@@ -49,14 +49,27 @@ func TestDingTalkEventMapping(t *testing.T) {
 		ev.Route.Webhook != dingtalkWebhook || !ev.Route.ExpiresAt.Equal(time.UnixMilli(1_900_000_000_000).UTC()) {
 		t.Fatalf("event = %+v %s", ev, reason)
 	}
-	if ev, _ := dingtalkEvent(bot, dingtalkCallbackJSON("m", "2", "text", "@bot hi", nil), "f", officialDingTalkWebhook); ev.ChatType != "group" || !ev.Mentioned {
-		t.Fatalf("group = %+v", ev)
-	}
-	if ev, _ := dingtalkEvent(bot, dingtalkCallbackJSON("m", "2", "text", "hi", map[string]any{"isInAtList": false}), "f", officialDingTalkWebhook); ev.Mentioned {
+	if ev, _ := dingtalkEvent(bot, dingtalkCallbackJSON("m", "2", "text", "hi", map[string]any{"isInAtList": false}), "f", officialDingTalkWebhook); ev.ChatType != "group" || ev.Mentioned {
 		t.Fatalf("group without @ = %+v", ev)
 	}
 	if ev, _ := dingtalkEvent(bot, dingtalkCallbackJSON("m", "2", "text", "hi", map[string]any{"isInAtList": true}), "f", officialDingTalkWebhook); !ev.Mentioned {
 		t.Fatalf("group with @ = %+v", ev)
+	}
+	// When isInAtList is omitted, only a matching chatbotUserId in atUsers counts as @ self.
+	if ev, _ := dingtalkEvent(bot, dingtalkCallbackJSON("m", "2", "text", "@bot hi", map[string]any{
+		"chatbotUserId": "$:LWCP_v1:$self",
+		"atUsers":       []map[string]string{{"dingtalkId": "$:LWCP_v1:$self"}},
+	}), "f", officialDingTalkWebhook); ev.ChatType != "group" || !ev.Mentioned {
+		t.Fatalf("group @ self via atUsers = %+v", ev)
+	}
+	if ev, _ := dingtalkEvent(bot, dingtalkCallbackJSON("m", "2", "text", "@other hi", map[string]any{
+		"chatbotUserId": "$:LWCP_v1:$self",
+		"atUsers":       []map[string]string{{"dingtalkId": "$:LWCP_v1:$other_bot"}},
+	}), "f", officialDingTalkWebhook); ev.Mentioned {
+		t.Fatalf("group @ other bot counted as @ self = %+v", ev)
+	}
+	if ev, _ := dingtalkEvent(bot, dingtalkCallbackJSON("m", "2", "text", `why is "isInAtList" false?`, nil), "f", officialDingTalkWebhook); ev.Mentioned {
+		t.Fatalf("group missing isInAtList and atUsers = %+v", ev)
 	}
 	if ev, _ := dingtalkEvent(bot, dingtalkCallbackJSON("m", "1", "picture", "", nil), "f", officialDingTalkWebhook); ev.MsgType != "picture" || ev.Text != "" {
 		t.Fatalf("picture = %+v", ev)

@@ -449,10 +449,32 @@ func (c *dingtalkConn) write(resp *payload.DataFrameResponse) error {
 }
 
 // dingtalkCallback is the bot callback payload. robotCode is not part of the
-// SDK model; when present it must name this application.
+// SDK model; when present it must name this application. IsInAtList shadows
+// the SDK's bool so we can tell an explicit false from an omitted field.
 type dingtalkCallback struct {
 	chatbot.BotCallbackDataModel
-	RobotCode string `json:"robotCode"`
+	RobotCode  string `json:"robotCode"`
+	IsInAtList *bool  `json:"isInAtList"`
+}
+
+// dingtalkGroupMentioned reports whether a group callback actually @ this
+// robot. DingTalk sets isInAtList for the receiving robot; when isInAtList is
+// omitted, fall back to verifying that chatbotUserId appears in atUsers
+// rather than assuming every group callback mentions this robot.
+func dingtalkGroupMentioned(m dingtalkCallback) bool {
+	if m.IsInAtList != nil {
+		return *m.IsInAtList
+	}
+	botID := strings.TrimSpace(m.ChatbotUserId)
+	if botID == "" {
+		return false
+	}
+	for _, u := range m.AtUsers {
+		if strings.TrimSpace(u.DingtalkId) == botID {
+			return true
+		}
+	}
+	return false
 }
 
 // dingtalkEvent maps a bot callback to the channel-neutral event. A non-empty
@@ -491,10 +513,8 @@ func dingtalkEvent(bot domain.NotificationBot, raw, frameID string, webhookAllow
 	case "1":
 		ev.ChatType = "single"
 	case "2":
-		// DingTalk delivers group messages to the robot only when it is @;
-		// isInAtList confirms it when present.
 		ev.ChatType = "group"
-		ev.Mentioned = m.IsInAtList || !strings.Contains(raw, `"isInAtList"`)
+		ev.Mentioned = dingtalkGroupMentioned(m)
 	default:
 		ev.ChatType = m.ConversationType
 	}
