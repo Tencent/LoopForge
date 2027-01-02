@@ -1167,6 +1167,201 @@ small {
   width: 100%;
   background: white;
 }
+.echarts-diagram {
+  position: relative;
+  min-width: 0;
+  max-width: 100%;
+  background: transparent;
+}
+.echarts-viewport {
+  position: relative;
+  overflow: hidden;
+  width: 100%;
+  cursor: grab;
+  user-select: none;
+}
+.echarts-viewport:active,
+.echarts-diagram.is-dragging .echarts-viewport {
+  cursor: grabbing;
+}
+.echarts-stage {
+  width: 100%;
+  transform-origin: top left;
+  transition: transform 120ms ease-out;
+}
+.echarts-diagram.is-dragging .echarts-stage {
+  transition: none;
+}
+.echarts-canvas {
+  width: 100%;
+  min-height: 0;
+}
+.echarts-toolbar {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--surface);
+  box-shadow: var(--shadow);
+}
+.echarts-toolbar .icon-button {
+  width: 24px;
+  height: 24px;
+  border-radius: 6px;
+  color: var(--muted);
+}
+.echarts-toolbar .icon-button:hover:not(:disabled) {
+  color: var(--text);
+  background: var(--hover);
+}
+.echarts-placeholder {
+  min-height: 220px;
+  padding: 28px 20px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  color: var(--muted);
+  font-size: 12px;
+}
+.echarts-loading-dots {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.echarts-loading-dots i {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--accent);
+  opacity: 0.5;
+  animation: echarts-dot 1.2s ease-in-out infinite;
+}
+.echarts-loading-dots i:nth-child(2) {
+  animation-delay: 0.16s;
+}
+.echarts-loading-dots i:nth-child(3) {
+  animation-delay: 0.32s;
+}
+.echarts-loading-frame {
+  width: min(100%, 360px);
+  height: 120px;
+  display: grid;
+  place-items: center;
+  border: 1px dashed var(--line);
+  border-radius: 10px;
+  background: var(--subtle);
+  color: var(--muted);
+  font-size: 11px;
+}
+.echarts-error {
+  padding: 14px 16px;
+  background: var(--subtle);
+  font-size: 12px;
+  line-height: 1.6;
+}
+.echarts-error-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.echarts-error-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  color: var(--error);
+}
+.echarts-retry {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: 0 0 auto;
+  padding: 4px 8px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--text);
+  font-size: 11px;
+}
+.echarts-retry:hover {
+  background: var(--hover);
+}
+.echarts-error-source {
+  margin: 10px 0 0;
+  padding: 10px 12px;
+  max-height: 220px;
+  overflow: auto;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--text);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  font-size: 11px;
+  line-height: 1.55;
+}
+.echarts-action-error {
+  display: block;
+  padding: 6px 10px;
+  color: var(--error);
+  font-size: 11px;
+}
+.echarts-diagram.is-fullscreen,
+.echarts-diagram:fullscreen {
+  display: flex;
+  flex-direction: column;
+  padding: 16px;
+  background: var(--surface);
+}
+.echarts-diagram.is-fullscreen {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+}
+.echarts-diagram.is-fullscreen .echarts-viewport,
+.echarts-diagram:fullscreen .echarts-viewport {
+  flex: 1 1 auto;
+  min-height: 0;
+}
+.echarts-diagram.is-fullscreen .echarts-stage,
+.echarts-diagram:fullscreen .echarts-stage {
+  height: 100%;
+}
+.echarts-diagram.is-fullscreen .echarts-toolbar,
+.echarts-diagram:fullscreen .echarts-toolbar {
+  top: 24px;
+  right: 24px;
+}
+@keyframes echarts-dot {
+  0%,
+  80%,
+  100% {
+    opacity: 0.35;
+  }
+  40% {
+    opacity: 1;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .echarts-stage {
+    transition: none;
+  }
+  .echarts-loading-dots i {
+    animation: none;
+    opacity: 0.7;
+  }
+}
 .slides {
   container-type: inline-size;
   border: 1px solid var(--line);

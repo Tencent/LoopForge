@@ -60,6 +60,31 @@ test("image, chart, code and LOOP drafts share one artifact list and remain stab
     before,
   );
 });
+test("echarts fences collect as chart artifacts with locale-aware names", () => {
+  const option = '```echarts\n{"series":[{"type":"bar","data":[1]}]}\n```';
+  const named = collectArtifacts({
+    messages: [
+      {
+        role: "assistant",
+        content: "```echarts filename=收入.json\n{\"series\":[{\"type\":\"bar\"}]}\n```",
+      },
+    ],
+  });
+  assert.equal(named.length, 1);
+  assert.equal(named[0].name, "收入.json");
+  assert.equal(named[0].kind, "echarts");
+  assert.equal(named[0].language, "echarts");
+  assert.equal(named[0].mimeType, "text/plain");
+
+  const zh = collectArtifacts({ messages: [{ role: "assistant", content: option }] });
+  const en = collectArtifacts(
+    { messages: [{ role: "assistant", content: option }] },
+    { language: "en" },
+  );
+  assert.equal(zh[0].name, "图表-1-1.json");
+  assert.equal(en[0].name, "chart-1-1.json");
+  assert.equal(en[0].source, "AI-generated");
+});
 test("project binding allows personal history and preserves established project boundaries", () => {
   assert.equal(projectChange(null, "p1"), "draft");
   assert.equal(projectChange({ projectId: "" }, "p1"), "bind");

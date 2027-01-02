@@ -15,6 +15,7 @@ import HarnessIcon from "./HarnessIcon";
 import KnowledgeSources from "./KnowledgeSources";
 import SlidingTabs from "./SlidingTabs";
 import { attachmentURL, attachmentThumbnailURL, visibleText } from "./api";
+import EChartsDiagram from "./EChartsDiagram.jsx";
 import { definitionTarget } from "./platform.js";
 import { uiText } from "./display-copy.js";
 import {
@@ -229,6 +230,7 @@ export function CodeBlock({
   startLine = null,
   endLine = null,
   isReference = false,
+  streaming = false,
 }) {
   const meta = useMemo(() => {
     if (filePath || isReference) {
@@ -242,7 +244,7 @@ export function CodeBlock({
         isReference,
         visual:
           !isReference &&
-          ["svg", "mermaid", "html", "htm", "slides", "ppt"].includes(normalizedLang),
+          ["svg", "mermaid", "html", "htm", "slides", "ppt", "echarts"].includes(normalizedLang),
       };
     }
     const parsed = parseCodeBlockMeta(language);
@@ -317,6 +319,8 @@ export function CodeBlock({
         />
       ) : preview && meta.language === "mermaid" ? (
         <Diagram source={source} />
+      ) : preview && meta.language === "echarts" ? (
+        <EChartsDiagram source={source} streaming={streaming} />
       ) : preview && isHtml ? (
         <iframe
           title={uiText("HTML 产物预览", "HTML artifact preview")}
@@ -347,6 +351,38 @@ export function CodeBlock({
     </div>
   );
 }
+// ReactMarkdown renders an unclosed fence as a normal code block. While the
+// reply is still streaming, identify that trailing block so chart renderers can
+// wait for the closing fence instead of trying to draw partial JSON.
+function trailingCodeFenceSource(text) {
+  if (typeof text !== "string" || !text) return null;
+  const lines = text.split("\n");
+  let open = null;
+  for (let index = 0; index < lines.length; index++) {
+    const line = lines[index].replace(/\r$/, "");
+    if (!open) {
+      const match = line.match(/^ {0,3}(`{3,}|~{3,})(.*)$/);
+      if (!match) continue;
+      if (match[1][0] === "`" && match[2].includes("`")) continue;
+      open = { char: match[1][0], length: match[1].length, line: index };
+      continue;
+    }
+    const close = line.match(/^ {0,3}(`+|~+)[ \t]*$/);
+    if (close && close[1][0] === open.char && close[1].length >= open.length) {
+      open = null;
+    }
+  }
+  if (!open) return null;
+  return {
+    line: open.line + 1,
+    source: lines
+      .slice(open.line + 1)
+      .join("\n")
+      .replace(/\n$/, "")
+      .replace(/^(?:[ \t]*\r?\n)+(?=[ \t]*\S)/, ""),
+  };
+}
+
 const MarkdownAssets = createContext({
   assets: [],
   projectId: "",
@@ -355,6 +391,7 @@ const MarkdownAssets = createContext({
   citationsEnabled: false,
   streamingCiteOrder: null,
   onCitationClick: null,
+  streamingFence: null,
 });
 // Set inside a link so inline code there does not become a nested control.
 const InsideLink = createContext(false);
@@ -392,7 +429,7 @@ function ExampleAddress({ children }) {
 const markdownComponents = {
   pre: ({ children }) => <>{children}</>,
   code: ({ node, className, children }) => {
-    const { assets, projectId } = useContext(MarkdownAssets);
+    const { assets, projectId, streamingFence } = useContext(MarkdownAssets);
     const openInBrowser = useContext(AgentBrowserLinks);
     const insideLink = useContext(InsideLink);
     const raw = String(children).replace(/\n$/, "");
@@ -446,6 +483,12 @@ const markdownComponents = {
         startLine={parsed.startLine}
         endLine={parsed.endLine}
         isReference={parsed.isReference}
+        streaming={Boolean(
+          streamingFence &&
+            (node?.position?.start?.line != null
+              ? node.position.start.line === streamingFence.line
+              : source === streamingFence.source),
+        )}
       />
     ) : (
       <code>{children}</code>
@@ -582,6 +625,10 @@ export function RichContent({
     ids.forEach((id, idx) => map.set(id, idx + 1));
     return map;
   }, [enableCites, hasReads, text]);
+  const streamingFence = useMemo(
+    () => (streaming ? trailingCodeFenceSource(displayText) : null),
+    [streaming, displayText],
+  );
   const plugins = useMemo(() => {
     if (!enableCites) return [remarkGfm, remarkWorkspaceLinks];
     const resolveDocKey = (citeId) => {
@@ -604,6 +651,7 @@ export function RichContent({
       citationsEnabled: enableCites,
       streamingCiteOrder,
       onCitationClick,
+      streamingFence,
     }),
     [
       assets,
@@ -613,6 +661,7 @@ export function RichContent({
       enableCites,
       streamingCiteOrder,
       onCitationClick,
+      streamingFence,
     ],
   );
   const markdown = useMemo(
@@ -929,7 +978,7 @@ export function ArtifactPreview({ artifact, knowledgeReads = [], attempt }) {
       /\.mdx?$/i.test(artifact.name || ""));
   const canPreview =
     hasSource &&
-    (["svg", "mermaid", "html", "slides", "ppt"].includes(effectiveKind) ||
+    (["svg", "mermaid", "html", "slides", "ppt", "echarts"].includes(effectiveKind) ||
       isMarkdown);
   const filteredReads = useMemo(
     () =>
@@ -1064,6 +1113,8 @@ export function ArtifactPreview({ artifact, knowledgeReads = [], attempt }) {
           />
         ) : artifact.kind === "mermaid" ? (
           <Diagram source={source} />
+        ) : artifact.kind === "echarts" ? (
+          <EChartsDiagram source={source} />
         ) : effectiveKind === "html" ? (
           <iframe
             title="HTML 产物预览"

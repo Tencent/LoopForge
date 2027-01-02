@@ -208,6 +208,22 @@ describe("code block reference parsing and syntax highlighting", () => {
       visual: false,
     });
 
+    expect(parseCodeBlockMeta("echarts")).toEqual({
+      language: "echarts",
+      filePath: "",
+      rawPath: "",
+      startLine: null,
+      endLine: null,
+      isReference: false,
+      visual: true,
+    });
+    expect(parseCodeBlockMeta("echarts", "charts/sales.json")).toMatchObject({
+      language: "echarts",
+      filePath: "charts/sales.json",
+      isReference: false,
+      visual: true,
+    });
+    expect(resolveHighlightLanguage("echarts")).toBe("json");
     expect(parseCodeBlockMeta("dockerfile")).toEqual({
       language: "dockerfile",
       filePath: "",

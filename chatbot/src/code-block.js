@@ -28,7 +28,14 @@ lowlight.register({
 });
 
 const MAX_HIGHLIGHT_CHARS = 100_000;
-const VISUAL_LANGUAGES = new Set(["svg", "mermaid", "html", "slides", "ppt"]);
+const VISUAL_LANGUAGES = new Set([
+  "svg",
+  "mermaid",
+  "echarts",
+  "html",
+  "slides",
+  "ppt",
+]);
 
 const LANGUAGE_ALIASES = {
   golang: "go",
@@ -62,6 +69,7 @@ const LANGUAGE_ALIASES = {
   jsonc: "json",
   json5: "json",
   jsonl: "json",
+  echarts: "json",
   toml: "ini",
   cfg: "ini",
   conf: "ini",

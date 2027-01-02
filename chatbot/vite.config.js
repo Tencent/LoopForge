@@ -28,6 +28,7 @@ export default defineConfig({
       "/vscode.css": api,
       "/vscode-web": api,
       "/extensions": api,
+      "/vendor": api,
     },
   },
 });
