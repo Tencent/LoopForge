@@ -29,7 +29,7 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-const workbenchAttachmentLimit = 10 << 20
+var workbenchAttachmentLimit = int(domain.EnvPositiveInt64("AGENTFLOW_MAX_ATTACHMENT_BYTES", 10<<20))
 const workbenchAttachmentCount = 8
 
 var errWorkbenchReferenceUnavailable = errors.New("引用对象不存在或不属于当前项目")
