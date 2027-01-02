@@ -25,6 +25,7 @@
 .artifact-preview-head h2{margin:0 0 2px;font-size:17px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--text)}
 .artifact-preview-sub{display:flex;align-items:center;gap:8px;font-size:11px;color:var(--muted-2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .artifact-preview-head-actions{display:flex;align-items:center;gap:8px;flex-shrink:0}
+.artifact-action-icon{display:none}
 .artifact-close.button.small{width:32px;height:32px;padding:0;font-size:20px;line-height:1;flex:none}
 .artifact-preview-toolbar{flex:0 0 auto!important;display:flex;align-items:center;justify-content:space-between;gap:12px;padding:8px 24px;border-bottom:1px solid var(--line);background:var(--bg-soft);font-size:11px}
 .artifact-toolbar-left{display:flex;align-items:center;gap:8px}
@@ -45,6 +46,7 @@
 .approval-proto-details{margin-top:8px;border:1px solid var(--hui-border,var(--line));border-radius:10px;background:var(--hui-surface,var(--panel));overflow:hidden}
 .approval-proto-details > summary{display:flex;align-items:center;gap:8px;padding:8px 12px;cursor:pointer;font-size:12px;font-weight:500;color:var(--hui-text,var(--text));background:var(--hui-canvas,var(--bg-soft));list-style:none;user-select:none}
 .approval-proto-details > summary::-webkit-details-marker{display:none}
+.approval-proto-details > summary [data-i18n-data]{min-width:0;overflow-wrap:anywhere}
 .approval-proto-details > summary .approval-proto-hint{margin-left:auto;font-size:11.5px;color:var(--hui-muted,var(--muted-2))}
 .approval-proto-details[open] > summary{border-bottom:1px solid var(--hui-border-soft,var(--line))}
 .approval-proto-body{background:#fff;height:360px}
@@ -59,6 +61,12 @@
 @media(max-width:600px){
   .artifact-preview-head,.artifact-preview-heading{gap:8px}
   .artifact-preview-head,.artifact-preview-toolbar{padding-inline:12px}
+  .artifact-preview-head h2{font-size:15px;white-space:normal;overflow-wrap:anywhere;max-height:25vh;overflow:auto}
+  .artifact-preview-sub{flex-wrap:wrap;gap:2px 6px;white-space:normal;overflow-wrap:anywhere}
+  .artifact-preview-head-actions .button.small{width:32px;height:32px;padding:0}
+  .artifact-preview-head-actions .button>span:first-child{display:none}
+  .artifact-preview-head-actions .artifact-action-icon{display:inline-flex;font-size:17px}
+  .approval-artifacts>button>span[data-i18n-data]{white-space:normal;overflow-wrap:anywhere}
   .artifact-preview-toolbar,.artifact-toolbar-left{flex-wrap:wrap}
 }
 

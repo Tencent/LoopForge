@@ -172,7 +172,7 @@ test('run helpers merge streams and format timing, output, logs, telemetry, prev
   assert.equal(result.page[2], true);
   app.evaluate(`
     state.activeRun={...state.activeRun,status:'failed',artifacts:[
-      {id:'art-1',nodeId:'b',name:'report.md',path:'out/report.md',attempt:2,size:1200,sha256:'abcdef',mediaType:'text/markdown'},
+      {id:'art-1',nodeId:'b',name:'review',path:'out/report.md',attempt:2,size:1200,sha256:'abcdef',mediaType:'text/markdown'},
       {id:'art-bin',nodeId:'b',name:'model',path:'out/model.bin',attempt:2,size:20971520,sha256:'fedcba',mediaType:'application/octet-stream'},
       {id:'art-image',nodeId:'b',name:'chart',path:'out/chart.png',attempt:2,size:1048576,sha256:'ab',mediaType:'image/png'},
       {id:'art-zip',nodeId:'b',name:'pkg',path:'out/pkg.zip',attempt:2,size:2048,sha256:'aa',mediaType:'text/markdown'},
@@ -190,6 +190,9 @@ test('run helpers merge streams and format timing, output, logs, telemetry, prev
   await app.evaluate(`previewArtifact(state.activeRun,'art-1')`);
   const artifactModal = app.document.querySelector('#artifactModal');
   assert.equal(artifactModal.open, true);
+  assert.equal(artifactModal.querySelector('#artifactPreviewTitle').textContent, 'report.md');
+  assert.equal(artifactModal.querySelector('#artifactPreviewTitle').title, 'out/report.md');
+  assert.equal(artifactModal.querySelector('.artifact-preview-sub').textContent, 'Review·第 2 次执行');
   assert.match(app.document.querySelector('#artifactPreview').textContent, /Report/);
   Object.defineProperty(app.window, 'isSecureContext', { value: true });
   const copyArtifact = artifactModal.querySelector('[data-copy-artifact]');
