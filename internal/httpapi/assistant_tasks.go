@@ -206,6 +206,36 @@ func (h *assistantHandlers) runStoredAssistantTask(user domain.User, task assist
 	_ = h.repo.SaveAssistantTaskResult(user.ID, task)
 }
 
+// scheduledSessionTitle names a fresh conversation for a scheduled job. Every
+// run of one job would otherwise share one fixed title, which leaves the
+// session history unreadable when a user asks which run actually did something
+// (#1989). The "定时 · " prefix stays first: cleanup and source detection key on
+// it. The run's start time becomes part of the title when the caller knows it;
+// an unknown start keeps the plain name. The name shrinks to keep that stamp
+// inside assistantTitleLimit, since saveAssistantConversation would otherwise
+// cut the stamp off the end.
+func scheduledSessionTitle(lang locale.Language, name string, started time.Time) string {
+	prefix := lang.Text("定时 · ", "Scheduled · ")
+	name = strings.TrimSpace(name)
+	if started.IsZero() {
+		return strings.TrimSpace(prefix + name)
+	}
+	stamp := " · " + started.In(assistantClock).Format("01-02 15:04:05")
+	budget := assistantTitleLimit - len([]rune(prefix)) - len([]rune(stamp))
+	if budget < 0 {
+		budget = 0
+	}
+	if runes := []rune(name); len(runes) > budget {
+		if budget == 0 {
+			name = ""
+		} else {
+			// Keep a marker: a chopped name must not read as the full one.
+			name = strings.TrimSpace(string(runes[:budget-1])) + "…"
+		}
+	}
+	return prefix + name + stamp
+}
+
 // executeAssistantTask runs one scheduled task as an ordinary chat turn: it
 // opens a conversation with the task's prompt as the user message, runs it
 // through the same generation path as the chat page (streaming, stop/steer,
@@ -294,10 +324,10 @@ func (h *assistantHandlers) executeAssistantTask(ctx context.Context, user domai
 	cliEngine, _ := assistantModelEngine(model)
 	prevSession := strings.TrimSpace(task.SessionID)
 	sessionID := newAssistantSessionID()
-	now := time.Now().UTC()
+	now := assistantNow().UTC()
 	lang := locale.FromContext(ctx)
 	prompt := assistantMessage{Role: "user", Content: scheduledAssistantPrompt(*task, mode, lang), AuthorID: user.ID, AuthorName: user.LoginName, CreatedAt: now, References: messageReferences}
-	pending := assistantConversation{ID: sessionID, Title: lang.Text("定时 · ", "Scheduled · ") + task.Name, ProjectID: task.ProjectID, Model: model, Executor: cliEngine, ExecutionTarget: target, Source: origin.Source, TaskID: origin.TaskID, Messages: []assistantMessage{prompt}}
+	pending := assistantConversation{ID: sessionID, Title: scheduledSessionTitle(lang, task.Name, now), ProjectID: task.ProjectID, Model: model, Executor: cliEngine, ExecutionTarget: target, Source: origin.Source, TaskID: origin.TaskID, Messages: []assistantMessage{prompt}}
 	// A pinned conversation continues while it belongs to this job and its
 	// bound runner remains authorized. A fresh conversation may use the fallback.
 	if id := policy.Continue; id != "" {

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"agentflow/internal/domain"
+	"agentflow/internal/locale"
 	"agentflow/internal/repo"
 )
 
@@ -207,8 +208,11 @@ func TestScheduledTaskRunsAsChatTurn(t *testing.T) {
 		t.Fatalf("scheduled reference context = %q", generatedPrompt)
 	}
 	session, _ := st.AssistantSession(user.ID, task.SessionID)
-	if session.Source != domain.AssistantSourceScheduled || session.TaskID != task.ID || session.Title != "定时 · 巡检" {
+	if session.Source != domain.AssistantSourceScheduled || session.TaskID != task.ID || !strings.HasPrefix(session.Title, "定时 · 巡检 · ") {
 		t.Fatalf("scheduled session metadata = source %q task %q title %q", session.Source, session.TaskID, session.Title)
+	}
+	if _, err := time.Parse("01-02 15:04:05", strings.TrimPrefix(session.Title, "定时 · 巡检 · ")); err != nil {
+		t.Fatalf("scheduled session title stamp = %q", session.Title)
 	}
 	if n := len(session.Messages); n != 2 || session.Messages[1].Model == "" || strings.Contains(session.Messages[1].Content, "```notification") {
 		t.Fatalf("stored transcript = %+v", session.Messages)
@@ -223,6 +227,39 @@ func TestScheduledTaskRunsAsChatTurn(t *testing.T) {
 	}
 	if _, ok := st.AssistantSession(user.ID, first); ok || task.SessionID == first {
 		t.Fatal("a new run must replace the previous scheduled session")
+	}
+}
+
+// Successive runs of one job must not share one title, otherwise the history
+// cannot tell which run acted. The run's start time in the user clock makes
+// them distinct while the "定时 · " prefix that cleanup and source detection
+// rely on stays first (#1989).
+func TestScheduledSessionTitleCarriesRunStart(t *testing.T) {
+	start := time.Date(2026, 12, 9, 1, 44, 5, 0, time.UTC)
+	if got, want := scheduledSessionTitle(locale.Chinese, "巡检", start), "定时 · 巡检 · 12-09 09:44:05"; got != want {
+		t.Fatalf("chinese title = %q, want %q", got, want)
+	}
+	if got, want := scheduledSessionTitle(locale.English, "Patrol", start), "Scheduled · Patrol · 12-09 09:44:05"; got != want {
+		t.Fatalf("english title = %q, want %q", got, want)
+	}
+	if later := scheduledSessionTitle(locale.Chinese, "巡检", start.Add(time.Minute)); later == scheduledSessionTitle(locale.Chinese, "巡检", start) {
+		t.Fatalf("consecutive runs share one title %q", later)
+	}
+	if got := scheduledSessionTitle(locale.Chinese, "巡检", time.Time{}); got != "定时 · 巡检" {
+		t.Fatalf("unknown start title = %q", got)
+	}
+	// saveAssistantConversation keeps 36 runes and cuts the tail, so a long job
+	// name must shrink instead of pushing the run stamp out of the stored title.
+	long := strings.Repeat("每日构建巡检告警汇总", 3)
+	stored := scheduledSessionTitle(locale.Chinese, long, start)
+	if runes := []rune(stored); len(runes) > assistantTitleLimit {
+		t.Fatalf("title keeps %d runes: %q", len(runes), stored)
+	}
+	if !strings.HasSuffix(stored, " · 12-09 09:44:05") {
+		t.Fatalf("long name lost the run stamp: %q", stored)
+	}
+	if !strings.Contains(stored, "…") {
+		t.Fatalf("chopped name is not marked: %q", stored)
 	}
 }
 
