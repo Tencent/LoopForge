@@ -236,6 +236,7 @@ LoopForge 不替代它们，而是编排它们。每个 Agent 步骤和每轮对
 | 我想了解 | 从这里开始 |
 | --- | --- |
 | 部署、账号、执行机器与凭据 | [部署指南](docs/deployment.md) |
+| 接手平台、跟读源码或定位一次失败 | [架构上手与排障记录模板](docs/onboarding-diagnostics.zh-CN.md) |
 | 对话工作区、AI 定时任务与 Token 成本口径 | [对话工作区](docs/conversation-workspaces.md) · [AI 定时任务](docs/ai-scheduled-task-capabilities.md) · [Token 成本统计](docs/token-pricing.md) |
 | 继续使用 Local 旧版工作流（计划下线） | [LoopForge Local](docs/local/usage.zh-CN.md) · [版本差异](docs/local/editions.md) |
 | 扩展平台或接入 HTTP / MCP API | [架构](docs/architecture.md) · [API 参考](docs/api/README.md) · [共享定时任务 API](docs/api/shared-schedules.md) |
