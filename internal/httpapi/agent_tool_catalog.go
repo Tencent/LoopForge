@@ -55,11 +55,33 @@ func resetAgentToolCatalogCacheForTest() {
 	agentToolUpstreamCache = &agentToolCatalogCache{items: map[string]agentToolCatalogCacheEntry{}}
 }
 
+// agentflowShortToolNames shortens, in agent sessions only, the platform
+// operations whose flattened name (mcp__agentflow_session__agentflow__<name>)
+// would exceed the 64 characters model APIs accept. Operation names themselves
+// stay unchanged for HTTP, MCP and drafts.
+var agentflowShortToolNames = map[string]string{
+	"project_business_domain_assign":  "project_domain_assign",
+	"project_business_domain_history": "project_domain_history",
+}
+
+// agentflowOperationName maps a shortened agent tool name back to its operation.
+func agentflowOperationName(name string) string {
+	for operation, short := range agentflowShortToolNames {
+		if name == short {
+			return operation
+		}
+	}
+	return name
+}
+
 func namespaceAgentTool(kind, name string) string {
 	kind = strings.TrimSpace(kind)
 	name = strings.TrimSpace(name)
 	if kind == "" {
 		return name
+	}
+	if short, ok := agentflowShortToolNames[name]; ok && kind == "agentflow" {
+		name = short
 	}
 	return kind + "__" + name
 }
@@ -108,6 +130,9 @@ func parseNamespacedAgentTool(name string) (kind, tool string, ok bool) {
 	kind, tool, found := strings.Cut(name, "__")
 	if !found || strings.TrimSpace(kind) == "" || strings.TrimSpace(tool) == "" {
 		return "", name, false
+	}
+	if kind == "agentflow" {
+		tool = agentflowOperationName(tool)
 	}
 	return kind, tool, true
 }
