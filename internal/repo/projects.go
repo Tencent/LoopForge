@@ -201,7 +201,7 @@ func projectIDConflict() error {
 }
 
 func (r *ProjectsRepo) writeProject(v domain.Project, createOnly bool) error {
-	return r.DB.Transaction(func(tx *gorm.DB) error {
+	write := func(tx *gorm.DB) error {
 		var current projectRow
 		err := r.locking(tx).Where("id = ?", v.ID).Take(&current).Error
 		if err != nil && err != gorm.ErrRecordNotFound {
@@ -309,5 +309,11 @@ func (r *ProjectsRepo) writeProject(v domain.Project, createOnly bool) error {
 			}
 		}
 		return nil
-	})
+	}
+	if createOnly {
+		// Missing IDs and empty member ranges must not lock the gap shared by
+		// unrelated creates. The project INSERT arbitrates concurrent uses of one ID.
+		return r.DB.Transaction(write, r.admissionTxOptions()...)
+	}
+	return r.DB.Transaction(write)
 }

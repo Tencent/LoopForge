@@ -44,15 +44,20 @@ func projectCreationTestStore(t *testing.T, isolation string) *Store {
 	return store
 }
 
-func synchronizeProjectCreateReads(t *testing.T, store *Store, ids []string) {
+func synchronizeCreateReads(t *testing.T, store *Store, table string, ids []string) {
 	t.Helper()
 	// Coordinate only the initial reads. Retried transactions must continue normally.
 	var arrivals atomic.Int32
+	t.Cleanup(func() {
+		if count := arrivals.Load(); count != 2 {
+			t.Errorf("%s: got %d initial reads for two creates, want no retries", table, count)
+		}
+	})
 	ready := make(chan struct{})
 	deadline, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	t.Cleanup(cancel)
-	if err := store.DB.Callback().Query().After("gorm:query").Register("test:project-creation-gap", func(tx *gorm.DB) {
-		if tx.Statement.Table != "projects" || !errors.Is(tx.Error, gorm.ErrRecordNotFound) ||
+	if err := store.DB.Callback().Query().After("gorm:query").Register("test:concurrent-create", func(tx *gorm.DB) {
+		if tx.Statement.Table != table || !errors.Is(tx.Error, gorm.ErrRecordNotFound) ||
 			len(tx.Statement.Vars) == 0 {
 			return
 		}
@@ -68,7 +73,7 @@ func synchronizeProjectCreateReads(t *testing.T, store *Store, ids []string) {
 			select {
 			case <-ready:
 			case <-deadline.Done():
-				tx.AddError(errors.New("both project creations did not reach the initial read"))
+				tx.AddError(errors.New("both creates did not reach the initial read"))
 			}
 		}
 	}); err != nil {
@@ -90,9 +95,8 @@ func TestMySQLConcurrentProjectCreates(t *testing.T) {
 		}
 	})
 
-	// Hold both first transactions after locking the same gap between project
-	// IDs. A retry must run through the normal transaction without this barrier.
-	synchronizeProjectCreateReads(t, store, ids)
+	// Both reads should miss in the same primary-key gap without locking it.
+	synchronizeCreateReads(t, store, "projects", ids)
 
 	results := make(chan error, len(projects))
 	for _, project := range projects {
@@ -129,7 +133,7 @@ func TestMySQLConcurrentProjectCreatesWithSameID(t *testing.T) {
 			t.Error(err)
 		}
 	})
-	synchronizeProjectCreateReads(t, store, []string{id})
+	synchronizeCreateReads(t, store, "projects", []string{id})
 
 	type result struct {
 		name string
