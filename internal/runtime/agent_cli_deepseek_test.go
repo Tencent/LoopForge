@@ -346,6 +346,83 @@ func TestDeepSeekHarnessZhipuFlashWireEffort(t *testing.T) {
 	}
 }
 
+func TestPiGatewayDisablesDeveloperRole(t *testing.T) {
+	const endpoint = "https://token-plan.cn-beijing.maas.aliyuncs.com/compatible-mode/v1"
+	for _, tc := range []struct {
+		name, baseURL, protocol string
+		want                    bool
+	}{
+		{"official chat endpoint", endpoint, AgentCLIProtocolChat, true},
+		{"default HTTPS port", "https://token-plan.cn-beijing.maas.aliyuncs.com:443/compatible-mode/v1", AgentCLIProtocolChat, true},
+		{"mixed case host", "https://Token-Plan.cn-beijing.maas.aliyuncs.com/compatible-mode/v1", AgentCLIProtocolChat, true},
+		{"empty query", endpoint + "?", AgentCLIProtocolChat, false},
+		{"empty fragment", endpoint + "#", AgentCLIProtocolChat, false},
+		{"official chat endpoint with trailing slash", endpoint + "/", AgentCLIProtocolChat, true},
+		{"official endpoint over responses", endpoint, AgentCLIProtocolResponses, false},
+		{"official endpoint over messages", endpoint, AgentCLIProtocolMessages, false},
+		{"default protocol is chat", endpoint, "", true},
+		{"other host", "https://token-plan.cn-beijing.maas.aliyuncs.com.example.com/compatible-mode/v1", AgentCLIProtocolChat, false},
+		{"host suffix", "https://evil-token-plan.cn-beijing.maas.aliyuncs.com/compatible-mode/v1", AgentCLIProtocolChat, false},
+		{"userinfo host", "https://token-plan.cn-beijing.maas.aliyuncs.com@evil.example/compatible-mode/v1", AgentCLIProtocolChat, false},
+		{"subdomain host", "https://a.token-plan.cn-beijing.maas.aliyuncs.com/compatible-mode/v1", AgentCLIProtocolChat, false},
+		{"host with port", "https://token-plan.cn-beijing.maas.aliyuncs.com:8443/compatible-mode/v1", AgentCLIProtocolChat, false},
+		{"plain http", "http://token-plan.cn-beijing.maas.aliyuncs.com/compatible-mode/v1", AgentCLIProtocolChat, false},
+		{"lookalike path suffix", endpoint + "x", AgentCLIProtocolChat, false},
+		{"extra path segment", endpoint + "/chat", AgentCLIProtocolChat, false},
+		{"missing path segment", "https://token-plan.cn-beijing.maas.aliyuncs.com/compatible-mode", AgentCLIProtocolChat, false},
+		{"path prefix", "https://token-plan.cn-beijing.maas.aliyuncs.com/proxy/compatible-mode/v1", AgentCLIProtocolChat, false},
+		{"escaped path", "https://token-plan.cn-beijing.maas.aliyuncs.com/compatible-mode%2Fv1", AgentCLIProtocolChat, false},
+		{"double slash", "https://token-plan.cn-beijing.maas.aliyuncs.com//compatible-mode/v1", AgentCLIProtocolChat, false},
+		{"query string", endpoint + "?x=1", AgentCLIProtocolChat, false},
+		{"fragment", endpoint + "#x", AgentCLIProtocolChat, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			home := t.TempDir()
+			opts := AgentCLIOptions{Model: "deepseek-v4.1-flash", ImageInput: true}
+			_, _, err := ApplyAgentCLICredential(AgentCLIPi,
+				ProviderCredential{APIKey: "fixture", BaseURL: tc.baseURL, Protocol: tc.protocol},
+				opts, HostAgentCLIHome(home), home, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			data, err := os.ReadFile(filepath.Join(home, ".pi", "agent", "models.json"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			var cfg struct {
+				Providers map[string]struct {
+					Models []map[string]any `json:"models"`
+				} `json:"providers"`
+			}
+			if err := json.Unmarshal(data, &cfg); err != nil {
+				t.Fatalf("invalid Pi model config: %v\n%s", err, data)
+			}
+			provider, ok := cfg.Providers["agentflow"]
+			if !ok || len(provider.Models) != 1 {
+				t.Fatalf("missing agentflow provider in %s", data)
+			}
+			model := provider.Models[0]
+			if model["id"] != opts.Model || model["reasoning"] != true {
+				t.Fatalf("model fields changed: %#v", model)
+			}
+			if input, ok := model["input"].([]any); !ok || len(input) != 2 || input[0] != "text" || input[1] != "image" {
+				t.Fatalf("image input option lost: %#v", model["input"])
+			}
+			compat, hasCompat := model["compat"]
+			if !tc.want {
+				if hasCompat {
+					t.Fatalf("compat must stay unset, got %#v", compat)
+				}
+				return
+			}
+			compatMap, ok := compat.(map[string]any)
+			if !ok || len(compatMap) != 1 || compatMap["supportsDeveloperRole"] != false {
+				t.Fatalf("compat = %#v, want only supportsDeveloperRole:false", compat)
+			}
+		})
+	}
+}
+
 func TestPiGatewayVersionPath(t *testing.T) {
 	for _, tc := range []struct{ protocol, base, want string }{
 		{AgentCLIProtocolMessages, "https://gw.example/proxy/v1/", "https://gw.example/proxy"},
