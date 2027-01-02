@@ -162,3 +162,39 @@ func TestCodeBuddyMessageUsageDoesNotResetCumulativeCursor(t *testing.T) {
 		t.Fatal("progress telemetry must remain available")
 	}
 }
+
+func TestDSHUsageAccountingProgressAndCancel(t *testing.T) {
+	s, err := repo.OpenTest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(s.Close)
+	e := New(s, flowruntime.NewManager(filepath.Join(t.TempDir(), "workspaces")))
+	run := domain.Run{ID: "dsh-usage-cancel", Status: "running", Nodes: map[string]*domain.NodeRun{"work": {Provider: "dsh", Status: "running"}}}
+	observer := flowruntime.NewProtocolObserver(domain.ExecutorDefinition{Kind: "dsh", Protocol: "stream-json"}, func(event domain.TelemetryEvent) {
+		event.ID = ""
+		e.applyObservation(&run, "work", event)
+	})
+
+	// Scenario 1: Two step_end updates before cancellation (no final frame).
+	for _, frame := range []string{
+		`{"type":"session","sessionId":"dsh-session-1"}`,
+		`{"type":"status","phase":"step_end","usage":{"inputTokens":1200,"outputTokens":80,"cachedInputTokens":400}}`,
+		`{"type":"status","phase":"step_end","usage":{"inputTokens":1800,"outputTokens":120,"prompt_tokens_details":{"cached_tokens":600}}}`,
+	} {
+		observer.Handle(domain.TelemetryEvent{Name: "process.stdout", Message: frame})
+	}
+	for _, usage := range []domain.TokenUsage{run.Usage, run.Nodes["work"].Usage} {
+		if usage.InputTokens != 3000 || usage.OutputTokens != 200 || usage.CacheReadTokens != 1000 || usage.TotalTokens != 3200 {
+			t.Fatalf("cancelled dsh run lost mid-run usage: %+v", usage)
+		}
+	}
+
+	// Scenario 2: Completing with final frame must not double-count cumulative usage.
+	observer.Handle(domain.TelemetryEvent{Name: "process.stdout", Message: `{"type":"final","sessionId":"dsh-session-1","reason":{"kind":"completed"},"text":"ok"}`})
+	for _, usage := range []domain.TokenUsage{run.Usage, run.Nodes["work"].Usage} {
+		if usage.InputTokens != 3000 || usage.OutputTokens != 200 || usage.CacheReadTokens != 1000 || usage.TotalTokens != 3200 {
+			t.Fatalf("final dsh frame double-counted usage: %+v", usage)
+		}
+	}
+}
