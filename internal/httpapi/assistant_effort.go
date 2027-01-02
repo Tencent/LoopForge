@@ -128,14 +128,14 @@ func assistantModelEffortsInCatalog(model string, catalog []domain.CLIModel, run
 		return []string{"low", "medium", "high"}
 	}
 	// Keep the legacy fallback for CodeBuddy and custom Claude gateways.
-	switch id {
+	switch strings.ToLower(id) {
 	case "hy4std", "hy4-preview-ioa":
 		return []string{"high"}
 	case "glm-5.3-ioa", "glm-5.3-flash-ioa", "glm-5.3-flashx", "kimi-k3.1-pro", "kimi-k2.8-preview":
 		return []string{"low", "high", "max"}
 	case "deepseek-v4.1-flash", "gpt-6-astra", "gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.6-luna",
 		"claude-sonnet-5", "claude-sonnet-5-1m", "claude-opus-5", "claude-opus-5.5", "claude-haiku-5.5",
-		"minimax-m3.1-flash":
+		"minimax-m3.1-flash", "minimax-m4":
 		return []string{"low", "medium", "high", "xhigh", "max"}
 	case "gpt-6.1-sol", "gpt-6-sol", "gpt-6-luna":
 		return []string{"low", "medium", "high", "xhigh"}
