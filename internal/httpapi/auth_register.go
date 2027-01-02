@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"agentflow/internal/auth"
 	"agentflow/internal/domain"
 	"agentflow/internal/repo"
 	"errors"
@@ -55,7 +56,16 @@ func (h *authHandlers) authSetup(c *gin.Context) {
 		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "无法读取注册状态"})
 		return
 	}
-	c.JSON(http.StatusOK, gin.H{"needsSetup": needsSetup, "signupEnabled": allowed})
+	state := gin.H{"needsSetup": needsSetup, "signupEnabled": allowed}
+	// Advertise the enterprise sign-in entry when it is configured.
+	// The return path travels with the entry so the callback lands where the
+	// guest was headed, the same way the password page carries return_url.
+	if h.oidcAvailable(c.Request) {
+		oidcResponseHeaders(c)
+		query := url.Values{"return_url": {h.oidcReturnPath(c.Request)}}
+		state["oidcLoginUrl"] = auth.OIDCStartPath + "?" + query.Encode()
+	}
+	c.JSON(http.StatusOK, state)
 }
 
 const welcomeProjectID = "welcome"
@@ -141,6 +151,7 @@ func (h *authHandlers) authRegister(c *gin.Context) {
 		return
 	}
 	user := domainUserToAuth(u)
+	user.AuthMethod = auth.AuthMethodPassword
 	token, err := h.getAuthClient().SignUser(user)
 	if err != nil {
 		respond(c, err)
