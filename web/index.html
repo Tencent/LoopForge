@@ -1085,6 +1085,22 @@
                 <div data-req-workflow-content></div>
               </details>
             </div>
+            <details id="reqBreakdown" class="req-field req-wide req-breakdown">
+              <summary><span class="req-breakdown-title">需求拆解<span class="req-opt-tag">可选</span></span><span id="reqBreakdownSummary" class="req-breakdown-summary" data-i18n-skip></span></summary>
+              <div class="req-breakdown-body">
+                <div class="req-breakdown-field">
+                  <label class="req-f-label" for="reqParent">父需求</label>
+                  <select id="reqParent" class="select"></select>
+                  <p class="req-help">子需求全部完成后，父需求才能启动集成验收 LOOP。</p>
+                </div>
+                <div class="req-breakdown-field">
+                  <div class="req-f-label" id="reqDependsOnLabel">前置需求（必须先完成）</div>
+                  <div id="reqDependsOn" class="repo-checks issue-dependency-checks" role="group" aria-labelledby="reqDependsOnLabel"></div>
+                  <p class="req-help">前置需求完成前不能启动 LOOP，定时 LOOP 也会跳过。</p>
+                </div>
+                <label id="reqAutoDispatchRow" class="toggle-row req-wide"><input id="reqAutoDispatch" type="checkbox"> 前置需求和子需求全部完成后自动启动 LOOP</label>
+              </div>
+            </details>
             <div class="req-field req-wide">
               <div class="req-f-label" id="reqTargetLabel">建到哪里</div>
               <div id="reqTarget" class="req-dest" role="radiogroup" aria-labelledby="reqTargetLabel">

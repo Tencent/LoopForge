@@ -59,6 +59,32 @@ func TestPublicRepositoryToolSupportsGitHub(t *testing.T) {
 	t.Fatal("repositories_save is missing")
 }
 
+func TestIssueBreakdownToolContract(t *testing.T) {
+	ops := map[string]application.Operation{}
+	for _, op := range application.PublicOperations() {
+		ops[op.Name] = op
+	}
+	save := ops["issues_save"]
+	body := contractObject(contractObject(ToolInputSchema(save)["properties"])["body"])
+	fields := map[string]any{}
+	for _, part := range body["allOf"].([]any) {
+		for key, field := range contractObject(contractObject(part)["properties"]) {
+			fields[key] = field
+		}
+	}
+	for name, kind := range map[string]string{"parentId": "string", "dependsOn": "array", "autoDispatch": "boolean", "repositoryIds": "array", "repositoryBranches": "object"} {
+		field := contractObject(fields[name])
+		if field["type"] != kind || field["description"] == nil || !strings.Contains(save.Description, name) || !strings.Contains(ops["issues_get"].Description, name) {
+			t.Errorf("missing or incomplete %s contract: %v", name, field)
+		}
+	}
+	for key, value := range map[string]any{"parentId": true, "dependsOn": "id", "autoDispatch": "true", "repositoryIds": "id", "repositoryBranches": []any{}} {
+		if err := ValidateToolInput(save, map[string]any{"body": map[string]any{"projectId": "p", "title": "test", key: value}}); err == nil {
+			t.Errorf("invalid %s accepted", key)
+		}
+	}
+}
+
 // A requirement can opt out of LOOP delivery only through sopMode, so the
 // issues_save contract must offer it; otherwise agents cannot create one.
 func TestIssueSaveContractOffersSOPMode(t *testing.T) {

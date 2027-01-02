@@ -416,3 +416,21 @@
 @media (prefers-reduced-motion: reduce) {
   #requirementModal * { animation: none !important; transition: none !important; }
 }
+
+/* ---------- 需求拆解：默认折叠，从父需求详情新建子需求时自动展开 ---------- */
+#requirementModal .req-breakdown > summary { display: flex; align-items: center; gap: 8px; width: fit-content; max-width: 100%; cursor: pointer; color: var(--hui-text); font-size: 12.5px; font-weight: 500; }
+#requirementModal .req-breakdown-title { display: inline-flex; align-items: center; gap: 6px; }
+#requirementModal .req-breakdown > summary { list-style: none; }
+#requirementModal .req-breakdown > summary::-webkit-details-marker { display: none; }
+#requirementModal .req-breakdown > summary::before { content: ""; flex: none; width: 6px; height: 6px; margin: 0 2px 0 1px; border-right: 1.5px solid var(--hui-muted); border-bottom: 1.5px solid var(--hui-muted); transform: rotate(-45deg); transition: transform .15s; }
+#requirementModal .req-breakdown[open] > summary::before { transform: rotate(45deg); }
+#requirementModal .req-breakdown-summary { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--hui-muted); font-weight: 400; font-size: 12px; }
+#requirementModal .req-breakdown-body { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 4px 16px; margin-top: 10px; }
+#requirementModal .req-breakdown-field { min-width: 0; }
+#requirementModal .req-breakdown .repo-checks { max-height: 160px; }
+#requirementModal .req-breakdown .toggle-row { margin: 4px 0 0; font-size: 12px; }
+#requirementModal .req-breakdown .toggle-row[hidden] { display: none; }
+#requirementModal .req-breakdown .toggle-row input[type="checkbox"] { width: auto; margin: 0; }
+@media (max-width: 760px) {
+  #requirementModal .req-breakdown-body { grid-template-columns: 1fr; }
+}
