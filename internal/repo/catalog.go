@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"math"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"sort"
 	"strings"
@@ -972,7 +973,9 @@ func (r *CatalogRepo) PutScheduleJob(v domain.ScheduleJob) error {
 		} else if err != gorm.ErrRecordNotFound {
 			return err
 		}
-		if !(old.LastStatus == "running" && v.LastStatus != "running") {
+		// Unlinking a group must not prevent the scheduled work from running.
+		bindingsChanged := old.ProjectID != v.ProjectID || !reflect.DeepEqual(old.Notifications, v.Notifications)
+		if bindingsChanged && !(old.LastStatus == "running" && v.LastStatus != "running") {
 			if err := r.notifications.validateNotificationBindings(tx, v.ProjectID, v.Notifications, true); err != nil {
 				return err
 			}

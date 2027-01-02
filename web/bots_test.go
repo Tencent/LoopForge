@@ -197,6 +197,44 @@ assert.match(records,/role="tab" aria-selected="true" class="active" data-bot-re
 	}
 }
 
+func TestWeComGroupNotificationSelection(t *testing.T) {
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node not installed")
+	}
+	script := `
+const assert=require('node:assert/strict'),vm=require('node:vm'),fs=require('node:fs');
+const ctx={lfT:zh=>zh,escapeHTML:x=>String(x??'').replace(/</g,'&lt;')};
+vm.createContext(ctx);
+for(const file of ['bots','notification-editor'])
+ vm.runInContext(fs.readFileSync('app/'+file+'.js','utf8'),ctx);
+const bot={id:'wecom',channel:'wecom',name:'研发通知',enabled:true,
+ target:{id:'legacy',name:'原接收群',type:'group'},
+ groupTargets:[{id:'A',name:'日报群',type:'group',verifiedAt:'2026-12-25'},
+               {id:'B',name:'<发布群>',type:'group',verifiedAt:'2026-12-25'}]};
+ctx.bot=bot;
+vm.runInContext('nodeBotCache.set("p",{bots:[bot]})',ctx);
+const notification={botId:'wecom',targetId:'B',events:['succeeded']};
+const sop=ctx.sopNotificationHTML([notification],{projectId:'p'});
+const task=ctx.notificationBindingsHTML([notification],{projectId:'p',sourceType:'schedule_job'});
+for(const html of [sop,task]){
+ assert.match(html,/data-notification-group/);
+ assert.match(html,/value="A"\s*>日报群/);
+ assert.match(html,/value="B" selected>&lt;发布群>/);
+}
+assert.equal(ctx.notificationPayload([notification])[0].targetId,'B');
+assert.equal(ctx.notificationPayload([{botId:'wecom'}])[0].targetId,undefined);
+const unlinked=ctx.notificationGroupHTML(notification,{...bot,groupTargets:[bot.groupTargets[0]]});
+assert.match(unlinked,/value="B" selected disabled/);
+assert.match(ctx.botWeComGroupsHTML(bot),/data-wecom-group-verify="A"/);
+assert.match(ctx.botWeComGroupsHTML(bot),/data-wecom-group-remove="B"/);
+assert.equal(ctx.botStepAllowed({...bot,target:null},3),true);
+`
+	if out, err := exec.Command(node, "-e", script).CombinedOutput(); err != nil {
+		t.Fatalf("WeCom group controls: %v %s", err, out)
+	}
+}
+
 func TestBotHeadingAddButtonState(t *testing.T) {
 	node, err := exec.LookPath("node")
 	if err != nil {

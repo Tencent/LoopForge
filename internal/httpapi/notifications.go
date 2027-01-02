@@ -185,6 +185,9 @@ func (h *notificationHandlers) save(c *gin.Context, old *domain.NotificationBot)
 	bot := domain.NotificationBot{ID: "bot-" + randomID(), ProjectID: strings.TrimSpace(req.ProjectID), Name: req.Name, Channel: channel, BotID: req.BotID, Enabled: req.Enabled, Health: "unchecked", WriteApproval: domain.BotWriteReadOnly}
 	if old != nil {
 		bot = *old
+		if req.ConfigVersion == nil {
+			req.ConfigVersion = &old.ConfigVersion
+		}
 		bot.Name = req.Name
 		bot.Enabled = req.Enabled
 		if req.Channel != "" && channel != old.ChannelKind() {
@@ -203,6 +206,7 @@ func (h *notificationHandlers) save(c *gin.Context, old *domain.NotificationBot)
 			}
 			bot.BotID = req.BotID
 			bot.Target = nil
+			bot.GroupTargets = nil
 			bot.Health = "unchecked"
 			bot.LastCheckedAt = nil
 		}
@@ -566,16 +570,22 @@ func (h *notificationHandlers) test(c *gin.Context) {
 		}
 		return
 	}
+	if h.sendWeComTargetTest(c, bot, *bot.Target) {
+		c.JSON(200, gin.H{"success": true, "targetName": bot.Target.Name})
+	}
+}
+
+func (h *notificationHandlers) sendWeComTargetTest(c *gin.Context, bot domain.NotificationBot, target domain.BotChat) bool {
 	content := "### 平台通知测试\n机器人：" + bot.Name + "\n这是一条测试通知，不代表实际任务状态。"
 	now := time.Now().UTC()
-	item := domain.NotificationDelivery{ID: "test-" + randomID(), ProjectID: bot.ProjectID, BotID: bot.ID, EventType: "test", TargetID: bot.Target.ID, TargetName: bot.Target.Name, Content: content, Status: "sending", Attempts: 1, LeaseToken: randomID(), CreatedAt: now, NextAttemptAt: now}
+	item := domain.NotificationDelivery{ID: "test-" + randomID(), ProjectID: bot.ProjectID, BotID: bot.ID, EventType: "test", TargetID: target.ID, TargetName: target.Name, TargetType: target.Type, Content: content, Status: "sending", Attempts: 1, LeaseToken: randomID(), CreatedAt: now, NextAttemptAt: now}
 	until := now.Add(2 * time.Minute)
 	item.LeaseUntil = &until
 	if err := h.repo.CreateNotificationDelivery(item); err != nil {
 		respond(c, err)
-		return
+		return false
 	}
-	if err := h.service.Send(c.Request.Context(), bot, bot.Target.ID, content); err != nil {
+	if err := h.service.Send(c.Request.Context(), bot, target.ID, content); err != nil {
 		status := "failed"
 		var pe *notification.ProviderError
 		if errors.As(err, &pe) {
@@ -588,25 +598,24 @@ func (h *notificationHandlers) test(c *gin.Context) {
 		}
 		_ = h.repo.FinishNotification(item, status, err.Error(), now)
 		h.providerError(c, err)
-		return
+		return false
 	}
 	if err := h.repo.FinishNotification(item, "sent", "", now); err != nil {
 		respond(c, err)
-		return
+		return false
 	}
-	c.JSON(200, gin.H{"success": true, "targetName": bot.Target.Name})
+	return true
 }
 
-// verifyTarget sends a trial proactive message to a bound member without
-// changing the notification target, so the member becomes a verified push
-// target (for example before switching an expired DingTalk reply).
+// verifyTarget links verified WeCom groups and verifies Feishu/DingTalk
+// members without changing the Bot's default recipient.
 func (h *notificationHandlers) verifyTarget(c *gin.Context) {
 	bot, ok := h.find(c, true)
 	if !ok {
 		return
 	}
-	if bot.ChannelKind() == domain.BotChannelWeCom || bot.IsWebhook() {
-		c.JSON(409, gin.H{"error": "企业微信不需要试发验证", "code": "state_conflict"})
+	if bot.IsWebhook() {
+		c.JSON(409, gin.H{"error": "群机器人 Webhook 使用固定接收群", "code": "state_conflict"})
 		return
 	}
 	if !botBindingSameOrigin(c) {
@@ -617,6 +626,10 @@ func (h *notificationHandlers) verifyTarget(c *gin.Context) {
 		TargetID string `json:"targetId"`
 	}
 	if !decode(c, &req) {
+		return
+	}
+	if bot.ChannelKind() == domain.BotChannelWeCom {
+		h.verifyWeComGroup(c, bot, strings.TrimSpace(req.TargetID))
 		return
 	}
 	target, err := h.service.VerifyPushTarget(c.Request.Context(), bot, strings.TrimSpace(req.TargetID))

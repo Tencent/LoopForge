@@ -271,7 +271,11 @@ func (s *Service) ProcessOne(ctx context.Context) (bool, error) {
 		return finish("cancelled", "通知项目不匹配")
 	}
 	reminder := item.EventType == domain.NotificationEventWaitingReminder
-	if reminder && item.Origin != domain.NotificationOriginChat &&
+	managedWeComTarget := bot.ChannelKind() == domain.BotChannelWeCom && item.Origin != domain.NotificationOriginChat
+	if managedWeComTarget && !bot.HasWeComDeliveryTarget(item.TargetID, item.TargetType) {
+		return finish("target_unavailable", botinteraction.ErrWeComNotificationTargetUnlinked.Error())
+	}
+	if !managedWeComTarget && reminder && item.Origin != domain.NotificationOriginChat &&
 		(bot.Target == nil || bot.Target.ID != item.TargetID || bot.Target.Type != item.TargetType) {
 		return finish("target_unavailable", "当前通知接收会话已变更")
 	}
@@ -325,6 +329,13 @@ func (s *Service) ProcessOne(ctx context.Context) (bool, error) {
 		content = strings.ReplaceAll(content, "{{url}}", link)
 	}
 	beforeSend := func() error {
+		if managedWeComTarget {
+			current, err := s.Store.NotificationBot(bot.ID)
+			if err != nil || !current.Enabled || current.BotID != bot.BotID || current.CredentialVersion != bot.CredentialVersion ||
+				!current.HasWeComDeliveryTarget(item.TargetID, item.TargetType) {
+				return &ProviderError{Code: 404, Message: "原接收会话已解绑或机器人配置已变更"}
+			}
+		}
 		if !actionableWaiting {
 			return nil
 		}
@@ -348,7 +359,7 @@ func (s *Service) ProcessOne(ctx context.Context) (bool, error) {
 	if errors.Is(err, errNotificationExpired) || errors.Is(err, botinteraction.ErrCardExpired) {
 		return finish("expired", err.Error())
 	}
-	if errors.Is(err, botinteraction.ErrWeComOriginUnavailable) {
+	if errors.Is(err, botinteraction.ErrWeComOriginUnavailable) || errors.Is(err, botinteraction.ErrWeComNotificationTargetUnlinked) {
 		return finish("target_unavailable", err.Error())
 	}
 	if errors.Is(err, botinteraction.ErrCardDeliveryUnknown) {

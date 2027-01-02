@@ -10,6 +10,8 @@ import (
 	"gorm.io/gorm"
 )
 
+var ErrWeComNotificationTargetUnlinked = errors.New("原接收会话已解绑，未改发到其他会话")
+
 var ErrWeComOriginUnavailable = errors.New("发起成员已解除原平台账号绑定或该账号已没有该项目的权限，未发回私聊")
 
 // ProjectVisible is the read permission required to receive a notification.
@@ -78,6 +80,10 @@ func (s *Service) notificationSendRejection(bot domain.NotificationBot, item dom
 		delivery.TargetID != conv.ChatID || delivery.TargetType != conv.ChatType ||
 		item.ID != notificationInteractionID(bot.ID, item.Action, delivery) {
 		return &SendResult{Outcome: Rejected, Code: domain.BotTerminalNotificationExpired, SafeDetail: "通知已失效"}
+	}
+	if bot.ChannelKind() == domain.BotChannelWeCom && delivery.Origin != domain.NotificationOriginChat &&
+		!bot.HasWeComDeliveryTarget(delivery.TargetID, delivery.TargetType) {
+		return &SendResult{Outcome: Rejected, Code: domain.BotTerminalTargetUnavailable, SafeDetail: ErrWeComNotificationTargetUnlinked.Error()}
 	}
 	if err := s.CheckWeComOriginTarget(bot, delivery); err != nil {
 		return &SendResult{Outcome: Rejected, Code: domain.BotTerminalTargetUnavailable, SafeDetail: err.Error()}

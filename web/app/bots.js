@@ -31,7 +31,7 @@ function canManageBot(bot){
  const user=Number(state.currentUser.id),project=currentProject();
  return Number(bot?.ownerId)===user||Number(project?.ownerId)===user||(project?.members||[]).some(m=>Number(m.userId)===user&&m.role==='maintainer');
 }
-function botStepAllowed(bot,step){if(botWebhook(bot))return step===1||(step===2&&!!bot?.id);if(botChannel(bot)!=='wecom')return step===1||(step===2&&!!bot?.id)||(step===3&&!!bot?.id&&bot?.tenantState==='locked');return step===1||(step===2&&!!bot?.id)||(step===3&&!!bot?.id&&!!bot?.target&&!bot._targetChanged)}
+function botStepAllowed(bot,step){if(botWebhook(bot))return step===1||(step===2&&!!bot?.id);if(botChannel(bot)!=='wecom')return step===1||(step===2&&!!bot?.id)||(step===3&&!!bot?.id&&bot?.tenantState==='locked');return step===1||(step===2&&!!bot?.id)||(step===3&&!!bot?.id&&!!(bot?.target||bot?.groupTargets?.length)&&!bot._targetChanged)}
 function botStepDone(bot,step){if(botWebhook(bot))return step===1&&!!bot?.id;if(botChannel(bot)!=='wecom')return step===1?!!bot?.id:step===2?bot?.tenantState==='locked':step===3&&!!bot?.target?.verifiedAt&&!bot._targetChanged;return step===1?!!bot?.id:step===2?botStepAllowed(bot,3):false}
 function botStoredBot(bot){return bot?.id?botUI.items.find(b=>b.id===bot.id):null}
 function botCredentialsDirty(bot){const stored=botStoredBot(bot);if(!stored)return !!bot;const modelID=value=>(value||'').replace(/^codebuddy:/,'');return !!bot._secret||(bot.name||'')!==(stored.name||'')||(bot.botId||'')!==(stored.botId||'')||modelID(bot.model)!==modelID(stored.model)||!!bot.enabled!==!!stored.enabled||!!bot.interactionEnabled!==!!stored.interactionEnabled||botWriteApproval(bot)!==botWriteApproval(stored)||(bot._tenantKey!==undefined&&bot._tenantKey.trim()!==(stored.tenantExpected||''))||(bot._cardTemplateId!==undefined&&bot._cardTemplateId.trim()!==(stored.cardTemplateId||''))}
@@ -73,7 +73,7 @@ function botPanelHeadHTML(){
 function botTargetHTML(target){return target?`<span class="bot-target"><span class="bot-chip">${botTypeLabel(target.type)}</span><span class="bot-target-name">${escapeHTML(target.name)}</span></span>`:'<span class="bot-target is-empty">尚未选择接收会话</span>'}
 function botRowHTML(bot){
  const id=escapeHTML(bot.id),name=escapeHTML(bot.name),manage=canManageBot(bot),wecom=botChannel(bot)==='wecom';
- const target=wecom||bot.target?botTargetHTML(bot.target):`<span class="bot-target">${botTenantBadge(bot.tenantState)}</span>`;
+ const target=wecom&&bot.groupTargets?.length?lfT(`已验证 ${bot.groupTargets.length} 个群`,`${bot.groupTargets.length} verified groups`):wecom||bot.target?botTargetHTML(bot.target):`<span class="bot-target">${botTenantBadge(bot.tenantState)}</span>`;
  const model=globalThis.AgentFlowAssistantModels?.concreteModelId(bot.model)??bot.model;
  const sub=[wecom?'':escapeHTML(botChannelLabel(bot.channel)),escapeHTML(model||''),bot.interactionEnabled?({readonly:'已启用对话（只读）',confirm:'已启用对话（网页确认）'}[botWriteApproval(bot)]||'已启用对话'):''].filter(Boolean).join(' · ');
  return `<tr data-bot-row="${id}"><td><div class="bot-row-main"><span class="bot-glyph">${botIcon('robot')}</span><span class="bot-row-text"><b class="bot-row-name">${name}</b><small class="bot-row-sub">${sub}</small><small class="bot-row-target">${target}</small></span></div></td><td class="bot-col-target">${target}</td><td>${botEnabledBadge(bot.enabled)}</td><td class="bot-col-sub">${botHealthBadge(bot.health)}</td><td class="bot-col-actions"><div class="bot-row-actions"><button type="button" class="hui-icon-btn" data-bot-edit="${id}" aria-label="编辑 ${name}" title="编辑">${botIcon('edit')}</button>${manage?`<button type="button" class="hui-icon-btn is-danger" data-bot-delete="${id}" aria-label="删除 ${name}" title="删除">${botIcon('trash')}</button>`:''}</div></td></tr>`;
@@ -150,9 +150,15 @@ function botDingTalkTenantPaneHTML(bot,manage){
  else body=`<p>${lfT(`等待第一条消息。请让测试成员在钉钉中给机器人发一条单聊消息；企业与 <code>${escapeHTML(bot.tenantExpected||'')}</code> 一致时自动确认，这条消息也会正常处理。`,`Waiting for the first message. Have a test member send the bot a direct message in DingTalk. If it comes from <code>${escapeHTML(bot.tenantExpected||'')}</code>, the organization is confirmed automatically and the message is handled normally.`)}</p>`;
  return `<div class="bot-summary"><span class="muted">状态</span><span>${botTenantBadge(state)}</span><span class="muted">${lfT('填写的 CorpId','Entered CorpId')}</span><span><code>${escapeHTML(bot.tenantExpected||'')}</code></span></div>${body}<div class="bot-save-row"><button type="button" class="hui-icon-btn" id="botTenantRefresh" title="刷新" aria-label="${lfT('刷新企业信息','Refresh organization info')}">${botIcon('refresh')}</button><button type="button" class="button ghost" data-bot-back ${botUI.busy?'disabled':''}>${lfT('返回列表','Back to list')}</button></div>`;
 }
+function botWeComGroupsHTML(bot){
+ const groups=new Map((bot.groupTargets||[]).map(group=>[group.id,group]));
+ if(bot.target?.type==='group'&&!groups.has(bot.target.id))groups.set(bot.target.id,bot.target);
+ if(!groups.size)return '';
+ return `<div class="bot-sessions">${[...groups.values()].map(group=>`<div class="bot-session bot-group-row"><span><b>${escapeHTML(group.name||group.id)}</b><small>${group.verifiedAt?lfT('已验证','Verified'):lfT('原有接收群','Original group')}</small></span><div class="bot-group-actions"><button type="button" class="button ghost small" data-wecom-group-verify="${escapeHTML(group.id)}" ${bot.enabled?'':'disabled'}>${lfT('试发','Send test')}</button><button type="button" class="button ghost small danger" data-wecom-group-remove="${escapeHTML(group.id)}">${lfT('解绑','Unlink')}</button></div></div>`).join('')}</div>`;
+}
 function botTargetPaneHTML(bot,manage){
  const changed=!!bot._targetChanged;
- return `<fieldset ${!manage||botUI.busy?'disabled':''}><div class="bot-bar"><b>接收会话</b><button type="button" class="button ghost small" id="botRefreshSessions" ${bot.id?'':'disabled'}>${botBusyLabel('sessions','refresh','刷新可发送列表','刷新中…')}</button></div><p class="muted bot-hint">只展示机器人当前可通知的最近会话。找不到目标时，请先在企业微信与 Bot 互动，再刷新。</p><div class="bot-current">${bot.target?`当前目标：<span class="bot-chip">${botTypeLabel(bot.target.type)}</span> ${escapeHTML(bot.target.name)}<button type="button" class="button ghost small" id="botClearTarget">清除目标</button>`:'尚未绑定接收会话'}</div><input class="input" id="botSessionSearch" type="search" placeholder="搜索已获取的联系人或群名" value="${escapeHTML(botUI.query)}"><div id="botSessionList" class="bot-sessions">${botSessionHTML()}</div><div class="bot-save-row"><button type="button" class="button primary" id="botSaveTarget" ${changed||bot.target?'':'disabled'}>${changed?botBusyLabel('target','','保存接收会话','保存中…'):'下一步'}</button></div></fieldset>`;
+ return `<fieldset ${!manage||botUI.busy?'disabled':''}><div class="bot-bar"><b>接收会话</b><button type="button" class="button ghost small" id="botRefreshSessions" ${bot.id?'':'disabled'}>${botBusyLabel('sessions','refresh','刷新可发送列表','刷新中…')}</button></div><p class="muted bot-hint">${lfT('群聊试发成功后可在 LOOP 和定时任务中选择。找不到目标时，请先在企业微信与 Bot 互动，再刷新。','After a successful test, you can select the group in LOOP and scheduled task notifications. If a group is missing, interact with the bot in WeCom and refresh.')}</p>${botWeComGroupsHTML(bot)}<div class="bot-current">${bot.target?`${lfT('默认接收会话：','Default chat: ')}<span class="bot-chip">${botTypeLabel(bot.target.type)}</span> ${escapeHTML(bot.target.name)}<button type="button" class="button ghost small" id="botClearTarget">${lfT('清除默认会话','Clear default chat')}</button>`:''}</div><input class="input" id="botSessionSearch" type="search" placeholder="${lfT('搜索联系人或群名','Search contacts or group names')}" value="${escapeHTML(botUI.query)}"><div id="botSessionList" class="bot-sessions">${botSessionHTML()}</div><div class="bot-save-row"><button type="button" class="button primary" id="botSaveTarget" ${changed||bot.target||bot.groupTargets?.length?'':'disabled'}>${changed?botBusyLabel('target','','保存接收会话','保存中…'):'下一步'}</button></div></fieldset>`;
 }
 // Feishu/DingTalk notifications go to a member who bound a platform account
 // in a private chat with this Bot; saving sends a trial message first.
@@ -164,14 +170,19 @@ function botPushTargetPaneHTML(bot,manage){
 }
 function botTestPaneHTML(bot,manage){
  const ready=!!(bot.enabled&&bot.target);
+ const groups=botChannel(bot)==='wecom'&&bot.groupTargets?.length;
  const result=botUI.testResult?`<div class="bot-result-fold"><div class="bot-result" role="status">${botIcon('check-draw')}<span>${lfT(`测试通知已发送到 ${escapeHTML(botUI.testResult)}，可在「记录 → 发送记录」查看。`,`Test notification sent to ${escapeHTML(botUI.testResult)}. Check Records → Deliveries.`)}</span></div></div>`:'';
- return `<div class="bot-summary"><span class="muted">Bot</span><b>${escapeHTML(bot.name)}</b><span class="muted">接收会话</span><span>${bot.target?`${botTypeLabel(bot.target.type)} · ${escapeHTML(bot.target.name)}`:'尚未绑定接收会话'}</span><span class="muted">状态</span><span>${botEnabledBadge(bot.enabled)}</span></div>${bot.enabled?'':'<p class="muted bot-hint">Bot 未启用，请回到第①步启用并保存后再发送测试。</p>'}${result}<div class="bot-save-row"><button type="button" class="button primary" id="botSendTest" ${manage&&ready&&!botUI.busy?'':'disabled'}>${botBusyLabel('test','send','发送测试通知','发送中…')}</button><button type="button" class="button ghost" data-bot-back ${botUI.busy?'disabled':''}>完成，返回列表</button></div>`;
+ return `<div class="bot-summary"><span class="muted">Bot</span><b>${escapeHTML(bot.name)}</b><span class="muted">接收会话</span><span>${bot.target?`${botTypeLabel(bot.target.type)} · ${escapeHTML(bot.target.name)}`:groups?lfT('已绑定接收群','Groups linked'):'尚未绑定接收会话'}</span><span class="muted">状态</span><span>${botEnabledBadge(bot.enabled)}</span></div>${bot.enabled?'':'<p class="muted bot-hint">Bot 未启用，请回到第①步启用并保存后再发送测试。</p>'}${groups?`<fieldset ${!manage||botUI.busy?'disabled':''}>${botWeComGroupsHTML(bot)}</fieldset>`: ''}${result}<div class="bot-save-row">${bot.target?`<button type="button" class="button primary" id="botSendTest" ${manage&&ready&&!botUI.busy?'':'disabled'}>${botBusyLabel('test','send','发送测试通知','发送中…')}</button>`:''}<button type="button" class="button ghost" data-bot-back ${botUI.busy?'disabled':''}>完成，返回列表</button></div>`;
 }
 function botSessionHTML(){
  const chats=filteredBotSessions(botUI.sessions,botUI.query);
  if(!botUI.sessions.length)return botChannel(botUI.selected)==='wecom'?'<p class="muted bot-empty">点击刷新获取可发送会话；列表为空时，先与 Bot 互动。</p>':'<p class="muted bot-empty">点击刷新获取成员；列表为空时，请成员先在单聊中向 Bot 发送“绑定账号”完成绑定。</p>';
  if(!chats.length)return '<p class="muted bot-empty">没有匹配的会话，尝试其他名称。</p>';
- return '<span class="bot-session-hl" aria-hidden="true"></span>'+chats.map(chat=>`<label class="bot-session"><input type="radio" name="targetId" value="${escapeHTML(chat.id)}" ${botUI.selected?.target?.id===chat.id?'checked':''}><span><b>${escapeHTML(chat.name||'未命名会话')}</b><small>${escapeHTML(chat.lastMessageTime||'')}</small></span><span class="bot-chip">${chat.verifiedAt?'已试发 · ':''}${botTypeLabel(chat.type)}</span></label>`).join('');
+ const bot=botUI.selected,wecom=botChannel(bot)==='wecom';
+ const groups=wecom?chats.filter(chat=>chat.type==='group'&&!bot?.groupTargets?.some(group=>group.id===chat.id)&&bot?.target?.id!==chat.id):[];
+ const candidates=groups.map(chat=>`<div class="bot-session bot-group-row"><span><b>${escapeHTML(chat.name||chat.id)}</b></span><button type="button" class="button ghost small" data-wecom-group-verify="${escapeHTML(chat.id)}" ${bot.enabled?'':'disabled'}>${lfT('试发并绑定','Send test and link')}</button></div>`).join('');
+ const direct=wecom?chats.filter(chat=>chat.type!=='group'):chats;
+ return candidates+'<span class="bot-session-hl" aria-hidden="true"></span>'+direct.map(chat=>`<label class="bot-session"><input type="radio" name="targetId" value="${escapeHTML(chat.id)}" ${botUI.selected?.target?.id===chat.id?'checked':''}><span><b>${escapeHTML(chat.name||'未命名会话')}</b><small>${escapeHTML(chat.lastMessageTime||'')}</small></span><span class="bot-chip">${chat.verifiedAt?'已试发 · ':''}${botTypeLabel(chat.type)}</span></label>`).join('');
 }
 function botRecordTabsHTML(active){const item=(id,label)=>{const on=id==='interactions'?active==='interactions':active!=='interactions';return `<button type="button" role="tab" aria-selected="${on}" class="${on?'active':''}" data-bot-records="${id}">${label}</button>`};return `<div class="bot-record-tabs" role="tablist" aria-label="记录类型">${item('deliveries','发送记录')}${item('interactions','对话记录')}</div>`}
 function botRecordsHTML(){
@@ -468,8 +479,9 @@ function bindBotEditor(host){
    finally{botUI.busy=false;botUI.busyAction='';if(saved&&botUI.tab==='edit'&&botUI.selected?.id===saved.id&&botGoStep(2,{render:false}))botMotion('check',1);renderBots()}
   };
  }
- host.querySelector('#botSessionSearch')?.addEventListener('input',event=>{botUI.query=event.target.value;host.querySelector('#botSessionList').innerHTML=botSessionHTML();bindBotSessionSelection(host);botPlaceSessionHighlight(host)});
+ host.querySelector('#botSessionSearch')?.addEventListener('input',event=>{botUI.query=event.target.value;host.querySelector('#botSessionList').innerHTML=botSessionHTML();bindBotSessionSelection(host);bindWeComGroupActions(host.querySelector('#botSessionList'));botPlaceSessionHighlight(host)});
  bindBotSessionSelection(host);
+ bindWeComGroupActions(host);
  host.querySelector('#botRefreshSessions')?.addEventListener('click',async()=>{
   if(botUI.busy)return;
   if(botCredentialsDirty(botUI.selected)){toast('请先保存新的凭据','warn');return}
@@ -523,6 +535,32 @@ async function botTenantAction(rediscover){
   const saved=await api(`/api/notification-bots/${encodeURIComponent(bot.id)}/tenant/confirm`,{method:'POST',body:JSON.stringify({tenantKey:bot.tenantCandidate?.tenantKey||'',configVersion:stored.configVersion,rediscover})});
   if(revision!==botUI.revision||projectId!==state.projectFilter)return;
   botSaveSelected(saved);toast(rediscover?'已重新开始企业发现':'企业已确认','ok');
+ }catch(e){if(revision===botUI.revision)botUI.error=e.message}
+ finally{botUI.busy=false;botUI.busyAction='';renderBots()}
+}
+function bindWeComGroupActions(host){
+ host.querySelectorAll('[data-wecom-group-verify]').forEach(button=>button.onclick=()=>botWeComGroupAction(button.dataset.wecomGroupVerify,false));
+ host.querySelectorAll('[data-wecom-group-remove]').forEach(button=>button.onclick=()=>botWeComGroupAction(button.dataset.wecomGroupRemove,true));
+}
+async function botWeComGroupAction(targetId,remove){
+ const bot=botUI.selected,projectId=botUI.projectId,revision=botUI.revision;
+ if(!bot?.id||botUI.busy)return;
+ if(botCredentialsDirty(bot)||bot._targetChanged){toast(lfT('请先保存设置','Save your changes first'),'warn');return}
+ if(remove&&!await afConfirm({danger:true,title:lfT('解绑接收群','Unlink receiving group'),message:lfT('已排队且尚未发出的通知会显示原接收群不可用。','Queued notifications that have not been sent will report that the original group is unavailable.'),confirmText:lfT('解绑','Unlink')}))return;
+ if(revision!==botUI.revision||botUI.selected?.id!==bot.id||botUI.busy)return;
+ botUI.busy=true;botUI.busyAction=remove?'target':'test';renderBots();
+ const url=`/api/notification-bots/${encodeURIComponent(bot.id)}/targets`;
+ try{
+  const saved=remove
+   ?await api(`${url}?targetId=${encodeURIComponent(targetId)}`,{method:'DELETE'})
+   :await api(url+'/verify',{method:'POST',body:JSON.stringify({targetId})});
+  if(revision!==botUI.revision||projectId!==state.projectFilter||botUI.selected?.id!==bot.id)return;
+  botSaveSelected(saved);
+  toast(remove?lfT('接收群已解绑','Group unlinked'):lfT('试发成功，接收群已绑定','Test sent and group linked'),'ok');
+  if(!remove){
+   const records=await api(`/api/notification-deliveries?projectId=${encodeURIComponent(projectId)}`,{silent:true}).catch(()=>null);
+   if(records&&revision===botUI.revision)botUI.deliveries=records;
+  }
  }catch(e){if(revision===botUI.revision)botUI.error=e.message}
  finally{botUI.busy=false;botUI.busyAction='';renderBots()}
 }
