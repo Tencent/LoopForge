@@ -90,6 +90,9 @@ type AgentToolSession struct {
 	workspaceRunID string
 	workspaceMu    sync.Mutex
 	workspaceTurn  *assistantWorkspaceTurn
+	// Serialize the whole bind/prepare/rollback sequence, not other tools.
+	workspaceOpenGate     chan struct{}   // initialized under workspaceMu
+	pendingRestoreNotices map[string]bool // protected by workspaceOpenGate
 	// The rest of this turn stays in platform mode after a startup failure.
 	workspaceStartFailed atomic.Bool
 

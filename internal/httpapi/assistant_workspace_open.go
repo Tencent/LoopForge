@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"slices"
 	"strings"
+	"time"
 
 	"agentflow/internal/domain"
 	"agentflow/internal/engine"
@@ -23,7 +24,7 @@ import (
 // earlier workspace of this conversation on the same execution machine). Empty
 // workspaces start empty so the agent clones, branches, commits and pushes with
 // its own git using the requester's Git credentials.
-const workspaceOpenSchema = `{"type":"object","properties":{"sandboxProfileId":{"type":"string","maxLength":128,"description":"运行环境（沙箱配置）id；用于新开或切回本对话在该环境自己的工作区，不填沿用当前工作区的环境（没有工作区时用会话设置、AI 助手设置里倾向的环境或 generic-docker）。传入 workspaceRunId 接入已有工作区/LOOP 时沿用原运行冻结的沙箱环境，不要传不同的 sandboxProfileId"},"workspaceRunId":{"type":"string","maxLength":128,"description":"可选：要直接接入的同项目 LOOP 运行 id（或本对话之前开过的工作区 id）。要求与当前对话在同一执行机器上：会直接绑定并操作该原工作区现场（包括未推送改动与中间产物，改完后也可回 LOOP 从后续节点重跑或继续；已回收工作区会自动恢复快照；传子 LOOP 时自动定位到父工作区）。日常继续当前工作区或只切换对话自身环境时不要传"}},"additionalProperties":false}`
+const workspaceOpenSchema = `{"type":"object","properties":{"sandboxProfileId":{"type":"string","maxLength":128,"description":"运行环境（沙箱配置）id；用于新开或切回本对话在该环境自己的工作区，不填沿用当前工作区的环境（没有工作区时用会话设置、AI 助手设置里倾向的环境或 generic-docker）。传入 workspaceRunId 接入已有工作区/LOOP 时沿用原运行冻结的沙箱环境，不要传不同的 sandboxProfileId"},"workspaceRunId":{"type":"string","maxLength":128,"description":"可选：要直接接入的同项目 LOOP 运行 id（或本对话之前开过的工作区 id）。要求与当前对话在同一执行机器上：会直接绑定并操作该原工作区现场（包括未推送改动与中间产物，改完后也可回 LOOP 从后续节点重跑或继续；已回收工作区会自动恢复快照；传子 LOOP 时自动定位到父工作区）。日常继续当前工作区或只切换对话自身环境时不要传"},"retryRestore":{"type":"boolean","description":"仅在收到快照恢复失败的错误并处理原因后设为 true 重新恢复。恢复进行中时不要传。"}},"additionalProperties":false}`
 
 func workspaceOpenDescriptor() agentToolDescriptor {
 	return agentToolDescriptor{
@@ -187,13 +188,20 @@ func workspaceRepositoryURL(raw string) string {
 type workspaceOpenChoice struct {
 	SandboxID      string
 	WorkspaceRunID string
+	RetryRestore   bool
 }
 
 func parseWorkspaceOpenChoice(args map[string]any) (workspaceOpenChoice, error) {
 	choice := workspaceOpenChoice{}
 	for key := range args {
-		if key != "sandboxProfileId" && key != "workspaceRunId" {
-			return choice, fmt.Errorf("workbench_workspace_open 只接收 sandboxProfileId 和可选的 workspaceRunId：普通工作区不再预先检出仓库或分支，进入工作区后自己 git clone / checkout（收到多余参数 %s）", key)
+		if key != "sandboxProfileId" && key != "workspaceRunId" && key != "retryRestore" {
+			return choice, fmt.Errorf("workbench_workspace_open 只接收 sandboxProfileId、workspaceRunId 和 retryRestore：普通工作区不再预先检出仓库或分支，进入工作区后自己 git clone / checkout（收到多余参数 %s）", key)
+		}
+	}
+	if raw, present := args["retryRestore"]; present {
+		var ok bool
+		if choice.RetryRestore, ok = raw.(bool); !ok {
+			return choice, errors.New("retryRestore 必须是布尔值")
 		}
 	}
 	readString := func(key string) (string, error) {
@@ -239,6 +247,26 @@ func (h *agentToolGateway) openConversationWorkspace(ctx context.Context, s *Age
 	if !s.canOpenConversationWorkspace() {
 		return "", errAgentToolForbidden
 	}
+	// A later open must not reuse a tentative binding that this call can
+	// still roll back. Queueing and restoring share the same MCP wait budget.
+	waitCtx, cancel := context.WithTimeout(ctx, workspaceOpenRestoreWait)
+	defer cancel()
+	s.workspaceMu.Lock()
+	if s.workspaceOpenGate == nil {
+		s.workspaceOpenGate = make(chan struct{}, 1)
+		s.pendingRestoreNotices = make(map[string]bool)
+	}
+	gate := s.workspaceOpenGate
+	s.workspaceMu.Unlock()
+	select {
+	case gate <- struct{}{}:
+		defer func() { <-gate }()
+	case <-waitCtx.Done():
+		return "", fmt.Errorf("本对话正在打开工作区，请稍后重试：%w", waitCtx.Err())
+	}
+	if err := waitCtx.Err(); err != nil {
+		return "", err
+	}
 	bound, err := h.bindConversationWorkspace(ctx, s, choice)
 	if err != nil {
 		return "", err
@@ -282,8 +310,12 @@ func (h *agentToolGateway) openConversationWorkspace(ctx context.Context, s *Age
 	}
 	// Preparing the workspace restores a reclaimed snapshot and starts the
 	// sandbox, so an unusable environment fails here instead of after handoff.
-	treeCtx := context.WithValue(ctx, mainBotWorkspaceKey{}, run.ID)
-	tree, err := h.callMainBotWorkspace(treeCtx, s, "workbench_workspace_tree", map[string]any{})
+	var tree string
+	err = h.awaitWorkspaceRestore(waitCtx, s, run, choice.RetryRestore)
+	if err == nil {
+		treeCtx := context.WithValue(ctx, mainBotWorkspaceKey{}, run.ID)
+		tree, err = h.callMainBotWorkspace(treeCtx, s, "workbench_workspace_tree", map[string]any{})
+	}
 	if err != nil {
 		// Reusing the bound workspace switched nothing, so there is no binding
 		// to restore: keep it for the next attempt.
@@ -302,7 +334,18 @@ func (h *agentToolGateway) openConversationWorkspace(ctx context.Context, s *Age
 			return "", fmt.Errorf("打开工作区 %s 失败：%w", run.ID, err)
 		}
 	}
-	out["files"] = json.RawMessage(truncateJSONForTool(tree, 6000))
+	files := json.RawMessage(truncateJSONForTool(tree, 6000))
+	out["files"] = files
+	// The engine clears WorkspaceCleanedAt before the tree request. Retain
+	// the notice through abandoned opens and even a truncated file listing.
+	if s.pendingRestoreNotices[run.ID] {
+		var payload map[string]any
+		if json.Unmarshal(files, &payload) == nil && payload != nil {
+			markWorkspaceRestored(payload)
+			out["files"] = payload
+			delete(s.pendingRestoreNotices, run.ID)
+		}
+	}
 	if run.IsWorkspace() || sopStopped(run) {
 		s.requestMode(domain.AssistantModeWorkspace)
 		out["handoff"] = true
@@ -318,6 +361,59 @@ func (h *agentToolGateway) openConversationWorkspace(ctx context.Context, s *Age
 	out["notice"] = notice.String()
 	raw, _ := json.Marshal(out)
 	return string(raw), nil
+}
+
+// workspaceOpenRestoreWait stays below the shortest MCP tool-call timeout of
+// the supported CLIs (ZCode gives up after 30 seconds).
+const workspaceOpenRestoreWait = 20 * time.Second
+
+var errWorkspaceStillRestoring = errors.New("工作区正在后台从快照恢复，恢复不会因本次调用结束而中断；稍后再次调用 workbench_workspace_open（不传 retryRestore）会接着等待同一次恢复，不会从头开始")
+
+// awaitWorkspaceRestore restores a reclaimed workspace through the durable
+// background restore used by the run page, so a CLI that abandons a slow tool
+// call neither cancels the transfer nor makes the next call start over.
+func (h *agentToolGateway) awaitWorkspaceRestore(ctx context.Context, s *AgentToolSession, run domain.Run, retry bool) error {
+	if h.engine == nil {
+		return nil
+	}
+	state, err := h.engine.WorkspaceRestoreStatus(run.ID)
+	if err != nil {
+		return err
+	}
+	// StartWorkspaceRestore retries failed attempts and clears their errors.
+	// Poll an existing transfer directly, including when it fails between opens.
+	if state.Status == "idle" || (state.Status == "failed" && retry) {
+		state, err = h.engine.StartWorkspaceRestore(run.ID)
+		if errors.Is(err, repo.ErrWorkspaceInUse) {
+			// Held by a live use such as this turn's own lease: preparation
+			// reports or performs the restore under that lease.
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+	}
+	if state.Status == "restoring" || (!run.WorkspaceCleanedAt.IsZero() && state.StartedAt != nil) {
+		s.pendingRestoreNotices[run.ID] = true
+	}
+	for state.Status == "restoring" {
+		select {
+		case <-ctx.Done():
+			return errWorkspaceStillRestoring
+		case <-time.After(300 * time.Millisecond):
+		}
+		if state, err = h.engine.WorkspaceRestoreStatus(run.ID); err != nil {
+			return err
+		}
+	}
+	if state.Status == "failed" {
+		delete(s.pendingRestoreNotices, run.ID)
+		return fmt.Errorf("工作区快照恢复失败：%s。处理原因后，用相同参数并加 retryRestore=true 重新调用 workbench_workspace_open", state.Error)
+	}
+	if state.Status != "ready" {
+		return errors.New("工作区尚未恢复，请重新调用 workbench_workspace_open")
+	}
+	return nil
 }
 
 func (h *agentToolGateway) resolveWorkspaceRunTarget(conv domain.AssistantSession, projectID, targetID string) (domain.Run, error) {

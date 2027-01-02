@@ -75,6 +75,11 @@ func mainBotWorkspaceTools(s *AgentToolSession) []agentToolDescriptor {
 	return []agentToolDescriptor{workspaceOpenDescriptor()}
 }
 
+func markWorkspaceRestored(payload map[string]any) {
+	payload["workspaceRestored"] = true
+	payload["workspaceNotice"] = "原工作区已回收，本次已恢复保存的文件快照。命令执行前会检查并准备当前运行环境。达到空闲时限后会再次回收。"
+}
+
 func (h *agentToolGateway) callMainBotWorkspace(ctx context.Context, s *AgentToolSession, name string, args map[string]any) (result string, resultErr error) {
 	if len(mainBotWorkspaceTools(s)) == 0 {
 		return "", errAgentToolForbidden
@@ -122,8 +127,7 @@ func (h *agentToolGateway) callMainBotWorkspace(ctx context.Context, s *AgentToo
 		var payload map[string]any
 		if json.Unmarshal([]byte(result), &payload) == nil && payload != nil {
 			if wasReclaimed {
-				payload["workspaceRestored"] = true
-				payload["workspaceNotice"] = "原工作区已回收，本次已恢复保存的文件快照。命令执行前会检查并准备当前运行环境。达到空闲时限后会再次回收。"
+				markWorkspaceRestored(payload)
 			}
 			if len(restoredArtifacts) > 0 {
 				payload["restoredArtifacts"] = restoredArtifacts
