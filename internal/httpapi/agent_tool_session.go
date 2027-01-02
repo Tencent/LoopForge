@@ -65,6 +65,10 @@ type AgentToolSession struct {
 	RuntimeMode       string
 	Notify            func(string, any)
 	Token             string
+	// CallerSecret optionally binds requests to the session's caller via the
+	// X-Agent-Tool-Secret header so a leaked URL token alone cannot impersonate
+	// an active turn.
+	CallerSecret      string
 	UserID            int64
 	ProjectID         string
 	Mode              AgentToolMode
