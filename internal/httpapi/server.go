@@ -537,6 +537,7 @@ func newWithNotifications(s *repo.Store, e *engine.Engine, syncSvc *tracker.Serv
 	g.DELETE("/api/mcp-servers", api.mcp.mcpServers)
 	g.POST("/api/mcp-servers/import", api.mcp.mcpImport)
 	g.POST("/api/mcp-servers/:id/probe", api.mcp.probeMCPServer)
+	g.POST("/api/mcp-servers/:id/probe-summary", api.mcp.probeMCPServer)
 	g.POST("/api/mcp-servers/:id/files", api.mcp.mcpFiles)
 	g.GET("/api/mcp-servers/:id/files/*path", api.mcp.mcpFile)
 	g.DELETE("/api/mcp-servers/:id/files/*path", api.mcp.mcpFile)

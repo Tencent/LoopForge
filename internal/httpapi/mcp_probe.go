@@ -61,14 +61,16 @@ func (h *mcpHandlers) probeMCPServer(c *gin.Context) {
 	// only initializes a session and lists tools, with no tool calls.
 	client := mcpclient.New(bound.URL, bound.Headers).WithTimeout(mcpProbeTimeout)
 	tools, err := client.VerifyToolsContext(ctx)
-	endpoint := mcpProbeEndpoint(bound.URL)
+	out := gin.H{"code": "ok", "toolCount": len(tools)}
 	if err != nil {
-		out := mcpProbeFailure(err)
-		out["endpoint"] = endpoint
-		c.JSON(http.StatusOK, out)
-		return
+		out = mcpProbeFailure(err)
 	}
-	c.JSON(http.StatusOK, gin.H{"code": "ok", "toolCount": len(tools), "endpoint": endpoint})
+	// Saved URLs may contain credentials in path components. Only the
+	// existing settings UI needs the endpoint in its diagnostic response.
+	if c.FullPath() == "/api/mcp-servers/:id/probe" {
+		out["endpoint"] = mcpProbeEndpoint(bound.URL)
+	}
+	c.JSON(http.StatusOK, out)
 }
 
 // mcpProbeEndpoint names the dialed endpoint without query, fragment or

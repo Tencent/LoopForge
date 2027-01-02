@@ -141,6 +141,12 @@ func (h *assistantHandlers) callAssistantPlatform(ctx context.Context, user doma
 	ctx = context.WithValue(ctx, requestUserContextKey{}, domainUserToAuth(user))
 	ctx = context.WithValue(ctx, assistantEditSourceContextKey{}, domain.EvoVersionChatbot)
 	input := assistantToolInput(call)
+	if op.Name == "mcp_servers_probe" {
+		server, found := h.repo.MCPServer(input.Path["id"])
+		if !found || !assistantMCPInProject(server, projectID) {
+			return "", fmt.Errorf("只能测试当前会话可访问的 MCP 服务")
+		}
+	}
 	if op.Name == "runs_start" && projectID != "" {
 		if body, ok := input.Body.(map[string]any); ok {
 			id, _ := body["projectId"].(string)

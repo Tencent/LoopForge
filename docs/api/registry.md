@@ -133,6 +133,10 @@ curl -u "$AGENTFLOW_USER:$AGENTFLOW_PASS" -X PUT \
 
 返回 `MCPServerDefinition[]`，`200`。
 
+### 通过 MCP 测试已保存的服务
+
+用 `mcp_servers_list` 找到服务 ID，再调用 `mcp_servers_probe`，传入 `{"path":{"id":"example"}}`。工具使用当前账号已有的配置，仅初始化 HTTP MCP 并获取工具列表，权限与设置页的连接测试相同。成功时 `code=ok` 并返回 `toolCount`，即使为 0 也表示握手和列表查询成功。失败时按 `code`、`stage` 和错误分类定位问题。未调用业务工具，无法据此确认每个工具的执行权限。
+
 ### `PUT /api/mcp-servers`
 
 `id` 必填。`transport=http` 时要求 `http://` 或 `https://` URL；`transport=stdio` 或空时要求 `command`；`timeoutSec` 范围为 0–600。成功 `200 {"ok":true}`，并重新加载同步配置；校验失败 `400`。
