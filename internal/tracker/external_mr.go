@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"strconv"
 	"strings"
@@ -19,6 +20,126 @@ import (
 // users' per-host Git HTTP credentials.
 type GitHTTPCredentialStore interface {
 	GitHTTPCredentialForHost(ctx context.Context, userID int64, host string) (domain.GitHTTPCredentialSecret, bool)
+}
+
+type gitHTTPSAddressStore interface {
+	PlatformGitHTTPSAddresses(ctx context.Context, target string) ([]netip.Addr, error)
+}
+
+func (s *Service) platformGitHTTPSLookup() gitegress.HTTPSHostLookup {
+	if lookup, ok := s.projectAuth.(gitHTTPSAddressStore); ok {
+		return lookup.PlatformGitHTTPSAddresses
+	}
+	return nil
+}
+
+// findExternalBranchMRsInto queries an HTTPS GitLab or GitHub Enterprise host
+// for MRs/PRs from q.SourceBranch into q.TargetBranch using the responsible
+// user's (or project owner's) configured Git HTTP credential for that host.
+func (s *Service) findExternalBranchMRsInto(q domain.BranchMRQuery) ([]domain.DeliveryMR, error) {
+	src, target := strings.TrimSpace(q.SourceBranch), strings.TrimSpace(q.TargetBranch)
+	host, repoPath, ok := domain.ParseHTTPSRepositoryURL(q.RepositoryURL)
+	if !ok {
+		return nil, domain.ErrMRHostUnsupported
+	}
+	creds, _ := s.projectAuth.(GitHTTPCredentialStore)
+	if creds == nil {
+		return nil, domain.ErrMRHostUnsupported
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+
+	var cred domain.GitHTTPCredentialSecret
+	var found bool
+	identity := ""
+	if q.ResponsibleUserID > 0 {
+		if c, ok := creds.GitHTTPCredentialForHost(ctx, q.ResponsibleUserID, host); ok && c.Token != "" {
+			cred, found, identity = c, true, "本轮责任人的 Git 凭据"
+		}
+	}
+	if !found {
+		if local := strings.TrimSpace(q.ProjectID); local != "" && s.projectAuth != nil {
+			if p, ok := s.projectAuth.Project(local); ok && p.OwnerID > 0 {
+				if c, ok := creds.GitHTTPCredentialForHost(ctx, p.OwnerID, host); ok && c.Token != "" {
+					cred, found, identity = c, true, "项目 "+local+" Owner 的 Git 凭据"
+				}
+			}
+		}
+	}
+	if !found || cred.Token == "" || (cred.Platform != domain.GitPlatformGitLab && cred.Platform != domain.GitPlatformGitHub) {
+		return nil, domain.ErrMRHostUnsupported
+	}
+
+	if cred.Platform == domain.GitPlatformGitLab {
+		params := url.Values{
+			"source_branch": {src},
+			"target_branch": {target},
+			"state":         {"all"},
+			"per_page":      {"20"},
+		}
+		var list []struct {
+			IID          int    `json:"iid"`
+			WebURL       string `json:"web_url"`
+			State        string `json:"state"`
+			SourceBranch string `json:"source_branch"`
+			TargetBranch string `json:"target_branch"`
+			SHA          string `json:"sha"`
+		}
+		if err := s.gitHostGet(ctx, s.platformGitHTTPSLookup(), cred, "/projects/"+url.PathEscape(repoPath)+"/merge_requests?"+params.Encode(), &list); err != nil {
+			return nil, fmt.Errorf("以%s查询 %s MR 失败：%w", identity, host, err)
+		}
+		projectKey := domain.MRProjectGitLab + host + "/" + repoPath
+		var out []domain.DeliveryMR
+		for _, item := range list {
+			if s := strings.TrimSpace(item.SourceBranch); s != "" && !domain.SameGitBranch(s, src) {
+				continue
+			}
+			if !domain.SameGitBranch(item.TargetBranch, target) {
+				continue
+			}
+			rawState := item.State
+			if rawState == "locked" {
+				rawState = "opened"
+			}
+			state := normalizeMRState(rawState)
+			u := strings.TrimSpace(item.WebURL)
+			if u == "" {
+				u = domain.GongfengMRURL(projectKey, item.IID)
+			}
+			out = append(out, domain.DeliveryMR{
+				Project:       projectKey,
+				IID:           item.IID,
+				URL:           u,
+				State:         state,
+				GongfengState: state,
+				TargetBranch:  item.TargetBranch,
+				HeadSHA:       strings.TrimSpace(item.SHA),
+			})
+		}
+		return out, nil
+	}
+
+	if strings.Count(repoPath, "/") != 1 {
+		return nil, domain.ErrMRHostUnsupported
+	}
+	owner, _, _ := strings.Cut(repoPath, "/")
+	params := url.Values{
+		"state":     {"all"},
+		"head":      {owner + ":" + src},
+		"base":      {target},
+		"per_page":  {"100"},
+		"sort":      {"updated"},
+		"direction": {"desc"},
+	}
+	var list []githubPull
+	if err := s.gitHostGet(ctx, s.platformGitHTTPSLookup(), cred, "/repos/"+repoPath+"/pulls?"+params.Encode(), &list); err != nil {
+		return nil, fmt.Errorf("以%s查询 %s PR 失败：%w", identity, host, err)
+	}
+	projectKey := domain.MRProjectGHE + host + "/" + repoPath
+	if host == "github.com" {
+		projectKey = "github:" + repoPath
+	}
+	return githubPullsInto(list, projectKey, src, target), nil
 }
 
 // refreshExternalDelivery refreshes a GitHub Enterprise PR or GitLab MR with

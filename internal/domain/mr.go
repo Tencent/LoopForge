@@ -71,6 +71,30 @@ func ExternalMRProject(project string) (platform, host, path string, ok bool) {
 	return platform, host, path, true
 }
 
+// ParseHTTPSRepositoryURL extracts the canonical HTTPS host scope and
+// repository path (without trailing ".git") from an HTTPS clone or web URL.
+func ParseHTTPSRepositoryURL(raw string) (host, path string, ok bool) {
+	u, err := neturl.Parse(strings.TrimSpace(raw))
+	if err != nil || u.Scheme != "https" || u.User != nil || u.RawPath != "" || u.RawQuery != "" || u.Fragment != "" || u.Host == "" {
+		return "", "", false
+	}
+	host, err = HTTPSHostScope("https://" + u.Host)
+	if err != nil {
+		return "", "", false
+	}
+	path = strings.Trim(strings.TrimSuffix(strings.Trim(u.Path, "/"), ".git"), "/")
+	parts := strings.Split(path, "/")
+	if len(parts) < 2 {
+		return "", "", false
+	}
+	for _, part := range parts {
+		if !externalPathPart.MatchString(part) || part == "." || part == ".." {
+			return "", "", false
+		}
+	}
+	return host, path, true
+}
+
 // ParseDeliveryMRURL reads one stored PR/MR link: a github.com PR or managed
 // Gongfeng MR as ParseGongfengMR does, a GitHub Enterprise PR
 // (https://host/owner/repo/pull/N) or a GitLab MR

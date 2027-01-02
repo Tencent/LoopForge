@@ -256,3 +256,64 @@ func TestMRGateRunsInTheNodeLoop(t *testing.T) {
 		t.Fatal("the MR gate did not run")
 	}
 }
+
+func TestVerifyRunMRsSupportsHTTPSRepositories(t *testing.T) {
+	t.Parallel()
+	run := domain.Run{
+		ExecutionContext: domain.TelemetryContext{ProjectID: "echos", ResponsibleUserID: 5},
+		Repositories: []domain.RepositoryContext{
+			{
+				RepositoryID: "ios",
+				Name:         "echos-ios",
+				Provider:     domain.RepositoryProviderHTTPS,
+				CloneURL:     "https://git.example.org/wecode/echos-ios.git",
+				WebURL:       "https://git.example.org/wecode/echos-ios",
+				WorkspaceDir: "echos-ios",
+				WorkBranch:   "feat/x",
+				BaseBranch:   "main",
+				DefaultBranch: "main",
+			},
+		},
+	}
+	pending := func(domain.RepositoryContext) (pushedWork, error) {
+		return pushedWork{Tip: "tip-sha", Ahead: 1}, nil
+	}
+
+	var gotQuery domain.BranchMRQuery
+	var mrs []domain.DeliveryMR
+	var lookupErr error
+	e := &Engine{FindBranchMRsInto: func(q domain.BranchMRQuery) ([]domain.DeliveryMR, error) {
+		gotQuery = q
+		return mrs, lookupErr
+	}}
+
+	// Missing MR -> self-correctable failure (not errMRUnverifiable).
+	err := e.verifyRunMRs(run, "", pending)
+	if err == nil || errors.Is(err, errMRUnverifiable) || !strings.Contains(err.Error(), "在托管平台上没有 MR/PR") {
+		t.Fatalf("missing MR want self-correctable error, got %v", err)
+	}
+	if gotQuery.RepositoryURL != "https://git.example.org/wecode/echos-ios.git" || gotQuery.RemoteProject != "" || gotQuery.ResponsibleUserID != 5 {
+		t.Fatalf("unexpected query = %+v", gotQuery)
+	}
+
+	// Stale MR SHA -> self-correctable failure.
+	mrs = []domain.DeliveryMR{{URL: "https://git.example.org/wecode/echos-ios/-/merge_requests/16", State: "opened", HeadSHA: "older-sha"}}
+	err = e.verifyRunMRs(run, "", pending)
+	if err == nil || errors.Is(err, errMRUnverifiable) || !strings.Contains(err.Error(), "还没有包含远端工作分支的 tip-sha") {
+		t.Fatalf("stale MR want self-correctable error, got %v", err)
+	}
+
+	// Opened MR with matching SHA -> passes automatically.
+	mrs = []domain.DeliveryMR{{URL: "https://git.example.org/wecode/echos-ios/-/merge_requests/16", State: "opened", HeadSHA: "tip-sha"}}
+	if err := e.verifyRunMRs(run, "", pending); err != nil {
+		t.Fatalf("matching MR should pass, got %v", err)
+	}
+
+	// Unsupported host / missing credential -> errMRUnverifiable with clear human message.
+	mrs = nil
+	lookupErr = domain.ErrMRHostUnsupported
+	err = e.verifyRunMRs(run, "", pending)
+	if !errors.Is(err, errMRUnverifiable) || !strings.Contains(err.Error(), "echos-ios：托管平台不支持自动核验 MR") {
+		t.Fatalf("ErrMRHostUnsupported want errMRUnverifiable, got %v", err)
+	}
+}
