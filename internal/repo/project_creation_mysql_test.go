@@ -57,8 +57,8 @@ func synchronizeCreateReads(t *testing.T, store *Store, table string, ids []stri
 	deadline, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	t.Cleanup(cancel)
 	if err := store.DB.Callback().Query().After("gorm:query").Register("test:concurrent-create", func(tx *gorm.DB) {
-		if tx.Statement.Table != table || !errors.Is(tx.Error, gorm.ErrRecordNotFound) ||
-			len(tx.Statement.Vars) == 0 {
+		_, locked := tx.Statement.Clauses["FOR"]
+		if tx.Statement.Table != table || !locked || tx.RowsAffected != 0 || len(tx.Statement.Vars) == 0 {
 			return
 		}
 		id, ok := tx.Statement.Vars[0].(string)
@@ -166,5 +166,43 @@ func TestMySQLConcurrentProjectCreatesWithSameID(t *testing.T) {
 	}
 	if project, ok := store.Project(id); !ok || project.Name != created[0] {
 		t.Fatalf("the stored project must match the successful create: %+v", project)
+	}
+}
+
+func TestMySQLConcurrentProjectMemberSaves(t *testing.T) {
+	st := projectCreationTestStore(t, "REPEATABLE-READ")
+	prefix := fmt.Sprintf("members-%d-", time.Now().UnixNano())
+	ids := []string{prefix + "a", prefix + "b"}
+	t.Cleanup(func() {
+		st.DB.Where("project_id IN ?", ids).Delete(&projectMemberRow{})
+		st.DB.Where("id IN ?", ids).Delete(&projectRow{})
+	})
+	var projects []domain.Project
+	for i, id := range ids {
+		if err := st.CreateProject(domain.Project{ID: id, Name: id}); err != nil {
+			t.Fatal(err)
+		}
+		p, ok := st.Project(id)
+		if !ok {
+			t.Fatal("project missing")
+		}
+		p.Members = []domain.ProjectMember{{UserID: int64(i + 1), Role: "member"}}
+		projects = append(projects, p)
+	}
+	synchronizeCreateReads(t, st, "project_members", ids)
+	done := make(chan error, 2)
+	for _, p := range projects {
+		go func() { done <- st.PutProject(p) }()
+	}
+	for range projects {
+		if err := <-done; err != nil {
+			t.Error(err)
+		}
+	}
+	for _, p := range projects {
+		saved, ok := st.Project(p.ID)
+		if !ok || len(saved.Members) != 1 || saved.Members[0].UserID != p.Members[0].UserID {
+			t.Errorf("member mismatch for %s", p.ID)
+		}
 	}
 }

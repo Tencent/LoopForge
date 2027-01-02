@@ -201,13 +201,16 @@ func projectIDConflict() error {
 }
 
 func (r *ProjectsRepo) writeProject(v domain.Project, createOnly bool) error {
-	write := func(tx *gorm.DB) error {
+	// Lock the parent before reading or replacing its members, as join approval
+	// does. READ COMMITTED avoids locking unrelated missing IDs and member gaps.
+	return r.DB.Transaction(func(tx *gorm.DB) error {
 		var current projectRow
 		err := r.locking(tx).Where("id = ?", v.ID).Take(&current).Error
-		if err != nil && err != gorm.ErrRecordNotFound {
+		missing := errors.Is(err, gorm.ErrRecordNotFound)
+		if err != nil && !missing {
 			return err
 		}
-		if createOnly && err == nil {
+		if createOnly && !missing {
 			return projectIDConflict()
 		}
 		now := time.Now().UTC()
@@ -260,8 +263,9 @@ func (r *ProjectsRepo) writeProject(v domain.Project, createOnly bool) error {
 			"id": v.ID, "business_domain_id": v.BusinessDomainID, "project_key": v.Key, "name": v.Name, "owner_user_id": owner,
 			"payload": mustJSON(payload), "created_at": timePtr(v.CreatedAt), "updated_at": timePtr(v.UpdatedAt),
 		}
-		if createOnly {
-			// Two concurrent transactions can both observe an unused ID.
+		if missing {
+			// The unique key arbitrates concurrent creates, including PutProject.
+			// Never replace a roster that was not checked under the parent lock.
 			err = tx.Table("projects").Create(values).Error
 			if errors.Is(err, gorm.ErrDuplicatedKey) {
 				return projectIDConflict()
@@ -309,11 +313,5 @@ func (r *ProjectsRepo) writeProject(v domain.Project, createOnly bool) error {
 			}
 		}
 		return nil
-	}
-	if createOnly {
-		// Missing IDs and empty member ranges must not lock the gap shared by
-		// unrelated creates. The project INSERT arbitrates concurrent uses of one ID.
-		return r.DB.Transaction(write, r.admissionTxOptions()...)
-	}
-	return r.DB.Transaction(write)
+	}, r.admissionTxOptions()...)
 }
