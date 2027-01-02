@@ -3,13 +3,15 @@ package engine
 import (
 	"context"
 	"fmt"
+	"maps"
+	"slices"
 
 	"agentflow/internal/domain"
 )
 
 func (e *Engine) ResolveRunProjectCredentialEnv(ctx context.Context, run domain.Run) (map[string]string, error) {
 	wf := run.WorkflowSnapshot
-	if len(wf.ProjectCredentialIDs) == 0 {
+	if !wf.HasRunCredentials() {
 		return nil, nil
 	}
 	projectID := run.ExecutionContext.ProjectID
@@ -25,11 +27,33 @@ func (e *Engine) ResolveRunProjectCredentialEnv(ctx context.Context, run domain.
 	if !use {
 		return nil, fmt.Errorf("运行责任人无权使用项目凭据")
 	}
-	return e.repo.ResolveProjectCredentialEnv(ctx, projectID, wf.ProjectCredentialIDs)
+	env, err := e.repo.ResolveProjectCredentialEnv(ctx, projectID, wf.ProjectCredentialIDs)
+	if err != nil || len(wf.PersonalCredentialEnv) == 0 {
+		return env, err
+	}
+	if user.Disabled() || run.ExecutionContext.IsEvolutionReplay() {
+		return nil, fmt.Errorf("本次运行无法使用个人凭据")
+	}
+	if err := wf.ValidatePersonalCredentials(slices.Collect(maps.Keys(env))); err != nil {
+		return nil, err
+	}
+	personal, err := e.repo.ResolvePersonalCredentialEnv(ctx, user.ID, wf)
+	if err != nil {
+		return nil, err
+	}
+	maps.Copy(personal, env)
+	size := 0
+	for name, value := range personal {
+		size += len(name) + len(value) + 2
+	}
+	if size > domain.ProjectCredentialEnvLimit {
+		return nil, fmt.Errorf("凭据变量合计不能超过 64 KiB")
+	}
+	return personal, nil
 }
 
 func (e *Engine) requireProjectCredentialRunner(workflow domain.WorkflowDefinition, runnerID string) error {
-	if len(workflow.ProjectCredentialIDs) == 0 || runnerID == "" {
+	if !workflow.HasRunCredentials() || runnerID == "" {
 		return nil
 	}
 	runner, ok := e.repo.Runner(runnerID)

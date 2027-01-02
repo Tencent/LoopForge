@@ -552,6 +552,7 @@
               <div class="flow-field-label">项目凭据</div>
               <div class="project-credential-choices" data-workflow-credential-list role="group" aria-label="项目凭据"></div>
               <div class="flow-field-hint">选中的凭据会作为环境变量注入本 LOOP 的沙箱进程。</div>
+              <div data-personal-bindings data-i18n-skip></div>
             </div>
             <div class="flow-form-row two-col">
               <div class="flow-field-wrap">
@@ -734,13 +735,15 @@
             <h1>凭据管理</h1>
             <span id="projectCredentialsProject" class="project-credential-project-chip" data-i18n-skip hidden></span>
           </div>
-          <p class="project-credential-page-desc">加密保存项目级账号、令牌与密钥；在 LOOP 中选用后，将作为环境变量注入沙箱进程，并在输出中自动脱敏。</p>
+          <p class="project-credential-page-desc">项目凭据和个人凭据均加密保存。LOOP 运行时将选用的凭据作为环境变量注入沙箱进程，并在输出中自动脱敏。</p>
         </div>
         <div class="heading-actions">
-          <button id="newProjectCredential" type="button" class="button primary" hidden><svg class="agent-icon harness-icon" data-icon="plus" width="14" height="14" aria-hidden="true" focusable="false"></svg>新增凭据</button>
+          <button id="newPersonalCredential" type="button" class="button primary" hidden><svg class="agent-icon harness-icon" data-icon="plus" width="14" height="14" aria-hidden="true" focusable="false"></svg>新增个人凭据</button>
+          <button id="newProjectCredential" type="button" class="button primary" hidden><svg class="agent-icon harness-icon" data-icon="plus" width="14" height="14" aria-hidden="true" focusable="false"></svg>新增项目凭据</button>
         </div>
       </header>
       <div id="projectCredentialsContent" class="project-credential-shell" aria-live="polite"></div>
+      <div id="personalCredentialsContent" class="project-credential-shell" aria-live="polite"></div>
     </section>
 
     <!-- 能力资产 · MCP -->
@@ -1508,6 +1511,7 @@
   <script src="/app/issue-model.js"></script>
   <script src="/app/projects.js"></script>
   <script src="/app/project-credentials.js"></script>
+  <script src="/app/personal-credentials.js"></script>
   <script src="/app/github-connect.js"></script>
   <script src="/app/project-wizard.js"></script>
   <script src="/app/repo_drawer.js"></script>

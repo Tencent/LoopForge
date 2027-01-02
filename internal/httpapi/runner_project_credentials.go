@@ -9,11 +9,12 @@ import (
 )
 
 func (h *runnersHandlers) runnerTaskProjectCredentialEnv(ctx context.Context, task domain.RunnerTask, runner domain.Runner) (map[string]string, error) {
-	if len(task.ProjectCredentialIDs) == 0 {
+	if len(task.ProjectCredentialIDs) == 0 && task.PersonalCredentialScope == "" {
 		return nil, nil
 	}
 	run, ok := h.repo.RunState(task.RunID)
-	if !ok || !slices.Equal(task.ProjectCredentialIDs, run.WorkflowSnapshot.ProjectCredentialIDs) {
+	if !ok || !slices.Equal(task.ProjectCredentialIDs, run.WorkflowSnapshot.ProjectCredentialIDs) ||
+		task.PersonalCredentialScope != run.WorkflowSnapshot.PersonalCredentialScope() {
 		return nil, fmt.Errorf("任务的项目凭据绑定已失效，请重试")
 	}
 	if task.LeaseOwner != runner.ID || task.RunnerID != runner.ID || run.ExecutionContext.ExecutionRunnerID != runner.ID {

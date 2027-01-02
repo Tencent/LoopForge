@@ -175,7 +175,7 @@ func (e *Engine) repositorySandboxPreference(projectID string, repositories []do
 
 func sopNativeRunnerSupports(runner domain.Runner, driver string, wf domain.WorkflowDefinition, repositories []domain.RepositoryContext) bool {
 	return runner.SupportsNativeSandbox(driver) &&
-		(len(wf.ProjectCredentialIDs) == 0 || runner.SupportsProjectCredentials()) &&
+		(!wf.HasRunCredentials() || runner.SupportsProjectCredentials()) &&
 		runnerRepositoryCapabilityError(runner, repositories) == nil
 }
 

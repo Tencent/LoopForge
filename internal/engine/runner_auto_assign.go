@@ -93,7 +93,7 @@ func autoAssignRunnerCapabilities(runner domain.Runner, wf domain.WorkflowDefini
 	if err := runnerRepositoryCapabilityError(runner, repositories); err != nil {
 		return err
 	}
-	if len(wf.ProjectCredentialIDs) > 0 && !runner.SupportsProjectCredentials() {
+	if wf.HasRunCredentials() && !runner.SupportsProjectCredentials() {
 		return fmt.Errorf("请升级执行机器以使用项目凭据")
 	}
 	if (ec.SharedScheduleID != "" || ec.ScheduleJobID != "") &&
