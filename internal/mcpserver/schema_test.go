@@ -59,6 +59,32 @@ func TestPublicRepositoryToolSupportsGitHub(t *testing.T) {
 	t.Fatal("repositories_save is missing")
 }
 
+func TestGiteaMCPToolContracts(t *testing.T) {
+	ops := map[string]application.Operation{}
+	for _, op := range application.PublicOperations() {
+		ops[op.Name] = op
+	}
+	save := ops["repositories_save"]
+	for _, field := range []string{"Gitea", "provider=https", "defaultBranch", "integrateBranch"} {
+		if !strings.Contains(save.Description, field) {
+			t.Errorf("repositories_save does not explain %s", field)
+		}
+	}
+	body := contractObject(contractObject(ToolInputSchema(save)["properties"])["body"])
+	example := contractObject(body["example"])
+	if example["provider"] != "https" || example["defaultBranch"] != "master" || example["integrateBranch"] != "test" {
+		t.Fatalf("incomplete Gitea repository example: %v", example)
+	}
+	if err := ValidateToolInput(save, map[string]any{"body": example}); err != nil {
+		t.Fatalf("documented example rejected: %v", err)
+	}
+	for _, field := range []string{"issue.deliveryMrs", "targetBranch", "deliveryMrState"} {
+		if !strings.Contains(ops["issues_get"].Description, field) {
+			t.Errorf("issues_get does not explain %s", field)
+		}
+	}
+}
+
 // A requirement can opt out of LOOP delivery only through sopMode, so the
 // issues_save contract must offer it; otherwise agents cannot create one.
 func TestIssueSaveContractOffersSOPMode(t *testing.T) {

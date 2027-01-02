@@ -66,6 +66,28 @@ curl -u "$AGENTFLOW_USER:$AGENTFLOW_PASS" -X POST \
   "$AGENTFLOW_URL/api/repositories"
 ```
 
+#### 用 MCP 绑定 Gitea 仓库
+
+先从 Gitea 仓库信息的 `default_branch` 或 `git ls-remote --symref <仓库地址> HEAD` 核对默认分支。无法确认时先询问用户。`repositories_save` 不查询远端 HEAD，普通 HTTPS 仓库省略 `defaultBranch` 时会填入 `main`。
+
+假设远端 HEAD 指向 `refs/heads/master`，定时 LOOP 需要合入 `test`，调用 `repositories_save` 时传入以下参数。
+
+```json
+{
+  "body": {
+    "projectId": "platform",
+    "repoUrl": "https://gitea.example.com/team/api.git",
+    "provider": "https",
+    "defaultBranch": "master",
+    "integrateBranch": "test"
+  }
+}
+```
+
+不需要集成分支时将 `integrateBranch` 设为 `""`。更新已有仓库时先用 `repositories_get` 读取当前配置，保留仓库 `id` 和仍需使用的分支设置。查询和跟踪 PR 需要在个人配置中为该主机保存 Gitea 令牌，仓库地址和工具参数中都不要包含凭据。
+
+#### 工作分支命名
+
 可用 `workBranchNaming` 设置 SOP 自动新建工作分支的命名方式。更新时省略该字段会保留已保存的配置，新仓库缺省使用 `feature/`。
 
 - `{"mode":"prefix","prefix":"feat/"}` 为原有分支名主体加上指定前缀。`prefix` 留空时直接使用分支名主体。
@@ -86,7 +108,21 @@ curl -u "$AGENTFLOW_USER:$AGENTFLOW_PASS" -X POST \
 - `source`（`local|gongfeng|tapd`）、`externalRef`
 - `clarification`：`summary`、`status`（`analyzing|in_progress|ready`；历史数据可能是 `needs_user`）、`history`、`questions`、写回字段。澄清是可选步骤，不打分、不自动开始，也不阻止派发 LOOP。
 - 需求拆解字段 `parentId`、`dependsOn`、`autoDispatch`：见下方「需求拆解与依赖」。
-- 交付字段 `deliveryState`、`deliveryMrUrl`、`deliveryMrState`、`deliveryMrs`、`deliveryUpdatedAt`。`deliveryMrs` 每个仓库一项（`repositoryId`、`repository`、`project`、`iid`、`url`、`state`、`targetBranch`），由 LOOP 成功时按仓库工作分支向工蜂查询 MR 得出，查不到才回退到 MR 类产物里同项目的链接；`deliveryMrUrl` 为第一项，`deliveryMrState` 为聚合状态（全部合入默认分支才是 `merged`）。
+- 交付字段 `deliveryState`、`deliveryMrUrl`、`deliveryMrState`、`deliveryMrs`、`deliveryUpdatedAt`。LOOP 按仓库工作分支核对托管平台的 PR/MR，查不到时可从交付产物中提取匹配的链接。
+
+### 用 MCP 查看多仓库 PR 进度
+
+例如要查 `LOOP-8`，先调用 `issues_list`，传入 `{"query":{"projectId":"platform","q":"8"}}`，核对项目和需求编号后取内部 `id`。再调用 `issues_get`，传入 `{"path":{"id":"<需求内部 ID>"}}`。
+
+逐项查看 `issue.deliveryMrs`，按 `repositoryId` 与需求绑定的仓库核对。每项包含仓库名 `repository`、托管项目 `project`、PR/MR 编号 `iid`、链接 `url`、目标分支 `targetBranch` 和状态 `state`。
+
+| 仓库 | PR | 目标分支 | 示例状态 | 解读 |
+|---|---|---|---|---|
+| api | #17 | master | `merged` | 已进入默认分支 |
+| web | #24 | test | `integrated` | 已进入集成分支，尚未确认进入默认分支 |
+| worker | #31 | master | `opened` | PR 仍打开 |
+
+`closed` 表示已关闭，`unknown` 或没有记录时需要另行核对。`deliveryMrUrl` 仅为第一条链接，`deliveryMrState` 是汇总状态。旧需求可能只有这两个字段。以上是平台记录的进度，若需实时结果，请按链接向托管平台核实。
 
 ### `GET /api/issues`
 

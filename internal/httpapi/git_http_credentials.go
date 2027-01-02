@@ -121,7 +121,7 @@ func (h *usersHandlers) gitHTTPCredentialFromInput(ctx context.Context, userID i
 	if endpoint.Scheme != "http" && strings.TrimSpace(input.Platform) != "" {
 		var ok bool
 		if platform, ok = domain.NormalizeGitPlatform(input.Platform); !ok {
-			return domain.GitHTTPCredentialSecret{}, errors.New("平台只能是 github、gitlab 或 other")
+			return domain.GitHTTPCredentialSecret{}, errors.New("平台只能是 github、gitlab、gitea 或 other")
 		}
 	}
 	username := strings.TrimSpace(input.Username)
@@ -303,6 +303,7 @@ func decodeGitHTTPUserIdentityDetail(cred domain.GitHTTPCredential, body io.Read
 		Login       string `json:"login"`
 		Username    string `json:"username"`
 		Name        string `json:"name"`
+		FullName    string `json:"full_name"`
 		Email       string `json:"email"`
 		PublicEmail string `json:"public_email"`
 		CommitEmail string `json:"commit_email"`
@@ -321,6 +322,16 @@ func decodeGitHTTPUserIdentityDetail(cred domain.GitHTTPCredential, body io.Read
 	login = strings.TrimSpace(user.Login)
 	if login == "" {
 		return "", "", "", false, errInvalidGitHostResponse
+	}
+	if cred.Platform == domain.GitPlatformGitea {
+		// Gitea returns the token user's own address (or its private
+		// no-reply address when the user hides it).
+		commitName = strings.TrimSpace(user.FullName)
+		if commitName == "" {
+			commitName = login
+		}
+		commitEmail = strings.TrimSpace(user.Email)
+		return login, commitName, commitEmail, commitEmail != "", nil
 	}
 	explicitEmail = strings.TrimSpace(user.Email) != ""
 	commitName, commitEmail = gitHubCommitIdentity(cred.Host, user.ID, login, user.Name, user.Email)
