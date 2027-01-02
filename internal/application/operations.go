@@ -118,6 +118,7 @@ func PublicOperations() []Operation {
 		{Name: "sync_logs_list", Description: "List external tracker sync logs", Method: "GET", Path: "/api/sync/logs", ReadOnly: true},
 		{Name: "sync_status_get", Description: "Get external tracker sync status", Method: "GET", Path: "/api/sync/status", ReadOnly: true},
 		{Name: "sync_issue_create", Description: "Create an issue through a configured external tracker connector", Method: "POST", Path: "/api/sync/create"},
+		{Name: "notification_deliveries_list", Description: "List ordinary project notification delivery summaries, newest first. Pass query.projectId and optional runId, botId, status, since (RFC3339 creation time), limit and offset. A send_unknown outcome requires verification before any resend. No message content or raw errors.", Method: "GET", Path: "/api/notification-deliveries/summary", ReadOnly: true},
 		{Name: "notification_bots_list", Description: "List configured project notification Bots and bound chat names/types. Requires projectId. Bot ID here is a platform reference; credentials are never returned.", Method: "GET", Path: "/api/notification-bots", ReadOnly: true},
 		{Name: "shared_schedule_tasks_list", Description: "List latest immutable shared AI task definitions", Method: "GET", Path: "/api/shared-schedule-tasks", ReadOnly: true},
 		{Name: "shared_schedule_versions_list", Description: "List published versions for a shared AI task", Method: "GET", Path: "/api/shared-schedule-tasks/{id}/versions", ReadOnly: true},
