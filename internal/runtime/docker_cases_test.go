@@ -339,13 +339,16 @@ func TestDockerSandboxUsesRelayNetworkOnlyWhenRequested(t *testing.T) {
 		privateHome        bool
 		conversation       bool
 		runnerLoginRelay   bool
+		networkDisabled    bool
 		invalidRelayConfig bool
 		wantNetwork        string
+		wantGateway        bool
 	}{
-		{name: "LOOP with private home", privateHome: true, wantNetwork: "sop-network"},
-		{name: "LOOP ignores invalid conversation settings", privateHome: true, invalidRelayConfig: true, wantNetwork: "sop-network"},
-		{name: "conversation", conversation: true, wantNetwork: "chat-network"},
-		{name: "Codex login relay", runnerLoginRelay: true, wantNetwork: "chat-network"},
+		{name: "LOOP with private home", privateHome: true, wantNetwork: "sop-network", wantGateway: true},
+		{name: "LOOP ignores invalid conversation settings", privateHome: true, invalidRelayConfig: true, wantNetwork: "sop-network", wantGateway: true},
+		{name: "network-disabled LOOP omits host gateway", privateHome: true, networkDisabled: true, wantNetwork: "none", wantGateway: false},
+		{name: "conversation", conversation: true, wantNetwork: "chat-network", wantGateway: true},
+		{name: "Codex login relay", runnerLoginRelay: true, wantNetwork: "chat-network", wantGateway: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			workspace := t.TempDir()
@@ -364,7 +367,7 @@ func TestDockerSandboxUsesRelayNetworkOnlyWhenRequested(t *testing.T) {
 				requirements.ConversationRoot = t.TempDir()
 			}
 			ctx := context.Background()
-			sandbox, err := createDocker(ctx, "network-policy", workspace, domain.SandboxProfile{Driver: "docker"}, requirements, domain.DockerfileDefinition{Content: "FROM scratch"})
+			sandbox, err := createDocker(ctx, "network-policy", workspace, domain.SandboxProfile{Driver: "docker", NetworkDisabled: tc.networkDisabled}, requirements, domain.DockerfileDefinition{Content: "FROM scratch"})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -381,8 +384,8 @@ func TestDockerSandboxUsesRelayNetworkOnlyWhenRequested(t *testing.T) {
 				t.Fatalf("docker create used the wrong network: %s", args)
 			}
 			usesGateway := strings.Contains(args, "\n--add-host\nhost.docker.internal:host-gateway\n")
-			if usesGateway != (tc.conversation || tc.runnerLoginRelay) {
-				t.Fatalf("docker create host gateway = %v for %s", usesGateway, tc.name)
+			if usesGateway != tc.wantGateway {
+				t.Fatalf("docker create host gateway = %v, want %v for %s", usesGateway, tc.wantGateway, tc.name)
 			}
 		})
 	}
