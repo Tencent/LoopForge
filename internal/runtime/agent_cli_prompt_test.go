@@ -79,6 +79,22 @@ func TestAgentCLIConversationLongPrompt(t *testing.T) {
 				if text.String() != prompt {
 					t.Fatalf("attachments contain %d bytes, want %d", text.Len(), len(prompt))
 				}
+			case AgentCLIAtomCode:
+				i := slices.Index(command.Argv, "--prompt-file")
+				if i < 0 || i+1 >= len(command.Argv) || !slices.Contains(command.Argv, "native-session") {
+					t.Fatalf("AtomCode must resume its session with a prompt file: %v", command.Argv)
+				}
+				rel, err := filepath.Rel(root, command.Argv[i+1])
+				if err != nil {
+					t.Fatal(err)
+				}
+				if allowed, rewrite := ConversationAsset(filepath.ToSlash(rel)); !allowed || !rewrite {
+					t.Fatalf("prompt file cannot be synchronized with path rewriting: %s", rel)
+				}
+				data, err := os.ReadFile(command.Argv[i+1])
+				if err != nil || string(data) != prompt {
+					t.Fatalf("AtomCode prompt file contains %d bytes, want %d: %v", len(data), len(prompt), err)
+				}
 			default:
 				if command.Stdin == nil {
 					t.Fatal("long prompt must use stdin")
@@ -122,7 +138,11 @@ func TestAgentCLIConversationShortPromptUsesArgv(t *testing.T) {
 			t.Fatal(err)
 		}
 		input.Close()
-		if !slices.Contains(command.Argv, prompt) || command.Stdin != nil || input.ACPPrompt != nil || len(input.paths) != 0 {
+		inline := prompt
+		if kind == AgentCLIAtomCode {
+			inline = "--prompt=" + prompt
+		}
+		if !slices.Contains(command.Argv, inline) || command.Stdin != nil || input.ACPPrompt != nil || len(input.paths) != 0 {
 			t.Errorf("%s: prompt at the threshold should remain on argv", kind)
 		}
 	}

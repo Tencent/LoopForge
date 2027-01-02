@@ -160,6 +160,11 @@ func bindCommand(ctx context.Context, sandbox Sandbox, workspace string, command
 				return CommandSpec{}, fmt.Errorf("需求责任人未配置 Claude Code API Key，请在个人配置中配置")
 			}
 		case BindAgentCLI:
+			if command.Provider == AgentCLIAtomCode {
+				if err := checkAtomCodeProjectHooks(workspace); err != nil {
+					return CommandSpec{}, err
+				}
+			}
 			var home AgentCLIHome
 			homeEnv := bound.environment["HOME"]
 			if command.PrivateHome {
@@ -286,6 +291,11 @@ func AgentCLIPrivateHomeKey(kind, agentID string) string {
 // the environment (HOME and TMPDIR included) to run it with. Agent CLIs always
 // run in that HOME, sandboxed or not, because their MCP configuration is there.
 func BindAgentCLICommand(sandbox Sandbox, workspace string, command CommandSpec, cred ProviderCredential, argv []string) ([]string, map[string]string, error) {
+	if command.Provider == AgentCLIAtomCode {
+		if err := checkAtomCodeProjectHooks(workspace); err != nil {
+			return nil, nil, err
+		}
+	}
 	name := PrivateHomeName(command)
 	_, homeEnv := privateHomePaths(sandbox, workspace, command)
 	// Every level is Lstat-checked: the workspace is writable from the sandbox,

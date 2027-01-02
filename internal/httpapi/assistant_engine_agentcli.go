@@ -59,8 +59,12 @@ func prepareAssistantAgentCLIInvocation(kind string, o assistantEngineInvocation
 			return assistantCLIInvocation{}, err
 		}
 	}
+	var extra []string
+	if kind == runtime.AgentCLIAtomCode && o.ReviewOnly {
+		extra = []string{"--ephemeral", "--no-tools"}
+	}
 	command, input, err := runtime.StageAgentCLIConversationCommand(o.Root, kind, runtime.AgentCLICommandOptions{
-		Binary: o.Bin, Model: o.Model, Effort: o.Effort, Resume: resume, Prompt: o.Prompt,
+		Binary: o.Bin, Model: o.Model, Effort: o.Effort, Resume: resume, Prompt: o.Prompt, Extra: extra,
 		SystemPrompt: o.SystemPrompt, SystemPromptFile: systemFile, Chat: true, Workspace: o.Workspace, AgentFile: agentFile,
 		RunnerLogin: o.RunnerLogin, ImagePaths: o.ImagePaths, ImageInput: o.ImageInput, CursorACP: cursorACP,
 	})

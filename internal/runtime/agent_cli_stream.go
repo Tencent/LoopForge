@@ -210,6 +210,8 @@ func newAgentCLITranslator(kind string, stream *ClaudeStream) func(string) []str
 		translate = (&piStream{}).translate
 	case AgentCLIDeepSeek:
 		translate = (&dshStream{}).translate
+	case AgentCLIAtomCode:
+		translate = (&atomCodeStream{}).translate
 	case AgentCLIZCode:
 		translate = (&zcodeStream{}).translate
 	default:

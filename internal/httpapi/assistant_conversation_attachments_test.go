@@ -126,7 +126,11 @@ func TestConversationImageRoutingAcrossEngines(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				if !slices.Contains(inv.command.Argv, prompt) || inv.command.Stdin != nil {
+				inline := prompt
+				if engine == runtime.AgentCLIAtomCode {
+					inline = "--prompt=" + prompt
+				}
+				if !slices.Contains(inv.command.Argv, inline) || inv.command.Stdin != nil {
 					t.Fatalf("headless invocation omitted the text prompt: %v", inv.command.Argv)
 				}
 				switch engine {

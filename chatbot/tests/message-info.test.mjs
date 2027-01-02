@@ -97,6 +97,7 @@ test("coding tool follows each reply's CLI, with a session fallback for legacy r
     ["pi", "Pi"],
     ["dsh", "DeepSeek Harness"],
     ["zcode", "ZCode"],
+    ["atomcode", "AtomCode"],
   ]) {
     assert.equal(row(messageInfo({ model: `${engine}:model` }, "codex"), "tool").value, expected);
   }

@@ -78,7 +78,10 @@ func resolveAssistantEngineBin(engine string) (string, error) {
 	} else if runtime.IsAgentCLI(engine) {
 		binary, override, managed = runtime.AgentCLIBinary(engine), "AGENTFLOW_"+strings.ToUpper(strings.ReplaceAll(engine, "-", "_"))+"_BIN", engine
 	}
-	if path := strings.TrimSpace(os.Getenv(override)); path != "" && fileExecutable(path) {
+	compatible := func(path string) bool {
+		return fileExecutable(path) && (engine != runtime.AgentCLIAtomCode || runtime.AtomCodeHeadlessAvailable(path))
+	}
+	if path := strings.TrimSpace(os.Getenv(override)); path != "" && compatible(path) {
 		return path, nil
 	}
 	if root := strings.TrimSpace(os.Getenv("AGENTFLOW_MANAGED_CLI_ROOT")); root != "" && managedcli.Supports(managed) {
@@ -88,7 +91,7 @@ func resolveAssistantEngineBin(engine string) (string, error) {
 			}
 		}
 	}
-	if path, err := exec.LookPath(binary); err == nil {
+	if path, err := exec.LookPath(binary); err == nil && compatible(path) {
 		return path, nil
 	}
 	home, _ := os.UserHomeDir()
@@ -100,7 +103,7 @@ func resolveAssistantEngineBin(engine string) (string, error) {
 		candidates = append(candidates, filepath.Join(dir, binary))
 	}
 	for _, candidate := range candidates {
-		if fileExecutable(candidate) {
+		if compatible(candidate) {
 			return candidate, nil
 		}
 	}

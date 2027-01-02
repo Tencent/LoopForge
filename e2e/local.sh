@@ -132,7 +132,7 @@ if executor == "codebuddy":
 elif executor in ("codex", "claude"):
     prefix = "codex" if executor == "codex" else "claude_code"
     fields = {prefix + "_api_key": key, prefix + "_base_url": base}
-elif executor in ("opencode", "cursor", "agy", "kimi", "pi", "dsh", "zcode"):
+elif executor in ("opencode", "cursor", "agy", "kimi", "pi", "dsh", "zcode", "atomcode"):
     fields = {"agent_cli_credentials": json.dumps({executor: {"apiKey": key, "baseUrl": base}})}
 else:
     raise SystemExit("Unsupported model executor")

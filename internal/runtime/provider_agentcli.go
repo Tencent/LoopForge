@@ -44,7 +44,7 @@ func (p agentCLIProvider) Materialize(ctx *providerMaterializeContext) error {
 // agentCLINativeSystemPrompt marks CLIs that load the system prompt file
 // themselves; the others receive it ahead of the task.
 func agentCLINativeSystemPrompt(kind string) bool {
-	return kind == AgentCLIOpenCode || kind == AgentCLIPi
+	return kind == AgentCLIOpenCode || kind == AgentCLIPi || kind == AgentCLIAtomCode
 }
 
 // AgentCLITaskPrompt prefixes the system prompt for CLIs without a system
@@ -312,6 +312,24 @@ func agentCLICommand(kind string, o AgentCLICommandOptions, input *AgentCLIConve
 			argv = append(argv, "--session-id", resume)
 		}
 		argv = append(append(argv, extra...), promptArgs...)
+	case AgentCLIAtomCode:
+		argv = []string{binary, "--dev", "--no-telemetry", "--no-review", "--output-format", "jsonl"}
+		if !o.Chat {
+			argv = append(argv, "--dangerously-skip-permissions")
+		} else if o.Workspace {
+			// Older binaries must reject workspace startup rather than ignore
+			// the required approval policy in hooks.json.
+			argv = append(argv, "--require-approval-hook")
+		}
+		if resume != "" {
+			argv = append(argv, "--resume", resume)
+		}
+		if o.SystemPromptFile != "" {
+			argv = append(argv, "--append-system-prompt-file", o.SystemPromptFile)
+		} else if o.SystemPrompt != "" {
+			argv = append(argv, "--append-system-prompt", o.SystemPrompt)
+		}
+		argv = append(append(argv, extra...), promptArgs...)
 	case AgentCLIZCode:
 		disallowed := zcodeSOPDisallowedTools
 		if readOnly {
@@ -367,6 +385,13 @@ func agentCLIPromptInput(kind, prompt string, input *AgentCLIConversationInput, 
 				input.promptFile = input.paths[0]
 				return []string{"-p", "The <user_request> block contains the original user request. Respond to it."}, nil, nil
 			}
+		case AgentCLIAtomCode:
+			if input != nil {
+				if err := input.stageText(prompt, len(prompt)); err != nil {
+					return nil, nil, err
+				}
+				return []string{"--prompt-file", input.paths[0]}, nil, nil
+			}
 		}
 	}
 	switch kind {
@@ -374,6 +399,9 @@ func agentCLIPromptInput(kind, prompt string, input *AgentCLIConversationInput, 
 		return []string{"-p", prompt}, nil, nil
 	case AgentCLIZCode:
 		return []string{"--prompt", prompt}, nil, nil
+	case AgentCLIAtomCode:
+		// Equals keeps a leading hyphen from being parsed as a flag.
+		return []string{"--prompt=" + prompt}, nil, nil
 	default:
 		return []string{prompt}, nil, nil
 	}

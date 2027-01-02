@@ -499,12 +499,19 @@ func (s *dockerSandbox) prepareSOPCLI(ctx context.Context, command CommandSpec) 
 		args = append(args, "-e", "PATH="+path)
 	}
 	args = append(append(args, s.toolchainExecEnv()...), s.name)
-	args = append(args, dockerWorkspaceExecArgv([]string{"sh", "-c", dockerCLIProbe, "loopforge-cli-probe", spec.Binary})...)
+	args = append(args, dockerWorkspaceExecArgv([]string{"sh", "-c", dockerCLIProbeFor(command.Provider, false), "loopforge-cli-probe", spec.Binary})...)
 	output, err := exec.CommandContext(ctx, "docker", args...).CombinedOutput()
 	if err := ctx.Err(); err != nil {
 		return command, "", err
 	}
 	if err == nil {
+		if command.Provider == AgentCLIAtomCode {
+			binary, pathErr := dockerCLIExecutablePath(output, spec.Binary)
+			if pathErr != nil {
+				return command, "", pathErr
+			}
+			command.Argv = append([]string{binary}, command.Argv[1:]...)
+		}
 		return command, "", nil
 	}
 	if !isDockerCLIMissing(err) {
@@ -517,9 +524,12 @@ func (s *dockerSandbox) prepareSOPCLI(ctx context.Context, command CommandSpec) 
 		return command, "", err
 	}
 	if cliPath != "" || (hostErr != nil && !errors.Is(hostErr, errOpenCodeHostTools)) {
+		if hostErr == nil && command.Provider == AgentCLIAtomCode {
+			command.Argv = append([]string{filepath.Join(cliPath, spec.Binary)}, command.Argv[1:]...)
+		}
 		return command, cliPath, hostErr
 	}
-	binary, err := s.ensureDockerCLI(ctx, command.Provider, "/workspace")
+	binary, err := s.ensureDockerCLI(ctx, command.Provider, "/workspace", false)
 	if err := ctx.Err(); err != nil {
 		return command, "", err
 	}

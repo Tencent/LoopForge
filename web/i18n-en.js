@@ -52,6 +52,7 @@ Object.assign(window.LF_I18N_EN,{
 "AI 对话的 Kimi Code 模型与以 Kimi Code 运行的 LOOP 节点":"Kimi Code models in AI chat, and LOOP steps that run on Kimi Code",
 "AI 对话的 Pi 模型与以 Pi 运行的 LOOP 节点":"Pi models in AI chat, and LOOP steps that run on Pi",
 "AI 对话的 DeepSeek Harness 模型与以 DeepSeek Harness 运行的 LOOP 节点":"DeepSeek Harness models in AI chat, and LOOP steps that run on DeepSeek Harness",
+"AI 对话的 AtomCode 模型与以 AtomCode 运行的 LOOP 节点":"AtomCode models in AI chat, and LOOP steps that run on AtomCode",
 "AI 对话的 ZCode 模型与以 ZCode 运行的 LOOP 节点":"ZCode models in AI chat, and LOOP steps that run on ZCode"
 });
 Object.assign(window.LF_I18N_EN,{
@@ -1074,6 +1075,8 @@ Object.assign(window.LF_I18N_EN,{
   "目录为空时，AI 对话列出 DeepSeek Harness 支持的模型。获取可用模型可以改成自己的目录，也可以手动添加。": "When the catalog is empty, AI chat lists the models DeepSeek Harness supports. Fetch available models to use your own catalog, or add models manually.",
   "AI 对话将不能再切换到 DeepSeek Harness，以 DeepSeek Harness 运行的 LOOP 节点将无法执行。": "AI chat can no longer switch to DeepSeek Harness, and LOOP nodes running on DeepSeek Harness cannot execute.",
   "AI 对话将不能再切换到 DeepSeek Harness，以 DeepSeek Harness 运行的 LOOP 节点将无法执行，Base URL、协议与模型目录一并清空。": "AI chat can no longer switch to DeepSeek Harness; LOOP nodes running on DeepSeek Harness cannot execute, and the Base URL, protocol and model catalog are cleared.",
+  "AI 对话将不能再切换到 AtomCode，以 AtomCode 运行的 LOOP 节点将无法执行。": "AI chat can no longer switch to AtomCode, and LOOP nodes running on AtomCode cannot execute.",
+  "AI 对话将不能再切换到 AtomCode，以 AtomCode 运行的 LOOP 节点将无法执行，Base URL、协议与模型目录一并清空。": "AI chat can no longer switch to AtomCode; LOOP nodes running on AtomCode cannot execute, and the Base URL, protocol and model catalog are cleared.",
   "使用 ZCode 自带的模型": "Use ZCode's built-in models",
   "目录为空时，AI 对话列出 ZCode 支持的模型。获取可用模型可以改成自己的目录，也可以手动添加。": "When the catalog is empty, AI chat lists the models ZCode supports. Fetch available models to use your own catalog, or add models manually.",
   "AI 对话将不能再切换到 ZCode，以 ZCode 运行的 LOOP 节点将无法执行。": "AI chat can no longer switch to ZCode, and LOOP nodes running on ZCode cannot execute.",
@@ -3130,6 +3133,7 @@ Object.assign(window.LF_I18N_EN, {
   "使用 Antigravity 与个人 API Key。": "Uses Antigravity with your personal API key.",
   "使用 Kimi Code 与个人 API Key。": "Uses Kimi Code with your personal API key.",
   "使用 Pi 与个人 API Key。": "Uses Pi with your personal API key.",
+  "使用 AtomCode 与个人模型服务。": "Uses AtomCode with your own model service.",
   "使用 DeepSeek Harness 与个人 API Key。": "Uses DeepSeek Harness with your personal API key.",
   "使用 ZCode 与个人 API Key。": "Uses ZCode with your personal API key.",
   "使用执行机器上的本机登录态。": "Uses the local sign-in on the runner.",
@@ -4991,6 +4995,7 @@ Object.assign(window.LF_I18N_EXACT_EN, {
   "默认连接 Gemini 官方服务；选择 OpenAI 兼容网关时需要填写 Base URL。": "Connects to the official Gemini service by default. An OpenAI-compatible gateway requires a base URL.",
   "未填写 Base URL 时连接 Kimi Code 官方服务。": "Connects to the official Kimi Code service when no base URL is set.",
   "Pi 没有自己的模型服务，需要填写 Base URL。": "Pi does not provide its own model service. Enter a base URL.",
+  "填写模型服务的 Base URL，并在模型目录中选择或添加模型。": "Enter the base URL of your model service, then select or add models in the model catalog.",
   "未填写 Base URL 时连接 DeepSeek 官方服务。": "Connects to the official DeepSeek service when no base URL is set.",
   "未填写 Base URL 时连接智谱 BigModel 的 Anthropic 兼容服务（Messages）。": "Connects to Zhipu BigModel's Anthropic-compatible Messages service when no base URL is set.",
   "，Base URL、协议与模型目录一并清空": ". The base URL, protocol, and model catalog are cleared as well",
@@ -5567,6 +5572,7 @@ window.LF_I18N_PRODUCT_ONLY = {
   "OpenCode 没有自己的模型服务，需要填写 Base URL。": true,
   "PR 评审 · 自动预审": true,
   "Pi 没有自己的模型服务，需要填写 Base URL。": true,
+  "填写模型服务的 Base URL，并在模型目录中选择或添加模型。": true,
   "SOP 建议超时未确认，这件事由你直接完成。": true,
   "SSH 密钥只用于 Git 克隆和推送，不能用于创建 PR/MR；创建 PR/MR 需要访问令牌。": true,
   "TAPD 集成": true,
