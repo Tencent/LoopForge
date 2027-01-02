@@ -138,6 +138,36 @@ The target creates its own credentials and database. To upgrade, repeat the expo
 
 For a private registry, mirror the matching platform, MySQL and browser images and set their tagged references in `.env` using `LOOPFORGE_IMAGE`, `LOOPFORGE_MYSQL_IMAGE`, and `AGENTFLOW_BROWSER_IMAGE`. Older platform releases without a published browser image need a separately built sidecar, or `AGENTFLOW_BROWSER=off`. Prepare images and packages for optional CLIs, custom Dockerfiles and stdio MCPs in advance. In private deployments, use models, repositories and MCP services that the selected execution machine can reach.
 
+### Share Docker downloads across runs on one Runner
+
+This option is off by default. Enable it only for projects where **all** jobs and people with sandbox access trust each other. Any writer can read or replace cached packages used by a later job. Keep untrusted pull requests on a separate Runner without this option.
+
+1. On the Runner machine, create a dedicated directory owned by the Runner user with mode `0700`, outside all workspace roots. The local Docker daemon must be able to bind it.
+2. Set these variables in the Runner service environment and restart the Runner. Use project IDs, separated by commas.
+
+   ```sh
+   AGENTFLOW_RUNNER_PROJECT_CACHE_ROOT=/var/lib/loopforge/downloads
+   AGENTFLOW_RUNNER_CACHE_PROJECTS=project-a,project-b
+   ```
+
+3. Enable **保留依赖下载缓存** in the Docker sandbox. Use the shared workspace layout and upgrade both the control plane and Runner. Previously queued tasks without a project scope continue without this mount.
+
+Each server, Runner identity, executing project, image ID and sandbox profile gets a separate directory. A shared sandbox definition does not share data between projects. The Runner exposes only that directory at `/loopforge-dependency-cache`. The cache is optional. Remote Docker daemons, incompatible users, privileged, read-only or network-disabled profiles and storage limits disable it. A missing or unwritable mount leaves the package manager settings alone.
+
+The Runner sets download paths for npm, pnpm (including registry metadata), Yarn, pip and Go modules. Existing environment overrides take precedence. For Maven, select only its local repository and keep credentials and settings private to the job.
+
+```sh
+if [ -n "${LOOPFORGE_DEPENDENCY_CACHE:-}" ]; then
+  mvn -Dmaven.repo.local="$LOOPFORGE_DEPENDENCY_CACHE/maven" package
+else
+  mvn package
+fi
+```
+
+For Gradle, keep the user home, init scripts and credentials private. Configure a dedicated dependency directory only if the build supports safe sharing. A cache hit still requires installation or a build. For concurrent writers use package-manager locking suitable for separate containers or serialize the jobs.
+
+Run cleanup leaves these downloads in place. Manage disk usage separately. To clear them, drain the Runner, stop it and verify that no containers still mount the directory before removing its cache entries. Unset both variables and restart to disable sharing.
+
 ### Runner checkpoint storage
 
 Upgrade all API and worker instances before rolling out Runner builds that support local checkpoints (0.13.9 or later). A run pinned to a compatible Runner stores its compressed workspace in `.loopforge-checkpoints` under the Runner's original workspace root. By default this is `~/.agentflow-runner/workspace/.loopforge-checkpoints`. Changing the workspace location for new runs leaves this location unchanged. Keep it on a persistent, private filesystem that supports file locks and hard links.

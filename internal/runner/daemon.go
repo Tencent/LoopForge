@@ -80,6 +80,9 @@ type Config struct {
 	Name           string
 	Labels         []string
 	MaxConcurrency int // fallback when the server supplies no personal run limit
+	// Only trusted projects explicitly allowed by the machine owner may share downloads.
+	ProjectCacheRoot string
+	CacheProjects    []string
 	// DefaultWorkspaceRoot is where per-task workspaces are created when a
 	// task does not carry its own absolute workspace path.
 	DefaultWorkspaceRoot string
@@ -151,6 +154,22 @@ func New(cfg Config) (*Daemon, error) {
 	roots, err := loadWorkspaceRoots(cfg.DefaultWorkspaceRoot, cfg.StatePath)
 	if err != nil {
 		return nil, fmt.Errorf("load workspace roots: %w", err)
+	}
+	if cfg.ProjectCacheRoot != "" {
+		if len(cfg.CacheProjects) == 0 || !filepath.IsAbs(cfg.ProjectCacheRoot) || strings.ContainsAny(cfg.ProjectCacheRoot, ",\r\n") {
+			return nil, errors.New("project cache needs an absolute directory and allowed project IDs")
+		}
+		root, err := canonicalWorkspaceRoot(filepath.Clean(cfg.ProjectCacheRoot))
+		if err != nil {
+			return nil, fmt.Errorf("project cache root: %w", err)
+		}
+		roots.cacheRoot = root
+		for base := range roots.knownRoots() {
+			if err := roots.checkCacheLocation(base); err != nil {
+				return nil, err
+			}
+		}
+		cfg.ProjectCacheRoot = root
 	}
 	cfg.DefaultWorkspaceRoot = roots.legacy
 	if err := runtime.SetRepositoryCacheRoot(cfg.DefaultWorkspaceRoot); err != nil {

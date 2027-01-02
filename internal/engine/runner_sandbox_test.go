@@ -390,3 +390,32 @@ func TestRetryFailsBeforeMutationWhenFrozenRunnerIsOffline(t *testing.T) {
 		t.Fatalf("failed reconnect mutated run: %+v", current)
 	}
 }
+
+func TestRunnerCacheScopeUsesExecutingProject(t *testing.T) {
+	s, err := repo.OpenTest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	e := New(s, runtime.NewManager(t.TempDir()))
+	frozen := &domain.RunnerSandboxSpec{
+		Profile:        domain.SandboxProfile{ID: "shared", ProjectID: "asset-owner", Driver: "docker", DependencyCache: true, DockerfileID: "image"},
+		Dockerfile:     &domain.DockerfileDefinition{ID: "image", Content: "FROM alpine:3.20\n"},
+		CacheProjectID: "stale",
+	}
+	run := domain.Run{ExecutionContext: domain.TelemetryContext{ProjectID: "consumer"}, WorkflowSnapshot: domain.WorkflowDefinition{SandboxProfileID: "shared", SandboxSnapshot: frozen}}
+	for _, enabled := range []bool{true, false} {
+		frozen.Profile.DependencyCache = enabled
+		spec, err := e.runnerSandboxSpec(run)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := ""
+		if enabled {
+			want = "consumer"
+		}
+		if spec.CacheProjectID != want || frozen.CacheProjectID != "stale" {
+			t.Fatalf("enabled=%v: scope %q, frozen %q", enabled, spec.CacheProjectID, frozen.CacheProjectID)
+		}
+	}
+}

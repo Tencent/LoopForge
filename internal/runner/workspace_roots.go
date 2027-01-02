@@ -18,11 +18,12 @@ import (
 // Roots and bindings live next to the Runner's identity, outside the checkouts
 // that can be reclaimed. An empty binding names the installation's legacy root.
 type workspaceRoots struct {
-	mu       sync.RWMutex
-	dir      string
-	legacy   string
-	current  string
-	bindings map[string]string
+	mu        sync.RWMutex
+	dir       string
+	legacy    string
+	current   string
+	cacheRoot string
+	bindings  map[string]string
 }
 
 type savedWorkspaceRoots struct {
@@ -184,7 +185,34 @@ func (r *workspaceRoots) setDefault(ctx context.Context, path string) (string, e
 	return path, nil
 }
 
+func (r *workspaceRoots) knownRoots() map[string]struct{} {
+	known := map[string]struct{}{r.legacy: {}, r.current: {}}
+	for _, root := range r.bindings {
+		if root != "" {
+			known[root] = struct{}{}
+		}
+	}
+	return known
+}
+
+func (r *workspaceRoots) checkCacheLocation(workspace string) error {
+	if r.cacheRoot == "" {
+		return nil
+	}
+	base, err := canonicalWorkspaceRoot(workspace)
+	if err != nil {
+		return err
+	}
+	if workspacePathWithin(base, r.cacheRoot) || workspacePathWithin(r.cacheRoot, base) {
+		return errors.New("project cache and Runner workspace roots must be separate")
+	}
+	return nil
+}
+
 func (r *workspaceRoots) validateRootLocation(path string) error {
+	if err := r.checkCacheLocation(path); err != nil {
+		return err
+	}
 	stateDir, err := canonicalWorkspaceRoot(r.dir)
 	if err != nil {
 		return err
@@ -195,13 +223,7 @@ func (r *workspaceRoots) validateRootLocation(path string) error {
 			return errors.New("工作区根目录的子目录覆盖了 Runner 状态目录")
 		}
 	}
-	known := map[string]struct{}{r.legacy: {}, r.current: {}}
-	for _, root := range r.bindings {
-		if root != "" {
-			known[root] = struct{}{}
-		}
-	}
-	for root := range known {
+	for root := range r.knownRoots() {
 		other, err := canonicalWorkspaceRoot(root)
 		if err != nil {
 			return err
