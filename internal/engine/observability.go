@@ -113,6 +113,16 @@ func applyUsage(run *domain.Run, nr *domain.NodeRun, sessionID string, snap doma
 		nr.UsageSessionID = sessionID
 		nr.UsageCursor = domain.TokenUsage{}
 	}
+	// Token snapshots are cumulative within one session. A late or partial
+	// update must not lower the cursor and charge the same tokens again when
+	// the next complete snapshot arrives. Costs may be revised downward and
+	// retain their existing signed-delta behavior.
+	snap.InputTokens = max(snap.InputTokens, nr.UsageCursor.InputTokens)
+	snap.OutputTokens = max(snap.OutputTokens, nr.UsageCursor.OutputTokens)
+	snap.TotalTokens = max(snap.TotalTokens, nr.UsageCursor.TotalTokens)
+	snap.CacheReadTokens = max(snap.CacheReadTokens, nr.UsageCursor.CacheReadTokens)
+	snap.CacheWriteTokens = max(snap.CacheWriteTokens, nr.UsageCursor.CacheWriteTokens)
+	snap.ReasoningTokens = max(snap.ReasoningTokens, nr.UsageCursor.ReasoningTokens)
 	delta := subUsage(snap, nr.UsageCursor)
 	// Pi totals include cache reads and writes outside input. Preserve those
 	// deltas even when the next node uses a cache-inclusive provider.
