@@ -79,6 +79,23 @@ class InstallerTests(unittest.TestCase):
             self.assertEqual("user content\n", user_file.read_text(encoding="utf-8"))
             self.assertFalse((project / ".devflow/install-state.json").exists())
 
+    def test_untracked_conflict_error_says_what_to_do_next(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            project = self.project(temporary)
+            user_file = project / ".claude/agents/devflow-stage-executor.md"
+            user_file.parent.mkdir(parents=True)
+            user_file.write_text("user content\n", encoding="utf-8")
+            with self.assertRaises(DevFlowError) as raised:
+                apply_install(project, "claude", "portable")
+            message = str(raised.exception)
+            # The user has to recognise their own file, understand that nothing
+            # was written, and have a next step that is not guessing.
+            self.assertIn(".claude/agents/devflow-stage-executor.md", message)
+            self.assertIn("未修改任何内容", message)
+            self.assertIn("不会覆盖", message)
+            self.assertIn("loopforge plan", message)
+            self.assertIn("--force", message)
+
     def test_force_replaces_conflicting_skill_symlink_without_touching_target(self):
         with tempfile.TemporaryDirectory() as temporary:
             project = self.project(temporary)

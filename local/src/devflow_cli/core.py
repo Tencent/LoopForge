@@ -326,7 +326,13 @@ def apply_install(
     conflicts = sorted(set(conflicts))
     if conflicts and not force:
         preview = ", ".join(conflicts[:8])
-        raise DevFlowError(f"检测到用户文件冲突，未修改任何内容: {preview}")
+        if len(conflicts) > 8:
+            preview = f"{preview}（共 {len(conflicts)} 个）"
+        raise DevFlowError(
+            f"检测到用户文件冲突，未修改任何内容: {preview}。"
+            "这些文件已存在，内容与本次安装计划不同，安装器不会覆盖它们；"
+            "用 `loopforge plan` 预览将写入的文件，确认要覆盖时加 `--force`。"
+        )
     installed = unchanged = 0
     records = []
     for relative, old in old_files.items():
