@@ -1,7 +1,9 @@
 package runtime
 
 import (
+	"bytes"
 	"context"
+	"log"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -12,6 +14,59 @@ import (
 	"agentflow/internal/domain"
 	"agentflow/internal/gitwork"
 )
+
+func TestRunGitBindingSkipDiagnostics(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		credentials map[string]domain.GitHTTPExecutionCredential
+		reason      string
+	}{
+		{"empty snapshot", nil, "empty_snapshot"},
+		{"empty token", map[string]domain.GitHTTPExecutionCredential{"private.example.org": {}}, "no_usable_tokens"},
+		{"invalid host", map[string]domain.GitHTTPExecutionCredential{"private.example.org/path": {Token: "private-value"}}, "no_valid_hosts"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var logs bytes.Buffer
+			defer log.SetOutput(log.Writer())
+			log.SetOutput(&logs)
+			env, closeGit, err := RunGitEnvironment(t.Context(), nil, t.TempDir(), RunCredentials{GitHTTPCredentials: tc.credentials})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer closeGit()
+			if env[SessionGatewayEnv] != "" || env[GitHostsEnv] != "" || env["GIT_TERMINAL_PROMPT"] != "0" ||
+				env["GIT_CONFIG_COUNT"] != "1" || env["GIT_CONFIG_KEY_0"] != "credential.helper" || env["GIT_CONFIG_VALUE_0"] != "" {
+				t.Error("skipped binding should keep Git non-interactive with no credential helper")
+			}
+			got := logs.String()
+			if strings.Count(got, "Git HTTP credential binding skipped") != 1 || !strings.Contains(got, "reason="+tc.reason) ||
+				strings.Contains(got, "private") || strings.Contains(got, "/internal/agent-tools/") {
+				t.Errorf("expected one redacted skip diagnostic for %s, got %q", tc.reason, got)
+			}
+		})
+	}
+}
+
+func TestWorkspaceGitBindingSkipDiagnostics(t *testing.T) {
+	var logs bytes.Buffer
+	defer log.SetOutput(log.Writer())
+	log.SetOutput(&logs)
+	sb := &localSandbox{id: "run-123", workspace: t.TempDir()}
+	cmd := CommandSpec{CredentialBindings: []CredentialBinding{BindGitWorkspace}}
+	if _, err := bindCommand(t.Context(), sb, sb.workspace, cmd, RunCredentials{}); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(logs.String(), "Git HTTP credential binding skipped") {
+		t.Errorf("ordinary workspace without Git access logged %q", logs.String())
+	}
+	creds := RunCredentials{GitHTTPHosts: map[string]string{"private.example.org": "other"}}
+	if _, err := bindCommand(t.Context(), sb, sb.workspace, cmd, creds); err != nil {
+		t.Fatal(err)
+	}
+	if got := logs.String(); !strings.Contains(got, "reason=missing_gateway") || !strings.Contains(got, "run-123") || strings.Contains(got, "private.example.org") {
+		t.Errorf("expected a sandbox-scoped diagnostic without the host, got %q", got)
+	}
+}
 
 func TestSOPGitCredentialsUseAnEphemeralHostScopedRelay(t *testing.T) {
 	for _, key := range []string{"GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "GITLAB_TOKEN", "GLAB_TOKEN", "CNB_TOKEN"} {

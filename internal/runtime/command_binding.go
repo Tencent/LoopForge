@@ -5,6 +5,7 @@ import (
 	"agentflow/internal/observability"
 	"context"
 	"fmt"
+	"log"
 	"os"
 	"path/filepath"
 	"sort"
@@ -121,7 +122,7 @@ func bindCommand(ctx context.Context, sandbox Sandbox, workspace string, command
 			}
 			bound.Argv = argv
 		case BindGit, BindGitWorkspace:
-			if err := bindWorkspaceGitEnvironment(ctx, sandbox, workspace, bound.environment, credentials); err != nil {
+			if err := bindWorkspaceGitEnvironment(ctx, sandbox, workspace, bound.environment, credentials, binding); err != nil {
 				return CommandSpec{}, err
 			}
 			// A direct native command can resolve its executable before the
@@ -329,7 +330,7 @@ func privateHomePaths(sandbox Sandbox, workspace string, command CommandSpec) (h
 
 // bindWorkspaceGitEnvironment installs the standard host-scoped helper.
 // It requests credentials through a live relay rather than writing tokens.
-func bindWorkspaceGitEnvironment(ctx context.Context, sandbox Sandbox, workspace string, environment map[string]string, credentials RunCredentials) error {
+func bindWorkspaceGitEnvironment(ctx context.Context, sandbox Sandbox, workspace string, environment map[string]string, credentials RunCredentials, binding CredentialBinding) error {
 	environment["GIT_TERMINAL_PROMPT"] = "0"
 	runtimeHost, err := EnsureControlDirectory(workspace, "runtime")
 	if err != nil {
@@ -370,6 +371,7 @@ func bindWorkspaceGitEnvironment(ctx context.Context, sandbox Sandbox, workspace
 	environment["GIT_CONFIG_VALUE_0"] = ""
 	environment[workspaceGitBinsEnv] = ""
 	if gateway == "" || hosts == "" {
+		logSkippedGitBinding(sandbox, binding, credentials, gateway != "", hosts != "")
 		delete(environment, SessionGatewayEnv)
 		environment[GitHostsEnv] = ""
 		return nil
@@ -409,6 +411,29 @@ func bindWorkspaceGitEnvironment(ctx context.Context, sandbox Sandbox, workspace
 		environment["PATH"] = bins + string(os.PathListSeparator) + base
 	}
 	return nil
+}
+
+// Only log the reason and sandbox ID. The gateway URL contains a relay token.
+func logSkippedGitBinding(sandbox Sandbox, binding CredentialBinding, credentials RunCredentials, hasGateway, hasHosts bool) {
+	var reason string
+	switch {
+	case hasHosts:
+		reason = "missing_gateway"
+	case hasGateway || len(credentials.GitHTTPHosts) > 0:
+		reason = "no_valid_hosts"
+	case binding == BindGitWorkspace:
+		// Conversations without authorized hosts don't request a relay.
+		return
+	case len(credentials.GitHTTPCredentials) > 0:
+		reason = "no_usable_tokens"
+	default:
+		reason = "empty_snapshot"
+	}
+	id := ""
+	if sandbox != nil {
+		id = sandbox.ID()
+	}
+	log.Printf("Git HTTP credential binding skipped: reason=%s sandbox=%q", reason, id)
 }
 
 // workspaceGitHosts renders host→platform as the sorted "host=platform" list
