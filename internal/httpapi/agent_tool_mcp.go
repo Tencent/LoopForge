@@ -513,7 +513,9 @@ func (h *agentToolGateway) dispatch(ctx context.Context, session *AgentToolSessi
 		}
 		return assistantPlatformResultForModel(tool.UpstreamName, redactAgentToolResult(text, session.User)), nil
 	}
-	call := assistantMCPCall{Server: tool.ServerID, Tool: tool.UpstreamName, Arguments: stringifyTAPDIDs(args)}
+	// TAPD-specific ID normalization happens in wrapClarifyTAPDCall below.
+	// Other MCP servers must receive the JSON types supplied by the caller.
+	call := assistantMCPCall{Server: tool.ServerID, Tool: tool.UpstreamName, Arguments: args}
 	if call.Server == "" {
 		call.Server = h.serverIDForKind(session, tool.Kind)
 	}
