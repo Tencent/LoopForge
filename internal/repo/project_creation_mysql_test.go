@@ -206,3 +206,48 @@ func TestMySQLConcurrentProjectMemberSaves(t *testing.T) {
 		}
 	}
 }
+
+func TestMySQLConcurrentFirstMemberApprovals(t *testing.T) {
+	st := projectCreationTestStore(t, "REPEATABLE-READ")
+	if err := st.DB.AutoMigrate(&issueRow{}, &projectJoinRequestRow{}); err != nil {
+		t.Fatal(err)
+	}
+	prefix := fmt.Sprintf("join-%d-", time.Now().UnixNano())
+	ids := []string{prefix + "a", prefix + "b"}
+	t.Cleanup(func() {
+		st.DB.Where("project_id IN ?", ids).Delete(&projectJoinRequestRow{})
+		st.DB.Where("project_id IN ?", ids).Delete(&projectMemberRow{})
+		st.DB.Where("id IN ?", ids).Delete(&projectRow{})
+	})
+	var reqs []domain.ProjectJoinRequest
+	for i, id := range ids {
+		if err := st.CreateProject(domain.Project{ID: id, Name: id, OwnerID: int64(i + 1)}); err != nil {
+			t.Fatal(err)
+		}
+		req, err := st.CreateProjectJoinRequest(id, int64(i+21), "member", "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		reqs = append(reqs, req)
+	}
+	synchronizeCreateReads(t, st, "project_members", ids)
+	results := make(chan error, len(reqs))
+	for i, req := range reqs {
+		go func() {
+			_, err := st.ReviewProjectJoinRequest(req.ID, int64(i+1), false, true, "member")
+			results <- err
+		}()
+	}
+	for range reqs {
+		if err := <-results; err != nil {
+			t.Error(err)
+		}
+	}
+	for _, req := range reqs {
+		saved, ok := st.ProjectJoinRequest(req.ID)
+		p, found := st.Project(req.ProjectID)
+		if !ok || !found || saved.Status != domain.JoinRequestApproved || domain.ProjectMemberRole(p, req.UserID) != "member" {
+			t.Error("approval and membership should both persist")
+		}
+	}
+}
