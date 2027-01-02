@@ -300,7 +300,7 @@ A clone that is stopped this way is not retried, since a retry would wait on the
 
 ### Managed Git pushes
 
-Set `AGENTFLOW_GIT_NETWORK_TIMEOUT` on the platform or Runner process to bound each managed push. The default is `2m`. A shorter caller deadline wins. Missing, invalid, zero and negative durations use the default. Work-branch and shared-branch pushes can make up to three attempts on temporary network failures. All attempts and their backoff share one deadline. The limit applies to platform-managed Git commands. Commands launched directly from an agent shell keep their own settings.
+Set `AGENTFLOW_GIT_NETWORK_TIMEOUT` on the platform or Runner process to bound each managed push. Use a duration such as `90s` or a positive whole number of seconds such as `90`. The default is `2m`. A shorter caller deadline wins. Missing, invalid, zero and negative durations use the default. Work-branch and shared-branch pushes can make up to three attempts on temporary network failures. All attempts and their backoff share one deadline. The limit applies to platform-managed Git commands. Commands launched directly from an agent shell keep their own settings.
 
 The checkout's Git metadata directory keeps `agentflow-push.json` for the latest push, with timing, classification, available exit information and up to 2 KiB of redacted output per attempt. The report is best effort and stays outside the working tree.
 

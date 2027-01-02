@@ -21,7 +21,12 @@ const networkTimeoutEnv = "AGENTFLOW_GIT_NETWORK_TIMEOUT"
 
 func pushTimeout() time.Duration {
 	const fallback = 2 * time.Minute
-	if d := procwatch.DurationEnv(networkTimeoutEnv, fallback); d > 0 {
+	// Accept bare seconds as well as Go durations, only for Git pushes.
+	raw := strings.TrimSpace(os.Getenv(networkTimeoutEnv))
+	if raw != "" && strings.Trim(raw, "0123456789") == "" {
+		raw += "s"
+	}
+	if d, err := time.ParseDuration(raw); err == nil && d > 0 {
 		return d
 	}
 	return fallback
@@ -115,6 +120,26 @@ type pushAttempt struct {
 var rejectedPush = regexp.MustCompile(`(?i)remote rejected|stale info|hook declined|permission denied|access denied|certificate (problem|verification failed)|repository not found`)
 var privateGitLine = regexp.MustCompile(`(?im)^.*(authorization|cookie|password|token|secret|private key|credential).*$`)
 
+func pushClassification(err error) string {
+	kind := transportFailure(err)
+	if (kind == "network" || kind == "other") && (IsNonFastForward(err) || rejectedPush.MatchString(err.Error())) {
+		return "rejected"
+	}
+	return kind
+}
+
+var pushTransportTimeout = regexp.MustCompile(`(?i)\b(operation too slow|low speed limit|TLS handshake timeout|connection timed out|operation timed out|context deadline exceeded|i/o timeout)\b`)
+
+// Refine the final message only. A transient transport timeout can still
+// be retried within the shared deadline, unlike a stopped command.
+func pushFailureLabel(err error) string {
+	kind := pushClassification(err)
+	if (kind == "network" || kind == "other") && pushTransportTimeout.MatchString(err.Error()) {
+		return "timeout"
+	}
+	return kind
+}
+
 func newPushAttempt(ctx context.Context, attempt int, started, deadline time.Time, out string, err error) pushAttempt {
 	out = redactContextGitSecrets(ctx, Redact(out, TokenFrom(ctx)))
 	out = privateGitLine.ReplaceAllString(out, "***")
@@ -123,13 +148,8 @@ func newPushAttempt(ctx context.Context, attempt int, started, deadline time.Tim
 		StartedAt:      started.UTC(),
 		ElapsedMS:      time.Since(started).Milliseconds(),
 		TimeoutMS:      max(0, deadline.Sub(started).Round(time.Millisecond).Milliseconds()),
-		Classification: transportFailure(err),
+		Classification: pushClassification(err),
 		OutputTail:     textclip.Suffix(out, 2048),
-	}
-	if entry.Classification == "network" || entry.Classification == "other" {
-		if IsNonFastForward(err) || rejectedPush.MatchString(err.Error()) {
-			entry.Classification = "rejected"
-		}
 	}
 	var exit *exec.ExitError
 	if errors.As(err, &exit) {

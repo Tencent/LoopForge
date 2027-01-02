@@ -149,3 +149,46 @@ func TestPushHonorsCallerAndStopsOnRejection(t *testing.T) {
 		t.Fatalf("watched push exceeded its budget: %v", err)
 	}
 }
+
+func TestPushTimeoutSeconds(t *testing.T) {
+	for raw, want := range map[string]time.Duration{
+		" 90 ": 90 * time.Second, "45s": 45 * time.Second, "250ms": 250 * time.Millisecond,
+		"9223372037": 2 * time.Minute, "1.5": 2 * time.Minute,
+	} {
+		t.Setenv(networkTimeoutEnv, raw)
+		if got := pushTimeout(); got != want {
+			t.Errorf("pushTimeout(%q) = %v, want %v", raw, got, want)
+		}
+	}
+}
+
+func TestPushFailureLabel(t *testing.T) {
+	for _, tc := range []struct {
+		err  error
+		want string
+	}{
+		{errors.New("TLS handshake timeout"), "timeout"},
+		{errors.New("Operation too slow. Less than 1 bytes/sec"), "timeout"},
+		{errors.New("context deadline exceeded"), "timeout"},
+		{errors.New("remote rejected: connection timed out"), "rejected"},
+		{errors.New("Authentication failed: TLS handshake timeout"), "auth"},
+		{context.Canceled, "canceled"},
+		{context.DeadlineExceeded, "timeout"},
+		{errors.New("Authentication failed: connection reset"), "auth"},
+		{errors.New("remote rejected: connection reset"), "rejected"},
+		{errors.New("non-fast-forward"), "rejected"},
+		{errors.New("Could not resolve host"), "network"},
+		{errors.New("unknown failure"), "other"},
+	} {
+		if got := pushFailureLabel(tc.err); got != tc.want {
+			t.Errorf("pushFailureLabel(%v) = %q, want %q", tc.err, got, tc.want)
+		}
+	}
+}
+
+func TestPushTimeoutLabelKeepsTransientRetry(t *testing.T) {
+	err := errors.New("TLS handshake timeout")
+	if pushClassification(err) != "network" || pushFailureLabel(err) != "timeout" {
+		t.Fatal("a transient timeout must retain network retry eligibility and a timeout label")
+	}
+}
