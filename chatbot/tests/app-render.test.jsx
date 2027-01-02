@@ -73,6 +73,21 @@ vi.mock("mermaid", () => ({
 import App from "../src/App.jsx";
 
 describe("App", () => {
+  test("IME Enter does not send the composer", async () => {
+    chat.send.mockClear();
+    render(<App />);
+    const composer = screen.getByRole("textbox", { name: "消息" });
+    fireEvent.change(composer, { target: { value: "未发送的草稿" } });
+    fireEvent.keyDown(composer, { key: "Enter", keyCode: 229 });
+    expect(chat.send).not.toHaveBeenCalled();
+    fireEvent.keyDown(composer, { key: "Enter" });
+    await waitFor(() =>
+      expect(chat.send).toHaveBeenCalledWith(
+        expect.objectContaining({ text: "未发送的草稿" }),
+      ),
+    );
+  });
+
   test("continues the conversation with its linked requirement unavailable", async () => {
     const original = { activeId: chat.activeId, session: chat.session, projectId: chat.projectId, issueId: chat.issueId, busy: chat.busy };
     const user = userEvent.setup();
