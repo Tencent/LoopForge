@@ -89,7 +89,7 @@ async function main() {
   view='runs';refresh.state.data.runs=[{status:'running'}];refresh.syncQueuedRunRefresh();assert.equal(timers.size,0);
 
   const calls=[],messages=[],run={id:'run/1',status:'waiting',pauseRequested:true,admissionState:'released',workspaceCleanedAt:'2026-11-25T00:00:00Z'};
-  const control={state:{selectedRun:run.id,activeRun:run,data:{runs:[run],issues:[]},issueDetailData:{run}},api:async(path,opts)=>{calls.push([path,opts?.method||'GET']);return{id:run.id,status:'queued',pauseRequested:false,admissionState:'queued'};},toast:m=>messages.push(m),readHumanContext:()=>'',refreshIssues:async()=>{},refreshRuns:async()=>{},startLiveRun:id=>calls.push(['stream',id]),stopLiveRun:()=>{},renderRunDetail:()=>{},renderRuns:()=>{},renderIssueDetailTab:()=>{}};
+  const control={state:{selectedRun:run.id,activeRun:run,data:{runs:[run],issues:[]},issueDetailData:{run}},api:async(path,opts)=>{calls.push([path,opts?.method||'GET']);if(opts?.withStatus)return{status:200,body:{ok:true}};return{id:run.id,status:'queued',pauseRequested:false,admissionState:'queued'};},toast:m=>messages.push(m),readHumanContext:()=>'',refreshIssues:async()=>{},refreshRuns:async()=>{},startLiveRun:id=>calls.push(['stream',id]),stopLiveRun:()=>{},renderRunDetail:()=>{},renderRuns:()=>{},renderIssueDetailTab:()=>{}};
   load(control, [
     'cachedRun', 'queuedRunActionBlocked', 'patchCachedRun', 'paintRunControl',
     'normalizeRunStatus', 'runStatus', 'runFailurePhase', 'runIsGroupMode',
@@ -98,7 +98,8 @@ async function main() {
   ]);
   control.$=()=>null;
   vm.runInContext('const runActivationRequests=new Map();',control);
-  load(control,['paintRunActivationProgress','requestRunActivation']);
+  control.AbortSignal=AbortSignal;
+  load(control,['paintRunActivationProgress','rerunRequestSignal','postRunActivation','requestRunActivation']);
   await control.resumePausedRun(run.id);
   assert.deepEqual(calls.slice(0,2),[['/api/runs/run%2F1/resume','POST'],['/api/runs/run%2F1','GET']]);
   assert.equal(control.state.activeRun.status,'queued');assert.equal(control.state.activeRun.pauseRequested,false);

@@ -299,6 +299,8 @@ function renderIssueDetailTab(){
   });
   host.querySelectorAll('[data-clarify-model]').forEach(picker=>bindClarifyModelPicker(picker,issue));
   bindWaitingActions(host);
+  // Polling and live updates replace the drawer buttons during a rerun.
+  state.nodeRerunDialogs?.forEach(id=>paintRunActivationProgress(id));
   if(state.issueDetailTab==='clarify'&&issueClarifying(issue.id))restoreIssueClarifyThinking(issue.id);
   if(clarifyDraft)restoreIssueClarifyDraft(host,clarifyDraft);
 }
