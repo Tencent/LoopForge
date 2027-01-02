@@ -448,12 +448,20 @@ func stageChanges(ctx context.Context, workspace string) error {
 	if err != nil {
 		return fmt.Errorf("list work branch tracked files: %w", err)
 	}
-	if len(tracked) == 0 {
-		return nil
+	if len(tracked) > 0 {
+		args := append([]string{"add", "-u", "--", "."}, ExcludePathspecs...)
+		if _, err := inspection.git(nil, args...); err != nil {
+			return fmt.Errorf("stage work branch changes: %w", err)
+		}
 	}
-	args := append([]string{"add", "-u", "--", "."}, ExcludePathspecs...)
-	if _, err := inspection.git(nil, args...); err != nil {
-		return fmt.Errorf("stage work branch changes: %w", err)
+	// Broad directory pathspecs also skip sources like coverage/main.go.
+	// Check remaining edits and intent-to-add entries against Excluded.
+	remaining, err := inspection.git(nil, "diff", "--name-only", "--no-renames", "-z")
+	if err != nil {
+		return fmt.Errorf("list remaining work branch changes: %w", err)
+	}
+	if err := inspection.stageIncluded(remaining, "-u"); err != nil {
+		return fmt.Errorf("stage remaining work branch changes: %w", err)
 	}
 	return nil
 }

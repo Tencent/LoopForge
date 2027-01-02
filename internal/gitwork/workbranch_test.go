@@ -296,3 +296,37 @@ func TestDefaultWorkBranchMayStillBeCreated(t *testing.T) {
 		t.Fatal("default push no longer creates generated work branches")
 	}
 }
+
+// Sources in directories named like test output are still sources. Leaving them
+// as intent-to-add entries would neither commit them nor let git merge run.
+func TestStageChangesKeepsTestDirectorySources(t *testing.T) {
+	_, checkout := workBranchFixture(t)
+	workBranchGit(t, checkout, "checkout", "-q", "-b", "other")
+	workBranchGit(t, checkout, "commit", "--allow-empty", "-qm", "other change")
+	workBranchGit(t, checkout, "checkout", "-q", "feature/existing")
+	for name, content := range map[string]string{
+		"README.md": "updated\n", "coverage/report.go": "package coverage\n",
+		"coverage/index.html": "report\n", "node_modules/dep.js": "dependency\n",
+	} {
+		path := filepath.Join(checkout, name)
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := StageChanges(checkout); err != nil {
+		t.Fatal(err)
+	}
+	if got := workBranchGit(t, checkout, "diff", "--cached", "--name-only"); got != "README.md\ncoverage/report.go" {
+		t.Errorf("staged = %q", got)
+	}
+	if got := workBranchGit(t, checkout, "diff", "--name-only"); got != "" {
+		t.Errorf("left unstaged in the index: %q", got)
+	}
+	workBranchGit(t, checkout, "commit", "-qm", "work")
+	if out, err := C(context.Background(), checkout, "merge", "--no-edit", "other"); err != nil {
+		t.Errorf("merge after staging: %v: %s", err, out)
+	}
+}

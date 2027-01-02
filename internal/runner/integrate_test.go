@@ -108,3 +108,48 @@ func TestIntegrateTaskRepositoriesReportsConflictAndKeepsMerge(t *testing.T) {
 		t.Fatalf("conflicted work branch was pushed: %s", out)
 	}
 }
+
+// Integration on the execution machine follows the same staging rules: sources
+// reach both remote branches, a local .env reaches none.
+func TestIntegrateTaskRepositoriesSkipsExcludedFiles(t *testing.T) {
+	const source = "package app\nfunc Scheduled() {}"
+	for _, mode := range []string{"pending-work", "pending-merge"} {
+		t.Run(mode, func(t *testing.T) {
+			remote := bareRemoteWithBaseline(t)
+			seedIntegrationBranch(t, remote, "integration", "app.go", "package app\n")
+			work := t.TempDir()
+			runGitT(t, work, "clone", "-q", "-b", "integration", remote, ".")
+			runGitT(t, work, "config", "user.name", "t")
+			runGitT(t, work, "config", "user.email", "t@t")
+			runGitT(t, work, "checkout", "-q", "-b", "scheduled-work")
+			if mode == "pending-merge" {
+				runGitT(t, work, "checkout", "-q", "-b", "other")
+				runGitT(t, work, "commit", "--allow-empty", "-qm", "other change")
+				runGitT(t, work, "checkout", "-q", "scheduled-work")
+				runGitT(t, work, "merge", "--no-ff", "--no-commit", "other")
+				runGitT(t, work, "rev-parse", "--verify", "MERGE_HEAD")
+			}
+			for name, content := range map[string]string{"app.go": source + "\n", ".env": "APP_MODE=demo\n"} {
+				if err := os.WriteFile(filepath.Join(work, name), []byte(content), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			inv := &domain.RunnerInvocation{Repositories: []domain.RunnerRepository{{RepositoryID: "repo", Name: "app", WorkBranch: "scheduled-work", IntegrateBranch: "integration", PushIntegrate: true}}}
+			results, err := integrateTaskRepositories(context.Background(), work, inv, "scheduled work")
+			if err != nil || len(results) != 1 || !results[0].PushedIntegrate || len(results[0].Conflicts) != 0 {
+				t.Fatalf("results=%+v err=%v", results, err)
+			}
+			for _, branch := range []string{"scheduled-work", "integration"} {
+				if got := runGitT(t, remote, "show", branch+":app.go"); got != source {
+					t.Errorf("%s: app.go = %q", branch, got)
+				}
+				if got := runGitT(t, remote, "ls-tree", "--name-only", branch, "--", ".env"); got != "" {
+					t.Errorf("%s: excluded file committed: %s", branch, got)
+				}
+			}
+			if got, err := os.ReadFile(filepath.Join(work, ".env")); err != nil || string(got) != "APP_MODE=demo\n" {
+				t.Errorf("local .env = %q, %v", got, err)
+			}
+		})
+	}
+}
