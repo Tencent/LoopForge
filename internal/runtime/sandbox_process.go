@@ -63,6 +63,12 @@ func controlledBaseEnvironment(base []string) []string {
 		"CODEBUDDY_INTERNET_ENVIRONMENT=",
 		"AGENTFLOW_GIT_TOKEN=",
 		"AGENTFLOW_PROJECT_CREDENTIAL_KEY=",
+		// Platform-owned secrets must never reach a model-driven conversation
+		// process, even when tool-layer denials are relaxed or extended.
+		"AGENTFLOW_MYSQL_DSN=",
+		"AGENTFLOW_SESSION_SECRET=",
+		"AGENTFLOW_CREDENTIAL_KEYS=",
+		"AGENTFLOW_IDENTITY_HEADER_SECRET=",
 		"GH_TOKEN=",
 		"GITHUB_TOKEN=",
 		"AGENTFLOW_MCP_CONFIG=",
