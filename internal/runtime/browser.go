@@ -245,6 +245,11 @@ func tailOutput(out []byte) string {
 }
 
 func (s *dockerSandbox) ensureBrowser(ctx context.Context, runID string, sink EventSink) (domain.MCPServerDefinition, error) {
+	// The browser shares the workspace network, but runs in a separate cgroup.
+	cpu, err := readDockerLimit("AGENTFLOW_DOCKER_BROWSER_CPU_MILLICORES", domain.DockerSandboxMinCPUMillicores, domain.DockerSandboxMaxCPUMillicores)
+	if err != nil {
+		return domain.MCPServerDefinition{}, err
+	}
 	if err := s.ensureStarted(ctx); err != nil {
 		return domain.MCPServerDefinition{}, err
 	}
@@ -264,14 +269,27 @@ func (s *dockerSandbox) ensureBrowser(ctx context.Context, runID string, sink Ev
 		return domain.MCPServerDefinition{}, err
 	}
 	name := dockerBrowserContainerName(s.name)
-	out, inspectErr := exec.CommandContext(ctx, "docker", "inspect", "-f", "{{.State.Running}}|{{.Config.Image}}|{{index .Config.Labels \""+browserRunLabel+"\"}}", name).Output()
-	if inspectErr != nil || strings.TrimSpace(string(out)) != "true|"+image+"|"+runID {
+	format := `{{.State.Running}}|{{.Config.Image}}|{{index .Config.Labels "` + browserRunLabel + `"}}|{{.Id}}|{{.HostConfig.NanoCpus}}`
+	out, inspectErr := exec.CommandContext(ctx, "docker", "inspect", "-f", format, name).Output()
+	parts := strings.Split(strings.TrimSpace(string(out)), "|")
+	if inspectErr == nil && len(parts) == 5 && parts[0] == "true" && parts[1] == image && parts[2] == runID {
+		// Update by ID so a replacement cannot inherit an in-flight change.
+		if cpu > 0 && parts[4] != strconv.FormatInt(cpu*1_000_000, 10) {
+			if out, err := exec.CommandContext(ctx, "docker", "update", "--cpus", dockerCPUValue(cpu), parts[3]).CombinedOutput(); err != nil {
+				return domain.MCPServerDefinition{}, fmt.Errorf("更新浏览器容器 CPU 限额失败: %w: %s", err, tailOutput(out))
+			}
+		}
+	} else {
 		_ = exec.CommandContext(ctx, "docker", "rm", "-f", name).Run()
-		args := []string{"run", "-d", "--name", name, "--init",
-			"--label", browserRunLabel + "=" + runID, "--label", browserOwnerLabel + "=" + s.name,
-			"--network", "container:" + s.name, "--cap-drop=ALL", "--security-opt", "no-new-privileges",
-			"--shm-size", "512m", "-v", s.workspace + ":/workspace", "-w", "/workspace",
-			"-e", "AGENTFLOW_BROWSER_OUTPUT=/workspace/.agentflow/browser", "-e", "AGENTFLOW_BROWSER_SCALE=" + BrowserDeviceScale(), image}
+		args := []string{"run", "-d", "--name", name, "--init"}
+		if cpu > 0 {
+			args = append(args, "--cpus", dockerCPUValue(cpu))
+		}
+		args = append(args,
+			"--label", browserRunLabel+"="+runID, "--label", browserOwnerLabel+"="+s.name,
+			"--network", "container:"+s.name, "--cap-drop=ALL", "--security-opt", "no-new-privileges",
+			"--shm-size", "512m", "-v", s.workspace+":/workspace", "-w", "/workspace",
+			"-e", "AGENTFLOW_BROWSER_OUTPUT=/workspace/.agentflow/browser", "-e", "AGENTFLOW_BROWSER_SCALE="+BrowserDeviceScale(), image)
 		if out, err := exec.CommandContext(ctx, "docker", args...).CombinedOutput(); err != nil {
 			return domain.MCPServerDefinition{}, fmt.Errorf("启动浏览器容器失败: %w: %s", err, tailOutput(out))
 		}

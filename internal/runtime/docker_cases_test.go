@@ -644,6 +644,11 @@ func cvRInstallFakeDocker(t *testing.T, workspace string) {
 set -eu
 workspace="${CVR_DOCKER_WORKSPACE}"
 if [ -n "${CVR_DOCKER_IMAGE_LOG:-}" ]; then printf '%s\n' "$*" >> "$CVR_DOCKER_IMAGE_LOG"; fi
+if [ "${1-}" = update ] && [ "${CVR_DOCKER_UPDATE_FAIL:-}" = 1 ]; then exit 1; fi
+if [ "${1-}" = inspect ] && [ "${4-}" = box-browser ] && [ -n "${CVR_DOCKER_BROWSER_INSPECT:-}" ]; then
+  printf '%s\n' "$CVR_DOCKER_BROWSER_INSPECT"
+  exit 0
+fi
 if [ "${1-}" = inspect ] && [ "${2-}" = -f ]; then
   printf '/agentflow-cvr\t%s\n' "$workspace"
   exit 0

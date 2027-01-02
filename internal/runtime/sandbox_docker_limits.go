@@ -54,10 +54,14 @@ func (l dockerSandboxLimits) labelValue(skipStorage bool) string {
 	return label
 }
 
+func dockerCPUValue(millicores int64) string {
+	return fmt.Sprintf("%d.%03d", millicores/1000, millicores%1000)
+}
+
 func (l dockerSandboxLimits) createArgs(skipStorage bool) []string {
 	var args []string
 	if l.cpuMillicores != 0 {
-		args = append(args, "--cpus", fmt.Sprintf("%d.%03d", l.cpuMillicores/1000, l.cpuMillicores%1000))
+		args = append(args, "--cpus", dockerCPUValue(l.cpuMillicores))
 	}
 	if l.memoryBytes != 0 {
 		args = append(args, "--memory", strconv.FormatInt(l.memoryBytes, 10))
@@ -173,7 +177,10 @@ func lowerDockerLimit(host, profile int64) int64 {
 }
 
 func readDockerSandboxLimit(key string, min, max int64) (int64, error) {
-	name := dockerSandboxLimitPrefix + key
+	return readDockerLimit(dockerSandboxLimitPrefix+key, min, max)
+}
+
+func readDockerLimit(name string, min, max int64) (int64, error) {
 	raw := strings.TrimSpace(os.Getenv(name))
 	if raw == "" {
 		return 0, nil
