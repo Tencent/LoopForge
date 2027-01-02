@@ -173,14 +173,11 @@ function obsFormatTrendValue(v,metric){
 function obsPeriodDelta(points,metric){
   const list=obsTrendWindow(points);
   if(list.length<2)return null;
-  let idx=list.length-1;
   const selected=obsPeriodKey();
-  if(selected){
-    const found=list.findIndex(p=>p.date===selected);
-    if(found>=0)idx=found;
-  }
+  const idx=selected?list.findIndex(p=>p.date===selected):list.length-1;
   if(idx<1)return null;
   const cur=list[idx],prev=list[idx-1];
+  if(prev.date!==obsStepPeriodKey(cur.date,obsApiGrain(),-1))return null;
   const current=obsTrendValue(cur,metric),previous=obsTrendValue(prev,metric);
   const delta=current-previous;
   const pct=previous?delta*100/previous:(current?100:0);

@@ -35,6 +35,18 @@ ctx.state.analytics={runTraces:[
   {origin:'external',status:'succeeded',tokens:100,durationMs:5000,costKnown:false,finishedAt:'2026-10-08T01:00:00Z'},
   {status:'succeeded',tokens:20,durationMs:1000,humanInterventions:1,finishedAt:'2026-10-08T01:00:00Z'},
 ]};
+const periods=[
+  {date:'2026-10-06',tokens:100},
+  {date:'2026-10-07',tokens:180},
+  {date:'2026-10-10',tokens:300},
+];
+ctx.state.obsPeriodKey='2026-10-07';
+assert.equal(ctx.obsPeriodDelta(periods,'tokens').delta,80,'adjacent samples are compared');
+ctx.state.obsPeriodKey='2026-10-08';
+assert.equal(ctx.obsPeriodDelta(periods,'tokens'),null,'an empty selected day does not borrow a different day');
+ctx.state.obsPeriodKey='2026-10-10';
+assert.equal(ctx.obsPeriodDelta(periods,'tokens'),null,'an older sample is not the previous calendar day');
+ctx.state.obsPeriodKey='2026-10-08';
 const scoped=ctx.obsScopedView();
 assert.equal(scoped.total,2);assert.equal(scoped.tokens,120);assert.equal(scoped.succeeded,2);
 assert.equal(scoped.demo.coveredRuns,1);assert.equal(scoped.demo.coveredSucceededRuns,1);
