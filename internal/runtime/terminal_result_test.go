@@ -50,6 +50,16 @@ func TestIsMaxTurnsBudget(t *testing.T) {
 	}
 }
 
+func TestExecutorReportedErrorSurfacesRawDetail(t *testing.T) {
+	err := executorReportedError("", "{\"type\":\"result\",\"is_error\":true}\nC-01 有效抽奖先核验入账\n更多细节")
+	if err == nil || !strings.Contains(err.Error(), "C-01 有效抽奖先核验入账") {
+		t.Fatalf("raw error detail should surface, got %v", err)
+	}
+	if err := executorReportedError("", ""); err == nil || err.Error() != "executor reported an error" {
+		t.Fatalf("empty output should keep fallback message, got %v", err)
+	}
+}
+
 func TestHandleClaudeStreamResultMarksCompleted(t *testing.T) {
 	adapter := newProtocolAdapter(domain.ExecutorDefinition{Kind: "codebuddy", Protocol: "stream-json"}, nil)
 	adapter.handleClaudeStream(map[string]any{"type": "result", "result": "ok", "is_error": false})
