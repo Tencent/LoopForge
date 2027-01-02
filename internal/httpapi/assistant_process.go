@@ -303,35 +303,11 @@ func (h *assistantHandlers) conversationExecutor(s *AgentToolSession, root strin
 			}
 		}
 		if s.ExecutionRunnerID != "" {
-			files, err := conversationInputFiles(root)
-			if err != nil {
+			if err := syncConversationInputFiles(root, prepared, func(req runtime.ConversationProcessRequest) error {
+				_, err := call(ctx, req)
+				return err
+			}); err != nil {
 				return "", err
-			}
-			if !prepared.RoleProfileFiles {
-				files = slices.DeleteFunc(files, func(file runtime.ConversationFile) bool {
-					return runtime.ConversationAgentCLIRoleAsset(file.Path)
-				})
-			}
-			if !prepared.PromptInputFiles {
-				for _, file := range files {
-					if runtime.ConversationPromptInputAsset(file.Path) {
-						return "", fmt.Errorf("执行机器需要升级以支持该执行器的长对话输入")
-					}
-				}
-			}
-			if _, err = call(ctx, runtime.ConversationProcessRequest{Operation: "resetAssets"}); err != nil {
-				return "", err
-			}
-			for len(files) > 0 {
-				n, bytes := 0, 0
-				for n < len(files) && n < 32 && bytes+len(files[n].Data) <= 10<<20 {
-					bytes += len(files[n].Data)
-					n++
-				}
-				if _, err = call(ctx, runtime.ConversationProcessRequest{Operation: "sync", Files: files[:n]}); err != nil {
-					return "", err
-				}
-				files = files[n:]
 			}
 		}
 		command = runtime.WithCommandEnvironment(command, map[string]string{"AGENTFLOW_NATIVE_APPROVAL_URL": agentToolMCPURL(s.Token)})
@@ -509,8 +485,8 @@ func reportRemovedConversationSkillLinks(ctx context.Context, user domain.User, 
 
 // Synchronize generated configuration and selected assets, excluding native
 // transcripts and the credentials written by the execution host.
-func conversationInputFiles(root string) ([]runtime.ConversationFile, error) {
-	var out []runtime.ConversationFile
+func listConversationInputFiles(root string) ([]conversationInputFile, error) {
+	var out []conversationInputFile
 	err := filepath.WalkDir(root, func(path string, entry os.DirEntry, err error) error {
 		if err != nil {
 			return err
@@ -523,7 +499,7 @@ func conversationInputFiles(root string) ([]runtime.ConversationFile, error) {
 			}
 			return nil
 		}
-		if entry.Type()&os.ModeSymlink != 0 {
+		if !entry.Type().IsRegular() {
 			return nil
 		}
 		allowed, rewrite := runtime.ConversationAsset(rel)
@@ -534,14 +510,13 @@ func conversationInputFiles(root string) ([]runtime.ConversationFile, error) {
 		if err != nil {
 			return err
 		}
-		if info.Size() > 10<<20 {
-			return fmt.Errorf("会话资产超过 10MB：%s", rel)
+		if !info.Mode().IsRegular() {
+			return nil
 		}
-		data, err := os.ReadFile(path)
-		if err != nil {
-			return err
-		}
-		out = append(out, runtime.ConversationFile{Path: rel, Data: data, Mode: uint32(info.Mode().Perm()), Rewrite: rewrite})
+		out = append(out, conversationInputFile{
+			file: runtime.ConversationFile{Path: rel, Mode: uint32(info.Mode().Perm()), Rewrite: rewrite},
+			size: info.Size(),
+		})
 		return nil
 	})
 	return out, err

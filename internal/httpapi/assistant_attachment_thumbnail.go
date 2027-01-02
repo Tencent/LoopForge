@@ -51,7 +51,7 @@ func (h *assistantHandlers) attachmentThumbnail(owner int64, id string, file *os
 
 func makeAttachmentThumbnail(file io.ReaderAt, size int64) []byte {
 	// Use section readers so falling back to ServeContent always leaves the original intact.
-	if size <= 16<<10 || size > workbenchAttachmentLimit {
+	if size <= 16<<10 || size > 32<<20 {
 		return nil
 	}
 	source := io.NewSectionReader(file, 0, size)

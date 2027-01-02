@@ -34,17 +34,15 @@ func writeConversationAttachments(root string, req assistantRequest) error {
 		if err != nil {
 			return fmt.Errorf("无法物化所选附件 %s", id)
 		}
-		data, readErr := io.ReadAll(io.LimitReader(file, workbenchAttachmentLimit+1))
-		_ = file.Close()
-		if readErr != nil || len(data) > workbenchAttachmentLimit {
-			return fmt.Errorf("附件读取失败或超过限制：%s", id)
-		}
 		target := filepath.Join(root, conversationAttachmentPath(id, record.Name))
 		if err := os.MkdirAll(filepath.Dir(target), 0700); err != nil {
+			_ = file.Close()
 			return err
 		}
-		if err := os.WriteFile(target, data, 0600); err != nil {
-			return err
+		_, err = writeWorkbenchAttachmentFile(target, file)
+		_ = file.Close()
+		if err != nil {
+			return fmt.Errorf("附件读取失败或超过限制：%s: %w", id, err)
 		}
 	}
 	return nil
@@ -95,19 +93,26 @@ func conversationHasImageAttachments(req assistantRequest) bool {
 
 // Only the current user turn sends inline images. Older attachments are still
 // available in the native session history or by path.
+const assistantInlineImageLimit = 10 << 20
+
 func conversationTurnImagePaths(root string, req assistantRequest) []string {
 	var paths []string
 	for _, a := range assistantLatestUserAttachments(req.Messages) {
 		if req.attachmentIDs[a.ID] && assistantImageMIME(a.MimeType) {
-			paths = append(paths, filepath.Join(root, conversationAttachmentPath(a.ID, a.Name)))
+			path := filepath.Join(root, conversationAttachmentPath(a.ID, a.Name))
+			// Large images are available as files through the prompt path.
+			if info, err := os.Stat(path); err == nil && info.Size() > assistantInlineImageLimit {
+				continue
+			}
+			paths = append(paths, path)
 		}
 	}
 	return paths
 }
 
 func readAssistantImage(file io.Reader) ([]byte, string, error) {
-	data, err := io.ReadAll(io.LimitReader(file, workbenchAttachmentLimit+1))
-	if err != nil || len(data) > workbenchAttachmentLimit {
+	data, err := io.ReadAll(io.LimitReader(file, assistantInlineImageLimit+1))
+	if err != nil || len(data) > assistantInlineImageLimit {
 		return nil, "", fmt.Errorf("图片附件读取失败或超过 10 MB")
 	}
 	mime := http.DetectContentType(data)

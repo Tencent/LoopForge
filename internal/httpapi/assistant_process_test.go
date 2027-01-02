@@ -16,6 +16,23 @@ import (
 	"agentflow/internal/runtime"
 )
 
+// Small test fixtures still fit in one sync request.
+func conversationInputFiles(root string) ([]runtime.ConversationFile, error) {
+	inputs, err := listConversationInputFiles(root)
+	if err != nil {
+		return nil, err
+	}
+	files := make([]runtime.ConversationFile, 0, len(inputs))
+	for _, input := range inputs {
+		file, err := readConversationInputFile(root, input)
+		if err != nil {
+			return nil, err
+		}
+		files = append(files, file)
+	}
+	return files, nil
+}
+
 func TestConversationRemoteSyncPreservesCompleteSkillTrees(t *testing.T) {
 	source, destination := t.TempDir(), t.TempDir()
 	skillDir := filepath.Join(source, "home", ".agents", "skills")
