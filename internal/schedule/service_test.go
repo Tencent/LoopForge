@@ -110,8 +110,8 @@ func TestRunJobDispatchLimitCountsOnlySuccessfulDispatches(t *testing.T) {
 		dispatched = append(dispatched, issue.ID)
 		return nil
 	})
-	svc.SetBaselineGuard(func(domain.ScheduleJob, []domain.Issue) (map[string]domain.ScheduleJobBlocker, error) {
-		return map[string]domain.ScheduleJobBlocker{"blocked-repo": {RepositoryID: "blocked-repo", Reason: "基线冲突"}}, nil
+	svc.SetBaselineGuard(func(domain.ScheduleJob, []domain.Issue) (BaselineGuardResult, error) {
+		return BaselineGuardResult{Blockers: map[string]domain.ScheduleJobBlocker{"blocked-repo": {RepositoryID: "blocked-repo", Reason: "基线冲突"}}, BlockedIssues: map[string]bool{"blocked": true}}, nil
 	})
 	result, err := svc.RunJob(job.ID)
 	if err != nil {
@@ -216,8 +216,8 @@ func TestRunJobWaitsWhenBaselineGuardBlocksRepo(t *testing.T) {
 		dispatched = append(dispatched, issue.ID)
 		return nil
 	})
-	svc.SetBaselineGuard(func(domain.ScheduleJob, []domain.Issue) (map[string]domain.ScheduleJobBlocker, error) {
-		return map[string]domain.ScheduleJobBlocker{"repo": {Reason: "集成分支 agentflow/integration 与默认分支 master 存在冲突（same.txt）"}}, nil
+	svc.SetBaselineGuard(func(domain.ScheduleJob, []domain.Issue) (BaselineGuardResult, error) {
+		return BaselineGuardResult{Blockers: map[string]domain.ScheduleJobBlocker{"repo": {Reason: "集成分支 agentflow/integration 与默认分支 master 存在冲突（same.txt）"}}, BlockedIssues: map[string]bool{"todo": true}}, nil
 	})
 	result, err := svc.RunJob(job.ID)
 	if err != nil {
@@ -314,6 +314,38 @@ func TestJobDueCron(t *testing.T) {
 	}
 	if !jobDue(job, time.Date(2026, 9, 14, 11, 0, 0, 0, loc).UTC()) {
 		t.Fatal("hourly cron should fire at minute 0")
+	}
+}
+
+func TestJobDueCronFirstRunAnchorsAtCreation(t *testing.T) {
+	loc, err := time.LoadLocation("Asia/Shanghai")
+	if err != nil {
+		t.Fatal(err)
+	}
+	created := time.Date(2026, 12, 1, 22, 42, 56, 0, loc).UTC()
+	job := domain.ScheduleJob{Enabled: true, Cron: "45 22 1 12 *", CreatedAt: created}
+	if jobDue(job, created.Add(10*time.Second)) {
+		t.Fatal("a never-run cron job must not fire before its first scheduled occurrence")
+	}
+	if !jobDue(job, time.Date(2026, 12, 1, 22, 45, 0, 0, loc).UTC()) {
+		t.Fatal("a never-run cron job must fire at its first scheduled occurrence")
+	}
+	if !jobDue(job, created.Add(time.Hour)) {
+		t.Fatal("a never-run cron job must fire once its first occurrence has passed")
+	}
+	// Disabled jobs stay idle regardless of anchoring.
+	job.Enabled = false
+	if jobDue(job, created.Add(time.Hour)) {
+		t.Fatal("a disabled cron job must never be due")
+	}
+}
+
+func TestJobDueCronLegacyRowWithoutCreatedAt(t *testing.T) {
+	// Rows saved before CreatedAt existed keep the historical next-tick
+	// behavior so existing deployments do not stall.
+	job := domain.ScheduleJob{Enabled: true, Cron: "0 9 * * *"}
+	if !jobDue(job, time.Now().UTC()) {
+		t.Fatal("a never-run cron job without CreatedAt stays due on the next tick")
 	}
 }
 
@@ -748,17 +780,29 @@ func TestCronDropsOccurrencesDuringRun(t *testing.T) {
 				t.Fatal(err)
 			}
 			t.Cleanup(st.Close)
-			start := time.Date(2026, 10, 12, 2, 0, 0, 0, time.UTC)
+			// Saving switches the jobs on now, so their runs sit after that.
+			start := time.Now().UTC().Truncate(time.Hour).Add(2 * time.Hour)
 			finish := start.Add(150 * time.Minute)
-			job := domain.ScheduleJob{ID: "job", Enabled: true, Cron: "0 * * * *", LastStatus: status, LastRunAt: start}
-			neverRun := domain.ScheduleJob{ID: "other", Enabled: true, Cron: "0 * * * *"}
-			for _, v := range []domain.ScheduleJob{job, neverRun} {
+			job := domain.ScheduleJob{ID: "job", Enabled: true, Cron: "0 * * * *", LastStatus: "running", LastRunAt: start}
+			// The other job is due by schedule (its last occurrence has passed),
+			// so claiming it must not be delayed by this job's finish time.
+			other := domain.ScheduleJob{ID: "other", Enabled: true, Cron: "0 * * * *", LastRunAt: start.Add(-2 * time.Hour)}
+			for _, v := range []domain.ScheduleJob{job, other} {
 				if err := st.PutScheduleJob(v); err != nil {
 					t.Fatal(err)
 				}
 			}
+			job.LastStatus = status
+			job.LastFinishedAt = finish
+			if err := st.SaveScheduleJobResult(job); err != nil {
+				t.Fatal(err)
+			}
+			// A fresh service must agree with the API after a restart.
 			svc := New(st, tracker.NewService(), nil)
-			svc.lastFinishedAt[job.ID] = finish
+			stored, _ := st.ScheduleJob(job.ID)
+			if next, ok := NextRunAt(stored); !ok || !next.Equal(start.Add(3*time.Hour)) {
+				t.Fatalf("next run = %v, want %v after finish %v", next, start.Add(3*time.Hour), finish)
+			}
 			for _, now := range []time.Time{finish, start.Add(179 * time.Minute)} {
 				if _, err := svc.claimJob(job.ID, now); !errors.Is(err, errNotDue) {
 					t.Fatalf("missed cron must not run: now=%s err=%v", now, err)
@@ -767,8 +811,8 @@ func TestCronDropsOccurrencesDuringRun(t *testing.T) {
 			if _, err := svc.claimJob(job.ID, start.Add(180*time.Minute)); err != nil {
 				t.Fatalf("next cron must run: err=%v", err)
 			}
-			// Another job's run does not delay a job that never ran.
-			if _, err := svc.claimJob(neverRun.ID, finish); err != nil {
+			// Another job's run does not delay a job that is due by schedule.
+			if _, err := svc.claimJob(other.ID, finish); err != nil {
 				t.Fatalf("other job must not wait for this one: err=%v", err)
 			}
 			got, _ := st.ScheduleJob(job.ID)
@@ -815,7 +859,8 @@ func TestTimerRunsAsyncAndSkipsOverlap(t *testing.T) {
 		return "ok", nil
 	})
 	returned := make(chan struct{})
-	go func() { svc.runDueJobs(); close(returned) }()
+	// A new job waits one period after it is saved before the timer starts it.
+	go func() { svc.runDueJobsAt(time.Now().UTC().Add(2 * time.Minute)); close(returned) }()
 	select {
 	case <-returned:
 	case <-time.After(2 * time.Second):

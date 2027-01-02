@@ -2,6 +2,7 @@ package botinteraction
 
 import (
 	"agentflow/internal/domain"
+	"agentflow/internal/locale"
 	"agentflow/internal/repo"
 	"context"
 	"encoding/json"
@@ -163,7 +164,7 @@ func TestWeComClarifyCardClick(t *testing.T) {
 	post := domain.BotInteraction{ID: "post-q", BotID: bot.ID, SenderID: "lisi", Action: ActionClarifyPost, DeliveryID: sess.ID, Quote: ClarifyPostQuestions, Content: "LOOP-7 · 第 1 轮澄清\nQ1 验收？", Reply: "LOOP-7 · 第 1 轮澄清\nQ1 验收？"}
 	store.EnqueueBotInteraction(post, "group", "wr_group")
 	stored, _ := store.BotInteraction(post.ID)
-	card := clarifyPostCard(stored, stored.Reply)
+	card := clarifyPostCard(locale.Chinese, stored, stored.Reply)
 	task := wecomCardTaskID(card)
 	if !strings.HasPrefix(task, sess.ID+"_post-q_") || len(task) > 128 {
 		t.Fatalf("task = %q", task)

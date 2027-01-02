@@ -3,8 +3,11 @@ package httpapi
 import (
 	"agentflow/internal/botinteraction"
 	"agentflow/internal/domain"
+	"agentflow/internal/locale"
 	"agentflow/internal/notification"
 	"agentflow/internal/repo"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"github.com/gin-gonic/gin"
@@ -150,14 +153,33 @@ func (h *notificationHandlers) save(c *gin.Context, old *domain.NotificationBot)
 	req.Name = strings.TrimSpace(req.Name)
 	req.BotID = strings.TrimSpace(req.BotID)
 	req.Secret = strings.TrimSpace(req.Secret)
-	if req.Name == "" || len([]rune(req.Name)) > 80 || req.BotID == "" || len(req.BotID) > 191 || len(req.Secret) > 512 {
-		c.JSON(400, gin.H{"error": "请填写有效的名称、应用标识和 Secret"})
-		return
-	}
 	// Clients without a channel field only ever managed WeCom Bots.
 	channel := domain.NotificationBot{Channel: strings.TrimSpace(req.Channel)}.ChannelKind()
 	if req.Channel != "" && req.Channel != channel {
 		c.JSON(400, gin.H{"error": "不支持的渠道"})
+		return
+	}
+	if channel == domain.BotChannelWeComWebhook || (old != nil && old.IsWebhook()) {
+		// The webhook key is the secret; the application identity is a
+		// fixed, non-secret reference derived from the first key.
+		if req.Secret != "" {
+			key, err := botinteraction.WeComWebhookKey(req.Secret)
+			if err != nil {
+				c.JSON(400, gin.H{"error": err.Error(), "code": "credential_invalid"})
+				return
+			}
+			req.Secret = key
+		}
+		switch {
+		case old != nil:
+			req.BotID = old.BotID
+		case req.Secret != "":
+			sum := sha256.Sum256([]byte(req.Secret))
+			req.BotID = "webhook-" + hex.EncodeToString(sum[:8])
+		}
+	}
+	if req.Name == "" || len([]rune(req.Name)) > 80 || req.BotID == "" || len(req.BotID) > 191 || len(req.Secret) > 512 {
+		c.JSON(400, gin.H{"error": "请填写有效的名称、应用标识和 Secret"})
 		return
 	}
 	bot := domain.NotificationBot{ID: "bot-" + randomID(), ProjectID: strings.TrimSpace(req.ProjectID), Name: req.Name, Channel: channel, BotID: req.BotID, Enabled: req.Enabled, Health: "unchecked", WriteApproval: domain.BotWriteReadOnly}
@@ -204,6 +226,10 @@ func (h *notificationHandlers) save(c *gin.Context, old *domain.NotificationBot)
 	}
 	if req.InteractionEnabled != nil {
 		bot.InteractionEnabled = *req.InteractionEnabled
+	}
+	if channel == domain.BotChannelWeComWebhook && bot.InteractionEnabled {
+		c.JSON(400, gin.H{"error": "企业微信群机器人只能发送通知，不能启用对话"})
+		return
 	}
 	if channel == domain.BotChannelDingTalk {
 		corp := ""
@@ -298,7 +324,10 @@ func (h *notificationHandlers) save(c *gin.Context, old *domain.NotificationBot)
 		}
 	}
 	var switchedTarget *domain.BotChat
-	if req.TargetID != nil {
+	if channel == domain.BotChannelWeComWebhook {
+		target := domain.WeComWebhookTarget()
+		bot.Target = &target
+	} else if req.TargetID != nil {
 		if *req.TargetID == "" {
 			bot.Target = nil
 		} else if channel != domain.BotChannelWeCom {
@@ -386,7 +415,7 @@ func (h *notificationHandlers) save(c *gin.Context, old *domain.NotificationBot)
 
 // botChannelOpen reports the channels configurable in this release.
 func botChannelOpen(channel string) bool {
-	return channel == domain.BotChannelWeCom || channel == domain.BotChannelFeishu || channel == domain.BotChannelDingTalk
+	return channel == domain.BotChannelWeCom || channel == domain.BotChannelFeishu || channel == domain.BotChannelDingTalk || channel == domain.BotChannelWeComWebhook
 }
 
 func botSaveError(c *gin.Context, err error) {
@@ -412,7 +441,7 @@ func (h *notificationHandlers) tenant(c *gin.Context) {
 		return
 	}
 	adapter, err := h.service.Interactions.Channel(bot)
-	if err != nil || bot.ChannelKind() == domain.BotChannelWeCom {
+	if err != nil || bot.ChannelKind() == domain.BotChannelWeCom || bot.IsWebhook() {
 		c.JSON(409, gin.H{"error": "该渠道没有企业确认", "code": "channel_not_ready"})
 		return
 	}
@@ -510,6 +539,19 @@ func (h *notificationHandlers) test(c *gin.Context) {
 		c.JSON(400, gin.H{"error": "请先选择并保存接收会话"})
 		return
 	}
+	if bot.IsWebhook() {
+		target, err := h.service.SendWebhookTest(c.Request.Context(), bot)
+		var failed *notification.PushTargetError
+		switch {
+		case errors.As(err, &failed):
+			c.JSON(502, gin.H{"error": failed.Error(), "code": "push_trial_failed", "outcome": failed.Result.Outcome})
+		case err != nil:
+			c.JSON(409, gin.H{"error": err.Error(), "code": "push_target_unavailable"})
+		default:
+			c.JSON(200, gin.H{"success": true, "targetName": target.Name})
+		}
+		return
+	}
 	if bot.ChannelKind() != domain.BotChannelWeCom {
 		// The test re-runs the trial send and refreshes the verification.
 		target, err := h.service.VerifyPushTarget(c.Request.Context(), bot, bot.Target.ID)
@@ -563,7 +605,7 @@ func (h *notificationHandlers) verifyTarget(c *gin.Context) {
 	if !ok {
 		return
 	}
-	if bot.ChannelKind() == domain.BotChannelWeCom {
+	if bot.ChannelKind() == domain.BotChannelWeCom || bot.IsWebhook() {
 		c.JSON(409, gin.H{"error": "企业微信不需要试发验证", "code": "state_conflict"})
 		return
 	}
@@ -670,19 +712,23 @@ func (h *notificationHandlers) preview(c *gin.Context) {
 		return
 	}
 	project, _ := h.repo.Project(req.ProjectID)
-	values := map[string]string{"project": project.Name, "workflow": "需求交付流程", "node": "实现功能", "status": "节点已完成", "issue.title": "登录校验优化", "issue.id": "示例需求", "task.name": "每日进度汇总", "input": "优化登录校验并完成验证", "error": "示例错误（仅失败时可用）"}
+	lang := locale.Request(c.Request)
+	values := map[string]string{"project": project.Name, "workflow": lang.Text("需求交付流程", "Requirement delivery"), "node": lang.Text("实现功能", "Implement feature"), "status": lang.Text("节点已完成", "Node completed"), "issue.title": lang.Text("登录校验优化", "Improve sign-in validation"), "issue.id": lang.Text("示例需求", "example-1"), "task.name": lang.Text("每日进度汇总", "Daily progress summary"), "input": lang.Text("优化登录校验并完成验证", "Improve and verify sign-in validation"), "error": lang.Text("示例错误（仅失败时可用）", "Example failure detail")}
 	if req.Binding.Scope == "run" {
-		values["status"] = "LOOP 已完成"
-		values["node"] = "全部节点"
+		values["status"] = lang.Text("LOOP 已完成", "LOOP completed")
+		values["node"] = lang.Text("全部节点", "All nodes")
 	}
 	if req.SourceType == "schedule_job" || req.SourceType == "assistant_task" {
-		values["status"] = "任务已完成"
+		values["status"] = lang.Text("任务已完成", "Task completed")
 	}
 	result := "已完成登录校验优化，并通过相关测试。\n\n```notification\n{\"title\":\"登录校验优化进展\",\"summary\":\"已完成校验优化，相关测试通过。\",\"body\":\"已完成校验优化，相关测试通过。后续可进行人工验收。\"}\n```"
-	if req.Binding.Scope == "run" {
-		result = domain.BuildWorkflowNotificationResult(domain.Run{WorkflowSnapshot: domain.WorkflowDefinition{Name: "需求交付流程", Nodes: []domain.WorkflowNode{{ID: "plan", Name: "需求分析"}, {ID: "impl", Name: "实现与验证"}}}, Nodes: map[string]*domain.NodeRun{"plan": {Status: "succeeded", Output: "已明确验收标准"}, "impl": {Status: "succeeded", Output: result}}})
+	if lang == locale.English {
+		result = "Sign-in validation was improved and verified.\n\n```notification\n{\"title\":\"Sign-in validation progress\",\"summary\":\"Validation updated and tested.\",\"body\":\"The implementation is ready for acceptance.\"}\n```"
 	}
-	content, source, err := domain.RenderNotification(req.Binding, domain.NotificationContext{Values: values, Result: result, Fallback: "示例执行已完成", SourceType: req.SourceType})
+	if req.Binding.Scope == "run" {
+		result = domain.BuildWorkflowNotificationResult(domain.Run{ExecutionContext: domain.TelemetryContext{Language: string(lang)}, WorkflowSnapshot: domain.WorkflowDefinition{Name: lang.Text("需求交付流程", "Requirement delivery"), Nodes: []domain.WorkflowNode{{ID: "plan", Name: lang.Text("需求分析", "Analyze requirement")}, {ID: "impl", Name: lang.Text("实现与验证", "Implement and verify")}}}, Nodes: map[string]*domain.NodeRun{"plan": {Status: "succeeded", Output: lang.Text("已明确验收标准", "Acceptance criteria confirmed")}, "impl": {Status: "succeeded", Output: result}}})
+	}
+	content, source, err := domain.RenderNotification(req.Binding, domain.NotificationContext{Language: lang, Values: values, Result: result, Fallback: lang.Text("示例执行已完成", "Example execution completed"), SourceType: req.SourceType})
 	if err != nil {
 		c.JSON(400, gin.H{"error": err.Error()})
 		return

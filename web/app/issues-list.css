@@ -29,7 +29,7 @@
 #issuesView .issue-heading > div:first-child { min-width: 0; }
 #issuesView .issue-heading .eyebrow { display: none; }
 #issuesView .issue-heading h1 { margin: 0; color: var(--hui-text); font: 600 28px/1.2 var(--hui-sans); letter-spacing: -.02em; }
-#issuesView .issue-heading h1 + p { margin: 6px 0 0; color: var(--hui-muted); font-size: 14px; line-height: 1.5; }
+#issuesView .issue-heading h1 + p { margin: 6px 0 0; color: var(--hui-muted); font-size: 14px; line-height: 1.5; text-wrap: pretty; }
 #issuesView .issue-heading-actions { flex: none; display: flex; align-items: center; gap: 8px; flex-wrap: nowrap; }
 #issuesView .hui-menu-anchor { position: relative; display: inline-flex; }
 #issuesView #issueHeadingMore { position: relative; }
@@ -184,16 +184,16 @@
 #issuesView .issue-table-card { border: 1px solid var(--hui-border); border-radius: 13px; background: var(--hui-surface); overflow: hidden; }
 #issuesView .issue-table-scroll { overflow-x: auto; }
 #issuesView .issue-table {
-  --issue-cols: var(--issue-col-key, 76px) minmax(132px, 1.5fr) 88px minmax(100px, .7fr) minmax(84px, .6fr) 72px minmax(104px, .8fr) minmax(128px, 184px) 104px 140px;
-  min-width: max(100%, calc(var(--issue-col-key, 76px) + 952px));
+  --issue-cols: var(--issue-col-key, 76px) minmax(132px, 1.5fr) 80px minmax(88px, .7fr) minmax(76px, .6fr) 60px minmax(96px, .8fr) minmax(76px, .6fr) minmax(116px, 184px) 92px 140px;
+  min-width: max(100%, calc(var(--issue-col-key, 76px) + 956px));
   border: 0;
   border-radius: 0;
   background: transparent;
   box-shadow: none;
 }
 #issuesView .issue-table.issue-table-selectable {
-  --issue-cols: 44px var(--issue-col-key, 76px) minmax(132px, 1.5fr) 88px minmax(100px, .7fr) minmax(84px, .6fr) 72px minmax(104px, .8fr) minmax(128px, 184px) 104px 140px;
-  min-width: max(100%, calc(var(--issue-col-key, 76px) + 996px));
+  --issue-cols: 44px var(--issue-col-key, 76px) minmax(132px, 1.5fr) 80px minmax(88px, .7fr) minmax(76px, .6fr) 60px minmax(96px, .8fr) minmax(76px, .6fr) minmax(116px, 184px) 92px 140px;
+  min-width: max(100%, calc(var(--issue-col-key, 76px) + 1000px));
 }
 #issuesView .issue-table-row > div,
 #issuesView .issue-table-head > span { padding: 0 12px; }
@@ -254,6 +254,13 @@ html[data-theme="dark"] #issuesView .issue-title-cell .issue-title-tag[class*="t
 #issuesView .issue-title-cell .issue-title-tag.tone-danger,
 html[data-theme="dark"] #issuesView .issue-title-cell .issue-title-tag.tone-danger,
 #issuesView .kanban-card .issue-title-tag.tone-danger { background: color-mix(in srgb, var(--hui-error) 9%, transparent); color: var(--hui-error); }
+#issuesView .issue-title-cell:has(.issue-relation-tags) { flex-wrap: wrap; row-gap: 3px; padding-block: 4px; }
+#issuesView .issue-title-cell:has(.issue-relation-tags) > b { flex: 1 1 0; }
+#issuesView .issue-relation-tags { flex: 0 0 100%; display: flex; gap: 4px; min-width: 0; overflow: hidden; }
+#issuesView .issue-title-cell .issue-relation-tags > .issue-relation-tag[class*="tone-"],
+html[data-theme="dark"] #issuesView .issue-title-cell .issue-relation-tags > .issue-relation-tag[class*="tone-"] { height: 20px; padding: 0 6px; font-size: 11.5px; line-height: 20px; }
+#issuesView .issue-title-cell .issue-relation-tag.tone-accent { background: var(--hui-accent-soft); color: var(--hui-accent); }
+#issuesView .issue-title-cell .issue-relation-tag.tone-warn { background: color-mix(in srgb, var(--hui-warn) 12%, transparent); color: var(--hui-warn); }
 #issuesView .issue-assignee-cell { display: flex; align-items: center; gap: 8px; color: var(--hui-secondary); font-size: 13px; }
 #issuesView .issue-assignee-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #issuesView .hui-avatar { flex: none; box-sizing: border-box; width: 22px; height: 22px; display: grid; place-items: center; border: 1px solid var(--hui-border); border-radius: 50%; background: var(--hui-soft); color: var(--hui-secondary); font: 600 11px/1 var(--hui-sans); }
@@ -319,6 +326,37 @@ html[data-theme="dark"] #issuesView .issue-title-cell .issue-title-tag.tone-dang
 #issuesView .issue-priority.low { color: var(--hui-tertiary); }
 
 #issuesView .issue-stage-cell { overflow: hidden; }
+#issuesView .issue-status-cell { color:var(--hui-muted); font-size:12px; }
+#issuesView .issue-load-status:not([hidden]) { display:flex; align-items:center; gap:8px; padding:8px 12px; color:var(--hui-muted); font-size:13px; }
+#issuesView .issue-first-delivery { position:relative; margin:0 0 12px; padding:8px 12px; color:var(--hui-muted); }
+/* The links sit on the summary row so the opened guide can use the full width. */
+#issuesView .issue-first-delivery-links { position:absolute; top:6px; right:12px; display:flex; flex-wrap:wrap; justify-content:flex-end; gap:4px; }
+#issuesView .issue-first-delivery summary { width:fit-content; cursor:pointer; font-size:13px; line-height:28px; }
+#issuesView .issue-first-delivery details[open] summary { color:var(--hui-text); font-weight:500; }
+#issuesView .issue-first-delivery-body { display:grid; grid-template-columns:minmax(0,3fr) minmax(0,2fr); gap:12px 28px; margin-top:10px; }
+#issuesView .issue-first-delivery-body h3 { margin:0 0 6px; color:var(--hui-secondary); font-size:12px; font-weight:500; }
+#issuesView .issue-first-delivery-steps { margin:0; padding-inline-start:20px; font-size:12.5px; line-height:1.6; }
+#issuesView .issue-first-delivery-steps li + li { margin-top:4px; }
+#issuesView .issue-first-delivery-steps b { margin-inline-end:6px; color:var(--hui-text); font-weight:500; }
+#issuesView .issue-first-delivery-prep { display:grid; gap:8px; margin:0; padding:0; list-style:none; font-size:12.5px; line-height:1.6; }
+#issuesView .issue-first-delivery-prep li { display:flex; align-items:flex-start; gap:8px; }
+#issuesView .issue-first-delivery-prep li > .harness-icon { flex:0 0 auto; margin-top:3px; color:var(--hui-tertiary); }
+#issuesView .issue-first-delivery-prep li.is-ok > .harness-icon { color:var(--hui-success); }
+#issuesView .issue-first-delivery-prep li.is-todo > .harness-icon { color:var(--hui-warn); }
+#issuesView .issue-first-delivery-prep li > div > b { display:flex; align-items:center; gap:6px; color:var(--hui-text); font-weight:500; }
+#issuesView .issue-first-delivery-prep p { margin:0; }
+#issuesView .issue-first-delivery-prep p b { color:var(--hui-text); font-weight:500; }
+#issuesView .issue-first-delivery-tag { padding:0 6px; border-radius:4px; background:var(--hui-soft); color:var(--hui-tertiary); font-size:11px; font-weight:400; line-height:18px; }
+#issuesView .issue-first-delivery-prep li.is-todo .issue-first-delivery-tag { color:var(--hui-warn); }
+#issuesView .project-context-main .project-first-delivery-entry { display:inline-flex; align-items:center; gap:5px; margin:4px 0 0; padding:0; border:0; background:none; color:var(--hui-accent); font:inherit; font-size:12.5px; cursor:pointer; }
+#issuesView .project-context-main .project-first-delivery-entry:hover { text-decoration:underline; text-underline-offset:3px; }
+#issuesView .project-context-main .project-first-delivery-entry:focus-visible { outline:2px solid var(--hui-accent); outline-offset:2px; border-radius:3px; }
+#issuesView .issue-table-empty .button { margin-top:6px; }
+#issuesView .issue-table-empty .button .harness-icon { width:14px; height:14px; }
+@media (max-width: 900px) {
+  #issuesView .issue-first-delivery-body { grid-template-columns:1fr; }
+  #issuesView .issue-first-delivery-links { position:static; justify-content:flex-start; margin-top:8px; }
+}
 
 /* Progress */
 #issuesView .issue-progress-cell { gap: 6px; color: var(--hui-secondary); font-size: 12.5px; }
@@ -340,6 +378,10 @@ html[data-theme="dark"] #issuesView .issue-progress-cell:is(.warn, .confirm) b {
 #issuesView .issue-table-empty .harness-icon { width: 22px; height: 22px; }
 #issuesView .issue-table-empty b { margin: 0; color: var(--hui-text); font-size: 14px; font-weight: 500; }
 #issuesView .issue-table-empty p { margin: 0; font-size: 12.5px; }
+#issuesView .issue-table-empty > .button { margin-top: 6px; }
+#issuesView .issue-table-empty.is-loading .harness-icon { color: var(--hui-accent); }
+#issuesView .issue-table-empty.is-error .harness-icon,
+#issuesView .issue-table-empty.is-error b { color: var(--hui-error); }
 
 /* List mode: the table card fills the remaining view height; the empty state centers in it. */
 #issuesView .issue-board:not(.kanban-mode) { flex: 1 1 auto; display: flex; flex-direction: column; }

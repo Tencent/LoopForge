@@ -59,15 +59,17 @@ export async function openExecutorSetup(page){
   const {expect}=await import('@playwright/test');
   const notice=chat(page).locator('.credential-notice');
   await expect(notice).toBeVisible();
-  const add=notice.getByRole('button',{name:'新增执行器',exact:true});
+  const english=(await page.locator('html').getAttribute('lang'))==='en';
+  const addName=english?'Add executor':'新增执行器';
+  const add=notice.getByRole('button',{name:addName,exact:true});
   const chooser=await add.isVisible();
   if(chooser){
-    await expect(notice).toContainText('添加一个执行器即可开始对话');
+    await expect(notice).toContainText(english?'Add an executor to start chatting':'添加一个执行器即可开始对话');
     await add.click();
-    await expect(page.getByRole('listbox',{name:'新增执行器',exact:true})).toBeVisible();
+    await expect(page.getByRole('listbox',{name:addName,exact:true})).toBeVisible();
   }else{
     await expect(notice).toContainText('CodeBuddy API Key');
-    await notice.getByRole('button',{name:'去配置',exact:true}).click();
+    await notice.getByRole('button',{name:english?'Configure':'去配置',exact:true}).click();
     await expect(page.locator('#credentialWizard .credential-pane:not(.is-leaving) input[name="secret"]')).toBeFocused();
   }
   await expect(page).toHaveURL(/#\/settings/);

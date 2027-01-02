@@ -126,7 +126,7 @@ func (r *UsersRepo) legacyCodeBuddySponsor() (domain.User, bool) {
 		return domain.User{}, false
 	}
 	sponsor, ok := r.UserByLoginName(login)
-	if !ok || strings.TrimSpace(sponsor.CodeBuddyAPIKey) == "" {
+	if !ok || strings.TrimSpace(sponsor.CodeBuddyAPIKey) == "" || domain.CodeBuddyUsesEnterpriseEndpoint(sponsor.CodeBuddyInternetEnvironment) {
 		return domain.User{}, false
 	}
 	return sponsor, true

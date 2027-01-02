@@ -5,6 +5,7 @@ import NativeApprovalPanel, {
   approvalCommandText,
   approvalKind,
   hasHiddenFields,
+  localizedSummary,
 } from "../src/NativeApprovalPanel";
 
 const decide = vi.fn();
@@ -63,6 +64,80 @@ test("a remote repository write names itself and warns that others will see it",
   expect(
     screen.getByText("会创建或修改远端仓库记录（PR、Issue、评论、Release 等），对他人可见。"),
   ).toBeInTheDocument();
+});
+
+test("English approval describes the remote write and preserves the command exactly", () => {
+  document.documentElement.dataset.lang = "en";
+  try {
+    const command = "gh pr create --draft --title 'Prepare release'";
+    const item = { ...gitPush, summary: "GitHub CLI 写操作", input: { command } };
+    const { container } = render(<NativeApprovalPanel approvals={approvals([item])} />);
+    expect(screen.getByRole("button", { name: "Approve this action" })).toBeEnabled();
+    expect(container.querySelector(".native-approval-summary")).toHaveTextContent("GitHub CLI write");
+    expect(container.querySelector("pre").textContent).toBe(command);
+  } finally {
+    delete document.documentElement.dataset.lang;
+  }
+});
+
+test("English approval translates every remaining write label the server sends", () => {
+  document.documentElement.dataset.lang = "en";
+  try {
+    const http = { id: "h1", actorId: 1, tool: "Bash", summary: "HTTP 写请求", input: { command: "curl -X POST https://example.test/api" } };
+    const cluster = { id: "c1", actorId: 1, tool: "Bash", summary: "集群或基础设施变更", input: { command: "kubectl apply -f deploy.yaml" } };
+    const knowledge = { id: "k1", actorId: 1, tool: "knowledge_save", summary: "知识库写入操作：knowledge_save", input: { command: "knowledge save" } };
+    const { container: httpCard } = render(<NativeApprovalPanel approvals={approvals([http])} />);
+    expect(httpCard.querySelector(".native-approval-summary")).toHaveTextContent("HTTP write request");
+    expect(httpCard.querySelector(".native-approval-kind")).toHaveTextContent("HTTP write request");
+    const { container: clusterCard } = render(<NativeApprovalPanel approvals={approvals([cluster])} />);
+    expect(clusterCard.querySelector(".native-approval-summary")).toHaveTextContent("Cluster or infrastructure change");
+    expect(clusterCard.querySelector(".native-approval-kind")).toHaveTextContent("Cluster or infrastructure change");
+    const { container: knowledgeCard } = render(<NativeApprovalPanel approvals={approvals([knowledge])} />);
+    expect(knowledgeCard.querySelector(".native-approval-summary")).toHaveTextContent("Knowledge base write: knowledge_save");
+    expect(knowledgeCard.querySelector(".native-approval-kind")).toHaveTextContent("External write");
+  } finally {
+    delete document.documentElement.dataset.lang;
+  }
+});
+
+test("English MCP write keeps the configured names and translates the hidden-fields note", () => {
+  document.documentElement.dataset.lang = "en";
+  try {
+    const item = {
+      id: "m2",
+      actorId: 1,
+      tool: "stories_update",
+      summary: "TAPD · stories_update（2 个字段已隐藏：token、password）",
+      input: { server: "tapd", tool: "stories_update", arguments: { token: "[redacted]", password: "[redacted]" } },
+    };
+    const { container } = render(<NativeApprovalPanel approvals={approvals([item])} />);
+    expect(container.querySelector(".native-approval-summary")).toHaveTextContent(
+      "TAPD · stories_update (2 hidden fields: token, password)",
+    );
+    expect(container.querySelector(".native-approval-kind")).toHaveTextContent("External MCP write");
+    expect(localizedSummary("看板 · cards_create（1 个字段已隐藏：token）")).toBe(
+      "看板 · cards_create (1 hidden field: token)",
+    );
+  } finally {
+    delete document.documentElement.dataset.lang;
+  }
+});
+
+test("Chinese approval keeps the server labels and the hidden-fields note as sent", () => {
+  expect(approvalKind("集群或基础设施变更").kind).toBe("集群或基础设施变更");
+  expect(approvalKind("HTTP 写请求").kind).toBe("HTTP 写请求");
+  const knowledge = { id: "k2", actorId: 1, tool: "knowledge_save", summary: "知识库写入操作：knowledge_save", input: { command: "knowledge save" } };
+  const mcp = {
+    id: "m3",
+    actorId: 1,
+    tool: "stories_update",
+    summary: "TAPD · stories_update（2 个字段已隐藏：token、password）",
+    input: { server: "tapd", tool: "stories_update", arguments: { token: "[redacted]" } },
+  };
+  const { container } = render(<NativeApprovalPanel approvals={approvals([knowledge, mcp])} />);
+  const summaries = [...container.querySelectorAll(".native-approval-summary")];
+  expect(summaries[0]).toHaveTextContent("知识库写入操作：knowledge_save");
+  expect(summaries[1]).toHaveTextContent("TAPD · stories_update（2 个字段已隐藏：token、password）");
 });
 
 test("an external MCP write keeps the arguments and flags hidden fields", () => {

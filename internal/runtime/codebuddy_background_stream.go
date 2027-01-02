@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"agentflow/internal/domain"
+	"agentflow/internal/locale"
 )
 
 const CodeBuddyBackgroundAgentInstructions = `CodeBuddy can run an Agent in the background with run_in_background=true. Continue independent work after dispatch and wait when you need the result.
@@ -28,6 +29,7 @@ const (
 // trailing child notifications. Some CodeBuddy versions stop emitting them
 // after the parent finishes, so the wait must expire.
 type codeBuddyBackgroundStream struct {
+	language   locale.Language
 	mu         sync.Mutex
 	input      *os.File
 	active     map[string]struct{}
@@ -66,6 +68,9 @@ func (a *protocolAdapter) openSOPInput(command CommandSpec) (CommandSpec, func()
 	// A file descriptor keeps os/exec independent of the open input stream.
 	command.Stdin = reader
 	stream := newCodeBuddyBackgroundStream(writer)
+	if command.Telemetry != nil {
+		stream.language = locale.Language(command.Telemetry.Language)
+	}
 	a.codeBuddyStream = stream
 	go func() { _, _ = writer.Write(command.codeBuddySOPInput) }()
 	return command, func() {
@@ -229,6 +234,27 @@ func (o *ProtocolObserver) CodeBuddySOPDrainDeadline(ctx context.Context) <-chan
 	stop := make(chan struct{})
 	go func() {
 		if waitForProcessTerminalDrain(ctx, drained, nil) {
+			close(stop)
+		}
+	}()
+	return stop
+}
+
+// SOPDrainDeadline signals when a Runner can stop any SOP executor process
+// that remains alive after emitting its terminal protocol result. CodeBuddy
+// waits for its background-task stream to drain; other CLIs wait on the
+// adapter's terminal completion signal.
+func (o *ProtocolObserver) SOPDrainDeadline(ctx context.Context) <-chan struct{} {
+	if o == nil || o.adapter == nil {
+		return nil
+	}
+	terminal := o.adapter.Completed()
+	if o.adapter.codeBuddyStream != nil {
+		terminal = o.adapter.codeBuddyStream.drained
+	}
+	stop := make(chan struct{})
+	go func() {
+		if waitForProcessTerminalDrain(ctx, terminal, nil) {
 			close(stop)
 		}
 	}()

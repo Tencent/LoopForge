@@ -11,9 +11,11 @@ import HarnessIcon from "./HarnessIcon";
 import {
   credentialGuide,
   credentialHint,
+  credentialFieldConfigured,
   openCredentialSettings,
 } from "./credentials";
-import { runProblems } from "./runs.js";
+import { openLoopRun, runProblems } from "./runs.js";
+import { displayCopy, uiText } from "./display-copy.js";
 import { IconButton } from "./ui";
 import "./run-alerts.css";
 
@@ -27,14 +29,6 @@ function readDismissed() {
   } catch {
     return [];
   }
-}
-function openRunPage(runId) {
-  if (window.parent !== window)
-    window.parent.postMessage(
-      { type: "agentflow-chat-open-view", view: "runs", runId },
-      location.origin,
-    );
-  else location.href = `/#/runs/${encodeURIComponent(runId)}`;
 }
 const prefersReducedMotion = () =>
   !!window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
@@ -159,6 +153,7 @@ function RunAlert({
     [error, setError] = useState("");
   const { run } = item;
   const failed = item.kind === "failed";
+  const newRun = item.recovery?.kind === "repository_snapshot_mismatch";
   const hint = credentialHint(item.reason);
   const ownerId = run.executionContext?.responsibleUserId;
   const mine = !ownerId || ownerId === user?.id;
@@ -170,10 +165,8 @@ function RunAlert({
       )
     : null;
   const ownerName =
-    owner?.chineseName || owner?.name || owner?.loginName || "运行责任人";
-  const flag = hint ? `${hint.field}Configured` : "";
-  const configured =
-    mine && hint && !!(users.find((u) => u.id === user?.id) || user)?.[flag];
+    owner?.chineseName || owner?.name || owner?.loginName || uiText("运行责任人", "run owner");
+  const configured = mine && hint && credentialFieldConfigured(users.find((u) => u.id === user?.id) || user, hint.field);
   // The engine says 未配置 when the token was absent at failure time; a token
   // present now was then added afterwards and a retry is all that is left.
   const fixedSince = configured && /未配置/.test(item.reason);
@@ -222,15 +215,15 @@ function RunAlert({
         <span className="run-alert-lamp" aria-hidden="true" />
         <div className="run-alert-title">
           <div className="run-alert-title-row">
-            <strong>「{item.nodeName}」</strong>
+            <strong>「<span data-i18n-skip="">{item.nodeName}</span>」</strong>
             <span className="run-alert-tag">{tag}</span>
           </div>
           <span className="run-alert-meta">
-            {run.workflowSnapshot?.name || "LOOP 运行"} · <code>{run.id}</code>
+            <span data-i18n-skip={run.workflowSnapshot?.name ? "" : undefined}>{run.workflowSnapshot?.name || "LOOP 运行"}</span> · <code>{run.id}</code>
           </span>
         </div>
         <IconButton
-          label="不再提醒"
+          label={uiText("不再提醒", "Dismiss")}
           className="run-alert-close"
           onClick={onDismiss}
         >
@@ -239,6 +232,8 @@ function RunAlert({
       </header>
       <div className="run-alert-body">
         <RunAlertReason text={item.reason} />
+        {item.recovery ? <p className="muted">{item.recovery.next}</p> : null}
+        {item.technicalDetail ? <details><summary>技术诊断</summary><pre data-i18n-skip="">{item.technicalDetail}</pre></details> : null}
         {showFix ? (
           <div className={`run-alert-fix${fixedSince ? " is-ok" : ""}`}>
             <div className="run-alert-fix-title">
@@ -250,12 +245,12 @@ function RunAlert({
               />
               <span>
                 {fixedSince
-                  ? `已检测到你配置了${hint.label}，点「重试节点」继续`
+                  ? uiText(`已检测到你配置了${hint.label}，点「重试节点」继续`, `Detected your ${displayCopy(hint.label)} configuration. Click “Retry step” to continue.`)
                   : configured
-                    ? `你的${hint.label}已配置。如果是失败之后才配的，直接点「重试节点」；否则它可能无效、已过期或权限不足，请按下面步骤重新生成`
+                    ? uiText(`你的${hint.label}已配置。如果是失败之后才配的，直接点「重试节点」；否则它可能无效、已过期或权限不足，请按下面步骤重新生成`, `Your ${displayCopy(hint.label)} is configured. If you added it after this failure, click “Retry step”; otherwise it may be invalid, expired, or missing permissions — regenerate it using the steps below.`)
                     : mine
-                      ? `原因：你的${hint.label}未配置或无效`
-                      : `原因：${ownerName}的${hint.label}未配置或无效`}
+                      ? uiText(`原因：你的${hint.label}未配置或无效`, `Cause: your ${displayCopy(hint.label)} is missing or invalid`)
+                      : uiText(`原因：${ownerName}的${hint.label}未配置或无效`, `Cause: ${ownerName}’s ${displayCopy(hint.label)} is missing or invalid`)}
               </span>
             </div>
             {!fixedSince ? (
@@ -267,8 +262,10 @@ function RunAlert({
             ) : null}
             {!mine ? (
               <small>
-                这个运行使用责任人 {ownerName}{" "}
-                的个人凭证，你配置自己的不会生效；请把上面的步骤发给 TA。
+                {uiText(
+                  `这个运行使用责任人 ${ownerName} 的个人凭证，你配置自己的不会生效；请把上面的步骤发给 TA。`,
+                  `This run uses ${ownerName}’s personal credentials, so configuring your own will not take effect. Please share the steps above with them.`,
+                )}
               </small>
             ) : null}
             {!fixedSince && (mine || guide.url) ? (
@@ -280,7 +277,7 @@ function RunAlert({
                     onClick={() => openCredentialSettings(hint.field)}
                   >
                     <HarnessIcon name="key" size={14} aria-hidden="true" />
-                    去配置 {hint.label}
+                    {uiText(`去配置 ${hint.label}`, `Configure ${displayCopy(hint.label)}`)}
                   </button>
                 ) : null}
                 {guide.url ? (
@@ -303,7 +300,7 @@ function RunAlert({
           </div>
         ) : null}
         <div className="run-alert-actions">
-          {failed && !readOnly ? (
+          {failed && !readOnly && !newRun ? (
             <button
               type="button"
               className={`run-alert-btn${retryPrimary ? " primary" : ""}${busy ? " is-spinning" : ""}`}
@@ -314,14 +311,14 @@ function RunAlert({
               {busy ? "正在重试…" : "重试节点"}
             </button>
           ) : null}
-          {!failed ? (
+          {!failed || newRun ? (
             <button
               type="button"
               className={`run-alert-btn${readOnly ? "" : " primary"}`}
-              onClick={() => openRunPage(run.id)}
+              onClick={() => openLoopRun(run.id)}
             >
               <HarnessIcon name="arrow-right" size={14} aria-hidden="true" />
-              去确认
+              {newRun ? "查看恢复方式" : "去确认"}
             </button>
           ) : null}
           <button

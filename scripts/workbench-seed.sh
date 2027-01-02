@@ -79,7 +79,7 @@ proj["ownerId"] = 9001
 proj["members"] = [{"userId": uid, "role": "member"} for uid in (9001, 9002, 9003, 9004, 9005, 9100)]
 call("PUT", "/api/projects", proj)
 
-call("PUT", "/api/sandboxes", {"id": "wb-local", "name": "本地沙箱", "projectId": project, "driver": "local"})
+call("PUT", "/api/sandboxes", {"id": "wb-native", "name": "轻量系统隔离", "projectId": project, "driver": "native"})
 
 def sop(wid, name, lane, steps, description=None):
     nodes, edges = [], []
@@ -96,7 +96,7 @@ def sop(wid, name, lane, steps, description=None):
             edges.append({"id": f"e{i}", "source": steps[i - 1][0], "target": nid, "when": "success"})
     nodes[1]["rejectTo"] = steps[0][0]
     wf = {"id": wid, "name": name, "version": 1, "status": "published", "projectId": project, "description": description or name + "：方案 → 评审 → 实现 → 验证",
-          "sandboxProfileId": "wb-local", "sopLane": lane, "nodes": nodes, "edges": edges}
+          "sandboxProfileId": "wb-native", "sopLane": lane, "nodes": nodes, "edges": edges}
     old = next((w for w in call("GET", "/api/workflows") if w.get("id") == wid), None)
     if old:
         wf["revision"], wf["version"] = old.get("revision", 0), old.get("version", 1)

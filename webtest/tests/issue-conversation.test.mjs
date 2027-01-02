@@ -219,3 +219,32 @@ test('requirements that never ran describe how they will be handled', async (t) 
   assert.match(out.boundTrigger, /尚未触发/);
   assert.match(out.ranTrigger, /手动触发/);
 });
+
+for (const lang of ['zh', 'en']) {
+  test('linked conversations distinguish project discussions from shared runs in ' + lang, async (t) => {
+    const app = await loadApp({ lang });
+    t.after(app.close);
+    app.router.get('/api/issues/issue-visibility/conversations', [
+      { id: 'discussion', projectId: 'project-1', title: 'Discussion', projectVisible: true, participants: [1, 2] },
+      { id: 'sop-run', shared: true, title: 'Run', participants: [1] },
+      { id: 'legacy', title: 'Old entry' },
+    ]);
+    await app.evaluate(`(async () => {
+      const issue = { id: 'issue-visibility', projectId: 'project-1' };
+      state.issueDetailData = { issue };
+      state.issueDetailTab = 'conversations';
+      const host = document.createElement('div');
+      host.id = 'linked-test';
+      document.body.append(host);
+      await renderIssueConversations(issue, host);
+    })()`);
+    const host = app.document.querySelector('#linked-test');
+    const labels = [...host.querySelectorAll('.issue-conversation-link small')].map(el => el.textContent);
+    assert.deepEqual(labels, lang === 'zh' ? [
+      '项目可见 · 2 人发过言', '共享运行会话 · 1 人发过言', '0 人发过言',
+    ] : [
+      'Visible to project members · 2 participants', 'Shared run conversation · 1 participant', '0 participants',
+    ]);
+    assert.doesNotMatch(host.textContent, /私人会话|仅自己可见|private session/i);
+  });
+}

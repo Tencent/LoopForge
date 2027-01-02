@@ -19,6 +19,9 @@ func TestValidateRunnerTaskOutputsRejectsEscapingPaths(t *testing.T) {
 		if msg := validateRunnerTaskOutputs(&domain.RunnerTaskOutputs{Files: map[string]string{bad: "x"}}); msg == "" {
 			t.Fatalf("file path %q accepted", bad)
 		}
+		if msg := validateRunnerTaskOutputs(&domain.RunnerTaskOutputs{FreshOutputFiles: []string{bad}}); msg == "" {
+			t.Fatalf("fresh output path %q accepted", bad)
+		}
 	}
 	if msg := validateRunnerTaskOutputs(&domain.RunnerTaskOutputs{Patches: map[string]string{"../svc": "x"}}); msg == "" {
 		t.Fatal("patch dir escaping the workspace accepted")

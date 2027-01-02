@@ -45,7 +45,7 @@ func TestConfigureProcessConversationSandboxAllowsSeatbeltAndBwrap(t *testing.T)
 func TestSeatbeltProfileConversationHomeAndGuardOrder(t *testing.T) {
 	workspace := t.TempDir()
 	root := t.TempDir()
-	profile, err := seatbeltProfileCommand(workspace, SandboxRequirements{ConversationRoot: root})
+	profile, err := seatbeltProfileCommand(workspace, SandboxRequirements{ConversationRoot: root}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

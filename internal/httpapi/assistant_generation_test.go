@@ -8,6 +8,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -118,6 +119,51 @@ func TestReferencesGlobalSearchAndPermission(t *testing.T) {
 	h.generation(c)
 	if rec.Code != 404 {
 		t.Fatalf("private snapshot: %d", rec.Code)
+	}
+}
+
+func TestRunningGenerationTranscriptVersion(t *testing.T) {
+	h, u := workbenchFixture(t)
+	g := domain.AssistantGeneration{ID: "turn", SessionID: "versions", UserID: u.ID, ProjectID: "workbench", Status: "running", StartedAt: time.Now().UTC(), MessageCount: 1}
+	transcript := domain.AssistantSession{ID: g.SessionID, ProjectID: g.ProjectID, Messages: []domain.AssistantMessage{{Role: "user", Content: "hello"}}}
+	if err := h.repo.BeginAssistantGeneration(g, transcript); err != nil {
+		t.Fatal(err)
+	}
+	saved, ok := h.repo.AssistantSession(u.ID, g.SessionID)
+	if !ok {
+		t.Fatal("missing transcript")
+	}
+	for _, query := range []string{"after=0&checkTranscript=1", "after=0", "after=2&checkTranscript=1"} {
+		c, w := workbenchContext(u, "GET", "/api/assistant/sessions/versions/generation?"+query, bytes.NewBuffer(nil))
+		c.Params = gin.Params{{Key: "id", Value: g.SessionID}}
+		h.generation(c)
+		var got struct {
+			domain.AssistantGeneration
+			Version time.Time `json:"sessionUpdatedAt"`
+		}
+		if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil || w.Code != http.StatusOK || got.ID != g.ID || got.MessageCount != 1 {
+			t.Fatalf("%s: %d %s", query, w.Code, w.Body.String())
+		}
+		if query == "after=0&checkTranscript=1" {
+			if got.Version.IsZero() || !got.Version.Equal(saved.UpdatedAt) {
+				t.Fatal("wrong transcript version")
+			}
+		} else if !got.Version.IsZero() {
+			t.Fatal("unexpected version")
+		}
+	}
+	if _, ok := h.repo.RunningSessionVersion(u.ID+1, g.SessionID, g.ID); ok {
+		t.Fatal("wrong owner")
+	}
+	if _, ok := h.repo.RunningSessionVersion(u.ID, g.SessionID, "next"); ok {
+		t.Fatal("wrong turn")
+	}
+	g.Status = "completed"
+	if err := h.repo.CheckpointAssistantGeneration(g); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := h.repo.RunningSessionVersion(u.ID, g.SessionID, g.ID); ok {
+		t.Fatal("completed turn")
 	}
 }
 
@@ -278,6 +324,70 @@ func TestAssistantComposerModelRefusesCatalogSubstitution(t *testing.T) {
 	}
 	if g, _ := h.repo.PeekAssistantGeneration(user.ID, runningID); g.CancelRequested || g.Steer != nil {
 		t.Fatal("rejected model interrupted the original reply", g)
+	}
+}
+
+func TestAssistantGenerationContinuesLongSessions(t *testing.T) {
+	t.Setenv("AGENTFLOW_ASSISTANT_MODELS", assistantChatDefaultModel)
+	for _, tc := range []struct {
+		name    string
+		surface string
+	}{
+		{name: "workbench"},
+		{name: "sop-designer", surface: assistantSurfaceSOPDesigner},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h, user := workbenchFixture(t)
+			const question = "根据前面的讨论继续"
+			const answer = "已完成分析。"
+			h.generate = func(_ context.Context, prompt string, _ domain.User) (string, error) {
+				if !strings.Contains(prompt, question) {
+					t.Error("model prompt is missing the new question")
+				}
+				return answer, nil
+			}
+			history := make([]assistantMessage, 200)
+			for i := 0; i < len(history); i += 2 {
+				history[i] = assistantMessage{Role: "user", Content: "历史问题"}
+				history[i+1] = assistantMessage{Role: "assistant", Content: "历史回复"}
+			}
+			history[0].Content = "原始问题"
+			const id = "long-session"
+			session := domain.AssistantSession{ID: id, ProjectID: "workbench", Messages: history}
+			next := assistantMessage{Role: "user", Content: question}
+			req := assistantRequest{
+				SessionID: id, ProjectID: session.ProjectID, Surface: tc.surface, Model: assistantChatDefaultModel,
+				Messages: append(history, next),
+			}
+			if req.sopDesigner() {
+				session.Source, session.WorkflowID = domain.AssistantSourceSOPDesigner, "test-loop"
+				req.WorkflowID = session.WorkflowID
+				req.Messages = []assistantMessage{next}
+			}
+			if err := h.repo.PutAssistantSession(user.ID, session); err != nil {
+				t.Fatal(err)
+			}
+			body, err := json.Marshal(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			c, rec := workbenchContext(user, http.MethodPost, "/api/assistant/generations", bytes.NewBuffer(body))
+			h.startGeneration(c)
+			if rec.Code != http.StatusAccepted {
+				t.Fatalf("start: %d %s", rec.Code, rec.Body.String())
+			}
+			saved := waitForCompletedGeneration(t, h, user.ID, id)
+			if got, want := len(saved.Messages), len(history)+2; got != want {
+				t.Fatalf("saved %d messages, want %d", got, want)
+			}
+			if !reflect.DeepEqual(saved.Messages[:len(history)], history) {
+				t.Fatal("continuing the session changed its previous messages")
+			}
+			lastQuestion, lastReply := saved.Messages[len(history)], saved.Messages[len(history)+1]
+			if lastQuestion.Role != "user" || lastQuestion.Content != question || lastReply.Role != "assistant" || !strings.Contains(lastReply.Content, answer) {
+				t.Fatalf("new messages were not saved: %+v, %+v", lastQuestion, lastReply)
+			}
+		})
 	}
 }
 

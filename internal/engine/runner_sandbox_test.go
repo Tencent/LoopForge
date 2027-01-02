@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"errors"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -24,7 +25,7 @@ func TestRunnerSandboxSpecCarriesResolvedDockerAssets(t *testing.T) {
 		t.Fatal(err)
 	}
 	e := New(s, runtime.NewManager(filepath.Join(t.TempDir(), "workspaces")))
-	runner := domain.Runner{ID: "runner", RunnerVersion: domain.RunnerVersionGitPlainHTTP}
+	runner := domain.Runner{ID: "runner", RunnerVersion: domain.RunnerVersionEvolutionReplay}
 	if err := s.PutRunner(runner); err != nil {
 		t.Fatal(err)
 	}
@@ -52,12 +53,17 @@ func TestRunnerSandboxSpecCarriesResolvedDockerAssets(t *testing.T) {
 		t.Fatalf("runner sandbox spec = %+v", spec)
 	}
 
-	profile.CPUMillicores, profile.MemoryMiB = 750, 1536
+	profile.Privileged = false
+	profile.CPUMillicores, profile.MemoryMiB, profile.StorageMiB = 750, 1536, 8192
 	if err := s.PutSandbox(profile); err != nil {
 		t.Fatal(err)
 	}
+	runner.RunnerVersion = domain.RunnerVersionGitPlainHTTP
+	if err := s.PutRunner(runner); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := e.runnerSandboxSpec(run); err == nil || err.Error() != domain.RunnerDockerSandboxLimitsUpgradeMessage {
-		t.Fatalf("Runner with privileged support alone must reject resource limits: %v", err)
+		t.Fatalf("Runner without Docker limit support must reject resource limits: %v", err)
 	}
 	if _, err := e.StartConversationWorkspace("Use a capped workspace", run.ExecutionContext, profile.ID); err == nil || err.Error() != domain.RunnerDockerSandboxLimitsUpgradeMessage {
 		t.Fatalf("starting a capped workspace needs a Runner upgrade: %v", err)
@@ -70,7 +76,7 @@ func TestRunnerSandboxSpecCarriesResolvedDockerAssets(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !spec.Profile.Privileged || spec.Profile.CPUMillicores != 750 || spec.Profile.MemoryMiB != 1536 {
+	if spec.Profile.Privileged || spec.Profile.CPUMillicores != 750 || spec.Profile.MemoryMiB != 1536 || spec.Profile.StorageMiB != 8192 {
 		t.Fatalf("runner sandbox spec lost Docker settings: %+v", spec.Profile)
 	}
 }
@@ -88,7 +94,7 @@ func TestRunnerSandboxSpecUsesFrozenSnapshot(t *testing.T) {
 	frozen := &domain.RunnerSandboxSpec{
 		Profile: domain.SandboxProfile{
 			ID: "docker", Name: "original", Driver: "docker", DockerfileID: "image",
-			Environment: map[string]string{"SNAPSHOT": "yes"}, CPUMillicores: 750, MemoryMiB: 1536,
+			Environment: map[string]string{"SNAPSHOT": "yes"}, CPUMillicores: 750, MemoryMiB: 1536, StorageMiB: 8192,
 		},
 		Dockerfile: &domain.DockerfileDefinition{ID: "image", Name: "original", Content: "FROM alpine:3.20\n"},
 	}
@@ -100,7 +106,7 @@ func TestRunnerSandboxSpecUsesFrozenSnapshot(t *testing.T) {
 	if spec == nil || spec.Profile.Driver != "docker" || spec.Profile.Environment["SNAPSHOT"] != "yes" || spec.Dockerfile == nil || spec.Dockerfile.Content != "FROM alpine:3.20\n" {
 		t.Fatalf("runner sandbox did not use frozen snapshot: %+v", spec)
 	}
-	if spec.Profile.CPUMillicores != 750 || spec.Profile.MemoryMiB != 1536 {
+	if spec.Profile.CPUMillicores != 750 || spec.Profile.MemoryMiB != 1536 || spec.Profile.StorageMiB != 8192 {
 		t.Fatalf("runner sandbox lost frozen limits: %+v", spec.Profile)
 	}
 }
@@ -196,6 +202,105 @@ func TestResumePausedWaitsForActiveRunnerTask(t *testing.T) {
 	err = e.ResumePaused(run.ID, "continue")
 	if err == nil || !strings.Contains(err.Error(), "执行机器仍在停止") {
 		t.Fatalf("resume error=%v", err)
+	}
+}
+
+func TestResumePausedChecksPreviousRunnerExit(t *testing.T) {
+	now := time.Now().UTC()
+	earlier := now.Add(-time.Hour)
+	docker := domain.RunnerSandbox(domain.SandboxProfile{Driver: "docker"})
+	for _, tc := range []struct {
+		name  string
+		task  domain.RunnerTask
+		block bool
+	}{
+		{"unconfirmed Docker", domain.RunnerTask{StartedAt: &now, Sandbox: docker, Status: domain.RunnerTaskFailed, Outputs: &domain.RunnerTaskOutputs{DockerExit: domain.RunnerDockerExitUnconfirmed}}, true},
+		{"legacy Docker cancellation", domain.RunnerTask{StartedAt: &now, Sandbox: docker}, true},
+		{"expired lease", domain.RunnerTask{StartedAt: &now, Status: domain.RunnerTaskFailed, Error: domain.RunnerTaskLeaseExpired}, true},
+		{"confirmed Docker", domain.RunnerTask{StartedAt: &now, Sandbox: docker, Outputs: &domain.RunnerTaskOutputs{DockerExit: domain.RunnerDockerExitConfirmed}}, false},
+		{"legacy Docker success", domain.RunnerTask{StartedAt: &now, Status: domain.RunnerTaskSuccess, Sandbox: docker}, false},
+		{"Docker never started", domain.RunnerTask{Sandbox: docker}, false},
+		{"native cancellation", domain.RunnerTask{StartedAt: &now}, false},
+		{"earlier attempt", domain.RunnerTask{StartedAt: &earlier, CreatedAt: earlier, Sandbox: docker}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e, s := newRecoveryEngine(t)
+			e.ConfigureExecution("api", "api", time.Minute, false)
+			runner := cvERunner(t, e, "machine", domain.RunnerStatusOnline, "codex")
+			agent := domain.AgentDefinition{ID: "worker", Name: "Worker", ExecutorID: "codex"}
+			if err := s.PutAgent(agent); err != nil {
+				t.Fatal(err)
+			}
+			run := cvERunnerRun("paused", runner.ID)
+			run.Status, run.PauseRequested = "waiting", true
+			run.WorkflowSnapshot.Nodes = []domain.WorkflowNode{{ID: "work", Type: "agent", AgentID: agent.ID}}
+			run.Nodes["work"] = &domain.NodeRun{NodeID: "work", Status: "waiting_approval", Activity: "已由用户暂停，等待补充信息", Attempt: 1, StartedAt: now, SessionID: "thread"}
+			if err := s.PutRun(run); err != nil {
+				t.Fatal(err)
+			}
+			task := tc.task
+			task.ID, task.RunID, task.NodeID, task.RunnerID, task.Provider = "old-task", run.ID, "work", runner.ID, "codex"
+			if task.Status == "" {
+				task.Status = domain.RunnerTaskCanceled
+			}
+			if err := s.PutRunnerTask(task); err != nil {
+				t.Fatal(err)
+			}
+			if !tc.block {
+				if err := e.ResumePaused(run.ID, "continue"); err != nil {
+					t.Fatal(err)
+				}
+				if got, _ := s.RunState(run.ID); got.Status != "running" || got.Nodes["work"].ResumeSessionID != "thread" {
+					t.Fatalf("failed to resume original session: %+v", got.Nodes["work"])
+				}
+				return
+			}
+			for range 2 {
+				err := e.ResumePaused(run.ID, "continue")
+				if !errors.Is(err, errRunnerExitUnconfirmed) || !strings.Contains(err.Error(), task.ID) || !strings.Contains(err.Error(), "从这里重跑") {
+					t.Fatalf("expected a manual review for %s, got %v", task.ID, err)
+				}
+				got, _ := s.RunState(run.ID)
+				if !got.PauseRequested || got.Status != "waiting" || !isUserPausedNode(got.Nodes["work"]) || got.HumanContext != "" || len(s.RunnerTasks()) != 1 {
+					t.Fatalf("blocked resume mutated paused run: %+v", got.Nodes["work"])
+				}
+			}
+			expected := NodeExpectation{NodeID: "work", Status: "waiting_approval", Attempt: 1}
+			if err := e.Retry(run.ID, "work", "verified previous process stopped", "", expected); err != nil {
+				t.Fatal(err)
+			}
+			if err := e.Retry(run.ID, "work", "duplicate", "", expected); err == nil {
+				t.Fatal("stale retry accepted twice")
+			}
+		})
+	}
+}
+
+func TestResumePausedChecksParentBeforeRestartingChild(t *testing.T) {
+	e, s := newRecoveryEngine(t)
+	e.ConfigureExecution("api", "api", time.Minute, false)
+	now := time.Now().UTC()
+	child := domain.Run{ID: "child", Status: "waiting", PauseRequested: true, Nodes: map[string]*domain.NodeRun{
+		"child-work": {NodeID: "child-work", Status: "waiting_approval", Activity: "已由用户暂停"},
+	}}
+	parent := domain.Run{ID: "parent", Status: "waiting", PauseRequested: true, Nodes: map[string]*domain.NodeRun{
+		"work": {NodeID: "work", Status: "waiting_approval", Activity: "已由用户暂停", StartedAt: now},
+		"loop": {NodeID: "loop", Status: "waiting_approval", Activity: "已由用户暂停", ChildRunID: child.ID},
+	}}
+	for _, r := range []domain.Run{child, parent} {
+		if err := s.PutRun(r); err != nil {
+			t.Fatal(err)
+		}
+	}
+	task := domain.RunnerTask{ID: "old", RunID: parent.ID, NodeID: "work", Provider: "codex", StartedAt: &now, Status: domain.RunnerTaskFailed, Error: domain.RunnerTaskLeaseExpired}
+	if err := s.PutRunnerTask(task); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.ResumePaused(parent.ID, ""); !errors.Is(err, errRunnerExitUnconfirmed) {
+		t.Fatalf("unexpected resume result: %v", err)
+	}
+	if got, _ := s.RunState(child.ID); !got.PauseRequested || got.Status != "waiting" {
+		t.Fatal("child resumed before checking the parent writer")
 	}
 }
 

@@ -176,6 +176,7 @@ func TestControlPlaneEnqueuesWithoutExecute(t *testing.T) {
 		t.Fatalf("control plane executed the run: owner=%q status=%s active=%d", run.OwnerInstanceID, run.Status, api.ActiveRunCount())
 	}
 	worker := leaseEngine(t, s, "worker")
+	defer drainTestEngine(t, worker)
 	worker.ConfigureExecution("worker", "worker-host", time.Second, true)
 	claimed := worker.ResumeInterruptedRuns()
 	if len(claimed) != 1 || claimed[0] != run.ID {
@@ -184,7 +185,7 @@ func TestControlPlaneEnqueuesWithoutExecute(t *testing.T) {
 	if worker.ActiveRunCount() != 1 {
 		t.Fatalf("worker active=%d", worker.ActiveRunCount())
 	}
-	t.Cleanup(func() { _ = worker.Cancel(run.ID) })
+	defer func() { _ = worker.Cancel(run.ID) }()
 }
 
 func TestControlPlaneCancelRequestsRunningWorker(t *testing.T) {
@@ -204,6 +205,7 @@ func TestControlPlaneCancelRequestsRunningWorker(t *testing.T) {
 		t.Fatal(err)
 	}
 	worker := leaseEngine(t, s, "worker")
+	defer drainTestEngine(t, worker)
 	// The worker stops renewing once it sees the cancel and must still own the
 	// run when it settles it; a one-second lease expires first on slow runners.
 	worker.ConfigureExecution("worker", "host", 5*time.Second, true)
@@ -253,6 +255,7 @@ func TestControlPlaneCancelNotifiesWorkerOverHTTP(t *testing.T) {
 		t.Fatal(err)
 	}
 	worker := leaseEngine(t, s, "worker")
+	defer drainTestEngine(t, worker)
 	worker.ConfigureExecution("worker", "host", 30*time.Second, true)
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /internal/runs/{id}/interrupt", worker.HandleRunInterrupt)
@@ -353,6 +356,7 @@ func TestControlPlaneCancelRoutesToOwningWorker(t *testing.T) {
 	api := leaseEngine(t, s, "api")
 	api.ConfigureExecution("api", "host", 30*time.Second, false)
 	workerA := leaseEngine(t, s, "worker-a")
+	defer drainTestEngine(t, workerA)
 	workerA.ConfigureExecution("worker-a", "host-a", 30*time.Second, true)
 	workerB := leaseEngine(t, s, "worker-b")
 	workerB.ConfigureExecution("worker-b", "host-b", 30*time.Second, true)
@@ -751,6 +755,61 @@ func TestFinishInterruptedParksUnlessUserCancel(t *testing.T) {
 	got, _ = s.RunState(cancelRun.ID)
 	if got.Status != "cancelled" {
 		t.Fatalf("user cancel status=%s", got.Status)
+	}
+}
+
+func TestSharedWorkspacePreparationSharesOnlySuccess(t *testing.T) {
+	t.Parallel()
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	var calls atomic.Int32
+	gone := errors.New("no such container")
+	prepare := sharedWorkspacePreparation(ctx, func() error {
+		if calls.Add(1) == 1 {
+			return gone
+		}
+		return nil
+	})
+	if err := prepare(); !errors.Is(err, gone) {
+		t.Fatalf("first failure = %v", err)
+	}
+	results := make(chan error, 8)
+	for range cap(results) {
+		go func() { results <- prepare() }()
+	}
+	for range cap(results) {
+		if err := <-results; err != nil {
+			t.Fatal(err)
+		}
+	}
+	cancel()
+	if !errors.Is(prepare(), context.Canceled) || calls.Load() != 2 {
+		t.Fatalf("expected one failure and one shared success, got %d calls", calls.Load())
+	}
+}
+
+func TestBorrowedWorkspacePreparationCannotRequeueForever(t *testing.T) {
+	t.Parallel()
+	s, err := repo.OpenTest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	e := leaseEngine(t, s, "owner")
+	e.ConfigureExecution("owner", "owner-host", time.Minute, true)
+	run := leaseRun(t, s, "prep-interrupted", "running", "pending")
+	if _, err := e.acquireLease(run); err != nil {
+		t.Fatal(err)
+	}
+	node := domain.WorkflowNode{ID: "node", Type: "script", Script: "exit 1", MaxAttempts: 2}
+	wf := domain.WorkflowDefinition{Nodes: []domain.WorkflowNode{node}}
+	prepare := func() error { return errors.New("no such container") }
+	for attempt, want := range []string{"pending", "failed"} {
+		e.executeNode(t.Context(), run.ID, wf, node, prepare)
+		got, _ := s.RunState(run.ID)
+		if nr := got.Nodes[node.ID]; nr.Status != want || nr.Attempt != attempt+1 {
+			t.Fatalf("after preparation %d: status=%s attempt=%d, want %s", attempt+1, nr.Status, nr.Attempt, want)
+		}
 	}
 }
 

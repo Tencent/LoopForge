@@ -34,6 +34,12 @@ func ValidateCLIModelID(id string) error {
 // AssistantPreferencesInstructionsMax caps the user's own rules for Main Bot.
 const AssistantPreferencesInstructionsMax = 4000
 
+// AssistantPreferencesMemoryMax caps what Main Bot remembers across conversations.
+const AssistantPreferencesMemoryMax = 4000
+
+// AssistantPreferencesSkillsMax caps the skills bound to Main Bot.
+const AssistantPreferencesSkillsMax = 20
+
 // Approval review modes for "帮我批准".
 const (
 	ApprovalReviewModeFollow = "follow"
@@ -58,13 +64,18 @@ type ApprovalReviewAPIConfig struct {
 // SteerOnSend interrupts a running reply when sending a message; the default
 // queues it until the reply finishes. WorkspaceDriver is the sandbox driver
 // Main Bot prefers for conversation workspaces it opens. An empty value leaves
-// the choice to the agent.
+// the choice to the agent. Skills are bound to Main Bot in every conversation
+// they are visible in. With MemoryEnabled, Memory joins every turn and Main
+// Bot may rewrite it.
 type AssistantPreferences struct {
 	ProactiveRoles      bool                     `json:"proactiveRoles"`
 	ProactiveSOPs       bool                     `json:"proactiveSops"`
 	SteerOnSend         bool                     `json:"steerOnSend"`
 	WorkspaceDriver     string                   `json:"workspaceDriver"`
 	Instructions        string                   `json:"instructions"`
+	Skills              []string                 `json:"skills"`
+	MemoryEnabled       bool                     `json:"memoryEnabled"`
+	Memory              string                   `json:"memory"`
 	ApprovalReviewMode  string                   `json:"approvalReviewMode,omitempty"`
 	ApprovalReviewModel string                   `json:"approvalReviewModel,omitempty"`
 	ApprovalReviewAPI   *ApprovalReviewAPIConfig `json:"approvalReviewApi,omitempty"`

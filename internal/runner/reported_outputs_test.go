@@ -13,7 +13,7 @@ import (
 	"agentflow/internal/repo"
 )
 
-func startReportingRunner(t *testing.T, s *repo.Store, serverURL string) domain.Runner {
+func startReportingRunner(t *testing.T, s *repo.Store, e *engine.Engine, serverURL string) domain.Runner {
 	t.Helper()
 	daemon, err := New(Config{
 		ServerURL:            serverURL,
@@ -29,8 +29,27 @@ func startReportingRunner(t *testing.T, s *repo.Store, serverURL string) domain.
 		t.Fatal(err)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	t.Cleanup(cancel)
-	go func() { _ = daemon.Run(ctx) }()
+	stopped := make(chan struct{})
+	go func() {
+		defer close(stopped)
+		_ = daemon.Run(ctx)
+	}()
+	t.Cleanup(func() {
+		// The terminal status can be visible while the scheduler is still
+		// writing its checkpoint. Keep the runner and test server available
+		// until that work has stopped, then join the daemon before TempDir.
+		drainCtx, stop := context.WithTimeout(context.Background(), 5*time.Second)
+		defer stop()
+		if err := e.Drain(drainCtx); err != nil {
+			t.Errorf("drain reporting engine: %v", err)
+		}
+		cancel()
+		select {
+		case <-stopped:
+		case <-time.After(10 * time.Second):
+			t.Error("reporting runner did not stop")
+		}
+	})
 	waitFor(t, 5*time.Second, "runner registration", func() bool { return len(s.Runners()) == 1 })
 	runner := s.Runners()[0]
 	if !runner.SupportsReportedOutputs() {
@@ -78,7 +97,7 @@ func latestArtifact(run domain.Run, nodeID, name string) (domain.Artifact, bool)
 func TestRunnerReportedOutputsDriveArtifactsAndHandoff(t *testing.T) {
 	server, s, e := newDaemonTestServer(t)
 	remote := bareRemoteWithBaseline(t)
-	startReportingRunner(t, s, server.URL)
+	startReportingRunner(t, s, e, server.URL)
 	wf := domain.WorkflowDefinition{
 		ID: "runner-reported-outputs", Name: "Runner reported outputs", SandboxProfileID: "test-native",
 		Nodes: []domain.WorkflowNode{
@@ -119,7 +138,7 @@ func TestRunnerReportedOutputsDriveArtifactsAndHandoff(t *testing.T) {
 // 节点失败时，执行机器已经写出的产物也要登记，方便排查。
 func TestRunnerReportedOutputsKeepFailedNodeArtifacts(t *testing.T) {
 	server, s, e := newDaemonTestServer(t)
-	startReportingRunner(t, s, server.URL)
+	startReportingRunner(t, s, e, server.URL)
 	wf := domain.WorkflowDefinition{
 		ID: "runner-reported-failure", Name: "Runner reported failure", SandboxProfileID: "test-native",
 		Nodes: []domain.WorkflowNode{
@@ -136,4 +155,80 @@ func TestRunnerReportedOutputsKeepFailedNodeArtifacts(t *testing.T) {
 	if !ok || diagnosis.Content != "what went wrong\n" {
 		t.Fatalf("failed node lost its artifact: %+v, %v", diagnosis, ok)
 	}
+}
+
+func TestRunnerReworkRetiresOptionalArtifactHandoff(t *testing.T) {
+	server, store, e := newDaemonTestServer(t)
+	startReportingRunner(t, store, e, server.URL)
+	wf := domain.WorkflowDefinition{
+		ID: "runner-rework-artifact", Name: "Runner rework artifact", SandboxProfileID: "test-native",
+		Nodes: []domain.WorkflowNode{
+			{ID: "review", Name: "评审", Type: "script", ScriptLanguage: "shell", MaxAttempts: 1,
+				Script: `set -eu
+if [ -f decision.md ]; then
+  touch -r decision.md .decision-mtime
+  printf report > decision.md
+  touch -r .decision-mtime decision.md
+else
+  printf report > decision.md
+  printf report > review.md
+fi`,
+				ArtifactOutputs: []domain.ArtifactContract{
+					{Name: "review", Path: "review.md"},
+					{Name: "decision", Path: "decision.md", Required: true},
+				}},
+			{ID: "check", Name: "测试", Type: "script", ScriptLanguage: "shell", MaxAttempts: 1,
+				Script: `set -eu
+input=.agentflow/inputs/review/review.md
+test "$(cat .agentflow/inputs/review/decision.md)" = report
+if [ -f checked ]; then
+  test ! -e "$input"
+else
+  test "$(cat "$input")" = report
+  touch checked
+fi`},
+			{ID: "approve", Name: "确认", Type: "approval", RejectTo: "review", MaxReworks: 1},
+		},
+		Edges: []domain.WorkflowEdge{
+			{ID: "review-check", Source: "review", Target: "check", When: "success"},
+			{ID: "check-approve", Source: "check", Target: "approve", When: "success"},
+		},
+	}
+	if err := store.PutWorkflow(wf); err != nil {
+		t.Fatal(err)
+	}
+	run, err := e.StartWithExecutionContext(wf.ID, "", domain.RepositoryContext{}, domain.TelemetryContext{ResponsibleUserID: 42})
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, 15*time.Second, "first approval", func() bool {
+		current, ok := store.Run(run.ID)
+		return ok && current.Status == "waiting"
+	})
+	if err := e.Reject(run.ID, domain.RejectRequest{NodeID: "approve", TargetID: "review", Reason: "redo review"}); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, 15*time.Second, "second approval", func() bool {
+		current, ok := store.Run(run.ID)
+		return ok && current.Nodes["check"].Attempt == 2 && (current.Status == "waiting" || current.Status == "failed")
+	})
+	final, _ := store.RunView(run.ID)
+	if final.Status != "waiting" || final.Nodes["check"].Status != "succeeded" {
+		t.Fatalf("second check failed to run without the retired input: %+v", final.Nodes["check"])
+	}
+	review, ok := latestArtifact(final, "review", "review")
+	if !ok || review.Attempt != 1 || final.Nodes["review"].Attempt != 2 || !review.Stale {
+		t.Fatalf("optional artifact history = %+v (found %v)", review, ok)
+	}
+	decision, ok := latestArtifact(final, "review", "decision")
+	if !ok || decision.Attempt != 2 || decision.Stale {
+		t.Fatalf("in-place rewritten artifact = %+v (found %v)", decision, ok)
+	}
+	if err := e.Approve(run.ID, "approve", ""); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, 15*time.Second, "run completion", func() bool {
+		current, ok := store.Run(run.ID)
+		return ok && current.Status == "succeeded"
+	})
 }

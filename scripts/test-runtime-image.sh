@@ -5,7 +5,7 @@ docker run --rm -i --network none -e LOOPFORGE_EXPECT_CODEBUDDY --read-only --tm
 export HOME=/tmp/home
 mkdir -p "$HOME"
 cd /tmp
-for command in node npm git bash curl python3 rg gcc g++ make pkg-config ssh unzip; do
+for command in node npm git gh bash curl python3 rg gcc g++ make pkg-config ssh unzip; do
   command -v "$command" >/dev/null || { printf 'Missing sandbox tool: %s\n' "$command" >&2; exit 1; }
 done
 printf 'int main(void) { return 0; }\n' > check.c
@@ -19,6 +19,7 @@ make check
 node -e 'if (2 + 2 !== 4) process.exit(1)'
 python3 -c 'assert 2 + 2 == 4'
 git --version
+gh --version
 ssh -V
 unzip -v >/dev/null
 codex --version

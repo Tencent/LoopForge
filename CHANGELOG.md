@@ -4,16 +4,63 @@ Platform releases use `vX.Y.Z` tags and publish `ghcr.io/tencent/loopforge`. Loo
 
 ## Unreleased
 
+- Select a base branch for each repository in a requirement. New work branches start there and target the same branch in their PRs. Execution machines need Runner 0.13.10 or later for an explicitly selected base.
+- Native sandboxes can list extra writable directories on the execution machine, such as a shared build cache. Older Runners ignore the setting, so upgrade them if writes to those directories fail.
+
+## 0.4.7 — Self-hosted scheduling, storage and Runner reliability
+
+- Runner task claims and expiration skip busy work. Scheduler recovery and run lists read less history, and completed work releases capacity more reliably.
+- Runner 0.13.9 can keep compressed checkpoints on the execution machine. Back up the original Runner directory with the database. Review [capacity, retention and downgrade instructions](docs/deployment.md#runner-checkpoint-storage) before upgrading.
+- Unchanged workspace checkpoints avoid duplicate writes. Cleanup preserves recoverable work and retries failed Runner cleanup. New bundled MySQL installations use a three-day binary log retention period and a 64 MiB rotation target. Upgrades preserve the current policy.
+- Independent repositories can be prepared in parallel. Shared checkouts serialize Git writes, and branch checks avoid enumerating unrelated history when the required refs are known.
+- Runner 0.13.9 batches bursts of output. Agent execution distinguishes inactivity from a valid gate submission. The administration task list omits large payloads unless requested with `?includePayload=true`.
+- Update execution machines to the bundled Runner 0.13.10 build. Native Agent browsers on macOS can navigate without a login keychain prompt. The task panel keeps an active browser command connected until it finishes, times out or is cancelled.
+
+**Upgrading from v0.4.6.** Drain work, back up the database and data directory, and review the [upgrade procedure](docs/deployment.md#upgrading-from-v046-to-v047). Check the existing Runner event column before sending large events. Review replica lag and point-in-time recovery needs before shortening binary log retention.
+
+## 0.4.6 — Requirement dependencies, Main Bot memory and Runner recovery
+
+- Split requirements into dependent steps and start a LOOP when its prerequisites are complete. Assign approvers by user or role, select execution machines for requirements, roles and LOOP steps, and preview interactive HTML prototypes in requirements and deliverables.
+- Bind skills to Main Bot and optionally keep memory across conversations. Large inline `SKILL.md` files now follow the same size limit as uploaded files. Confirming a draft no longer overwrites messages added by another client: the workbench retries only the receipt, not the tool call.
+- A replacement scheduler waits for old Runner tasks to stop, including when a parallel step is approved. A scheduler that lost its lease can no longer queue late work. Runner 0.13.8 stops the task's process tree inside shared Docker containers. If exit is uncertain, check the execution machine before retrying manually. The personal machine's concurrency limit now applies to tasks as well.
+- Preserve the last complete workspace checkpoint when reclamation fails. LOOP results retain the full diff and warn when a successful run leaves code unpushed. The built-in product review can send the design back for revision.
+- Add CodeBuddy enterprise-domain keys and WeCom group robot notifications with member mentions. Model selectors load paginated catalogs, and unpinned CodeBuddy roles honor the saved model.
+- The external workflow usage reporter now accepts RFC3339 timestamps with variable fractional seconds on Python 3.9 and 3.10.
+
+**Upgrading from v0.4.5.** Drain active work and back up the database and data directory. Check out `v0.4.6`, update saved image overrides and run `./start.sh pull`. See the [upgrade checklist](docs/deployment.md#upgrading-from-v045-to-v046) for Runner updates, additive schema changes and the built-in template update.
+
+## 0.4.5 — English interface fixes and child LOOP status
+
+- Translate additional labels, actions, statuses, and errors across the workbench, run details, and settings. English mode now respects saved requirement titles and custom role and sandbox names.
+- Run details refresh a child LOOP when a retry, failure, or recovery changes its status or activity. The parent view keeps tracking recovery while open and retains approval notes during refreshes.
+
+**Upgrading from v0.4.4.** Check out `v0.4.5` and run `./start.sh pull` for a Compose installation. Update any image overrides saved in `.env` to the corresponding release tags.
+
+## 0.4.4 — Conditional LOOP routing, knowledge connectors and English workbench
+
+- LOOPs support [conditional routing and branch joins](docs/sop-conditional-routing.md). Runs also handle pause requests during human approval, workspace takeover, and delivery artifact lookup on MySQL more reliably.
+- Personal knowledge connectors can supply sources to chat sessions and LOOP nodes, with document citations and usage history. [Knowledge connector guide](docs/KNOWLEDGE_USER_GUIDE.md)
+- The English interface covers the AI workbench, requirement clarification and dispatch, LOOP editing and runs, approvals, and scheduled jobs. Long conversations load progressively and have a turn outline for navigation.
+- Scheduled jobs fire at their first configured cron occurrence. The shared schedule publisher checks required assets and permissions before publication.
+- Project reads now require membership or platform administrator access. The project list opens on joined projects, and platform administrators can disable accounts to revoke their active sessions and API access.
+- Execution machine owners can rename their machines and, with Runner 0.13.3 or later, change the default workspace root for new runs and conversations. The published Linux images include a matching Chromium sidecar for browser verification, which is enabled per workflow where needed.
+
+**Upgrading from v0.4.3.** Check out `v0.4.4` and run `./start.sh pull` for a Compose installation. Update any image overrides saved in `.env` to the corresponding release. The additive schema changes in migrations 047–053 are applied at startup. For installations that manage MySQL schema externally, review the matching SQL and the [deployment guide](docs/deployment.md#which-migrations-an-upgrade-needs). Update connected execution machines using the [Runner instructions](docs/conversation-native-cli.md).
+
+## 0.4.3 — LOOP orchestration, execution machines and asset evolution
+
 ### Platform
 
 - Authorization boundaries for Runners, accounts and MCP servers are stricter. Runner re-registration renews a machine only for its current owner; a platform bootstrap token registers a new machine instead of adopting a user's. Browser setup and self-registration are limited to password installations, and login names listed in `AGENTFLOW_PLATFORM_ADMINS` must be created with the operator account command. Personal MCP writes are bound to the signed-in user. An MCP import is saved as a whole or not at all, so a payload with a forbidden entry or a repeated ID now fails, and a platform administrator can no longer import other users' personal MCPs. Cloning a role copies MCP servers only from projects the caller can write; market MCPs are installed from the catalog instead.
-- **Upgrade action for personal execution machines.** Existing project conversations bound to a personal machine require a project grant before the next message can run. The machine owner can grant access in **Settings → Execution machines → Shared projects**, then resume the conversation on the same machine. [Upgrade instructions](docs/deployment.md#upgrading-existing-project-conversations)
+- Machine owners with project write access can select their own execution machine in new project conversations and continue existing conversations bound to it. Other members with project write access can use the machine through its project share. [Execution machine settings](docs/deployment.md#upgrading-existing-project-conversations)
 - Reusable delivery workflows now appear as **LOOPs** in the product, agent guidance and documentation. Existing API routes, workflow IDs and stored execution types stay compatible. The installer and `./start.sh pull` update the built-in template names and demo project copy.
 - **Breaking:** the `local` sandbox type is removed and native sandboxes only carry environment variables. A native sandbox runs on whichever machine executes the work (a user's execution machine, a cloud runner or the platform host) with that machine's own toolchains; environment install scripts, `$PREFIX` and install PATH entries are gone, and settings such as `JAVA_HOME` go into the sandbox's environment variables. LOOPs and conversation workspaces can use Docker or native sandboxes; the default sandbox is `generic-docker`, and `AGENTFLOW_LOCAL_SANDBOX` is removed. A local row that was not migrated reads as native; a run frozen with a local sandbox asks to be started again with a native one.
 - Native LOOP checkouts use a private repository cache on each execution machine. The platform or Runner refreshes the bare repository with the checkout's Git credentials and copies Git objects into the worktree. This reuses the network fetch and leaves each worktree and checkpoint independent. Docker sandboxes keep direct clones. Conversation workspaces start empty and the agent clones using the current speaker's credentials. Runner 0.12.0 supports cached LOOP checkouts.
 - LOOPs dispatched from project conversations can reuse the conversation's Git checkouts, including repositories nested inside another checkout, and keep local commits and edits. Upgrade the platform and its execution machines together. Reusing a conversation checkout on an execution machine requires Runner 0.12.3 or later.
 - Users can choose a preferred sandbox kind in 设置 → AI 助手 → 对话工作区. The preference (`workspaceDriver` in `/api/assistant/preferences`) prioritizes that kind among compatible environments. A task can require another toolchain, and a fixed conversation environment takes precedence. The workbench groups sandboxes by kind, and the header displays the current workspace's sandbox type icon and ID beside the execution machine. Startup AutoMigrate and migration 041 both add the preference column.
 - **Breaking:** a docker sandbox now carries its own Dockerfile, and the 环境资产 page becomes 「沙箱管理」 without type tabs: the sandbox editor holds the Dockerfile and its build-context files for docker, and only environment variables for native. Dockerfiles and install scripts are no longer separate assets. `/api/dockerfiles`, `/api/environments`, the `dockerfiles_*` / `environments_*` assistant and MCP tools and the `dockerfiles` / `environments` bootstrap fields are removed; `PUT /api/sandboxes` takes `dockerfile {content, files}` in place of `dockerfileId`, and rejects `driver: local`. For an existing Compose database, `./start.sh pull` backs up the database and applies `migrations/041_native_sandbox_inline_assets.sql` with the platform stopped when the target image supports inline Dockerfiles and legacy asset tables still exist. For a manual Compose upgrade, use `./start.sh migrate-sandboxes`. Apply the SQL directly for external MySQL. It copies each referenced Dockerfile into its sandbox, turns one that no sandbox used into a sandbox of its own, turns local sandboxes into native ones, copies ordinary variables from referenced environments, drops install scripts and `PATH` from native sandbox variables, and moves LOOPs that used the old default to `generic-docker`, and drops the `dockerfiles` and `environments` tables. Docker images are reused.
+
+- The RSI workbench lets project teams review asset proposals, replay real runs, try changes in a canary, and publish or roll back asset versions (#1314).
 
 ### enterprise IM channels (Feishu and DingTalk chats, proactive notifications, data retention)
 
@@ -39,6 +86,8 @@ Platform releases use `vX.Y.Z` tags and publish `ghcr.io/tencent/loopforge`. Loo
 - **Bot chats accept a plain natural-language answer.** Before, a Bot turn could only end through `submit_assistant_reply`, which refuses replies without drafts, so plain query answers ran the model three times and failed with 助手未提交回复. Now plain text from a successful run is the reply; protocol JSON, progress-only text, empty output and failed runs still go through the terminal retry. Writes still need drafts or the tool gateway. Applies to WeCom and Feishu Bots, not to the web assistant or LOOP nodes.
 - Receiving leases, send windows and retries are judged on the database clock with an epoch per owner, so a replica that lost its lease can no longer overwrite a reply or send it twice. Notification deliveries gain the state `send_unknown`.
 - Upgrading needs a maintenance window: stop every old replica, start the new version once with `AGENTFLOW_BOT_WORKERS_ENABLED=false`, run `migrations/036_enterprise_im_channels.sql` and `migrations/037_bot_binding_ownership.sql`, run `-credential-action reencrypt`, then restart with workers enabled. Bots not backfilled by 036 do not receive messages.
+
+**Upgrading from v0.4.2.** Check out `v0.4.3` and run `./start.sh pull` for a Compose installation. Review the sandbox migration above before upgrading an external MySQL deployment. Follow the [Runner update instructions](docs/conversation-native-cli.md) for remote execution machines.
 
 ## 0.4.2 — Conversation recovery and assisted approvals
 

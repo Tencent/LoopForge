@@ -104,8 +104,8 @@ func (h *runsHandlers) prepareWorkspaceRestore(c *gin.Context, id string) bool {
 }
 
 func (h *runsHandlers) workspaceRestoreStatus(c *gin.Context) {
-	run, ok := h.repo.RunState(c.Param("id"))
-	if !ok {
+	run, err := h.repo.RunHeader(c.Param("id"))
+	if err != nil || run.ID == "" {
 		c.JSON(404, gin.H{"error": "运行不存在"})
 		return
 	}
@@ -126,7 +126,7 @@ func (h *runsHandlers) workspaceRestoreStatus(c *gin.Context) {
 }
 
 func (h *runsHandlers) workspaceLifecycleInfo(c *gin.Context, run domain.Run, payload map[string]any, allowRestore bool) {
-	payload["idleTimeoutSeconds"] = int(engine.ConversationWorkspaceIdleTTL.Seconds())
+	payload["idleTimeoutSeconds"] = int(engine.ConversationWorkspaceIdleTimeout().Seconds())
 	meta, ok := h.engine.ConversationWorkspaceStatus(run.ID)
 	if !ok {
 		return
@@ -144,7 +144,7 @@ func (h *runsHandlers) workspaceLifecycleInfo(c *gin.Context, run domain.Run, pa
 		}
 	}
 	if meta.FollowUp {
-		payload["idleExpiresAt"] = meta.LastUsedAt.Add(engine.ConversationWorkspaceIdleTTL)
+		payload["idleExpiresAt"] = meta.LastUsedAt.Add(engine.ConversationWorkspaceIdleTimeout())
 	}
 	if meta.Error != "" {
 		payload["checkpointWarning"] = "工作区保存未完成，暂缓回收：" + meta.Error

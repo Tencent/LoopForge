@@ -141,6 +141,25 @@ func TestCatalogWorkflowBranches(t *testing.T) {
 		}
 	}
 
+	draft := requestJSONAuthed[domain.WorkflowDefinition](t, f.h, f.user, http.MethodGet, "/api/workflows/cvb-flow", nil, http.StatusOK)
+	if draft.Status != "draft" || draft.PublishedRevision != 0 {
+		t.Fatalf("saved workflow = %+v", draft)
+	}
+	const publishPath = "/api/workflows/cvb-flow/publish"
+	first := requestJSONAuthed[domain.WorkflowDefinition](t, f.h, f.user, http.MethodPost, publishPath, nil, http.StatusOK)
+	if first.Status != "published" || first.Version != 1 || first.PublishedRevision != first.Revision {
+		t.Fatalf("first publication = %+v", first)
+	}
+	first.Description = "Updated after the first publication"
+	saved := requestJSONAuthed[domain.WorkflowDefinition](t, f.h, f.user, http.MethodPut, "/api/workflows", first, http.StatusOK)
+	if saved.Version != 1 || saved.PublishedRevision != first.Revision || saved.Revision <= first.Revision {
+		t.Fatalf("saved edit = %+v", saved)
+	}
+	second := requestJSONAuthed[domain.WorkflowDefinition](t, f.h, f.user, http.MethodPost, publishPath, nil, http.StatusOK)
+	if second.Version != 2 || second.PublishedRevision != second.Revision {
+		t.Fatalf("second publication = %+v", second)
+	}
+
 	// Deletion conflicts: active run, then bound issue.
 	if err := f.s.PutRun(domain.Run{ID: "cvb-active", WorkflowID: "cvb-flow", Status: "running", Nodes: map[string]*domain.NodeRun{}}); err != nil {
 		t.Fatal(err)
@@ -563,5 +582,31 @@ func TestCatalogCrossProjectAssetConflicts(t *testing.T) {
 		if rec.Code != http.StatusConflict {
 			t.Errorf("%s conflict = %d: %s", tc.path, rec.Code, rec.Body.String())
 		}
+	}
+}
+
+func TestAgentPythonGateRoundTrip(t *testing.T) {
+	f := cvBNewHTTPFixture(t)
+	project := domain.Project{ID: "gate-project", Key: "GATE", Name: "Gate", OwnerID: f.user.ID}
+	if err := f.s.PutProject(project); err != nil {
+		t.Fatal(err)
+	}
+	const script = "if True:\n    print('ok')\n\n    assert 1\n"
+	gate := map[string]any{"id": "check", "mode": "command", "executionScope": "run", "scriptLanguage": "python", "commands": []string{script}}
+	body := map[string]any{"id": "gate-agent", "projectId": project.ID, "name": "Agent", "verification": []any{gate}}
+	if rec := cvBRequest(t, f, http.MethodPut, "/api/agents", body, true); rec.Code != http.StatusOK {
+		t.Fatal(rec.Body.String())
+	}
+	agent, ok := f.s.Agent("gate-agent")
+	if !ok || len(agent.Verification) != 1 {
+		t.Fatal("missing saved gate")
+	}
+	saved := agent.Verification[0]
+	if saved.ScriptLanguage != "python" || len(saved.Commands) != 1 || saved.Commands[0] != script {
+		t.Fatalf("saved gate = %+v", saved)
+	}
+	gate["scriptLanguage"] = "unknown"
+	if rec := cvBRequest(t, f, http.MethodPut, "/api/agents", body, true); rec.Code != http.StatusBadRequest {
+		t.Fatalf("unknown language: HTTP %d", rec.Code)
 	}
 }

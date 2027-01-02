@@ -101,6 +101,13 @@ func (h *runsHandlers) workspaceWrite(c *gin.Context) {
 	}
 	var sha string
 	runnerID := h.engine.RunExecutionRunner(run)
+	if runnerID == "" {
+		release := h.acquireWorkspaceFileSlot(c, run.ID)
+		if release == nil {
+			return
+		}
+		defer release()
+	}
 	err := h.withWorkspaceWriter(c, run.ID, user, func(locked domain.Run) error {
 		if runnerID != "" {
 			if h.runnerControls == nil {
@@ -133,7 +140,7 @@ func (h *runsHandlers) workspaceWrite(c *gin.Context) {
 		return err
 	})
 	if err != nil {
-		c.JSON(409, gin.H{"error": err.Error()})
+		c.JSON(http.StatusConflict, gin.H{"error": err.Error()})
 		return
 	}
 	if h.engine != nil {

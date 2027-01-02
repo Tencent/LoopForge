@@ -3,6 +3,7 @@ package repo
 import (
 	"database/sql"
 	"errors"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -17,6 +18,10 @@ import (
 // IssueAnalyticsViews loads the columns analytics needs without hydrating the
 // full issue payload (clarification, comments, and delivery lock blobs).
 func (r *IssuesRepo) IssueAnalyticsViews() []domain.Issue {
+	return r.issueAnalyticsViews("", nil)
+}
+
+func (r *IssuesRepo) issueAnalyticsViews(projectID string, projectIDs []string) []domain.Issue {
 	type liteRow struct {
 		ID                     string    `gorm:"column:id"`
 		ProjectID              string    `gorm:"column:project_id"`
@@ -37,7 +42,7 @@ func (r *IssuesRepo) IssueAnalyticsViews() []domain.Issue {
 		DeliveryMRs            string    `gorm:"column:delivery_mrs"`
 	}
 	var rows []liteRow
-	if err := r.DB.Table("issues").Select(
+	if err := r.issueProjectQuery(projectID, projectIDs).Table("issues").Select(
 		"id", "project_id", "title", "status", "kind", "source", "workflow_id", "assignee_user_id", "external_id", "created_at",
 		r.sqlPayloadJSONText("externalRef.externalUrl")+" AS external_url",
 		r.sqlPayloadJSONText("tapdId")+" AS tapd_id",
@@ -87,11 +92,85 @@ func (r *IssuesRepo) IssueAnalyticsViews() []domain.Issue {
 	return out
 }
 
+func issueLookupIDs(ids []string) []string {
+	seen := make(map[string]bool, len(ids))
+	keys := make([]string, 0, len(ids))
+	for _, id := range ids {
+		if id != "" && !seen[id] {
+			seen[id] = true
+			keys = append(keys, id)
+		}
+	}
+	return keys
+}
+
+// IssueProjectIDs resolves only the requested links. The two columns are
+// written together by issueValues. A lookup error must not turn a private
+// issue into an apparently unlinked task.
+func (r *IssuesRepo) IssueProjectIDs(ids []string) (map[string]string, error) {
+	out := make(map[string]string)
+	for batch := range slices.Chunk(issueLookupIDs(ids), 500) {
+		var rows []struct{ ID, ProjectID string }
+		if err := r.DB.Model(&issueRow{}).Select("id", "project_id").Where("id IN ?", batch).Find(&rows).Error; err != nil {
+			return nil, err
+		}
+		for _, row := range rows {
+			out[row.ID] = row.ProjectID
+		}
+	}
+	return out, nil
+}
+
 func (r *IssuesRepo) Issues() []domain.Issue {
+	return r.IssuesForProject("")
+}
+
+// IssuesForProject avoids decoding other projects' descriptions and audit
+// history. The caller still applies visibility and exact filter checks.
+func (r *IssuesRepo) IssuesForProject(projectID string) []domain.Issue {
+	return r.issuesForProjects(projectID, nil)
+}
+
+// Match AnalyticsFilter.MatchesProject before reading any issue payloads.
+// A nil allowlist is unrestricted. An explicit empty list matches nothing.
+func (r *IssuesRepo) issueProjectQuery(projectID string, projectIDs []string) *gorm.DB {
+	q := r.DB
+	if projectID != "" {
+		q = q.Where("project_id = ?", projectID)
+	}
+	if projectIDs != nil {
+		if len(projectIDs) == 0 {
+			return q.Where("1 = 0")
+		}
+		q = q.Where("project_id IN ?", projectIDs)
+	}
+	return q
+}
+
+func (r *IssuesRepo) issuesForProjects(projectID string, projectIDs []string) []domain.Issue {
+	q := r.issueProjectQuery(projectID, projectIDs)
 	var rows []issueRow
-	if err := r.DB.Find(&rows).Error; err != nil {
+	if err := q.Find(&rows).Error; err != nil {
 		return []domain.Issue{}
 	}
+	return issuesFromRows(rows)
+}
+
+// IssuesByIDs keeps task reconciliation proportional to the linked issues.
+// Resolve every batch before returning so an error cannot apply a partial sync.
+func (r *IssuesRepo) IssuesByIDs(ids []string) ([]domain.Issue, error) {
+	var rows []issueRow
+	for batch := range slices.Chunk(issueLookupIDs(ids), 500) {
+		var part []issueRow
+		if err := r.DB.Select("payload", "assignee_user_id").Where("id IN ?", batch).Find(&part).Error; err != nil {
+			return nil, err
+		}
+		rows = append(rows, part...)
+	}
+	return issuesFromRows(rows), nil
+}
+
+func issuesFromRows(rows []issueRow) []domain.Issue {
 	out := make([]domain.Issue, 0, len(rows))
 	for _, row := range rows {
 		var issue domain.Issue
@@ -178,6 +257,13 @@ func (r *IssuesRepo) ReserveIssueDispatch(task domain.Task) (domain.Task, bool, 
 		if err != nil {
 			return err
 		}
+		if task.ScheduleJobID != "" {
+			var existing taskRow
+			err := tx.Select("id").Where("issue_id = ?", task.IssueID).Take(&existing).Error
+			if !errors.Is(err, gorm.ErrRecordNotFound) {
+				return err
+			}
+		}
 		stored, created, err = r.tasks.createTask(tx, task)
 		return err
 	})
@@ -256,6 +342,8 @@ func (r *IssuesRepo) prepareIssueForSave(v domain.Issue, fromSync, existingOnly 
 			v.Status = old.Status
 			v.CloseSource = old.CloseSource
 			v.AutomationState = old.AutomationState
+			// Trackers know nothing of the platform's requirement breakdown.
+			v.ParentID, v.DependsOn, v.AutoDispatch = old.ParentID, old.DependsOn, old.AutoDispatch
 		}
 		v.CreatedAt = old.CreatedAt
 		if v.Number == 0 {
@@ -343,6 +431,7 @@ func (r *IssuesRepo) prepareIssueForSave(v domain.Issue, fromSync, existingOnly 
 		v.SOPMode = ""
 		bindDefaultWorkflow(&v, r.projectWorkflowID(v.ProjectID), r.projectIssueWorkflowID(v.ProjectID))
 	}
+	domain.NormalizeIssueRelations(&v)
 	v.UpdatedAt = now
 	return v, nil
 }
@@ -454,7 +543,9 @@ func (r *IssuesRepo) Comments(issueID string) []domain.IssueComment {
 }
 
 func (r *IssuesRepo) PutComment(v domain.IssueComment) error {
-	v.CreatedAt = time.Now().UTC()
+	if v.CreatedAt.IsZero() {
+		v.CreatedAt = time.Now().UTC()
+	}
 	return upsert(r.DB, "issue_comments", map[string]any{
 		"id": v.ID, "issue_id": v.IssueID, "payload": mustJSON(v), "created_at": timePtr(v.CreatedAt),
 	})

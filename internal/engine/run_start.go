@@ -2,12 +2,15 @@ package engine
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"agentflow/internal/apperr"
 	"agentflow/internal/domain"
+	"agentflow/internal/locale"
 	"agentflow/internal/repo"
 )
 
@@ -64,6 +67,9 @@ func (e *Engine) StartWithRepositories(ctx context.Context, workflowID, input st
 	if !ok {
 		return domain.Run{}, fmt.Errorf("workflow not found")
 	}
+	if wf.Status == "archived" {
+		return domain.Run{}, apperr.New(apperr.Conflict, "该 LOOP 已归档，请先恢复或选择其他流程")
+	}
 	if executionContext.SharedScheduleID != "" {
 		version, err := e.repo.SharedScheduleVersion(executionContext.SharedScheduleID, executionContext.SharedScheduleVersion)
 		if err != nil {
@@ -94,7 +100,24 @@ func (e *Engine) StartWithRepositories(ctx context.Context, workflowID, input st
 // startWorkflowDefinition also accepts a run-only conversation workspace definition.
 // It never writes a template to the catalog.
 func (e *Engine) startWorkflowDefinition(ctx context.Context, wf domain.WorkflowDefinition, input string, repositories []domain.RepositoryContext, executionContext domain.TelemetryContext, workspace bool) (domain.Run, error) {
-	workflowID := wf.ID
+	return e.startWorkflowDefinitionSeeded(ctx, wf, input, repositories, executionContext, workspace, nil)
+}
+
+// startWorkflowDefinitionSeeded lets seed adjust the new run (node states,
+// artifacts) after every node is initialized and before it is persisted.
+// An ID conflict can rebuild the run. The seed must only modify its argument.
+func (e *Engine) startWorkflowDefinitionSeeded(ctx context.Context, wf domain.WorkflowDefinition, input string, repositories []domain.RepositoryContext, executionContext domain.TelemetryContext, workspace bool, seed func(*domain.Run)) (domain.Run, error) {
+	if executionContext.IsEvolutionReplay() {
+		if err := e.validateEvolutionReplayDefinition(wf, repositories); err != nil {
+			return domain.Run{}, err
+		}
+	}
+	if executionContext.Language == "" && locale.FromContext(ctx) == locale.English {
+		executionContext.Language = string(locale.English)
+	}
+	if wf.ID == BaselineAlignWorkflowID {
+		wf = wf.LocalizedTemplate(locale.Language(executionContext.Language))
+	}
 	repositories = normalizeRepositories(repositories)
 	if executionContext.ParentRunID == "" || !executionContext.ExecutionPinned || executionContext.WorkspaceRunID == "" {
 		domain.AssignRepositoryDirs(repositories)
@@ -128,17 +151,18 @@ func (e *Engine) startWorkflowDefinition(ctx context.Context, wf domain.Workflow
 			return domain.Run{}, apperr.New(apperr.Forbidden, "只能在当前项目运行其私有 LOOP")
 		}
 	}
-	wf = defaultWorkflowSandboxProfile(wf)
-	wf, err := configureBaselineAlignCLI(wf)
+	wf, err := e.prepareWorkflowForRun(wf)
 	if err != nil {
 		return domain.Run{}, err
 	}
-	wf, err = domain.AttachPreviewBuild(wf)
-	if err != nil {
-		return domain.Run{}, err
+	nestedProject := strings.TrimSpace(executionContext.ProjectID)
+	if nestedProject == "" {
+		nestedProject = strings.TrimSpace(wf.ProjectID)
 	}
-	if err := validate(wf); err != nil {
-		return domain.Run{}, err
+	if executionContext.SharedScheduleID == "" {
+		if err := e.validateNestedLOOPVisibility(wf, nestedProject); err != nil {
+			return domain.Run{}, err
+		}
 	}
 	var workspaceSandboxID string
 	var parent domain.Run
@@ -147,6 +171,9 @@ func (e *Engine) startWorkflowDefinition(ctx context.Context, wf domain.Workflow
 		parent, ok = e.repo.RunState(executionContext.ParentRunID)
 		if !ok {
 			return domain.Run{}, fmt.Errorf("父 LOOP 运行不存在")
+		}
+		if executionContext.Language == "" {
+			executionContext.Language = parent.ExecutionContext.Language
 		}
 		if wf.AutoSelectSandbox {
 			workspaceSandboxID = parent.WorkflowSnapshot.SandboxProfileID
@@ -159,29 +186,15 @@ func (e *Engine) startWorkflowDefinition(ctx context.Context, wf domain.Workflow
 		}
 	}
 	if !workspace && executionContext.ParentRunID == "" && executionContext.WorkspaceRunID != "" {
-		owner, err := e.sopConversationWorkspace(executionContext)
+		workspaceSandboxID, err = e.bindSOPConversationWorkspace(locale.Language(executionContext.Language), &executionContext, repositories)
 		if err != nil {
 			return domain.Run{}, err
 		}
-		if domain.TerminalRunStatus(owner.Status) || owner.CancelRequested {
-			return domain.Run{}, fmt.Errorf("对话工作区已结束")
+	}
+	if !workspace {
+		if err := e.applyWorkflowRunnerBinding(wf, &executionContext); err != nil {
+			return domain.Run{}, err
 		}
-		workspaceSandboxID = owner.WorkflowSnapshot.SandboxProfileID
-		executionContext.ExecutionRunnerID = e.defaultExecutionRunner(owner)
-		if executionContext.ExecutionRunnerID != "" {
-			runner, ok := e.repo.Runner(executionContext.ExecutionRunnerID)
-			if !ok || !runner.SupportsWorkspaceOwnerPreparation() || owner.ExecutionContext.RunnerWorkspaceLayout != domain.RunnerWorkspaceLayoutShared {
-				return domain.Run{}, fmt.Errorf("原执行机器或工作区不支持共享检出目录，请更新执行机器并重新打开工作区")
-			}
-			if runner.OwnerUserID > 0 && !e.repo.CanUseRunner(runner, executionContext.ProjectID, executionContext.ResponsibleUserID) {
-				return domain.Run{}, apperr.New(apperr.Forbidden, repo.ErrRunnerProjectDenied.Error())
-			}
-			if len(repositories) > 0 && !runner.SupportsConversationSOPWorkspace() {
-				return domain.Run{}, fmt.Errorf("复用对话中的仓库检出需要执行机器升级至 %s", domain.RunnerVersionConversationSOPWorkspace)
-			}
-		}
-		executionContext.ExecutionPinned = true
-		executionContext.ExecutionPool = ""
 	}
 	autoAssign := e.selectSOPExecutionTarget(&executionContext, !workspace)
 	if len(wf.ProjectCredentialIDs) > 0 {
@@ -196,12 +209,12 @@ func (e *Engine) startWorkflowDefinition(ctx context.Context, wf domain.Workflow
 	case workspace:
 		profile, err = e.repo.ConversationSandbox(executionContext.ProjectID, wf.SandboxProfileID)
 	case autoAssign:
-		candidates, profile, sandboxSelection, err = e.prepareAutoAssign(ctx, wf, executionContext, repositories, input)
+		candidates, profile, sandboxSelection, err = e.prepareAutoAssign(ctx, wf, executionContext, repositories, input, false)
 	case wf.AutoSelectSandbox:
-		profile, sandboxSelection, err = e.selectSOPSandbox(ctx, wf, &executionContext, repositories, input, workspaceSandboxID)
+		profile, sandboxSelection, err = e.selectSOPSandbox(ctx, wf, &executionContext, repositories, input, workspaceSandboxID, false)
 	default:
 		var ok bool
-		if profile, ok = e.repo.Sandbox(wf.SandboxProfileID); !ok {
+		if profile, ok = e.repo.WorkflowSandbox(wf.SandboxProfileID); !ok {
 			err = fmt.Errorf("sandbox profile %q not found", wf.SandboxProfileID)
 		}
 	}
@@ -212,6 +225,12 @@ func (e *Engine) startWorkflowDefinition(ctx context.Context, wf domain.Workflow
 	if err != nil {
 		return domain.Run{}, err
 	}
+	if executionContext.WorkflowRunnerPinned && profile.Driver != domain.SandboxDriverDocker {
+		runner, _ := e.repo.Runner(executionContext.ExecutionRunnerID)
+		if !runner.SupportsNativeSandbox(profile.Driver) {
+			return domain.Run{}, apperr.Newf(apperr.Conflict, "绑定的执行机器不支持沙箱「%s」", profile.ID)
+		}
+	}
 	if err := e.requireRunnerSandboxVersion(executionContext.ExecutionRunnerID, profile); err != nil {
 		return domain.Run{}, err
 	}
@@ -220,12 +239,15 @@ func (e *Engine) startWorkflowDefinition(ctx context.Context, wf domain.Workflow
 			return domain.Run{}, err
 		}
 	}
-	if wf.AutoSelectSandbox {
+	if profile.ID != "" {
 		wf.SandboxProfileID = profile.ID
 	}
 	wf.ExecutorDefaults = nil
 	if !autoAssign {
 		if err := e.requireProjectCredentialRunner(wf, executionContext.ExecutionRunnerID); err != nil {
+			return domain.Run{}, err
+		}
+		if err := e.requireRunnerExecutors(wf, executionContext); err != nil {
 			return domain.Run{}, err
 		}
 		if executionContext.ResponsibleUserID > 0 {
@@ -244,16 +266,92 @@ func (e *Engine) startWorkflowDefinition(ctx context.Context, wf domain.Workflow
 			return domain.Run{}, err
 		}
 	}
+	wf.SandboxSnapshot = sandbox
+	wf.RoutingRoleFingerprints = captureRoutingRoleFingerprints(e.repo, wf)
+	var r domain.Run
+	var executeHere bool
+	// A second API replica can choose the same time-based ID. Retry only a
+	// rejected insert, before publishing or executing anything. Keep the
+	// prepared branches, executor plan and repository checks from above.
+	const maxInsertAttempts = 3
+	for attempt := 1; attempt <= maxInsertAttempts; attempt++ {
+		r, err = e.newWorkflowRun(wf, input, repositories, executionContext, parent, workspace, sandboxSelection, seed)
+		if err != nil {
+			return domain.Run{}, err
+		}
+		executeHere = executeRuns && !workspace && (!borrowsConversationWorkspace(r) || !e.workspaceBlocked(r))
+		if executeHere {
+			if strings.TrimSpace(instanceID) == "" || ttl <= 0 {
+				return domain.Run{}, ErrExecutionDisabled
+			}
+			r.OwnerInstanceID, r.Generation, r.LeaseUntil = instanceID, 1, time.Now().UTC().Add(ttl)
+		}
+		// Control plane persists an unowned running row. The worker claims it
+		// through ResumeInterruptedRuns. Combined instances still insert already
+		// leased so another process cannot start a second execute() on the same run.
+		if autoAssign {
+			err = e.submitAutoAssignRun(r, candidates)
+		} else {
+			err = e.repo.CreateRun(r)
+		}
+		if !errors.Is(err, repo.ErrRunIDConflict) {
+			break
+		}
+	}
+	if err != nil {
+		return domain.Run{}, err
+	}
+	if current, ok := e.repo.RunState(r.ID); ok {
+		r = current
+	}
+	if !workspace {
+		e.recordRunAssetPins(r)
+	}
+	e.publish(r.ID)
+	if r.Status == "queued" {
+		e.PromoteQueuedRunsAsync()
+	}
+	if !executeHere || r.Status == "queued" {
+		return r, nil
+	}
+	runCtx, cancel := context.WithCancel(context.Background())
+	if !e.claimRunning(r.ID, cancel) {
+		cancel()
+		return r, nil
+	}
+	go e.execute(runCtx, r.ID)
+	return r, nil
+}
+
+var lastRunTimestamp atomic.Int64
+
+// Keep the decimal run-<nanoseconds> format. The wall clock can repeat
+// across goroutines or move backwards, even on a single API server.
+func nextRunID(now time.Time) string {
+	for {
+		prev := lastRunTimestamp.Load()
+		next := max(now.UnixNano(), prev+1)
+		if lastRunTimestamp.CompareAndSwap(prev, next) {
+			return fmt.Sprintf("run-%d", next)
+		}
+	}
+}
+
+// Rebuild all ID-dependent state, including trace, events and replay artifacts.
+func (e *Engine) newWorkflowRun(wf domain.WorkflowDefinition, input string, repositories []domain.RepositoryContext, executionContext domain.TelemetryContext, parent domain.Run, workspace bool, sandboxSelection string, seed func(*domain.Run)) (domain.Run, error) {
 	now := time.Now().UTC()
-	id := fmt.Sprintf("run-%d", now.UnixNano())
+	id := nextRunID(now)
 	var firstRepository domain.RepositoryContext
 	if len(repositories) > 0 {
 		firstRepository = repositories[0]
 	}
-	executionContext.RunID, executionContext.TraceID, executionContext.WorkflowID, executionContext.WorkflowVersion = id, id, workflowID, wf.Version
-	wf.SandboxSnapshot = sandbox
+	executionContext.RunID, executionContext.TraceID, executionContext.WorkflowID, executionContext.WorkflowVersion = id, id, wf.ID, wf.Version
+	var canaryNames []string
+	if !workspace {
+		executionContext.EvolutionCanaryIDs, canaryNames = e.assignEvolutionCanaries(id, wf, executionContext)
+	}
 	r := domain.Run{
-		ID: id, WorkflowID: workflowID, WorkflowSnapshot: wf, Status: "running", Input: input,
+		ID: id, WorkflowID: wf.ID, WorkflowSnapshot: wf, Status: "running", Input: input,
 		Repository: firstRepository, ExecutionContext: executionContext, Nodes: map[string]*domain.NodeRun{},
 		CreatedAt: now, UpdatedAt: now,
 	}
@@ -271,8 +369,6 @@ func (e *Engine) startWorkflowDefinition(ctx context.Context, wf domain.Workflow
 	if workspace {
 		r.Kind = domain.RunKindWorkspace
 		r.Status = "waiting"
-	}
-	if workspace {
 		e.event(&r, "", "workspace.created", "对话工作区已创建")
 	} else {
 		e.event(&r, "", "run.started", "流水线开始执行")
@@ -283,40 +379,12 @@ func (e *Engine) startWorkflowDefinition(ctx context.Context, wf domain.Workflow
 			e.event(&r, "", "workspace.shared", "复用对话工作区 "+workspaceRunID(r))
 		}
 	}
-	executeHere := executeRuns && !workspace && (!borrowsConversationWorkspace(r) || !e.workspaceBlocked(r))
-	if executeHere {
-		if strings.TrimSpace(instanceID) == "" || ttl <= 0 {
-			return domain.Run{}, ErrExecutionDisabled
-		}
-		r.OwnerInstanceID, r.Generation, r.LeaseUntil = instanceID, 1, time.Now().UTC().Add(ttl)
+	if len(canaryNames) > 0 {
+		e.event(&r, "", "evolution.canary", "本次运行参与进化试用，使用「"+strings.Join(canaryNames, "、")+"」的候选正文")
 	}
-	// Control plane persists an unowned running row. The worker claims it
-	// through ResumeInterruptedRuns. Combined instances still insert already
-	// leased so another process cannot start a second execute() on the same run.
-	if autoAssign {
-		err = e.submitAutoAssignRun(r, candidates)
-	} else {
-		err = e.repo.PutRun(r)
+	if seed != nil {
+		seed(&r)
 	}
-	if err != nil {
-		return domain.Run{}, err
-	}
-	if current, ok := e.repo.RunState(r.ID); ok {
-		r = current
-	}
-	e.publish(r.ID)
-	if r.Status == "queued" {
-		e.PromoteQueuedRunsAsync()
-	}
-	if !executeHere || r.Status == "queued" {
-		return r, nil
-	}
-	runCtx, cancel := context.WithCancel(context.Background())
-	if !e.claimRunning(id, cancel) {
-		cancel()
-		return r, nil
-	}
-	go e.execute(runCtx, id)
 	return r, nil
 }
 
@@ -324,7 +392,7 @@ func (e *Engine) selectSOPExecutionTarget(executionContext *domain.TelemetryCont
 	if executionContext.ParentRunID != "" && executionContext.ExecutionPool == domain.ExecutionPoolProjectAuto {
 		return false
 	}
-	if executionContext.ParentRunID == "" && !executionContext.ExecutionPinned {
+	if executionContext.ParentRunID == "" && !executionContext.ExecutionPinned && !executionContext.WorkflowRunnerPinned {
 		defaults := e.repo.ResolveRunnerDefaults(executionContext.ResponsibleUserID, executionContext.ProjectID)
 		if allowAuto && executionContext.WorkspaceRunID == "" && executionContext.ProjectID != "" &&
 			defaults.ProjectRunnerMode == domain.RunnerSelectionModeAuto {

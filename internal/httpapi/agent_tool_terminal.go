@@ -5,10 +5,12 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"sort"
 	"strings"
 	"unicode/utf8"
 
 	"agentflow/internal/domain"
+	"agentflow/internal/locale"
 )
 
 const (
@@ -111,11 +113,23 @@ func submitAssistantReplySchema(exec assistantExecMode) map[string]any {
 	names := assistantWriteToolNameList()
 	toolSchema := map[string]any{"type": "string", "description": "必填：本草稿要执行的写入工具名称，如 issues_save、issues_dispatch；不要省略，不带 mcp__ 前缀"}
 	if len(names) > 0 {
-		enum := make([]any, 0, len(names)+1)
+		seen := make(map[string]struct{}, len(names)+1)
+		ordered := make([]string, 0, len(names)+1)
 		for _, name := range names {
-			enum = append(enum, name)
+			if _, ok := seen[name]; ok {
+				continue
+			}
+			seen[name] = struct{}{}
+			ordered = append(ordered, name)
 		}
-		enum = append(enum, "assistant_tasks_save")
+		if _, ok := seen["assistant_tasks_save"]; !ok {
+			ordered = append(ordered, "assistant_tasks_save")
+		}
+		sort.Strings(ordered)
+		enum := make([]any, len(ordered))
+		for i, name := range ordered {
+			enum[i] = name
+		}
 		toolSchema["enum"] = enum
 	}
 	draft := map[string]any{
@@ -153,15 +167,16 @@ func assistantWriteToolNameList() []string {
 	for name := range assistantWriteOperations {
 		names = append(names, name)
 	}
+	sort.Strings(names)
 	return names
 }
 
-func parseSubmitClarificationArgs(raw json.RawMessage) (clarifyModelResult, error) {
+func parseSubmitClarificationArgs(lang locale.Language, raw json.RawMessage) (clarifyModelResult, error) {
 	if err := rejectOversizedAgentToolPayload(raw); err != nil {
 		return clarifyModelResult{}, err
 	}
 	if jsonHasKey(raw, "mcpCalls") {
-		return clarifyModelResult{}, fmt.Errorf("submit_clarification 不接受 mcpCalls")
+		return clarifyModelResult{}, fmt.Errorf("%s", lang.Text("submit_clarification 不接受 mcpCalls", "submit_clarification does not accept mcpCalls."))
 	}
 	var payload struct {
 		Summary   string                         `json:"summary"`
@@ -169,7 +184,7 @@ func parseSubmitClarificationArgs(raw json.RawMessage) (clarifyModelResult, erro
 		Ready     bool                           `json:"ready"`
 	}
 	if err := json.Unmarshal(raw, &payload); err != nil {
-		return clarifyModelResult{}, fmt.Errorf("submit_clarification 参数无效: %w", err)
+		return clarifyModelResult{}, fmt.Errorf(lang.Text("submit_clarification 参数无效: %w", "Invalid submit_clarification arguments: %w"), err)
 	}
 	result := clarifyModelResult{
 		Summary:   strings.TrimSpace(payload.Summary),
@@ -179,7 +194,7 @@ func parseSubmitClarificationArgs(raw json.RawMessage) (clarifyModelResult, erro
 	if utf8.RuneCountInString(result.Summary) > agentToolMaxSummaryLen {
 		result.Summary = string([]rune(result.Summary)[:agentToolMaxSummaryLen])
 	}
-	if err := validateSubmitClarification(result); err != nil {
+	if err := validateSubmitClarification(lang, result); err != nil {
 		return clarifyModelResult{}, err
 	}
 	rawMap := map[string]any{
@@ -191,39 +206,40 @@ func parseSubmitClarificationArgs(raw json.RawMessage) (clarifyModelResult, erro
 	return result, nil
 }
 
-func validateSubmitClarification(result clarifyModelResult) error {
+func validateSubmitClarification(lang locale.Language, result clarifyModelResult) error {
 	if strings.TrimSpace(result.Summary) != "" {
 		if result.Ready {
 			return nil
 		}
 	} else if result.Ready {
-		return fmt.Errorf("ready 结论缺少 summary")
+		return fmt.Errorf("%s", lang.Text("ready 结论缺少 summary", "A ready result requires summary."))
 	}
 	if len(result.Questions) == 0 {
-		return fmt.Errorf("ready=false 时 questions 至少需要一个具体问题，不能只提交 summary。请补齐问题及选项后重新调用 submit_clarification；开放填写题使用 freeText=true、options=[]")
+		return fmt.Errorf("%s", lang.Text("ready=false 时 questions 至少需要一个具体问题，不能只提交 summary。请补齐问题及选项后重新调用 submit_clarification；开放填写题使用 freeText=true、options=[]",
+			"With ready=false, include at least one specific question. Add the questions and options and call submit_clarification again. For open answers, use freeText=true and options=[]."))
 	}
 	seen := map[string]bool{}
 	for _, q := range result.Questions {
 		id := strings.TrimSpace(q.ID)
 		if id == "" {
-			return fmt.Errorf("问题缺少 id")
+			return fmt.Errorf("%s", lang.Text("问题缺少 id", "A question is missing its id."))
 		}
 		if seen[id] {
-			return fmt.Errorf("问题 id 重复: %s", id)
+			return fmt.Errorf(lang.Text("问题 id 重复: %s", "Duplicate question id: %s"), id)
 		}
 		seen[id] = true
 		if strings.TrimSpace(q.Question) == "" {
-			return fmt.Errorf("问题文本为空")
+			return fmt.Errorf("%s", lang.Text("问题文本为空", "Question text is empty."))
 		}
 		if utf8.RuneCountInString(q.Question) > agentToolMaxQuestionLen {
-			return fmt.Errorf("问题过长")
+			return fmt.Errorf("%s", lang.Text("问题过长", "A question is too long."))
 		}
 		if len(q.Options) > agentToolMaxOptions {
-			return fmt.Errorf("单个问题选项过多")
+			return fmt.Errorf("%s", lang.Text("单个问题选项过多", "A question contains too many options."))
 		}
 		if q.FreeText {
 			if len(q.Options) != 0 || q.MultiSelect {
-				return fmt.Errorf("问题 %s：freeText=true 的填写题应使用 options=[]、multiSelect=false", id)
+				return fmt.Errorf(lang.Text("问题 %s：freeText=true 的填写题应使用 options=[]、multiSelect=false", "Question %s: with freeText=true, use options=[] and multiSelect=false."), id)
 			}
 		} else {
 			options := map[string]bool{}
@@ -233,12 +249,13 @@ func validateSubmitClarification(result clarifyModelResult) error {
 				}
 			}
 			if len(options) < 2 {
-				return fmt.Errorf("问题 %s：选择题 options 至少需要两个不同的选项，请补齐后重新调用 submit_clarification；开放填写题使用 freeText=true、options=[]", id)
+				return fmt.Errorf(lang.Text("问题 %s：选择题 options 至少需要两个不同的选项，请补齐后重新调用 submit_clarification；开放填写题使用 freeText=true、options=[]",
+					"Question %s: provide at least two distinct options and call submit_clarification again. For an open answer, use freeText=true and options=[]."), id)
 			}
 		}
 	}
 	if len(result.Questions) > agentToolMaxQuestions {
-		return fmt.Errorf("问题数量超过 %d", agentToolMaxQuestions)
+		return fmt.Errorf(lang.Text("问题数量超过 %d", "The result exceeds %d questions."), agentToolMaxQuestions)
 	}
 	return nil
 }

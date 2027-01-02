@@ -25,7 +25,7 @@ func TestRunsRowSpacing(t *testing.T) {
 	css := string(data)
 	for selector, wants := range map[string][]string{
 		"#runsView .run-row": {
-			"grid-template-columns:28px minmax(0,1fr) 104px 148px 64px 64px;",
+			"grid-template-columns:28px minmax(0,1fr) minmax(104px,max-content) 148px 64px 64px;",
 			"gap:16px;",
 			"min-height:72px;",
 			"padding:14px 16px;",
@@ -45,7 +45,12 @@ func TestRunsRowSpacing(t *testing.T) {
 	if body := cssRuleBody(t, css, "#runsView .run-row"); strings.Contains(body, "border-bottom:") {
 		t.Error("#runsView .run-row must draw its divider with an inset box-shadow, not border-bottom")
 	}
-	if !strings.Contains(css, "#runsView .run-row{grid-template-columns:28px minmax(0,1fr) auto}") {
-		t.Error("narrow #runsView .run-row column rule changed")
+	if !strings.Contains(css, "#runsView .run-row{grid-template-columns:28px minmax(0,1fr) max-content}") {
+		t.Error("narrow #runsView .run-row column must size to its status badge content")
+	}
+	// The status column has to fit "待确认 · 有节点失败"; a fixed 104px or a collapsed
+	// auto track truncated it to "待确认 · ".
+	if body := cssRuleBody(t, css, "#runsView .run-row"); !strings.Contains(body, "minmax(104px,max-content)") {
+		t.Error("#runsView .run-row status column must grow past 104px for long labels")
 	}
 }

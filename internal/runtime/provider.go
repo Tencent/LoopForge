@@ -17,6 +17,8 @@ type SandboxRequirements struct {
 	BunFS            bool
 	// RunnerLoginRelay allows Docker Codex account login to reach the host refresh listener.
 	RunnerLoginRelay bool `json:",omitempty"`
+	// Kept outside the replaceable checkout and set by the workspace owner.
+	dependencyCacheRoot string
 }
 
 type CLIStateRequirement struct {
@@ -34,8 +36,11 @@ type providerMaterializeContext struct {
 	Content    []byte
 	SkillPaths []string
 	MCPServers []domain.MCPServerDefinition
-	Assets     domain.AgentAssetBundle
-	Compiled   *compiledConfig
+	// GateMCP reports that the platform injected the invocation-scoped gate
+	// MCP (agentflow-gate) as the last MCP server of this invocation.
+	GateMCP  bool
+	Assets   domain.AgentAssetBundle
+	Compiled *compiledConfig
 }
 
 type providerInvocation struct {

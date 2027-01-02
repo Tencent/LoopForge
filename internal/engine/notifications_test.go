@@ -42,22 +42,27 @@ func TestAgentNotificationsFollowRealGateAndApprovalEvents(t *testing.T) {
 		time.Sleep(25 * time.Millisecond)
 	}
 	items, err := s.NotificationDeliveries(bot.ProjectID)
-	if err != nil || len(items) != 1 || items[0].EventType != "waiting" {
+	if err != nil || len(items) != 2 {
 		t.Fatalf("gate event did not enqueue: %v %+v", err, items)
+	}
+	for _, item := range items {
+		if item.EventType == domain.NotificationEventWaitingReminder && item.NextAttemptAt.Sub(item.CreatedAt) < 59*time.Minute {
+			t.Fatalf("approval follow-up is due too early: %+v", item)
+		}
 	}
 	if err = e.Approve(run.ID, "agent", ""); err != nil {
 		t.Fatal(err)
 	}
 	waitFor(t, s, run.ID, "succeeded")
 	items, err = s.NotificationDeliveries(bot.ProjectID)
-	if err != nil || len(items) != 2 {
+	if err != nil || len(items) != 3 {
 		t.Fatalf("approval did not enqueue completion: %v %+v", err, items)
 	}
 	kinds := map[string]bool{}
 	for _, item := range items {
 		kinds[item.EventType] = true
 	}
-	if !kinds["waiting"] || !kinds["succeeded"] {
+	if !kinds["waiting"] || !kinds[domain.NotificationEventWaitingReminder] || !kinds["succeeded"] {
 		t.Fatalf("wrong events %+v", items)
 	}
 }

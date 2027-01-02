@@ -136,7 +136,10 @@ document.documentElement.appendChild(document.body);
 document.activeElement = document.body;
 
 const windowListeners = {};
+// Mirrors web/i18n.js: the page defines lfT before any app/ script runs.
+let uiLang = 'zh';
 const ctx = {
+  lfT: (zh, en) => (uiLang === 'en' ? en : zh),
   document,
   MutationObserver: FakeMutationObserver,
   Event: FakeEvent,
@@ -251,6 +254,8 @@ const searchBar = find(assigneeApi.panel, 'hui-select-search');
 assert.ok(!searchBar.hidden, 'long option lists show a search box');
 const search = searchBar.children.find(c => c.tagName === 'INPUT');
 assert.strictEqual(document.activeElement, search);
+assert.strictEqual(search.placeholder, '搜索…', 'search placeholder follows the Chinese UI');
+assert.strictEqual(search.getAttribute('aria-label'), '搜索选项');
 buttons = optionButtons(assigneeApi);
 assert.strictEqual(find(buttons[2], 'hui-select-option-meta').textContent, '4 条', 'data-meta is shown on the right');
 search.value = 'example-main';
@@ -310,5 +315,12 @@ assert.strictEqual(ownerApi.panel.parentNode, null, 'dispose removes the floatin
 assert.deepStrictEqual(listeners(), [pointerBefore, resizeBefore, scrollBefore], 'selectors share the document and window listeners, so dispose leaves none behind');
 assert.notStrictEqual(ctx.enhanceSelect(owner), ownerApi, 'a disposed select can be enhanced again');
 assert.deepStrictEqual(listeners(), [pointerBefore, resizeBefore, scrollBefore], 're-enhancing adds no per-instance listeners');
+
+uiLang = 'en';
+const enApi = ctx.enhanceSelect(makeSelect([['', 'All']]));
+const enSearch = find(enApi.panel, 'hui-select-search').children.find(c => c.tagName === 'INPUT');
+assert.strictEqual(enSearch.placeholder, 'Search…', 'search placeholder follows the English UI');
+assert.strictEqual(enSearch.getAttribute('aria-label'), 'Search options');
+uiLang = 'zh';
 
 console.log('hui select ok');

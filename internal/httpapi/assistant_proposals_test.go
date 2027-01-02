@@ -372,6 +372,7 @@ func TestAssistantPreferencesShapeTheContext(t *testing.T) {
 		return req
 	}
 	const asBefore = "任务明显属于某个角色的职责、或需要它的规则和技能时，可以自行派给它；简单问题自己处理。"
+	const explicitRoles = "用户明确要求某个角色时才派发对应的平台角色"
 	const askSOP = "## 交给 LOOP 前先征得同意"
 
 	for _, exec := range []assistantExecMode{{}, {AutoWrite: true, ReviewWrites: true}, {AutoWrite: true}} {
@@ -391,14 +392,14 @@ func TestAssistantPreferencesShapeTheContext(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Both off: roles as before; confirm asks via proposal drafts, assisted
+	// Both off: roles require a request; confirm asks via proposal drafts, assisted
 	// reviews directly by AI without drafts, auto starts directly.
 	for _, mode := range []string{AssistantApprovalConfirm, AssistantApprovalAssisted, AssistantApprovalAuto} {
 		req := contextFor(mode)
-		if len(req.roles) != 1 || !strings.Contains(req.contextText, asBefore) {
+		if len(req.roles) != 1 || strings.Contains(req.contextText, asBefore) || !strings.Contains(req.contextText, explicitRoles) {
 			t.Fatalf("%s with both off: roles=%d context=%s", mode, len(req.roles), req.contextText)
 		}
-		for _, unwanted := range []string{"## 自己做", "- 派角色：", "- 走 LOOP：", "用户给你的自定义规则"} {
+		for _, unwanted := range []string{"## 自己做", "- 派角色：", "- 走 LOOP：", "用户给你的自定义规则", "subagent_type=", "resume=<agent ID>", "用 Skill 工具"} {
 			if strings.Contains(req.contextText, unwanted) {
 				t.Fatalf("%s with both off adds %q: %s", mode, unwanted, req.contextText)
 			}
@@ -473,7 +474,7 @@ func TestAssistantPreferencesShapeTheContext(t *testing.T) {
 	}
 	for _, mode := range []string{AssistantApprovalConfirm, AssistantApprovalAuto} {
 		req := contextFor(mode)
-		if len(req.roles) != 1 || strings.Contains(req.contextText, asBefore) {
+		if len(req.roles) != 1 || strings.Contains(req.contextText, asBefore) || strings.Contains(req.contextText, explicitRoles) {
 			t.Fatalf("%s with roles on: roles=%d context=%s", mode, len(req.roles), req.contextText)
 		}
 		for _, want := range []string{"- 派角色：", "不用征求同意", "- 收尾检查：", "## 用户给你的自定义规则", "回复先给结论"} {
@@ -498,7 +499,7 @@ func TestAssistantPreferencesShapeTheContext(t *testing.T) {
 	if req := contextFor(AssistantApprovalAuto); !strings.Contains(req.contextText, "- 走 LOOP：") || !strings.Contains(req.contextText, "当前是完全权限：走 LOOP 时直接调用写入工具") || strings.Contains(req.contextText, askSOP) {
 		t.Fatalf("full access with LOOPs on: %s", req.contextText)
 	}
-	if req := contextFor(AssistantApprovalConfirm); !strings.Contains(req.contextText, "- 走 LOOP：") || !strings.Contains(req.contextText, askSOP) || !strings.Contains(req.contextText, asBefore) {
+	if req := contextFor(AssistantApprovalConfirm); !strings.Contains(req.contextText, "- 走 LOOP：") || !strings.Contains(req.contextText, askSOP) || strings.Contains(req.contextText, asBefore) || !strings.Contains(req.contextText, explicitRoles) {
 		t.Fatalf("confirm with LOOPs on: %s", req.contextText)
 	}
 }

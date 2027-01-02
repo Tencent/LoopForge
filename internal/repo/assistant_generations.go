@@ -80,6 +80,40 @@ func (r *AssistantRepo) PeekAssistantGeneration(userID int64, sessionID string) 
 	return decodeGeneration(row), true
 }
 
+// RunningSessionVersion returns the transcript version for this exact turn.
+// A concurrent replacement or a failed read must force normal recovery.
+func (r *AssistantRepo) RunningSessionVersion(owner int64, session, turn string) (time.Time, bool) {
+	if owner <= 0 || session == "" || turn == "" {
+		return time.Time{}, false
+	}
+	var index struct{ UpdatedAt time.Time }
+	err := r.DB.Table("assistant_sessions AS s").
+		Select("s.updated_at").
+		Joins("JOIN assistant_generations AS g ON g.session_id = s.id AND g.user_id = s.user_id").
+		Where("s.id = ? AND s.user_id = ? AND g.generation_id = ? AND g.status = ?", session, owner, turn, "running").
+		Take(&index).Error
+	return index.UpdatedAt.UTC(), err == nil && !index.UpdatedAt.IsZero()
+}
+
+// CompletedAssistantGeneration returns the small status response for a reply
+// the client already has. A new or running turn must use the normal recovery path.
+func (r *AssistantRepo) CompletedAssistantGeneration(userID int64, sessionID, generationID string) (domain.AssistantGeneration, time.Time, bool) {
+	var row struct {
+		Generation       assistantGenerationRow `gorm:"embedded"`
+		SessionUpdatedAt time.Time
+	}
+	err := r.DB.Table("assistant_generations AS g").Joins("JOIN assistant_sessions AS s ON s.id = g.session_id AND s.user_id = g.user_id").
+		Select("g.user_id, g.status, g.cancel_requested, g.updated_at, JSON_REMOVE(g.payload, '$.events', '$.stream', '$.reply') AS payload, s.updated_at AS session_updated_at").
+		Where("g.session_id = ? AND g.user_id = ? AND g.generation_id = ? AND g.status = 'completed'", sessionID, userID, generationID).
+		Take(&row).Error
+	if err != nil {
+		return domain.AssistantGeneration{}, time.Time{}, false
+	}
+	g := decodeGeneration(row.Generation)
+	g.Events = []domain.AssistantGenerationEvent{}
+	return g, row.SessionUpdatedAt.UTC(), true
+}
+
 func (r *AssistantRepo) loadAssistantGeneration(userID int64, sessionID string) (assistantGenerationRow, bool) {
 	var row assistantGenerationRow
 	if err := r.DB.Where("session_id = ? AND user_id = ?", sessionID, userID).Take(&row).Error; err != nil {
@@ -184,6 +218,12 @@ func (r *AssistantRepo) generationClock() any {
 // BeginAssistantGeneration may lock a session that does not exist yet; two
 // first messages to new sessions can deadlock on that gap and are retried.
 func (r *AssistantRepo) BeginAssistantGeneration(g domain.AssistantGeneration, pending ...domain.AssistantSession) error {
+	return r.BeginAssistantGenerationAtVersion(g, nil, pending...)
+}
+
+// BeginAssistantGenerationAtVersion admits an automatic follow-up only on
+// the session version that produced it. Ordinary starts have no precondition.
+func (r *AssistantRepo) BeginAssistantGenerationAtVersion(g domain.AssistantGeneration, expected *time.Time, pending ...domain.AssistantSession) error {
 	return r.retryAssistantDeadlock(func() error {
 		return r.DB.Transaction(func(tx *gorm.DB) error {
 			var session assistantSessionRow
@@ -191,6 +231,9 @@ func (r *AssistantRepo) BeginAssistantGeneration(g domain.AssistantGeneration, p
 				return fmt.Errorf("无权访问会话")
 			} else if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
 				return err
+			}
+			if expected != nil && (session.Updated == nil || !session.Updated.Equal(*expected)) {
+				return ErrAssistantSessionVersion
 			}
 			if len(pending) > 0 {
 				next := pending[0]
@@ -221,7 +264,7 @@ func (r *AssistantRepo) BeginAssistantGeneration(g domain.AssistantGeneration, p
 			} else if session.ID != "" {
 				item := decodeAssistantSession(session)
 				item.ExecutionTargetLocked = true
-				if err := tx.Model(&assistantSessionRow{}).Where("id = ?", session.ID).UpdateColumn("payload", mustJSON(item)).Error; err != nil {
+				if err := tx.Model(&assistantSessionRow{}).Where("id = ?", session.ID).UpdateColumn("payload", encodeAssistantSession(item)).Error; err != nil {
 					return err
 				}
 			}
@@ -274,6 +317,10 @@ func (r *AssistantRepo) checkpointAssistantGeneration(g domain.AssistantGenerati
 			return fmt.Errorf("生成状态已变化")
 		}
 		current := generationPayload(row)
+		var priorPayload []byte
+		if g.Status == "running" && row.Status == "running" {
+			priorPayload = mustJSON(current)
+		}
 		if g.Steer == nil && current.Steer != nil {
 			g.Steer = current.Steer
 		}
@@ -282,7 +329,12 @@ func (r *AssistantRepo) checkpointAssistantGeneration(g domain.AssistantGenerati
 			current.NativeApprovals = nil
 		}
 		now := time.Now().UTC()
-		changes := map[string]any{"status": g.Status, "payload": mustJSON(current), "updated_at": r.generationClock()}
+		nextPayload := mustJSON(current)
+		changes := map[string]any{"updated_at": r.generationClock()}
+		if g.Status != "running" || row.Status != "running" || !bytes.Equal(nextPayload, priorPayload) {
+			changes["status"] = g.Status
+			changes["payload"] = nextPayload
+		}
 		if g.Status != "running" {
 			changes["finished_at"] = now
 		}

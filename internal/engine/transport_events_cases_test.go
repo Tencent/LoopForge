@@ -14,6 +14,7 @@ import (
 	"testing"
 
 	"agentflow/internal/domain"
+	"agentflow/internal/gitwork"
 	"agentflow/internal/repo"
 	"agentflow/internal/runtime"
 )
@@ -213,12 +214,12 @@ func TestRepositoryWorkspaceLocalAndGitBranches(t *testing.T) {
 	if err := prepareRepository(ctx, workspace, repository); err != nil {
 		t.Fatal(err)
 	}
-	if !workspaceHasRepoWork(workspace) {
+	if !workspaceHasRepoWork(workspace, workspace) {
 		if err := os.WriteFile(filepath.Join(workspace, "new.txt"), []byte("change"), 0o644); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if !workspaceHasRepoWork(workspace) {
+	if !workspaceHasRepoWork(workspace, workspace) {
 		t.Fatal("workspace change not detected")
 	}
 	if err := prepareRepository(ctx, t.TempDir(), domain.RepositoryContext{RepositoryID: "bad", RequireExistingWorkBranch: true, WorkBranch: "main", BaseBranch: "main"}); err == nil {
@@ -285,7 +286,7 @@ func TestRepositoryWorkspaceLocalAndGitBranches(t *testing.T) {
 	if err := checkoutContinuedWorkBranch(ctx, gitDir, "missing"); err == nil {
 		t.Fatal("missing continued branch accepted")
 	}
-	if err := fetchRemoteWorkBranch(ctx, gitDir, ""); err != nil {
+	if err := gitwork.FetchBranch(ctx, gitDir, ""); err != nil {
 		t.Fatal(err)
 	}
 }

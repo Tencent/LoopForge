@@ -37,7 +37,7 @@ func TestRunEvalCloneAndApplyBranches(t *testing.T) {
 	if _, err := h.ensureProjectAgent(run, "cvb-eval-p", "missing"); err == nil {
 		t.Fatal("missing agent accepted")
 	}
-	if err := f.s.PutWorkflow(domain.WorkflowDefinition{ID: "cvb-shared-wf", Name: "Shared", ProjectID: "elsewhere", Shared: true, SandboxProfileID: "test-native", Nodes: run.WorkflowSnapshot.Nodes}); err != nil {
+	if err := f.s.PutWorkflow(domain.WorkflowDefinition{ID: "cvb-shared-wf", Name: "Shared", Version: 4, Status: "published", ProjectID: "elsewhere", Shared: true, SandboxProfileID: "test-native", Nodes: run.WorkflowSnapshot.Nodes}); err != nil {
 		t.Fatal(err)
 	}
 	if err := f.s.PutAgent(domain.AgentDefinition{ID: "cvb-eval-agent", Name: "Shared agent", ProjectID: "elsewhere", Shared: true, Version: 2}); err != nil {
@@ -46,7 +46,7 @@ func TestRunEvalCloneAndApplyBranches(t *testing.T) {
 	run.WorkflowID = "cvb-shared-wf"
 	run.WorkflowSnapshot.ID = "cvb-shared-wf"
 	wf, err := h.ensureProjectWorkflow(run, "cvb-eval-p", run.WorkflowID)
-	if err != nil || wf.ProjectID != "cvb-eval-p" {
+	if err != nil || wf.ProjectID != "cvb-eval-p" || wf.Status != "draft" || wf.Version != 1 || wf.PublishedRevision != 0 {
 		t.Fatalf("workflow clone: %+v %v", wf, err)
 	}
 	agent, err := h.ensureProjectAgent(run, "cvb-eval-p", "cvb-eval-agent")
@@ -82,6 +82,16 @@ func TestRunEvalCloneAndApplyBranches(t *testing.T) {
 	// the role editor; otherwise two revisions share one version number.
 	if updated, ok := f.s.Agent(agent.ID); !ok || updated.Version != agent.Version+1 {
 		t.Fatalf("role recommendation did not bump the version: %+v", updated)
+	}
+
+	legacy, _ := f.s.Workflow(wf.ID)
+	legacy.Version = 4 // Evaluation copies used to retain the source version.
+	if err := f.s.PutWorkflow(legacy); err != nil {
+		t.Fatal(err)
+	}
+	published := requestJSONAuthed[domain.WorkflowDefinition](t, f.h, f.user, http.MethodPost, "/api/workflows/"+wf.ID+"/publish", nil, http.StatusOK)
+	if published.Version != 1 || published.Status != "published" || published.PublishedRevision != published.Revision {
+		t.Fatalf("first publication of legacy evaluation copy: %+v", published)
 	}
 
 	failure := domain.RunEvalRecord{ID: "cvb-fail-eval", RunID: run.ID, Status: domain.RunEvalRunning}
@@ -360,7 +370,7 @@ func TestRunEvalActiveRowRecoveryAndJobReplacement(t *testing.T) {
 	if err := f.s.PutRunEval(rec); err != nil {
 		t.Fatal(err)
 	}
-	h.launchRunEval(rec, run, f.user)
+	h.launchRunEval(context.Background(), rec, run, f.user)
 	job := h.evalJobs.jobs[run.ID]
 	select {
 	case <-oldCancelled:
@@ -615,4 +625,18 @@ func TestRunEvalConcurrentStartsRunOnce(t *testing.T) {
 		}
 	}
 	close(release)
+	// Let queued jobs finish before closing the store or releasing the test
+	// executor. Each job must retain the trace of its own run.
+	deadline := time.Now().Add(5 * time.Second)
+	for round := 0; round < 10; round++ {
+		id := fmt.Sprintf("run-race-%d", round)
+		rec, ok := store.LatestRunEval(id)
+		for ok && rec.Status == domain.RunEvalRunning && time.Now().Before(deadline) {
+			time.Sleep(time.Millisecond)
+			rec, ok = store.LatestRunEval(id)
+		}
+		if !ok || rec.Status != domain.RunEvalFailed || rec.Error != "released" || rec.Facts.RunID != id {
+			t.Fatalf("%s status=%q error=%q facts.runId=%q", id, rec.Status, rec.Error, rec.Facts.RunID)
+		}
+	}
 }

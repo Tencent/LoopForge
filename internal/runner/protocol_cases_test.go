@@ -44,6 +44,9 @@ func TestClaimSSHKnownHostsFitsAfterLegacyPayload(t *testing.T) {
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil || !req.SupportsGitSSHKnownHosts || !req.SupportsDockerSandboxLimits {
 			t.Errorf("claim did not advertise SSH host pin and Docker limit support: %v", err)
 		}
+		if r.Header.Get(domain.RunnerPrivilegedSandboxHeader) != "1" {
+			t.Error("claim did not advertise privileged sandbox setting support")
+		}
 		_, _ = w.Write(body)
 	}))
 	defer server.Close()
@@ -105,6 +108,18 @@ func TestPreviewArchiveSuccessAndFailures(t *testing.T) {
 	if result.status != domain.RunnerTaskSuccess || len(uploaded) == 0 {
 		t.Fatalf("result=%+v uploaded=%d", result, len(uploaded))
 	}
+	child := task
+	child.RunID = "child-preview"
+	childSpec := *task.PreviewArchive
+	childSpec.WorkspaceRunID = task.RunID
+	child.PreviewArchive = &childSpec
+	if result = d.executePreviewArchive(context.Background(), child); result.status != domain.RunnerTaskSuccess {
+		t.Fatalf("child preview in its owner's shared checkout: %+v", result)
+	}
+	childSpec.WorkspaceRunID = "../run-preview"
+	if result = d.executePreviewArchive(context.Background(), child); result.status != domain.RunnerTaskFailed {
+		t.Fatalf("accepted unsafe workspace owner: %+v", result)
+	}
 	task.PreviewArchive = nil
 	if result = d.executePreviewArchive(context.Background(), task); result.status != domain.RunnerTaskFailed {
 		t.Fatalf("missing spec=%+v", result)
@@ -152,6 +167,10 @@ func TestClientOpenControlWebSocketBranches(t *testing.T) {
 			}
 			if r.Header.Get(domain.RunnerDockerSandboxLimitsHeader) != "1" {
 				http.Error(w, "missing Docker sandbox limit support", http.StatusBadRequest)
+				return
+			}
+			if r.Header.Get(domain.RunnerPrivilegedSandboxHeader) != "1" {
+				http.Error(w, "missing privileged sandbox setting support", http.StatusBadRequest)
 				return
 			}
 			conn, err := upgrader.Upgrade(w, r, nil)
@@ -332,7 +351,7 @@ func TestRunnerCredentialArtifactAndRepositoryHelpers(t *testing.T) {
 		{domain.RunnerInvocation{CredentialSource: domain.RuntimeAuthPersonal}, flowruntime.BindClaudeCode, []string{"claude"}, true},
 		{domain.RunnerInvocation{CredentialSource: domain.RuntimeAuthPersonal, ClaudeCodeAPIKey: "k"}, flowruntime.BindClaudeCode, []string{"claude"}, false},
 	} {
-		_, _, err := bindInvocationCredentials(&tc.inv, []flowruntime.CredentialBinding{tc.binding}, tc.argv)
+		_, _, err := bindInvocationCredentials(&tc.inv, []flowruntime.CredentialBinding{tc.binding}, tc.argv, "", false)
 		if (err != nil) != tc.wantErr {
 			t.Fatalf("binding=%v err=%v wantErr=%v", tc.binding, err, tc.wantErr)
 		}
@@ -405,6 +424,82 @@ func TestExecuteBuiltinInvocation(t *testing.T) {
 	}
 }
 
+func TestRunnerBuildsRepositoryPreviewIndexFromAllCheckouts(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	t.Cleanup(server.Close)
+	for _, test := range []struct {
+		name, status, previewStatus string
+		frontends, built            int
+	}{
+		{"skip backends", domain.RunnerTaskSuccess, domain.PreviewSkipped, 0, 0},
+		{"missing second site", domain.RunnerTaskFailed, "", 2, 1},
+		{"publish both sites", domain.RunnerTaskSuccess, domain.PreviewReady, 2, 2},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			workspace := t.TempDir()
+			run := domain.Run{
+				ID:               "runner-preview-build",
+				WorkflowSnapshot: domain.WorkflowDefinition{Preview: &domain.PreviewContract{Enabled: true}},
+				Repositories: []domain.RepositoryContext{
+					{Name: "storefront", WorkspaceDir: "shop"},
+					{Name: "admin", WorkspaceDir: "admin"},
+				},
+			}
+			plan := run.RepositoryPreviewBuild(1)
+			write := func(rel string) {
+				t.Helper()
+				file := filepath.Join(workspace, rel)
+				if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(file, []byte("<html>test site</html>"), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			for i, repo := range run.Repositories {
+				if err := os.Mkdir(filepath.Join(workspace, repo.WorkspaceDir), 0o755); err != nil {
+					t.Fatal(err)
+				}
+				if i < test.frontends {
+					write(filepath.Join(repo.WorkspaceDir, "index.html"))
+				}
+				if i < test.built {
+					write(filepath.Join(plan.SourcePath, domain.RepositoryPreviewSiteDir(i), plan.IndexFile))
+				}
+			}
+			d := &Daemon{client: NewClient(server.URL), executor: flowruntime.NewExecutorRunner()}
+			result, _ := d.executeInvocation(context.Background(), domain.RunnerTask{
+				ID: "task-preview", RunID: run.ID, Provider: "mock", Workspace: workspace,
+				Invocation: &domain.RunnerInvocation{
+					RunID: run.ID, NodeID: domain.PreviewBuildNodeID, InvocationID: "inv-preview",
+					Executor: domain.ExecutorDefinition{Kind: "mock"}, Agent: domain.PreviewBuildAgent(run.WorkflowSnapshot.Preview),
+					ReportOutputs: true, OutputFiles: []string{plan.Artifact().Path}, RepositoryPreview: plan,
+				},
+			})
+			if result.status != test.status {
+				t.Fatalf("runner result = %+v", result)
+			}
+			if test.status == domain.RunnerTaskFailed {
+				if !strings.Contains(result.errMsg, "admin") {
+					t.Fatalf("missing repository not identified: %s", result.errMsg)
+				}
+				return
+			}
+			if result.outputs == nil || result.outputs.RepositoryPreview != test.previewStatus {
+				t.Fatalf("runner preview outputs = %+v", result.outputs)
+			}
+			if test.previewStatus == domain.PreviewReady {
+				index := result.outputs.Files[plan.Artifact().Path]
+				if !strings.Contains(index, "storefront") || !strings.Contains(index, "admin") {
+					t.Fatalf("runner did not report both sites: %s", index)
+				}
+			}
+		})
+	}
+}
+
 func TestExecuteWorkBranchPushAndPull(t *testing.T) {
 	remote := bareRemoteWithBaseline(t)
 	workspace := t.TempDir()
@@ -474,5 +569,28 @@ func TestRunnerWorkspaceCheckpointBranches(t *testing.T) {
 	req.Query = "x"
 	if response = d.readRunnerWorkspace(context.Background(), req); response.Status != 400 {
 		t.Fatalf("short search=%+v", response)
+	}
+}
+
+func TestRunnerInvocationRetainsExplicitBaseline(t *testing.T) {
+	repository := domain.RunnerRepository{RepositoryID: "repo", Ref: "release/1.2", WorkBranch: "fix/issue",
+		ExplicitBaseBranch: true, CreateNewWorkBranch: true}
+	for _, invocation := range []domain.RunnerInvocation{
+		{Repository: &repository},
+		{Repositories: []domain.RunnerRepository{repository}},
+	} {
+		wire, err := json.Marshal(invocation)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var decoded domain.RunnerInvocation
+		if err := json.Unmarshal(wire, &decoded); err != nil {
+			t.Fatal(err)
+		}
+		contexts := invocationRepositoryContexts(&decoded)
+		if len(contexts) != 1 || !contexts[0].ExplicitBaseBranch || !contexts[0].CreateNewWorkBranch ||
+			contexts[0].BaseBranch != repository.Ref || contexts[0].WorkBranch != repository.WorkBranch {
+			t.Fatalf("runner context lost the branch selection: %+v", contexts)
+		}
 	}
 }

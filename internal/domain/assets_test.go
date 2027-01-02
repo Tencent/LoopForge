@@ -22,15 +22,30 @@ func TestValidateSandboxAssets(t *testing.T) {
 		{"native with dockerfile", SandboxProfile{Driver: SandboxDriverNative, Dockerfile: &SandboxDockerfile{Content: "FROM x"}}, false},
 		{"native bad variable", SandboxProfile{Driver: SandboxDriverNative, Environment: map[string]string{"BAD=NAME": "1"}}, false},
 		{"native with limits", SandboxProfile{Driver: SandboxDriverNative, CPUMillicores: 1000}, false},
-		{"docker with limits", SandboxProfile{Driver: SandboxDriverDocker, Dockerfile: &SandboxDockerfile{Content: "FROM debian"}, CPUMillicores: 1250, MemoryMiB: 768}, true},
+		{"docker with limits", SandboxProfile{Driver: SandboxDriverDocker, Dockerfile: &SandboxDockerfile{Content: "FROM debian"}, CPUMillicores: 1250, MemoryMiB: 768, StorageMiB: 16384}, true},
 		{"docker CPU too low", SandboxProfile{Driver: SandboxDriverDocker, Dockerfile: &SandboxDockerfile{Content: "FROM debian"}, CPUMillicores: 9}, false},
 		{"docker memory overflow", SandboxProfile{Driver: SandboxDriverDocker, Dockerfile: &SandboxDockerfile{Content: "FROM debian"}, MemoryMiB: DockerSandboxMaxMemoryMiB + 1}, false},
+		{"docker storage negative", SandboxProfile{Driver: SandboxDriverDocker, Dockerfile: &SandboxDockerfile{Content: "FROM debian"}, StorageMiB: -1}, false},
+		{"docker storage overflow", SandboxProfile{Driver: SandboxDriverDocker, Dockerfile: &SandboxDockerfile{Content: "FROM debian"}, StorageMiB: DockerSandboxMaxStorageMiB + 1}, false},
 		{"local", SandboxProfile{Driver: SandboxDriverLocal}, false},
 		{"unknown driver", SandboxProfile{Driver: "vm"}, false},
+		{"native writable paths", SandboxProfile{Driver: SandboxDriverNative, NativeWritablePaths: []string{"/opt/build-cache", "/srv/output"}}, true},
+		{"native relative writable path", SandboxProfile{Driver: SandboxDriverNative, NativeWritablePaths: []string{"build-cache"}}, false},
+		{"native writable path with newline", SandboxProfile{Driver: SandboxDriverNative, NativeWritablePaths: []string{"/srv/a\n/srv/b"}}, false},
 	} {
 		if err := ValidateSandboxAssets(tc.profile); (err == nil) != tc.valid {
 			t.Errorf("%s: err = %v, want valid %v", tc.name, err, tc.valid)
 		}
+	}
+}
+
+func TestNormalizeNativeWritablePathsDropsBlanksAndRepeats(t *testing.T) {
+	got := NormalizeNativeWritablePaths([]string{" /opt/cache ", "", "/srv/out", "/opt/cache", "   "})
+	if want := []string{"/opt/cache", "/srv/out"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("normalized = %q, want %q", got, want)
+	}
+	if got := NormalizeNativeWritablePaths(nil); got != nil {
+		t.Fatalf("nil stays nil, got %q", got)
 	}
 }
 

@@ -36,15 +36,19 @@ func ActionsForDelivery(store *repo.Store, item domain.NotificationDelivery) []m
 	}
 	switch node.Status {
 	case "waiting_approval":
-		if domain.TerminalRunStatus(run.Status) {
+		if run.CancelRequested || (run.Status != "waiting" && run.Status != "running") {
 			return nil
 		}
-		if node.Question() != "" {
+		if run.PauseRequested || strings.Contains(node.Activity, "用户暂停") {
+			button("继续", "resume")
+		} else if node.RecoveryKind() == domain.RunRecoveryRepositoryMismatch {
+			button("修复工作区后重试", "retry")
+		} else if node.RecoveryKind() == domain.RunRecoveryMissingResult {
+			button("重试节点", "retry")
+		} else if node.Question() != "" {
 			// A question wants an answer, not approve or a bare retry.
 			button("提交答案", "answer")
-		} else if strings.Contains(node.Activity, "用户暂停") {
-			button("继续", "resume")
-		} else if strings.Contains(node.Activity, "轮次用尽") || strings.Contains(node.Activity, "是否重试") || strings.Contains(strings.ToLower(node.Error), "max turns") {
+		} else if node.AwaitingRetryDecision() {
 			button("重试", "retry")
 			button("不重试", "decline")
 		} else {
@@ -57,9 +61,10 @@ func ActionsForDelivery(store *repo.Store, item domain.NotificationDelivery) []m
 			}
 		}
 	case "failed":
-		button("重试", "retry")
-		if n, ok := snapshotNode(run, item.NodeID); ok && n.Type == "script" {
-			button("手动通过", "pass")
+		if node.RecoveryKind() == domain.RunRecoveryRepositoryMismatch {
+			button("修复工作区后重试", "retry")
+		} else {
+			button("重试", "retry")
 		}
 	default:
 		return nil
@@ -238,6 +243,9 @@ func cardReason(run domain.Run, item domain.NotificationDelivery, content string
 	reason, required := "", ""
 	node := run.Nodes[item.NodeID]
 	if node != nil {
+		if summary, action := node.RecoverySummary(); summary != "" {
+			return summary, action
+		}
 		if node.GateResult != nil {
 			reason = node.GateResult.Summary
 			if strings.TrimSpace(reason) == "" {
@@ -252,7 +260,7 @@ func cardReason(run domain.Run, item domain.NotificationDelivery, content string
 	if strings.TrimSpace(reason) == "" {
 		for _, line := range strings.Split(content, "\n") {
 			line = strings.TrimSpace(line)
-			if line == "" || strings.HasPrefix(line, "#") || strings.HasPrefix(line, "需求：") || strings.HasPrefix(line, "LOOP：") || strings.HasPrefix(line, "SOP：") || strings.HasPrefix(line, "节点：") || strings.HasPrefix(line, "查看详情：") {
+			if line == "" || strings.HasPrefix(line, "#") || notificationCardHeader(line) {
 				continue
 			}
 			reason = line
@@ -268,10 +276,22 @@ func cardReason(run domain.Run, item domain.NotificationDelivery, content string
 	}
 	return reason, required
 }
+
+func notificationCardHeader(line string) bool {
+	for _, prefix := range []string{"需求：", "LOOP：", "SOP：", "节点：", "查看详情：", "Requirement:", "LOOP:", "SOP:", "Node:", "View details:"} {
+		if strings.HasPrefix(line, prefix) {
+			return true
+		}
+	}
+	return false
+}
+
 func notificationCardIssue(content string) string {
 	for _, line := range strings.Split(content, "\n") {
-		if issue, ok := strings.CutPrefix(strings.TrimSpace(line), "需求："); ok && strings.TrimSpace(issue) != "" {
-			return strings.TrimSpace(issue)
+		for _, prefix := range []string{"需求：", "Requirement:"} {
+			if issue, ok := strings.CutPrefix(strings.TrimSpace(line), prefix); ok && strings.TrimSpace(issue) != "" {
+				return strings.TrimSpace(issue)
+			}
 		}
 	}
 	return "未关联需求"

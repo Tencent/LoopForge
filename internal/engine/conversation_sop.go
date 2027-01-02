@@ -9,6 +9,7 @@ import (
 	"path"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"agentflow/internal/domain"
@@ -27,6 +28,23 @@ func (e *Engine) sopConversationWorkspace(ec domain.TelemetryContext) (domain.Ru
 		return domain.Run{}, fmt.Errorf("当前项目的对话工作区不可用")
 	}
 	return owner, nil
+}
+
+// Sibling nodes share one successful preparation. A failed attempt must
+// leave the next permitted attempt free to reacquire the checkout.
+func sharedWorkspacePreparation(ctx context.Context, prepare func() error) func() error {
+	var mu sync.Mutex
+	var ready bool
+	return func() error {
+		mu.Lock()
+		defer mu.Unlock()
+		if err := ctx.Err(); err != nil || ready {
+			return err
+		}
+		err := prepare()
+		ready = err == nil
+		return err
+	}
 }
 
 // The LOOP's persisted running status keeps new conversation turns out of the
@@ -131,7 +149,18 @@ func (e *Engine) bindConversationCheckouts(ctx context.Context, run, owner domai
 		if err != nil {
 			return err
 		}
-		checkouts, err = runtime.SandboxCheckouts(e.withPreparationProgress(ctx, run.ID), env.sandbox)
+		progress := e.withPreparationProgress(ctx, run.ID)
+		checkouts, err = runtime.SandboxCheckouts(progress, env.sandbox)
+		if err != nil && env.Driver() == domain.SandboxDriverDocker && ctx.Err() == nil && runtime.IsSandboxInterrupt(err) {
+			// Docker invalidates its handle on a missing container. Retry
+			// just the read-only inventory once, before any user step runs.
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			case <-time.After(250 * time.Millisecond):
+			}
+			checkouts, err = runtime.SandboxCheckouts(progress, env.sandbox)
+		}
 		if err != nil {
 			return err
 		}

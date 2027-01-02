@@ -1,5 +1,7 @@
 # Agent Compatibility and Verification
 
+> **计划下线（仅限 Local 版）。** LoopForge Local（`loopforge-cli`）已计划下线，后续不再维护；自主部署的 **LoopForge 平台版** 不受影响。详见 [LoopForge Local 使用指南](usage.zh-CN.md)。
+
 本文针对 LoopForge Local；源码路径和开发命令均以 `local/` 为起点。
 
 ## 支持面

@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	goruntime "runtime"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -27,6 +28,7 @@ import (
 	"agentflow/internal/runtime"
 	"agentflow/internal/tracker"
 	"github.com/gin-gonic/gin"
+	"github.com/go-sql-driver/mysql"
 )
 
 // loadDotEnv loads KEY=VALUE pairs from the first .env file found. Search
@@ -75,6 +77,30 @@ func loadDotEnv() {
 	}
 }
 
+func runnerEventStorageWarning(columnType string, err error) string {
+	if err == nil {
+		switch strings.ToLower(columnType) {
+		case "mediumtext", "longtext":
+			return ""
+		case "text":
+			return "WARNING: runner_task_events.data is TEXT. Events above 65,535 bytes can be silently truncated. Back up MySQL, stop writers and apply migrations/058_runner_event_data_mediumtext.sql during maintenance."
+		}
+	}
+	return "WARNING: could not verify runner_task_events.data capacity. Check for MEDIUMTEXT or LONGTEXT before sending large Runner events."
+}
+
+// Keep the image entrypoint recognizable to older runners. As PID 1 the
+// server would adopt orphaned helpers that os/exec cannot wait for. Have
+// the image's init reap them without competing with individual Cmd.Wait calls.
+func execPlatformInit() error {
+	const tini = "/usr/bin/tini"
+	exe, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	return syscall.Exec(tini, append([]string{tini, "--", exe}, os.Args[1:]...), os.Environ())
+}
+
 func main() {
 	if runtime.RunMCPCallCLI(os.Args[1:]) {
 		return
@@ -98,6 +124,12 @@ func main() {
 	browserImage := flag.Bool("browser-image", false, "build or pull the agent browser sidecar image, print its name and exit")
 	credentialAction := flag.String("credential-action", "", "Bot credential administration: status or reencrypt; exits without starting services")
 	flag.Parse()
+	if goruntime.GOOS == "linux" && os.Getpid() == 1 && !*browserImage && *cliAction == "" && *cliProvider == "" && *credentialAction == "" {
+		// Older images may only have had the platform binary replaced.
+		if err := execPlatformInit(); err != nil && !os.IsNotExist(err) {
+			log.Printf("cannot start tini, continuing without an init process: %v", err)
+		}
+	}
 	loadDotEnv()
 	if *browserImage {
 		ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
@@ -138,7 +170,11 @@ func main() {
 	if err := runtime.SetRepositoryCacheRoot(root); err != nil {
 		log.Printf("repository cache disabled: %v", err)
 	}
-	s, err := repo.Open(strings.TrimSpace(*mysqlDSN))
+	dsn := strings.TrimSpace(*mysqlDSN)
+	if dsn == "" {
+		dsn = strings.TrimSpace(os.Getenv("AGENTFLOW_MYSQL_DSN"))
+	}
+	s, err := repo.Open(dsn)
 	if err != nil {
 		log.Fatal(err)
 	}
@@ -159,7 +195,19 @@ func main() {
 		log.Printf("bot credential keyring current_kid=%s", keyring.CurrentKID())
 	}
 	log.Printf("storage driver=%v database=%v role=%s", s.StorageInfo()["driver"], s.StorageInfo()["database"], role)
-	e := engine.New(s, runtime.NewManagerWithLimit(root, *workerConcurrency))
+	checkCtx, cancelCheck := context.WithTimeout(context.Background(), 2*time.Second)
+	columnType, checkErr := s.RunnerEventDataType(checkCtx)
+	cancelCheck()
+	if warning := runnerEventStorageWarning(columnType, checkErr); warning != "" {
+		log.Print(warning)
+	}
+	database, err := mysql.ParseDSN(dsn)
+	if err != nil {
+		log.Fatal(err)
+	}
+	sandboxes := runtime.NewManagerWithLimit(root, *workerConcurrency)
+	sandboxes.ConfigureDockerImageCache(database.Net + "\x00" + database.Addr + "\x00" + database.DBName)
+	e := engine.New(s, sandboxes)
 	host, _ := os.Hostname()
 	instanceID := strings.TrimSpace(os.Getenv("AGENTFLOW_INSTANCE_ID"))
 	if instanceID == "" {
@@ -244,9 +292,7 @@ func main() {
 		gin.SetMode(gin.ReleaseMode)
 		cfg := s.SyncConfig()
 		syncSvc.ConfigureWithStore(cfg, s)
-		if cfg.AutoSyncEnabled {
-			syncSvc.StartAutoSync(s)
-		}
+		syncSvc.StartAutoSync(s)
 		syncSvc.StartMRStateSync(s)
 		notifications := notification.New(s)
 		opts := httpapi.BackgroundOptions{}

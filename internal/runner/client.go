@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"agentflow/internal/domain"
+	"agentflow/internal/preview"
 
 	"github.com/gorilla/websocket"
 )
@@ -69,6 +70,9 @@ func (c *Client) do(ctx context.Context, method, path string, body any, out any)
 	}
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
+	}
+	if path == runnerTaskClaimPath {
+		req.Header.Set(domain.RunnerPrivilegedSandboxHeader, "1")
 	}
 	if session := c.sessionToken(); session != "" {
 		req.Header.Set("Authorization", "Bearer "+session)
@@ -137,6 +141,7 @@ type RegisterRequest struct {
 type RegisterResponse struct {
 	RunnerID          string    `json:"runnerId"`
 	SessionToken      string    `json:"sessionToken"`
+	RunLimit          *int      `json:"runLimit,omitempty"`
 	ExpiresAt         time.Time `json:"expiresAt"`
 	HeartbeatInterval int       `json:"heartbeatInterval"`
 	LeaseTTL          int       `json:"leaseTTL"`
@@ -163,7 +168,16 @@ func (c *Client) Register(ctx context.Context, bootstrapToken string, req Regist
 	defer resp.Body.Close()
 	payload, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("register: %s", strings.TrimSpace(string(payload)))
+		// Registration can fail at a reverse proxy. Keep the status for
+		// startup retry decisions without logging an arbitrary response body.
+		detail := fmt.Sprintf("runner registration failed (HTTP %d)", resp.StatusCode)
+		switch resp.StatusCode {
+		case http.StatusUnauthorized:
+			detail += ": check the bootstrap token or rebind with a fresh runner binding code"
+		case http.StatusForbidden:
+			detail += ": check runner registration permissions before rebinding"
+		}
+		return nil, &runnerHTTPError{status: resp.StatusCode, detail: detail}
 	}
 	if err := json.Unmarshal(payload, &out); err != nil {
 		return nil, fmt.Errorf("decode register response: %w", err)
@@ -171,24 +185,33 @@ func (c *Client) Register(ctx context.Context, bootstrapToken string, req Regist
 	return &out, nil
 }
 
-type HeartbeatRequest struct {
-	Status                 string                 `json:"status"`
-	RunningTasks           int                    `json:"runningTasks"`
-	Version                string                 `json:"version,omitempty"`
-	Runtimes               []domain.RunnerRuntime `json:"runtimes,omitempty"`
-	NativeSandboxAvailable bool                   `json:"nativeSandboxAvailable"`
-}
+type HeartbeatRequest = domain.RunnerHeartbeat
 
 type HeartbeatResponse struct {
-	ExpiresAt time.Time `json:"expiresAt"`
+	DiscardCheckpoints []string  `json:"discardCheckpoints,omitempty"`
+	ExpiresAt          time.Time `json:"expiresAt"`
+	RunLimit           *int      `json:"runLimit,omitempty"`
 }
 
 func (c *Client) Heartbeat(ctx context.Context, req HeartbeatRequest) (*HeartbeatResponse, error) {
-	var out HeartbeatResponse
+	var out *HeartbeatResponse
 	if err := c.do(ctx, http.MethodPost, "/runners/heartbeat", req, &out); err != nil {
 		return nil, err
 	}
-	return &out, nil
+	// An empty or null body cannot confirm that the server uses the old
+	// protocol. A legacy heartbeat still returns a JSON object.
+	if out == nil {
+		return nil, errors.New("empty runner heartbeat response")
+	}
+	return out, nil
+}
+
+func (c *Client) privilegedSandboxSetting(ctx context.Context) (bool, error) {
+	var setting struct {
+		Allowed bool `json:"allowed"`
+	}
+	err := c.do(ctx, http.MethodGet, "/runners/privileged-sandbox", nil, &setting)
+	return setting.Allowed, err
 }
 
 // Deregister permanently removes this machine from the platform. It is used
@@ -250,7 +273,11 @@ func (c *Client) Claim(ctx context.Context, req ClaimRequest) (*domain.RunnerTas
 }
 
 func (c *Client) StartTask(ctx context.Context, taskID string) error {
-	return c.do(ctx, http.MethodPost, "/runners/tasks/"+taskID+"/start", map[string]any{}, nil)
+	// Start is idempotent for the lease owner. The server checks cancellation
+	// on every call. A rejected lease or session must stop retries immediately.
+	return retryTaskTransfer(ctx, func() error {
+		return c.do(ctx, http.MethodPost, "/runners/tasks/"+taskID+"/start", map[string]any{}, nil)
+	})
 }
 
 type RenewResponse struct {
@@ -278,6 +305,22 @@ func (c *Client) TaskControl(ctx context.Context, taskID string) (*RenewResponse
 // task/event data remains on the durable HTTP API; this socket carries only
 // low-latency signals whose state is also persisted in the task table.
 func (c *Client) OpenControl(ctx context.Context) (*websocket.Conn, error) {
+	return c.openControl(ctx, "")
+}
+
+func (c *Client) openControl(ctx context.Context, previewConnection string) (*websocket.Conn, error) {
+	header := http.Header{}
+	header.Set(domain.RunnerSSHHostKeyProbeHeader, "1")
+	header.Set(domain.RunnerDockerSandboxLimitsHeader, "1")
+	header.Set(domain.RunnerPrivilegedSandboxHeader, "1")
+	if previewConnection != "" {
+		header.Set("Sec-WebSocket-Protocol", preview.RunnerTunnelProtocol)
+		header.Set(preview.RunnerTunnelConnection, previewConnection)
+	}
+	return c.openSocket(ctx, "/runners/connect", header)
+}
+
+func (c *Client) openSocket(ctx context.Context, resource string, header http.Header) (*websocket.Conn, error) {
 	u, err := url.Parse(c.base)
 	if err != nil {
 		return nil, err
@@ -290,22 +333,19 @@ func (c *Client) OpenControl(ctx context.Context) (*websocket.Conn, error) {
 	default:
 		return nil, fmt.Errorf("unsupported runner server scheme %q", u.Scheme)
 	}
-	u.Path = strings.TrimRight(u.Path, "/") + "/runners/connect"
-	header := http.Header{}
-	header.Set(domain.RunnerSSHHostKeyProbeHeader, "1")
-	header.Set(domain.RunnerDockerSandboxLimitsHeader, "1")
+	u.Path = strings.TrimRight(u.Path, "/") + resource
 	if session := c.sessionToken(); session != "" {
 		header.Set("Authorization", "Bearer "+session)
 	}
 	conn, resp, err := websocket.DefaultDialer.DialContext(ctx, u.String(), header)
 	if err != nil {
-		if resp != nil && resp.StatusCode == http.StatusUnauthorized {
-			return nil, ErrUnauthorized
-		}
 		if resp != nil {
 			defer resp.Body.Close()
+			if resp.StatusCode == http.StatusUnauthorized {
+				return nil, ErrUnauthorized
+			}
 			payload, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
-			return nil, fmt.Errorf("control websocket handshake (%s): %s", resp.Status, strings.TrimSpace(string(payload)))
+			return nil, fmt.Errorf("runner websocket handshake (%s): %s", resp.Status, strings.TrimSpace(string(payload)))
 		}
 		return nil, err
 	}

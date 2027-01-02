@@ -14,6 +14,9 @@ import (
 // Run executes git with the context's host-scoped credential helper or SSH
 // key. Output is trimmed and redacted; on failure it is part of the error.
 func Run(ctx context.Context, workspace string, args ...string) (string, error) {
+	if isPush(args) {
+		return runPush(ctx, workspace, workspace, procwatch.Options{}, args, 1)
+	}
 	if run := workspaceExecutor(ctx); run != nil {
 		out, err := run(ctx, workspace, WorkspaceCommand{Args: args})
 		return strings.TrimSpace(out), err
@@ -55,10 +58,23 @@ const (
 // output is streamed to the context's observer, a command that stops printing
 // is killed, and the error carries only the last lines of output.
 func Watch(ctx context.Context, workspace string, opts procwatch.Options, args ...string) (string, error) {
+	if isPush(args) {
+		return runPush(ctx, workspace, workspace, opts, args, 1)
+	}
+	return watchGit(ctx, workspace, opts, args...)
+}
+
+func watchGit(ctx context.Context, workspace string, opts procwatch.Options, args ...string) (string, error) {
 	token := TokenFrom(ctx)
 	opts.Redact = func(line string) string { return redactContextGitSecrets(ctx, Redact(line, token)) }
 	if run := workspaceExecutor(ctx); run != nil {
-		return run(ctx, workspace, WorkspaceCommand{Args: args, Watch: &opts})
+		text, err := run(ctx, workspace, WorkspaceCommand{Args: args, Watch: &opts})
+		// Sandbox executors return the watched output separately from the
+		// exit status. Preserve the redacted reason just like host Watch.
+		if err != nil && text != "" && !strings.Contains(err.Error(), text) {
+			err = fmt.Errorf("%w: %s", err, opts.Redact(text))
+		}
+		return text, err
 	}
 	sshEnv, cleanup, err := sshCommandEnvironment(ctx, args)
 	if err != nil {
@@ -87,7 +103,8 @@ func command(ctx context.Context, workspace string, sshEnv map[string]string, ar
 	dir := CommandDir(workspace)
 	credential, endpoint, remote := httpCredentialForCommand(ctx, args)
 	authArgs := scopedHTTPAuthArgs(credential)
-	cmd := exec.CommandContext(ctx, "git", append(authArgs, args...)...)
+	commandArgs := append([]string{"-c", "core.fsmonitor="}, authArgs...)
+	cmd := exec.CommandContext(ctx, "git", append(commandArgs, TransportArgs(args)...)...)
 	cmd.Dir = dir
 	cmd.Env = WithEnvValue(Env(""), "PWD", dir)
 	if len(sshEnv) == 0 {
@@ -142,4 +159,47 @@ func RevParse(ctx context.Context, workspace, ref string) (string, bool) {
 		return "", false
 	}
 	return strings.TrimSpace(out), true
+}
+
+// FetchBranch updates the exact origin tracking ref, regardless of the clone's
+// fetch refspec.
+func FetchBranch(ctx context.Context, workspace, branch string, options ...string) error {
+	branch = strings.TrimSpace(branch)
+	if branch == "" {
+		return nil
+	}
+	args := append([]string{"fetch"}, options...)
+	refspec := "+refs/heads/" + branch + ":refs/remotes/origin/" + branch
+	_, err := C(ctx, workspace, append(args, "origin", refspec)...)
+	return err
+}
+
+func IsShallowRepository(ctx context.Context, workspace string) (bool, error) {
+	shallow, err := C(ctx, workspace, "rev-parse", "--is-shallow-repository")
+	if err != nil {
+		return false, fmt.Errorf("check Git history depth: %w", err)
+	}
+	return shallow == "true", nil
+}
+
+// FetchBranchHistory restores ancestry before operations that depend on it.
+// On a full checkout it runs the same fetch as FetchBranch.
+func FetchBranchHistory(ctx context.Context, workspace, branch string, options ...string) error {
+	shallow, err := IsShallowRepository(ctx, workspace)
+	if err != nil {
+		return err
+	}
+	if shallow {
+		options = append([]string{"--unshallow"}, options...)
+	}
+	return FetchBranch(ctx, workspace, branch, options...)
+}
+
+// TrackRemoteBranches lets push -u create the remote-tracking ref for a work
+// branch even when the clone fetched only the base branch.
+func TrackRemoteBranches(ctx context.Context, workspace string) error {
+	if _, err := C(ctx, workspace, "remote", "set-branches", "origin", "*"); err != nil {
+		return fmt.Errorf("track remote heads: %w", err)
+	}
+	return nil
 }

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { loadApp } from '../lib/load-app.mjs';
+import { loadApp, settle } from '../lib/load-app.mjs';
 
 const run = {
   id: 'run-eval', status: 'succeeded', workflowId: 'sop',
@@ -79,6 +79,29 @@ test('evaluation updates are scoped to the selected run', async (t) => {
   currentSource.emit({ error: '执行器不可用' }, 'error');
   assert.match(otherPane.querySelector('.run-eval-failed').textContent, /执行器不可用/);
   assert.equal(otherPane.querySelector('[data-start-run-eval]').disabled, false);
+});
+
+test('a reconnected stream reloads the latest evaluation on another attempt’s error', async (t) => {
+  const app = await loadApp();
+  t.after(app.close);
+  const running = { id: 'eval-1', runId: run.id, status: 'running' };
+  app.router.get('/api/runs/run-eval/eval', running);
+  const pane = mount(app);
+  await app.evaluate(`loadRunEval('${run.id}')`);
+  const source = app.window.EventSource.instances.at(-1);
+
+  // Another tab has retried again by the time the page fetches the latest record.
+  app.router.get('/api/runs/run-eval/eval', { ...running, id: 'eval-3' });
+  source.emit({ evalId: 'eval-2', error: '第二次评测失败' }, 'error');
+  assert.equal(source.readyState, app.window.EventSource.CLOSED);
+  assert.equal(app.evaluate('state.runEval.status'), 'running');
+  await settle();
+  assert.equal(app.evaluate('state.runEval.id'), 'eval-3');
+  assert.equal(pane.querySelector('.run-eval-failed'), null);
+
+  const latest = app.window.EventSource.instances.at(-1);
+  latest.emit({ evalId: 'eval-3', error: '第三次评测失败' }, 'error');
+  assert.match(pane.querySelector('.run-eval-failed').textContent, /第三次评测失败/);
 });
 
 test('a stream snapshot from a replica without the job keeps the evaluation running', async (t) => {
@@ -225,4 +248,19 @@ test('the gate preview translates its yes and no values without a dictionary ent
   app.evaluate('window.lfT = (_zh, en) => en');
   assert.equal(required(), 'No');
   assert.equal(app.window.LF_I18N_EN['否'], undefined); // A typed 「否」 must not be rewritten.
+});
+
+test('a LOOP trace detection record is titled with the LOOP wording', async (t) => {
+  const app = await loadApp();
+  t.after(app.close);
+  app.evaluate(`state.runEval = ${JSON.stringify({
+    id: 'sopdet-run-eval', runId: run.id, status: 'succeeded', sopDetection: true,
+    result: { summary: '发现 1 处重复调用', findings: [{ message: '重复读取同一文件', evidence: 'read README.md ×3' }] },
+  })}`);
+  const pane = mount(app);
+  const panel = pane.querySelector('.run-eval-panel');
+  assert.equal(panel.querySelector('h4').textContent.trim(), 'LOOP 自动检测');
+  assert.doesNotMatch(panel.textContent, /SOP/);
+  assert.match(panel.textContent, /发现 1 处重复调用/);
+  assert.match(panel.querySelector('li b').textContent, /重复读取同一文件/);
 });

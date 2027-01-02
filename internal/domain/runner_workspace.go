@@ -26,6 +26,7 @@ const (
 	RunnerWorkspaceOperationTree              = "tree"
 	RunnerWorkspaceOperationFile              = "file"
 	RunnerWorkspaceOperationDiff              = "diff"
+	RunnerWorkspaceOperationReviewDiff        = "review_diff"
 	RunnerWorkspaceOperationSearch            = "search"
 	RunnerWorkspaceOperationLog               = "log"
 	RunnerWorkspaceOperationCommit            = "commit"
@@ -33,6 +34,7 @@ const (
 	RunnerWorkspaceOperationPreviewService    = "preview_service"
 	RunnerWorkspaceOperationCheckouts         = "checkouts"
 	RunnerWorkspaceOperationMaintenance       = "maintenance"
+	RunnerWorkspaceOperationRootSettings      = "workspace_root_settings"
 	RunnerWorkspaceOperationLoginModels       = "login_models"
 	RunnerWorkspaceOperationSSHHostKeyProbe   = "ssh_host_key_probe"
 	RunnerWorkspaceOperationConversationCLI   = "conversation_process"
@@ -63,9 +65,12 @@ type GitSSHKnownHosts struct {
 // runner's outbound control socket. Responses are transient and are never
 // persisted in runner_tasks or the run record.
 type RunnerWorkspaceRequest struct {
-	Maintenance       *RunnerMaintenanceRequest `json:"maintenance,omitempty"`
-	ModelProvider     string                    `json:"modelProvider,omitempty"`
-	SSHHostKeyAddress string                    `json:"sshHostKeyAddress,omitempty"`
+	WorkspaceRootSettings *RunnerWorkspaceRootSettings `json:"workspaceRootSettings,omitempty"`
+	// WorkspaceRootOwnerID is checked against the control socket before dispatch.
+	WorkspaceRootOwnerID int64                     `json:"workspaceRootOwnerId,omitempty"`
+	Maintenance          *RunnerMaintenanceRequest `json:"maintenance,omitempty"`
+	ModelProvider        string                    `json:"modelProvider,omitempty"`
+	SSHHostKeyAddress    string                    `json:"sshHostKeyAddress,omitempty"`
 	// SSHHostKeyOwnerID accompanies probes across platform handover. The
 	// control hub checks it against the socket and clears it before sending.
 	SSHHostKeyOwnerID int64           `json:"sshHostKeyOwnerId,omitempty"`
@@ -103,12 +108,29 @@ type RunnerWorkspaceRequest struct {
 	RunStatus       string              `json:"runStatus,omitempty"`
 	WorkspaceLayout string              `json:"workspaceLayout,omitempty"`
 	Operation       string              `json:"operation"`
+	IncludeHostPath bool                `json:"includeHostPath,omitempty"`
+	MediaPreview    bool                `json:"mediaPreview,omitempty"`
 	Content         string              `json:"content,omitempty"`
 	ExpectedSHA256  string              `json:"expectedSha256,omitempty"`
 	Path            string              `json:"path,omitempty"`
 	Query           string              `json:"query,omitempty"`
 	Ref             string              `json:"ref,omitempty"`
 	Repositories    []RepositoryContext `json:"repositories,omitempty"`
+}
+
+// ReadsGit distinguishes revision reads from ordinary file browsing.
+func (r RunnerWorkspaceRequest) ReadsGit() bool {
+	switch r.Operation {
+	case RunnerWorkspaceOperationInfo, RunnerWorkspaceOperationReviewDiff, RunnerWorkspaceOperationDiff, RunnerWorkspaceOperationLog, RunnerWorkspaceOperationCommit:
+		return true
+	case RunnerWorkspaceOperationFile:
+		return r.Ref != ""
+	}
+	return false
+}
+
+type RunnerWorkspaceRootSettings struct {
+	Path string `json:"path"`
 }
 
 type RunnerMaintenanceRequest struct {
@@ -147,18 +169,43 @@ type WorkspaceImageBuildProgress struct {
 }
 
 type WorkspaceCheckpointTransfer struct {
-	ID     string `json:"id,omitempty"`
-	Size   int64  `json:"size,omitempty"`
-	SHA256 string `json:"sha256,omitempty"`
-	Offset int64  `json:"offset,omitempty"`
-	Data   []byte `json:"data,omitempty"`
+	// An optional offer on export. Older peers ignore these fields and
+	// return their usual transfer ID. No body accompanies a local receipt.
+	LocalKey    string `json:"localKey,omitempty"`
+	PreviousKey string `json:"previousKey,omitempty"`
+	ID          string `json:"id,omitempty"`
+	Size        int64  `json:"size,omitempty"`
+	SHA256      string `json:"sha256,omitempty"`
+	Offset      int64  `json:"offset,omitempty"`
+	Data        []byte `json:"data,omitempty"`
 }
 
-// IsCancelableRunnerWorkspaceOperation identifies synchronous requests that
-// hold a workspace fence. Conversation processes have their own stop protocol.
+func (r RunnerWorkspaceRequest) IsBrowserPreview() bool {
+	return r.Operation == RunnerWorkspaceOperationBrowser && r.Browser != nil &&
+		(r.Browser.Operation == "http" || r.Browser.Operation == "file")
+}
+
+func (r RunnerWorkspaceRequest) IsFileOperation() bool {
+	switch r.Operation {
+	case RunnerWorkspaceOperationTree, RunnerWorkspaceOperationFile, RunnerWorkspaceOperationWrite, RunnerWorkspaceOperationSearch:
+		return true
+	default:
+		return false
+	}
+}
+
+// CancelWithCaller marks synchronous requests that stop when their caller
+// leaves. Conversation processes have their own stop protocol.
+func (r RunnerWorkspaceRequest) CancelWithCaller() bool {
+	return r.IsFileOperation() || r.IsBrowserPreview() || IsCancelableRunnerWorkspaceOperation(r.Operation)
+}
+
+// IsCancelableRunnerWorkspaceOperation identifies operations that always
+// follow the caller's lifetime, regardless of their request payload.
 func IsCancelableRunnerWorkspaceOperation(op string) bool {
 	return IsWorkspaceCheckpointTransferOperation(op) || op == RunnerWorkspaceOperationCheckpoint ||
-		op == RunnerWorkspaceOperationPrepare || op == RunnerWorkspaceOperationPreviewService
+		op == RunnerWorkspaceOperationPrepare || op == RunnerWorkspaceOperationPreviewService ||
+		op == RunnerWorkspaceOperationRootSettings
 }
 
 func IsWorkspaceCheckpointTransferOperation(op string) bool {
@@ -171,9 +218,11 @@ func IsWorkspaceCheckpointTransferOperation(op string) bool {
 
 type RunnerWorkspaceResponse struct {
 	Payload json.RawMessage `json:"payload,omitempty"`
-	Error   string          `json:"error,omitempty"`
-	Code    string          `json:"code,omitempty"`
-	Status  int             `json:"status,omitempty"`
+	// HostPath is internal metadata. The API decides who may see it.
+	HostPath string `json:"hostPath,omitempty"`
+	Error    string `json:"error,omitempty"`
+	Code     string `json:"code,omitempty"`
+	Status   int    `json:"status,omitempty"`
 }
 
 const (
@@ -182,6 +231,12 @@ const (
 	// WorkspaceErrorTerminalActive: an exclusive human terminal holds the
 	// workspace; waiting does not help until the user closes it.
 	WorkspaceErrorTerminalActive = "workspace_terminal_active"
+	// Checkout failures whose identity would otherwise be lost in transit.
+	WorkspaceErrorCheckoutStopped  = "workspace_checkout_stopped"
+	WorkspaceErrorCheckoutCanceled = "workspace_checkout_canceled"
+	WorkspaceErrorCheckoutDeadline = "workspace_checkout_deadline"
+	WorkspaceErrorWorkBranchExists = "workspace_work_branch_exists"
+	WorkspaceErrorSSHKeyRequired   = "workspace_ssh_key_required"
 	// WorkspaceErrorConversationState carries a safe, conversation-relative
 	// preparation error from the execution machine.
 	WorkspaceErrorConversationState = "conversation_state"
@@ -244,6 +299,16 @@ type BrowserRequest struct {
 	// element description rather than just its box and label.
 	Point  *BrowserPoint `json:"point,omitempty"`
 	Detail bool          `json:"detail,omitempty"`
+}
+
+// ControlTimeout bounds browser commands even when a Runner receives them
+// over a persistent connection without the originating HTTP deadline.
+func (r BrowserRequest) ControlTimeout() time.Duration {
+	if r.Ensure {
+		// The first browser on a host may need its sidecar image built.
+		return 4 * time.Minute
+	}
+	return 15 * time.Second
 }
 
 // BrowserPoint is a position as a fraction of the viewport (0..1).

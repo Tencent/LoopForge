@@ -16,7 +16,7 @@ const { createDOM } = require('./hui_fake_dom');
     <button id="blank" title="  ">空</button>
     <div data-native><button id="raw" title="浏览器提示">原生</button></div>
     <button id="off" data-hui-tooltip="off" title="关闭">关</button>
-    <div title="外层提示"><span id="inner">内层</span></div>
+    <div title="外层提示" data-i18n-skip-attrs="title"><span id="inner">内层</span></div>
   </div>`);
   const copy = root.querySelector('#copy');
   const icon = copy.querySelector('svg');
@@ -73,6 +73,7 @@ const { createDOM } = require('./hui_fake_dom');
   over(root.querySelector('#inner'));
   dom.advance(400);
   assert.strictEqual(tip().textContent, '外层提示', 'the nearest titled ancestor is used');
+  assert.ok(tip().hasAttribute('data-i18n-skip'), 'the bubble respects a verbatim title');
   document.dispatchEvent(dom.event('keydown', { key: 'Escape', bubbles: true }));
   assert.ok(tip().hidden, 'Escape hides');
   assert.strictEqual(root.querySelector('#inner').parentNode.getAttribute('title'), '外层提示');
@@ -80,6 +81,7 @@ const { createDOM } = require('./hui_fake_dom');
   copy.focus();
   dom.advance(0);
   assert.strictEqual(HuiTooltip.current(), copy, 'keyboard focus shows immediately');
+  assert.ok(!tip().hasAttribute('data-i18n-skip'), 'the next ordinary tooltip can still be translated');
   root.querySelector('#blank').focus();
   assert.strictEqual(HuiTooltip.current(), null, 'blur hides');
   assert.strictEqual(copy.getAttribute('title'), '已复制');

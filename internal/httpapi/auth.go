@@ -94,6 +94,10 @@ func (h *authHandlers) authLocal(c *gin.Context) {
 		c.JSON(http.StatusNotFound, map[string]string{"error": "本地验收用户不存在"})
 		return
 	}
+	if u.Disabled() {
+		c.JSON(http.StatusForbidden, map[string]string{"error": accountDisabledMessage, "code": "account_disabled"})
+		return
+	}
 	user := &auth.User{ID: u.ID, StaffID: u.StaffID, LoginName: u.LoginName, ChineseName: u.ChineseName, DeptID: u.DeptID, DeptName: u.DeptName, AuthTime: time.Now().UTC(), AvatarURL: auth.AvatarURL(u.LoginName, 100)}
 	token, err := h.getAuthClient().SignUser(user)
 	if err != nil {
@@ -219,6 +223,11 @@ func (h *authHandlers) authCurrent(c *gin.Context) {
 		if staffID == 0 {
 			staffID, _ = strconv.Atoi(strings.TrimSpace(getHeaderCaseInsensitive(r, "x-staff-id")))
 		}
+		if h.loginDisabled(staffName) {
+			h.clearAuthCookie(c.Writer, r)
+			h.disabledGuest(c)
+			return
+		}
 		user := &auth.User{
 			StaffID:     staffID,
 			LoginName:   staffName,
@@ -245,6 +254,11 @@ func (h *authHandlers) authCurrent(c *gin.Context) {
 			// 而受保护接口按同一时长判定 401，用户将永久卡在启动失败页面上。
 			if authSessionExpired(user) {
 				h.clearAuthCookie(c.Writer, r)
+			} else if h.loginDisabled(user.LoginName) {
+				// 停用 ends the session at once: drop the cookie and say why.
+				h.clearAuthCookie(c.Writer, r)
+				h.disabledGuest(c)
+				return
 			} else {
 				if user.LoginName != "" {
 					h.syncAuthUserRecord(user, "cookie")
@@ -281,6 +295,19 @@ func (h *authHandlers) authCurrent(c *gin.Context) {
 	})
 }
 
+// disabledGuest answers a sign-in of a 停用 account: the guest identity plus
+// the reason, so the login page can say the account is disabled.
+func (h *authHandlers) disabledGuest(c *gin.Context) {
+	c.JSON(http.StatusOK, map[string]any{
+		"user":            auth.FallbackGuestUser(),
+		"loginUrl":        h.getAuthClient().LoginURL(h.getReturnURL(c.Request)),
+		"authRequired":    authRequired(),
+		"appDomain":       h.getAuthClient().Config().AppDomain,
+		"accountDisabled": true,
+		"error":           accountDisabledMessage,
+	})
+}
+
 func (h *authHandlers) authExchange(c *gin.Context) {
 	r := c.Request
 	code := strings.TrimSpace(c.Query("code"))
@@ -307,6 +334,10 @@ func (h *authHandlers) authExchange(c *gin.Context) {
 		} else if saved, ok := h.repo.UserByLoginName(user.LoginName); ok {
 			user.ID = saved.ID
 		}
+	}
+	if user != nil && !user.IsGuest && h.loginDisabled(user.LoginName) {
+		h.disabledGuest(c)
+		return
 	}
 	if user != nil && !user.IsGuest && user.LoginName != "" {
 		user.AvatarURL = auth.AvatarURL(user.LoginName, 100)

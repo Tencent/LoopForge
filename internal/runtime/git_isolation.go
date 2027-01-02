@@ -32,9 +32,9 @@ CODEBUDDY.md
 .codebuddy/
 `
 
-const agentFlowGitExcludeBlock = `# AgentFlow managed runtime (hooks, bindings, invocation state)
-.agentflow/
-`
+const agentFlowGitExcludeComment = "# AgentFlow managed runtime (hooks, bindings, invocation state)\n"
+const agentFlowGitExcludeBlock = agentFlowGitExcludeComment + ".agentflow/\n"
+const agentFlowGitfileExcludeBlock = agentFlowGitExcludeComment + "/*\n"
 
 // RestoreLegacyWorkspaceAgentConfig clears the Git settings installed by the
 // old instruction masks in private checkouts, including legacy root checkouts.
@@ -105,45 +105,68 @@ func RestoreLegacyProjectAgentConfig(ctx context.Context, workspace string) erro
 
 var gitExcludeMu sync.Mutex
 
-// EnsureAgentFlowGitExcludes marks .agentflow/ ignored in the private clone so
+// EnsureAgentFlowGitExcludes marks runtime files ignored in the checkout so
 // agent git stash -u does not remove runtime hook files mid-session.
 func EnsureAgentFlowGitExcludes(workspace string) error {
 	// Parallel branches prepare the same checkout; check-then-append must not
 	// interleave or the block is appended twice.
 	gitExcludeMu.Lock()
 	defer gitExcludeMu.Unlock()
-	root, excludePath, err := openWorkspacePath(workspace, filepath.Join(workspace, ".git", "info", "exclude"))
+	root, gitPath, err := openWorkspacePath(workspace, filepath.Join(workspace, ".git"))
 	if err != nil {
 		return err
 	}
 	defer root.Close()
-	if _, err := root.Stat(".git"); err != nil {
-		if os.IsNotExist(err) {
-			return nil
-		}
+	git, err := root.Lstat(gitPath)
+	if os.IsNotExist(err) {
+		return nil
+	}
+	if err != nil {
 		return err
 	}
-	existing, err := root.ReadFile(excludePath)
+	excludePath, block := filepath.Join(gitPath, "info", "exclude"), agentFlowGitExcludeBlock
+	gitfile := git.Mode().IsRegular()
+	if gitfile {
+		// A gitfile can refer to metadata shared by multiple worktrees.
+		// Keep this checkout's ignore rules in its managed runtime directory.
+		excludePath, block = filepath.Join(".agentflow", ".gitignore"), agentFlowGitfileExcludeBlock
+	} else if !git.IsDir() {
+		return fmt.Errorf("workspace .git is neither a directory nor a regular file")
+	}
+	if err := rejectWorkspaceSymlinks(root, excludePath); err != nil {
+		return err
+	}
+	mode := os.FileMode(0o600)
+	var existing []byte
+	info, err := root.Lstat(excludePath)
+	if err == nil {
+		if !info.Mode().IsRegular() {
+			return fmt.Errorf("Git ignore path is not a regular file: %s", excludePath)
+		}
+		mode = info.Mode().Perm()
+		existing, err = root.ReadFile(excludePath)
+	}
 	if err != nil && !os.IsNotExist(err) {
 		return err
 	}
-	if bytes.Contains(existing, []byte(agentFlowGitExcludeBlock)) {
+	if bytes.Contains(existing, []byte(block)) {
 		return nil
 	}
 	if err := root.MkdirAll(filepath.Dir(excludePath), 0o700); err != nil {
 		return err
 	}
-	file, err := root.OpenFile(excludePath, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
+	if len(existing) > 0 && !bytes.HasSuffix(existing, []byte("\n")) {
+		block = "\n" + block
+	}
+	if gitfile {
+		return writeManagedFile(workspace, filepath.Join(workspace, excludePath), append(existing, block...), mode)
+	}
+	file, err := root.OpenFile(excludePath, os.O_CREATE|os.O_APPEND|os.O_WRONLY, mode)
 	if err != nil {
 		return err
 	}
 	defer file.Close()
-	if len(existing) > 0 && !bytes.HasSuffix(existing, []byte("\n")) {
-		if _, err := file.WriteString("\n"); err != nil {
-			return err
-		}
-	}
-	if _, err := file.WriteString(agentFlowGitExcludeBlock); err != nil {
+	if _, err := file.WriteString(block); err != nil {
 		return fmt.Errorf("write AgentFlow runtime excludes: %w", err)
 	}
 	return nil

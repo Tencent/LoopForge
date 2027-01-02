@@ -5,6 +5,23 @@ import (
 	"time"
 )
 
+func TestNodeQuestionWithLocalizedActivity(t *testing.T) {
+	node := NodeRun{
+		Status:     "waiting_approval",
+		GateResult: &GateResult{Decision: "human", ActionRequired: "Which refund window applies?"},
+	}
+	for _, activity := range []string{"等待人工确认", "Waiting for human confirmation"} {
+		node.Activity = activity
+		if got := node.Question(); got != node.GateResult.ActionRequired {
+			t.Fatalf("activity %q: question = %q", activity, got)
+		}
+	}
+	node.Activity = "已由用户暂停，等待补充信息"
+	if got := node.Question(); got != "" {
+		t.Fatalf("paused step exposes a question: %q", got)
+	}
+}
+
 func TestRunHumanEditable(t *testing.T) {
 	cases := []struct {
 		run  Run

@@ -303,13 +303,13 @@ body.management-mode:is(.settings-sidebar-hidden, .settings-sidebar-entering) .p
 
   body.management-mode .platform-sidebar {
     position: fixed !important;
-    inset: 14px auto 14px calc(var(--rail-w) + var(--shell-inset-x)) !important;
+    /* Keep the 56px topbar available while the settings drawer is open. */
+    inset: 56px auto 14px calc(var(--rail-w) + var(--shell-inset-x)) !important;
     width: min(
       var(--sidebar-w),
       calc(100vw - var(--rail-w) - var(--shell-inset-x))
     ) !important;
-    height: calc(100vh - 28px) !important;
-    height: calc(100dvh - 28px) !important;
+    height: auto !important;
     max-width: min(
       var(--sidebar-w),
       calc(100vw - var(--rail-w) - var(--shell-inset-x))
@@ -339,4 +339,30 @@ body.management-mode:is(.settings-sidebar-hidden, .settings-sidebar-entering) .p
   padding: 6px 12px;
   color: var(--hui-secondary);
   font-size: 12px;
+}
+
+#userBadge[data-platform-update]::after {
+  position: absolute;
+  inset: 3px 3px auto auto;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--hui-accent);
+  content: "";
+}
+
+.upp-release:not([hidden]) {
+  display: grid;
+  gap: 6px;
+  margin: 4px 12px;
+  padding: 8px 10px;
+  border-radius: 7px;
+  background: var(--hui-accent-soft);
+  font-size: 12px;
+}
+
+.upp-release > div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 12px;
 }

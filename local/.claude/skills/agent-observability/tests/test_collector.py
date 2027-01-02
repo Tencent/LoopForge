@@ -4,6 +4,7 @@ import json
 import tempfile
 import time
 import unittest
+from unittest import mock
 from pathlib import Path
 import sys
 
@@ -94,6 +95,40 @@ class CollectorTests(unittest.TestCase):
         self.assertEqual(tool_records[-1]["tool"], "Bash")
         self.assertEqual(tool_records[-1]["message_id"], "msg-002")
         self.assertEqual(tool_records[-1]["next_message_id"], "msg-003")
+
+    def test_partial_tail_retries_only_the_unfinished_request(self):
+        message = {"model": "模型", "usage": {"input_tokens": 100, "output_tokens": 10}}
+        row = json.dumps({"type": "function_call", "message": message}, ensure_ascii=False).encode()
+        split = row.index("模".encode()) + 1
+        prefix = row + b"\n{invalid}\n"
+        with tempfile.TemporaryDirectory() as td:
+            path = Path(td) / "requests.jsonl"
+            path.write_bytes(prefix + row[:split])
+            first = collector.parse_transcript_tail(str(path))
+            self.assertEqual([r["offset"] for r in first["usage_records"]], [len(row) + 1])
+            self.assertEqual(first["offset"], len(prefix))
+            self.assertEqual(collector.parse_transcript_tail(str(path), last_offset=first["offset"])["usage_records"], [])
+
+            # 相同内容出现在不同位置是两次请求。末行 JSON 完整时无需等换行符。
+            with path.open("ab") as fp:
+                fp.write(row[split:])
+            second = collector.parse_transcript_tail(str(path), last_offset=first["offset"])
+            self.assertEqual([r["offset"] for r in second["usage_records"]], [len(prefix) + len(row)])
+            self.assertEqual(second["model"], "模型")
+            with path.open("ab") as fp:
+                fp.write(b"\n")
+            self.assertEqual(collector.parse_transcript_tail(str(path), last_offset=second["offset"])["usage_records"], [])
+
+    def test_tail_offset_tracks_bytes_read_when_transcript_grows_after_stat(self):
+        row = b'{"usage":{"input_tokens":8,"output_tokens":2}}\n'
+        with tempfile.TemporaryDirectory() as td:
+            path = Path(td) / "requests.jsonl"
+            path.write_bytes(row + row)
+            with mock.patch.object(collector.os.path, "getsize", return_value=len(row)):
+                first = collector.parse_transcript_tail(str(path))
+            second = collector.parse_transcript_tail(str(path), last_offset=first["offset"])
+            records = first["usage_records"] + second["usage_records"]
+            self.assertEqual([r["offset"] for r in records], [len(row), 2 * len(row)])
 
     def test_realtime_usage_is_request_level_and_dedupes_across_phase(self):
         transcript = ROOT / "tests" / "fixtures" / "transcript.jsonl"

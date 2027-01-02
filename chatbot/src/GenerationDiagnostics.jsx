@@ -3,38 +3,42 @@ import { api, sessionPath } from "./api.js";
 import HarnessIcon from "./HarnessIcon";
 import { CredentialAction } from "./ui";
 import { CLIInstallAction } from "./cli-install.jsx";
+import { uiText } from "./display-copy.js";
 import "./generation-diagnostics.css";
 
 const phases = {
-  setup: "启动与配置",
-  execution: "CLI 执行",
-  protocol: "结果解析",
-  provider: "模型服务",
-  connection: "连接模型服务",
-  server: "平台服务",
-  orchestration: "对话处理",
+  setup: ["启动与配置", "Startup and configuration"],
+  execution: ["CLI 执行", "CLI execution"],
+  protocol: ["结果解析", "Response parsing"],
+  provider: ["模型服务", "Model provider"],
+  connection: ["连接模型服务", "Connecting to model provider"],
+  server: ["平台服务", "Platform service"],
+  orchestration: ["对话处理", "Conversation orchestration"],
 };
 const statuses = {
-  running: "执行中",
-  completed: "已完成",
-  failed: "失败",
-  cancelled: "已停止",
-  interrupted: "已中断",
-  unfinished: "未完成",
+  running: ["执行中", "Running"],
+  completed: ["已完成", "Completed"],
+  failed: ["失败", "Failed"],
+  cancelled: ["已停止", "Stopped"],
+  interrupted: ["已中断", "Interrupted"],
+  unfinished: ["未完成", "Unfinished"],
 };
 const processStates = {
-  not_started: "未启动",
-  running: "运行中",
-  start_failed: "启动失败",
-  exited: "已退出",
-  unknown_after_interruption: "中断后未知",
+  not_started: ["未启动", "Not started"],
+  running: ["运行中", "Running"],
+  start_failed: ["启动失败", "Failed to start"],
+  exited: ["已退出", "Exited"],
+  unknown_after_interruption: ["中断后未知", "Unknown after interruption"],
 };
 const toolSources = {
-  gateway: "平台网关",
-  cli: "CLI 协议",
+  gateway: ["平台网关", "Platform gateway"],
+  cli: ["CLI 协议", "CLI protocol"],
 };
+function diagnosticLabel(labels, value) {
+  return Object.hasOwn(labels, value) ? uiText(...labels[value]) : value;
+}
 const time = (value) =>
-  value ? new Date(value).toLocaleString("zh-CN", { hour12: false }) : "—";
+  value ? new Date(value).toLocaleString(document.documentElement.lang || undefined, { hour12: false }) : "—";
 
 async function copyText(text) {
   if (navigator.clipboard?.writeText)
@@ -47,10 +51,39 @@ async function copyText(text) {
   try {
     input.select();
     if (!document.execCommand("copy"))
-      throw new Error("请手动选择诊断内容复制");
+      throw new Error(uiText("请手动选择诊断内容复制", "Select the diagnostic text to copy it."));
   } finally {
     input.remove();
   }
+}
+
+function DiagnosticEvent({ event, label }) {
+  return (
+    <div className="diagnostic-event">
+      <div>
+        {label ? <strong>{label}</strong> : null}
+        <code>{event.kind}</code>
+        {event.statusCode ? (
+          <span>HTTP {event.statusCode}</span>
+        ) : null}
+        {event.code ? <code>{event.code}</code> : null}
+        {event.retryable != null ? (
+          <span>{event.retryable ? uiText("可重试", "Retryable") : uiText("不可重试", "Non-retryable")}</span>
+        ) : null}
+      </div>
+      {event.message ? <pre>{event.message}</pre> : null}
+      {event.requestId ? (
+        <p>
+          Request ID <code>{event.requestId}</code>
+        </p>
+      ) : null}
+      {event.traceId ? (
+        <p>
+          Trace ID <code>{event.traceId}</code>
+        </p>
+      ) : null}
+    </div>
+  );
 }
 
 export default function GenerationDiagnostics({
@@ -92,7 +125,7 @@ export default function GenerationDiagnostics({
       return data;
     } catch (e) {
       if (current.current === identity)
-        setError(e.message || "读取诊断信息失败，请重试");
+        setError(e.message || uiText("读取诊断信息失败，请重试", "Could not load diagnostics. Try again."));
       return null;
     } finally {
       if (current.current === identity) setLoading(false);
@@ -107,17 +140,24 @@ export default function GenerationDiagnostics({
     if (!data) return;
     try {
       await copyText(JSON.stringify(data, null, 2));
-      if (current.current === identity) setNotice("已复制诊断信息");
+      if (current.current === identity) setNotice(uiText("已复制诊断信息", "Diagnostics copied"));
     } catch {
       if (current.current === identity)
-        setError("复制失败，请下载诊断文件或手动复制详情");
+        setError(uiText("复制失败，请下载诊断文件或手动复制详情", "Could not copy diagnostics. Download the report or copy the text manually."));
     }
   }
   const shown = failure || report?.failure;
+  const lastAttempt = report?.status === "failed" ? report.attempts?.at(-1) : null;
+  const providerEvent = lastAttempt?.status === "failed" && lastAttempt.events?.findLast(
+    (event) =>
+      event.statusCode >= 400 && event.statusCode <= 599 &&
+      /error|fail/.test(event.kind) && event.message &&
+      (!shown?.statusCode || event.statusCode === shown.statusCode),
+  );
   return (
     <section
       className={`generation-diagnostics${compact ? " compact" : " failure"}`}
-      aria-label={failure ? "本轮失败诊断" : "本轮诊断信息"}
+      aria-label={failure ? uiText("本轮失败诊断", "Reply failure diagnostics") : uiText("本轮诊断信息", "Reply diagnostics")}
     >
       {!compact && shown ? (
         <>
@@ -146,22 +186,22 @@ export default function GenerationDiagnostics({
               size={14}
               aria-hidden="true"
             />
-            {compact ? "诊断信息" : "查看详情"}
+            {compact ? uiText("诊断信息", "Diagnostics") : uiText("查看详情", "View details")}
           </button>
           {!compact || open ? (
             <>
               <button type="button" onClick={copy} disabled={loading}>
                 <HarnessIcon name="copy" size={14} aria-hidden="true" />
-                复制诊断
+                {uiText("复制诊断", "Copy diagnostics")}
               </button>
               <a href={`${path}?download=1`} download>
                 <HarnessIcon name="download" size={14} aria-hidden="true" />
-                下载诊断
+                {uiText("下载诊断", "Download diagnostics")}
               </a>
             </>
           ) : null}
           {loading ? (
-            <span role="status">读取中…</span>
+            <span role="status">{uiText("读取中…", "Loading\u2026")}</span>
           ) : notice ? (
             <span role="status">{notice}</span>
           ) : null}
@@ -172,8 +212,9 @@ export default function GenerationDiagnostics({
           {error}
         </p>
       ) : null}
-      {open && report ? (
+      {!readOnly && open && report ? (
         <div className="diagnostic-details">
+          {providerEvent ? <DiagnosticEvent event={providerEvent} label={uiText("最近一次模型服务错误", "Latest model provider error")} /> : null}
           {report.assessment ? (
             <div className="diagnostic-assessment">
               <strong>{report.assessment.summary}</strong>
@@ -186,28 +227,28 @@ export default function GenerationDiagnostics({
               ) : null}
               {report.assessment.unknowns?.length ? (
                 <p className="diagnostic-subnote">
-                  边界说明：{report.assessment.unknowns.join(" ")}
+                  {uiText("边界说明：", "Unknowns: ")}{report.assessment.unknowns.join(" ")}
                 </p>
               ) : null}
               {report.assessment.nextSteps?.length ? (
                 <p className="diagnostic-subnote">
-                  排查建议：{report.assessment.nextSteps.join(" ")}
+                  {uiText("排查建议：", "Next steps: ")}{report.assessment.nextSteps.join(" ")}
                 </p>
               ) : null}
             </div>
           ) : null}
           <dl className="diagnostic-meta">
-            <dt>诊断编号</dt>
+            <dt>{uiText("诊断编号", "Diagnostic ID")}</dt>
             <dd>
               <code>{report.generationId}</code>
             </dd>
-            <dt>状态</dt>
-            <dd>{statuses[report.status] || report.status}</dd>
-            <dt>开始时间</dt>
+            <dt>{uiText("状态", "Status")}</dt>
+            <dd>{diagnosticLabel(statuses, report.status)}</dd>
+            <dt>{uiText("开始时间", "Start time")}</dt>
             <dd>{time(report.startedAt)}</dd>
             {report.termination ? (
               <>
-                <dt>结束原因</dt>
+                <dt>{uiText("结束原因", "Stop reason")}</dt>
                 <dd>
                   <code>{report.termination.code}</code> ·{" "}
                   {report.termination.message}
@@ -216,13 +257,13 @@ export default function GenerationDiagnostics({
             ) : null}
             {shown?.phase ? (
               <>
-                <dt>失败阶段</dt>
-                <dd>{phases[shown.phase] || shown.phase}</dd>
+                <dt>{uiText("失败阶段", "Failure phase")}</dt>
+                <dd>{diagnosticLabel(phases, shown.phase)}</dd>
               </>
             ) : null}
             {report.environment ? (
               <>
-                <dt>运行实例</dt>
+                <dt>{uiText("运行实例", "Runtime instance")}</dt>
                 <dd>
                   <code>{report.environment.instanceId}</code> ·{" "}
                   {report.environment.platformVersion}
@@ -237,40 +278,47 @@ export default function GenerationDiagnostics({
           {(report.attempts || []).map((attempt, index) => {
             const proc = attempt.process;
             const lastOut = proc?.lastStdoutAt || proc?.lastStderrAt;
+            const attemptNumber = attempt.id?.split("/").at(-1) || index + 1;
+            const procState = diagnosticLabel(processStates, proc?.state);
             return (
               <div className="diagnostic-attempt" key={attempt.id}>
                 <div className="diagnostic-attempt-heading">
                   <strong>
-                    调用 {attempt.id?.split("/").at(-1) || index + 1} ·{" "}
+                    {uiText(`调用 ${attemptNumber} · `, `Attempt ${attemptNumber} · `)}
                     {attempt.engine}
                     {attempt.cliVersion ? ` v${attempt.cliVersion.replace(/^v/i, "")}` : ""}
                   </strong>
                   <span>{attempt.model}</span>
-                  <span>{statuses[attempt.status] || attempt.status}</span>
+                  <span>{diagnosticLabel(statuses, attempt.status)}</span>
                   {attempt.exitCode != null ? (
-                    <code>退出码 {attempt.exitCode}</code>
+                    <code>{uiText(`退出码 ${attempt.exitCode}`, `Exit code ${attempt.exitCode}`)}</code>
                   ) : null}
                 </div>
                 <p className="diagnostic-attempt-meta">
-                  {attempt.resume ? "恢复会话" : "新会话"} ·{" "}
-                  {phases[attempt.phase] || attempt.phase} ·{" "}
+                  {attempt.resume ? uiText("恢复会话", "Resumed session") : uiText("新会话", "New session")} ·{" "}
+                  {diagnosticLabel(phases, attempt.phase)} ·{" "}
                   {time(attempt.startedAt)}
                   {attempt.endpoint ? ` · ${attempt.endpoint}` : ""}
                   {attempt.protocol ? ` (${attempt.protocol})` : ""}
                 </p>
                 {proc ? (
                   <p className="diagnostic-attempt-meta">
-                    进程：{processStates[proc.state] || proc.state}
+                    {attempt.status === "completed" && proc.state === "not_started"
+                      ? uiText("未记录进程启动信息", "No process startup data was recorded")
+                      : uiText(`进程：${procState}`, `Process: ${procState}`)}
                     {proc.pid ? ` · PID ${proc.pid}` : ""}
-                    {proc.signal ? ` · 信号 ${proc.signal}` : ""}
-                    {` · 输出 ${proc.stdoutLines || 0}/${proc.stderrLines || 0} 行`}
-                    {lastOut ? ` · 最近输出 ${time(lastOut)}` : ""}
+                    {proc.signal ? uiText(` · 信号 ${proc.signal}`, ` · Signal ${proc.signal}`) : ""}
+                    {proc.state !== "not_started" ? uiText(
+                      ` · 输出 ${proc.stdoutLines || 0}/${proc.stderrLines || 0} 行`,
+                      ` · Output lines (stdout/stderr): ${proc.stdoutLines || 0}/${proc.stderrLines || 0}`,
+                    ) : ""}
+                    {lastOut ? uiText(` · 最近输出 ${time(lastOut)}`, ` · Last output ${time(lastOut)}`) : ""}
                   </p>
                 ) : null}
                 {attempt.firstError && report.dropped?.protocolEvents > 0 ? (
                   <div className="diagnostic-event">
                     <div>
-                      <strong>首次异常</strong>
+                      <strong>{uiText("首次异常", "First error")}</strong>
                       <code>{attempt.firstError.kind}</code>
                       {attempt.firstError.statusCode ? (
                         <span>HTTP {attempt.firstError.statusCode}</span>
@@ -284,36 +332,14 @@ export default function GenerationDiagnostics({
                 {attempt.error ? (
                   <pre className="diagnostic-excerpt">{attempt.error}</pre>
                 ) : null}
-                {(attempt.events || []).map((event, i) => (
-                  <div className="diagnostic-event" key={i}>
-                    <div>
-                      <code>{event.kind}</code>
-                      {event.statusCode ? (
-                        <span>HTTP {event.statusCode}</span>
-                      ) : null}
-                      {event.code ? <code>{event.code}</code> : null}
-                      {event.retryable != null ? (
-                        <span>{event.retryable ? "可重试" : "不可重试"}</span>
-                      ) : null}
-                    </div>
-                    {event.message ? <pre>{event.message}</pre> : null}
-                    {event.requestId ? (
-                      <p>
-                        Request ID <code>{event.requestId}</code>
-                      </p>
-                    ) : null}
-                    {event.traceId ? (
-                      <p>
-                        Trace ID <code>{event.traceId}</code>
-                      </p>
-                    ) : null}
-                  </div>
-                ))}
+                {(attempt.events || []).map((event, i) =>
+                  event === providerEvent ? null : <DiagnosticEvent key={i} event={event} />,
+                )}
                 {attempt.firstStderr?.length &&
                 report.dropped?.stderrLines > 0 ? (
                   <details className="diagnostic-stderr">
                     <summary>
-                      CLI 起始输出 · 前 {attempt.firstStderr.length} 行
+                      {uiText(`CLI 起始输出 · 前 ${attempt.firstStderr.length} 行`, `First lines of CLI output (${attempt.firstStderr.length})`)}
                     </summary>
                     <pre>{attempt.firstStderr.join("\n")}</pre>
                   </details>
@@ -321,7 +347,7 @@ export default function GenerationDiagnostics({
                 {attempt.stderr?.length ? (
                   <details className="diagnostic-stderr">
                     <summary>
-                      CLI 错误输出 · 最近 {attempt.stderr.length} 行
+                      {uiText(`CLI 错误输出 · 最近 ${attempt.stderr.length} 行`, `Recent CLI stderr (${attempt.stderr.length} lines)`)}
                     </summary>
                     <pre>{attempt.stderr.join("\n")}</pre>
                   </details>
@@ -334,16 +360,16 @@ export default function GenerationDiagnostics({
               className="diagnostic-stderr"
               open={report.tools.some((t) => t.status !== "completed")}
             >
-              <summary>工具与网关调用 · {report.tools.length} 次</summary>
+              <summary>{uiText(`工具与网关调用 · ${report.tools.length} 次`, `Tool and gateway calls (${report.tools.length})`)}</summary>
               <div className="diagnostic-tools">
                 {report.tools.map((tool, i) => (
                   <div className="diagnostic-event" key={`${tool.id}-${i}`}>
                     <div>
                       <code>{tool.name}</code>
-                      <span>{toolSources[tool.source] || tool.source}</span>
-                      <span>{statuses[tool.status] || tool.status}</span>
+                      <span>{diagnosticLabel(toolSources, tool.source)}</span>
+                      <span>{diagnosticLabel(statuses, tool.status)}</span>
                       {tool.exitCode != null ? (
-                        <code>退出码 {tool.exitCode}</code>
+                        <code>{uiText(`退出码 ${tool.exitCode}`, `Exit code ${tool.exitCode}`)}</code>
                       ) : null}
                     </div>
                     {tool.error ? <pre>{tool.error}</pre> : null}
@@ -359,7 +385,7 @@ export default function GenerationDiagnostics({
           ) : null}
           {report.timeline?.length ? (
             <details className="diagnostic-stderr">
-              <summary>执行时间线 · {report.timeline.length} 条记录</summary>
+              <summary>{uiText(`执行时间线 · ${report.timeline.length} 条记录`, `Activity timeline (${report.timeline.length} events)`)}</summary>
               <pre>
                 {report.timeline
                   .map(
@@ -375,12 +401,14 @@ export default function GenerationDiagnostics({
             <pre className="diagnostic-excerpt">{report.error}</pre>
           ) : null}
           {!report.attempts?.length && !report.error ? (
-            <p className="diagnostic-note">尚未记录 CLI 调用详情。</p>
+            <p className="diagnostic-note">{uiText("尚未记录 CLI 调用详情。", "No CLI call details were recorded.")}</p>
           ) : null}
           <p className="diagnostic-note">
-            已脱敏，包含有限的执行现场与错误片段。Request / Trace ID 仅在 CLI
-            或上游实际返回时显示。
-            {report.truncated ? "部分记录已按大小限制截断。" : ""}
+            {uiText(
+              "已脱敏，包含有限的执行现场与错误片段。Request / Trace ID 仅在 CLI 或上游实际返回时显示。",
+              "This redacted report contains excerpts from the run and its errors. Request and trace IDs appear when the CLI or provider supplies them.",
+            )}
+            {report.truncated ? uiText("部分记录已按大小限制截断。", "Some records were truncated to fit the report size limit.") : ""}
           </p>
           {report.status === "running" ? (
             <button
@@ -389,7 +417,7 @@ export default function GenerationDiagnostics({
               onClick={load}
               disabled={loading}
             >
-              刷新诊断
+              {uiText("刷新诊断", "Refresh diagnostics")}
             </button>
           ) : null}
         </div>

@@ -159,5 +159,59 @@ assert.ok(crossOriginErr && crossOriginErr.message.includes('跨源变更'), 'cr
 const officialOriginChangeErr = mb.validateAssistantPrefsDraft({ approvalReviewMode: 'api', approvalReviewApi: { protocol: 'messages', model: 'claude-haiku-4-5', baseUrl: '', apiKey: '' } }, { approvalReviewApi: { protocol: 'chat', baseUrl: '', apiKeyConfigured: true } });
 assert.ok(officialOriginChangeErr && officialOriginChangeErr.message.includes('跨源变更'), 'switching official endpoint across providers must require new API key');
 
+// 6. Bound skills list what /api/assistant/preferences/skills returns; memory renders escaped.
+mb.assistantPrefsUI.skills = [
+  { id: 'shared-review', name: 'Review', shared: true, projectId: 'other' },
+  { id: 'p1-deploy', name: 'Deploy', projectId: 'p1', projectName: 'Alpha', description: '发布 <prod>' },
+];
+const skillsHtml = mb.assistantPrefsFormHTML({ skills: ['p1-deploy', 'p2-secret'], memoryEnabled: true, memory: '用英文 <commit>' });
+assert.match(skillsHtml, /name="boundSkill" value="shared-review" >/);
+assert.match(skillsHtml, /name="boundSkill" value="p1-deploy" checked>/);
+assert.match(skillsHtml, /<em data-i18n-data>共享技能<\/em>/);
+assert.doesNotMatch(skillsHtml, /p2-secret/, 'a stale binding the endpoint no longer lists stays hidden');
+assert.match(skillsHtml, /<em data-i18n-data>Alpha<\/em> · <span data-i18n-data>发布 &lt;prod&gt;<\/span>/);
+assert.match(skillsHtml, /已选 1 \/ 20/);
+assert.match(skillsHtml, /id="assistantPrefsManageMcp"/);
+assert.match(skillsHtml, /role="switch" name="memoryEnabled" checked/);
+assert.match(skillsHtml, />用英文 &lt;commit&gt;<\/textarea>/);
+assert.match(skillsHtml, /id="assistantPrefsMemoryCount" class="asst-count">12 \/ 4000/);
+assert.match(mb.assistantPrefsFormHTML({}), /role="switch" name="memoryEnabled" >/, 'memory is off by default');
+assert.deepEqual(Array.from(ctx.assistantSavedSkillIds({ skills: ['p2-secret', 'p1-deploy'] })), ['p1-deploy'], 'stale bindings do not count as unsaved changes');
+
+form.instructions.value = '先给结论';
+mb.assistantPrefsUI.saved = { ...mb.assistantPrefsUI.saved, memoryEnabled: false, memory: '', skills: ['p1-deploy'] };
+assert.equal(mb.assistantPrefsDirty(form), false, 'a form without the new controls keeps saved values');
+form.memoryEnabled = { checked: true };
+form.memory = { value: '  ' };
+assert.equal(mb.assistantPrefsDirty(form), true, 'turning memory on must be saved');
+form.memoryEnabled.checked = false;
+assert.equal(mb.assistantPrefsDirty(form), false);
+form.memory.value = '记住我用 Go';
+assert.equal(mb.assistantPrefsDirty(form), true, 'editing memory must be saved');
+form.memory.value = '';
+mb.assistantPrefsUI.saved = { ...mb.assistantPrefsUI.saved, memoryEnabled: true, memory: '打开页面时的记忆' };
+form.memoryEnabled.checked = true;
+form.memory.value = '打开页面时的记忆';
+form.instructions.value = '只改规则';
+const rulesOnly = ctx.assistantPrefsDraft(form);
+assert.equal(rulesOnly.instructions, '只改规则');
+assert.ok(!('memory' in rulesOnly) && !('memoryEnabled' in rulesOnly), 'saving other settings leaves memory the bot may have updated since');
+form.memory.value = '我改过的记忆';
+assert.equal(ctx.assistantPrefsDraft(form).memory, '我改过的记忆');
+form.instructions.value = '先给结论';
+mb.assistantPrefsUI.saved = { ...mb.assistantPrefsUI.saved, memoryEnabled: false, memory: '' };
+form.memoryEnabled.checked = false;
+form.memory.value = '';
+const boxes = [{ value: 'p1-deploy' }];
+form.querySelector = sel => (sel === '#assistantPrefsSkills' ? {} : null);
+form.querySelectorAll = () => boxes;
+assert.equal(mb.assistantPrefsDirty(form), false);
+boxes.push({ value: 'shared-review' });
+assert.equal(mb.assistantPrefsDirty(form), false, 'a skill list that failed to load is not submitted');
+mb.assistantPrefsUI.skillsLoaded = true;
+assert.equal(mb.assistantPrefsDirty(form), true, 'binding another skill must be saved');
+assert.deepEqual(Array.from(ctx.assistantPrefsDraft(form).skills), ['p1-deploy', 'shared-review']);
+assert.ok(mb.validateAssistantPrefsDraft({ skills: Array.from({ length: 21 }, (_, i) => `s${i}`) }, null), 'more than 20 skills is rejected');
+
 ctx.state.currentUser = { id: 0, isGuest: true };
 assert.equal(mb.assistantPrefsSignedIn(), false);

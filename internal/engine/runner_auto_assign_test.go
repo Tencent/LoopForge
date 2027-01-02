@@ -159,7 +159,7 @@ func (f autoAssignFixture) release(id string) {
 
 func (f autoAssignFixture) heartbeat(runner domain.Runner, at time.Time) {
 	f.t.Helper()
-	if err := f.s.RunnerHeartbeat(runner.ID, runner.Runtimes, runner.RunnerVersion, runner.NativeSandboxAvailable, at, at.Add(time.Hour)); err != nil {
+	if err := f.s.RunnerHeartbeat(runner.ID, domain.RunnerHeartbeat{Runtimes: runner.Runtimes, Version: runner.RunnerVersion, NativeSandboxAvailable: runner.NativeSandboxAvailable}, at, at.Add(time.Hour)); err != nil {
 		f.t.Fatal(err)
 	}
 }
@@ -399,11 +399,11 @@ func TestAutoAssignOfflineGraceAndRevocation(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	other := f.machine("other-shared", 2, false)
-	f.limit(other.ID, 1)
-	f.fixed("other-hold", other.ID)
+	owned := f.machine("owner-shared", f.ec.ResponsibleUserID, false)
+	f.limit(owned.ID, 1)
+	f.fixed("owner-hold", owned.ID)
 	recent := f.start(f.wf.ID, f.ec)
-	if err := f.s.SetRunnerSharedProjects(other.ID, other.OwnerUserID, nil); err != nil {
+	if err := f.s.SetRunnerSharedProjects(owned.ID, owned.OwnerUserID, nil); err != nil {
 		t.Fatal(err)
 	}
 	f.e.promoteQueuedRuns()

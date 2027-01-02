@@ -100,6 +100,16 @@
   function optionSearch(option) {
     return option.getAttribute?.('data-search') || option.dataset?.search || '';
   }
+  // i18n.js decides per element whether text is product copy: user data on an
+  // <option> (data-i18n-skip / data-i18n-data) must keep that mark wherever
+  // the panel or trigger re-renders the option text.
+  const I18N_MARKS = ['data-i18n-skip', 'data-i18n-data'];
+  function copyI18nMarks(option, node) {
+    for (const name of I18N_MARKS) {
+      if (option?.hasAttribute?.(name)) node.setAttribute(name, option.getAttribute(name));
+      else node.removeAttribute?.(name);
+    }
+  }
   function optionGroup(option) {
     const parent = option.parentNode;
     return parent && parent.tagName === 'OPTGROUP' ? parent : null;
@@ -139,8 +149,8 @@
     const searchBar = el('label', 'hui-select-search');
     const search = el('input');
     search.type = 'search';
-    search.placeholder = '搜索…';
-    search.setAttribute('aria-label', '搜索选项');
+    search.placeholder = lfT('搜索…', 'Search…');
+    search.setAttribute('aria-label', lfT('搜索选项', 'Search options'));
     searchBar.appendChild(icon('search'));
     searchBar.appendChild(search);
     const list = el('div', 'hui-select-options');
@@ -202,7 +212,9 @@
         button.disabled = !!(option.disabled || group?.disabled);
         button.huiIndex = i;
         button.searchText = optionSearch(option);
-        const label = el('span', 'hui-select-option-label', option.text);
+        const label = el('span', 'hui-select-option-label');
+        copyI18nMarks(option, label);
+        label.textContent = option.text;
         const brand = option.getAttribute('data-brand');
         if (brand && /^[-a-z0-9]+\.(svg|png)$/.test(brand)) {
           const logo = el('img', 'hui-select-option-brand');
@@ -215,6 +227,8 @@
           if (glyph) label.prepend(icon(glyph, 'hui-select-option-brand is-glyph'));
         }
         button.appendChild(label);
+        button.huiLabel = label;
+        button.huiText = option.text;
         const meta = el('span', 'hui-select-option-meta', optionMeta(option));
         if (i === index) meta.appendChild(icon('check', 'hui-select-check'));
         button.appendChild(meta);
@@ -228,11 +242,16 @@
       applyFilter();
       hydrate(panel);
       if (!open) return;
+      titleClipped();
       if (focused >= 0) { (buttons[focused] || buttons.find(b => b.huiIndex === index))?.focus(); return; }
       // Focus outside the panel (or on a search box that just got hidden)
       // would leave Escape and the arrow keys without a target.
       const current = doc.activeElement;
       if (!panel.contains(current) || (current === search && searchBar.hidden)) focusOption();
+    }
+    // A label that overflows ends in an ellipsis; its title lets hover show all of it.
+    function titleClipped() {
+      buttons.forEach(button => { button.title = button.huiLabel.scrollWidth > button.huiLabel.clientWidth ? button.huiText : ''; });
     }
     function focusOption() {
       (buttons.find(b => b.huiIndex === selectedIndex() && !b.disabled && !b.hidden) || visibleButtons()[0])?.focus();
@@ -260,6 +279,7 @@
       anchor.setAttribute('aria-expanded', 'true');
       anchor.setAttribute('aria-controls', panel.id);
       place(anchor, panel, {align: select.getAttribute('data-align'), minWidth: Number(select.getAttribute('data-min-width')) || undefined});
+      titleClipped();
       if (mode === 'inline') {
         watcher = new MutationObserver(() => {
           if (select.disabled || !connected(select)) close(false);
@@ -321,6 +341,7 @@
 
     search.addEventListener('input', applyFilter);
     panel.addEventListener('keydown', event => {
+      if (event.isComposing || event.keyCode === 229) return;
       if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation?.(); close(true); return; }
       if (event.key === 'Tab') { close(false); anchor.focus(); return; }
       if (event.key === 'ArrowDown') { event.preventDefault(); move(1); return; }
@@ -383,6 +404,7 @@
 
     function sync() {
       const current = select.options[Math.max(0, select.selectedIndex)];
+      copyI18nMarks(current, value);
       value.textContent = current ? current.text : '';
       trigger.classList.toggle('is-filtered', select.selectedIndex > 0);
       trigger.disabled = !!select.disabled;

@@ -101,7 +101,7 @@ describe("SopDesigner", () => {
     read.mockReset();
     send.mockReset();
     read.mockImplementation(async (path) => {
-      if (path === "/api/assistant/models") return { default: "cb-model", models: [{ id: "cb-model", name: "CB model" }, { id: "codex:gpt", name: "GPT", engine: "codex" }], engines: [{ id: "codebuddy", name: "CodeBuddy", configured: true }, { id: "codex", name: "Codex", configured: true }] };
+      if (path.startsWith("/api/assistant/models?surface=sop-designer&projectId=")) return { default: "cb-model", models: [{ id: "cb-model", name: "CB model" }, { id: "codex:gpt", name: "GPT", engine: "codex" }], engines: [{ id: "codebuddy", name: "CodeBuddy", configured: true }, { id: "codex", name: "Codex", configured: true }] };
       if (path.startsWith("/api/assistant/sessions?")) return stored ? [{ id: stored.id, projectId: stored.projectId, workflowId: stored.workflowId, updatedAt: "2026-11-17T08:00:00Z" }] : [];
       if (path.includes("/generation")) {
         if (!generation) throw Object.assign(new Error("not found"), { status: 404 });
@@ -115,6 +115,61 @@ describe("SopDesigner", () => {
   afterEach(() => {
     frame.remove();
     vi.useRealTimers();
+  });
+
+  test("offers the project Runner account model and explains disabled CLIs", async () => {
+    const common = read.getMockImplementation();
+    const target = { pool: "runner", runnerId: "local" };
+    read.mockImplementation((path) => path.startsWith("/api/assistant/models?") ? Promise.resolve({
+      models: [{ id: "codex:local-model", name: "Runner model", engine: "codex" }],
+      engines: [
+        { id: "codebuddy", name: "CodeBuddy", configured: false, unavailableReason: "需要 API Key" },
+        { id: "codex", name: "Codex", configured: true, executionTarget: target, executionMachine: "Laptop" },
+      ],
+    }) : common(path));
+    send.mockResolvedValue({ id: "local-generation", status: "running" });
+    render(<SopDesigner search="?surface=sop-designer&projectId=p1&workflowId=sop-a" canvas={canvas} />);
+    await screen.findByText(/Laptop · 本机账号/);
+    fireEvent.click(screen.getByLabelText("CLI"));
+    expect((await screen.findByRole("menuitemradio", { name: "CodeBuddy" })).getAttribute("aria-disabled")).toBe("true");
+    expect(screen.getByText("需要 API Key")).toBeTruthy();
+    expect(screen.getByRole("menuitemradio", { name: "Codex" }).getAttribute("aria-checked")).toBe("true");
+    fireEvent.change(screen.getByLabelText("描述要编排的流程"), { target: { value: "生成一个验收步骤" } });
+    fireEvent.click(screen.getByLabelText("发送编排要求"));
+    await waitFor(() => expect(send).toHaveBeenCalled());
+    expect(send.mock.calls[0][1]).toMatchObject({ model: "codex:local-model", executionTarget: target, approvalMode: "confirm" });
+    await waitFor(() => expect(screen.getByLabelText("描述要编排的流程").value).toBe(""));
+    expect(screen.getByText("生成一个验收步骤")).toBeTruthy();
+  });
+
+  test("starting over takes precedence over a late history lookup", async () => {
+    const common = read.getMockImplementation();
+    let resolveList;
+    read.mockImplementation((path) => path.startsWith("/api/assistant/sessions?")
+      ? new Promise((resolve) => { resolveList = resolve; })
+      : common(path));
+    render(<SopDesigner search="?surface=sop-designer&projectId=p1&workflowId=sop-a" canvas={canvas} />);
+    await waitFor(() => expect(resolveList).toBeDefined());
+    reply({ type: NEW_CONVERSATION });
+    stored = { id: "old", projectId: "p1", workflowId: "sop-a", messages: [{ role: "user", content: "旧的编排要求" }] };
+    await act(async () => resolveList([stored]));
+    expect(read).not.toHaveBeenCalledWith("/api/assistant/sessions/old");
+    expect(screen.queryByText("旧的编排要求")).toBeNull();
+  });
+
+  test("a delayed send cannot reopen a discarded conversation", async () => {
+    let finish;
+    send.mockImplementation(() => new Promise((resolve) => { finish = resolve; }));
+    render(<SopDesigner search="?surface=sop-designer&projectId=p1&workflowId=sop-a" canvas={canvas} />);
+    fireEvent.change(await screen.findByLabelText("描述要编排的流程"), { target: { value: "即将丢弃的编排" } });
+    fireEvent.click(screen.getByLabelText("发送编排要求"));
+    await waitFor(() => expect(finish).toBeDefined());
+    reply({ type: NEW_CONVERSATION });
+    const { sessionId } = send.mock.calls[0][1];
+    await act(async () => finish({ id: "old", sessionId, status: "running" }));
+    expect(read).not.toHaveBeenCalledWith("/api/assistant/sessions/" + sessionId);
+    expect(screen.getByLabelText("发送编排要求").disabled).toBe(false);
+    expect(screen.getByLabelText("描述要编排的流程").value).toBe("即将丢弃的编排");
   });
 
   test("a turn asks the canvas for its graph, streams the draft to it and hands over the reply", async () => {
@@ -262,8 +317,8 @@ describe("SopDesigner", () => {
   test("without a project the turn does not start", async () => {
     render(<SopDesigner search="?surface=sop-designer&workflowId=sop-a" canvas={canvas} />);
     fireEvent.change(await screen.findByLabelText("描述要编排的流程"), { target: { value: "搭一条" } });
-    fireEvent.click(screen.getByLabelText("发送编排要求"));
-    expect((await screen.findByRole("alert")).textContent).toBe("先在顶栏选择项目");
+    expect(screen.getByLabelText("发送编排要求").disabled).toBe(true);
+    expect(screen.getByText("先在顶栏选择项目")).toBeTruthy();
     expect(posted.some((m) => m.type === BEGIN)).toBe(false);
   });
 
@@ -285,9 +340,12 @@ describe("SopDesigner", () => {
     const request = send.mock.calls[0][1];
     expect(request.model).toBe("codex:gpt");
     expect(request.sessionId).not.toBe("chat-old");
+    await waitFor(() => expect(read).toHaveBeenCalledWith("/api/assistant/sessions/" + request.sessionId));
+    expect(screen.queryByText("搭一条流程")).toBeNull();
+    expect(screen.getByText("再加一步")).toBeTruthy();
   });
 
-  test("the composer drops a CLI after its credential is removed even if its models remain", async () => {
+  test("the composer disables a CLI after its credential is removed even if its models remain", async () => {
     localStorage.setItem("agentflow.orchestratorModel", "codex:gpt");
     render(<SopDesigner search="?surface=sop-designer&projectId=p1&workflowId=sop-a" canvas={canvas} />);
     const cli = await screen.findByRole("button", { name: "CLI" });
@@ -295,7 +353,7 @@ describe("SopDesigner", () => {
     const original = read.getMockImplementation();
     read.mockImplementation(async (path) => {
       const data = await original(path);
-      if (path !== "/api/assistant/models") return data;
+      if (!path.startsWith("/api/assistant/models?")) return data;
       return { ...data, engines: data.engines.map((item) => item.id === "codex" ? { ...item, configured: false } : item) };
     });
     reply({ type: "agentflow-credentials-changed" });
@@ -303,6 +361,6 @@ describe("SopDesigner", () => {
     await waitFor(() => expect(refreshed.textContent).toContain("CodeBuddy"));
     fireEvent.click(refreshed);
     expect(await screen.findByRole("menuitemradio", { name: "CodeBuddy" })).toBeTruthy();
-    expect(screen.queryByRole("menuitemradio", { name: "Codex" })).toBeNull();
+    expect(screen.getByRole("menuitemradio", { name: "Codex" }).getAttribute("aria-disabled")).toBe("true");
   });
 });

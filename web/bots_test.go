@@ -38,7 +38,7 @@ func TestBotTabsListAndGuidedSteps(t *testing.T) {
 	}
 	script := `
 const assert=require('node:assert/strict'),vm=require('node:vm'),fs=require('node:fs');
-const ctx={escapeHTML:x=>String(x??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'})[c]),isPlatformAdmin:()=>false,currentProject:()=>ctx.project,project:{name:'AgentFlow',ownerId:9,members:[]},state:{authRequired:false}};
+const ctx={lfT:zh=>zh,escapeHTML:x=>String(x??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'})[c]),isPlatformAdmin:()=>false,currentProject:()=>ctx.project,project:{name:'AgentFlow',ownerId:9,members:[]},state:{authRequired:false}};
 vm.createContext(ctx);vm.runInContext(fs.readFileSync('app/bots.js','utf8'),ctx);
 
 assert.equal(ctx.botStepAllowed({name:''},1),true);
@@ -205,7 +205,7 @@ func TestBotHeadingAddButtonState(t *testing.T) {
 	script := `
 const assert=require('node:assert/strict'),vm=require('node:vm'),fs=require('node:fs');
 const add={hidden:false,disabled:false,onclick:null};
-const ctx={escapeHTML:String,isPlatformAdmin:()=>false,currentProject:()=>ctx.project,project:{ownerId:9,members:[]},state:{authRequired:false,projectFilter:'p1'},$:sel=>sel==='#botNew'?add:null};
+const ctx={lfT:zh=>zh,escapeHTML:String,isPlatformAdmin:()=>false,currentProject:()=>ctx.project,project:{ownerId:9,members:[]},state:{authRequired:false,projectFilter:'p1'},$:sel=>sel==='#botNew'?add:null};
 vm.createContext(ctx);vm.runInContext(fs.readFileSync('app/bots.js','utf8'),ctx);
 const paint=()=>vm.runInContext('renderBotHeading()',ctx);
 paint();assert.equal(add.hidden,true,'empty list hides the heading button; the guide offers 开始添加');
@@ -237,7 +237,7 @@ func TestBotDeleteClearsErrorAndIgnoresRepeat(t *testing.T) {
 	script := `
 const assert=require('node:assert/strict'),vm=require('node:vm'),fs=require('node:fs');
 const calls=[];let fail=true,release;
-const ctx={escapeHTML:String,state:{authRequired:false,projectFilter:'p1'},$:()=>null,toast(){},afConfirm:async()=>true,nodeBotCache:new Map(),
+const ctx={lfT:zh=>zh,escapeHTML:String,state:{authRequired:false,projectFilter:'p1'},$:()=>null,toast(){},afConfirm:async()=>true,nodeBotCache:new Map(),
  api:async(url,opts)=>{calls.push(opts?.method);if(fail)throw new Error('删除失败（模拟）');await new Promise(r=>release=r)}};
 vm.createContext(ctx);vm.runInContext(fs.readFileSync('app/bots.js','utf8'),ctx);
 vm.runInContext('loadBots=()=>{};botUI.projectId="p1";botUI.items=[{id:"b2",name:"夜间"}]',ctx);

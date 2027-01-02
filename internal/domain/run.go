@@ -154,28 +154,48 @@ func (r *Run) UnmarshalJSON(raw []byte) error {
 	return nil
 }
 
+// Run detail views keep the beginning of node output and, for long failed
+// runs, a separate suffix for diagnostics. Limits count Unicode characters.
+const RunOutputPreviewChars = 2500
+const RunFailureTailChars = 600
+
 type NodeRun struct {
-	NodeID          string      `json:"nodeId"`
-	Status          string      `json:"status"`
-	Attempt         int         `json:"attempt"`
-	ReworkCount     int         `json:"reworkCount"`
-	SandboxID       string      `json:"sandboxId,omitempty"`
-	Output          string      `json:"output,omitempty"`
-	Error           string      `json:"error,omitempty"`
-	Provider        string      `json:"provider,omitempty"`
-	Model           string      `json:"model,omitempty"`
-	SessionID       string      `json:"sessionId,omitempty"`
-	ResumeSessionID string      `json:"resumeSessionId,omitempty"`
-	Activity        string      `json:"activity,omitempty"`
-	Feedback        string      `json:"feedback,omitempty"`
-	Usage           TokenUsage  `json:"usage"`
-	UsageSessionID  string      `json:"usageSessionId,omitempty"`
-	UsageCursor     TokenUsage  `json:"usageCursor,omitempty"`
-	ToolCalls       int         `json:"toolCalls"`
-	GateResult      *GateResult `json:"gateResult,omitempty"`
-	ChildRunID      string      `json:"childRunId,omitempty"`
-	StartedAt       time.Time   `json:"startedAt,omitzero"`
-	FinishedAt      time.Time   `json:"finishedAt,omitzero"`
+	KnowledgeReads  []KnowledgeRead `json:"knowledgeReads,omitempty"`
+	NodeID          string          `json:"nodeId"`
+	Status          string          `json:"status"`
+	Attempt         int             `json:"attempt"`
+	ReworkCount     int             `json:"reworkCount"`
+	SandboxID       string          `json:"sandboxId,omitempty"`
+	Output          string          `json:"output,omitempty"`
+	OutputTail      string          `json:"outputTail,omitempty"`
+	Error           string          `json:"error,omitempty"`
+	RecoveryState   string          `json:"recoveryState,omitempty"`
+	FailureKind     string          `json:"failureKind,omitempty"` // derived for public run views
+	Approvers       *NodeApprovers  `json:"approvers,omitempty"`   // derived for public run views
+	Provider        string          `json:"provider,omitempty"`
+	Model           string          `json:"model,omitempty"`
+	SessionID       string          `json:"sessionId,omitempty"`
+	ResumeSessionID string          `json:"resumeSessionId,omitempty"`
+	Activity        string          `json:"activity,omitempty"`
+	Feedback        string          `json:"feedback,omitempty"`
+	Usage           TokenUsage      `json:"usage"`
+	UsageSessionID  string          `json:"usageSessionId,omitempty"`
+	UsageCursor     TokenUsage      `json:"usageCursor,omitempty"`
+	ToolCalls       int             `json:"toolCalls"`
+	GateResult      *GateResult     `json:"gateResult,omitempty"`
+	RouteDecision   *RouteDecision  `json:"routeDecision,omitempty"`
+	SkipReason      string          `json:"skipReason,omitempty"`
+	ChildRunID      string          `json:"childRunId,omitempty"`
+	StartedAt       time.Time       `json:"startedAt,omitzero"`
+	FinishedAt      time.Time       `json:"finishedAt,omitzero"`
+
+	// LegacyRoutingReplay marks an explicit replay of an already attempted
+	// artifact router whose original role configuration was not recorded.
+	LegacyRoutingReplay bool `json:"legacyRoutingReplay,omitempty"`
+
+	// SOPBindingFailed protects an existing child from automatic retry or
+	// rework by an ancestor when this attempt could not recover its outcome.
+	SOPBindingFailed bool `json:"sopBindingFailed,omitempty"`
 
 	// Stream cursors are message-scoped; pending usage is already included in
 	// Usage until a session result replaces it with authoritative totals.
@@ -188,7 +208,10 @@ type NodeRun struct {
 // for a paused or turn-exhausted node that still carries an earlier
 // decision.
 func (n *NodeRun) Question() string {
-	if n == nil || n.Status != "waiting_approval" || n.Activity != "等待人工确认" || n.GateResult == nil || n.GateResult.Decision != "human" {
+	if n == nil || n.Status != "waiting_approval" || n.GateResult == nil || n.GateResult.Decision != "human" {
+		return ""
+	}
+	if n.Activity != "等待人工确认" && n.Activity != "Waiting for human confirmation" {
 		return ""
 	}
 	return strings.TrimSpace(n.GateResult.ActionRequired)
@@ -202,6 +225,68 @@ type GateResult struct {
 	ActionRequired string        `json:"actionRequired,omitempty"`
 	Summary        string        `json:"summary,omitempty"`
 	Findings       []GateFinding `json:"findings,omitempty"`
+	Route          RouteValues   `json:"route,omitempty"`
+}
+
+// ParseGateResult validates a submitted decision for both the execution
+// monitor and the engine that applies it to a node.
+func ParseGateResult(raw []byte) (*GateResult, error) {
+	var result GateResult
+	if err := json.Unmarshal(raw, &result); err != nil {
+		return nil, fmt.Errorf("submit_gate_result payload is invalid: %w", err)
+	}
+	result.Decision = strings.ToLower(strings.TrimSpace(result.Decision))
+	result.Reason = strings.TrimSpace(result.Reason)
+	result.ActionRequired = strings.TrimSpace(result.ActionRequired)
+	result.Summary = strings.TrimSpace(result.Summary)
+	switch result.Decision {
+	case "pass", "rework", "fail", "human":
+	default:
+		return nil, fmt.Errorf("submit_gate_result decision %q is invalid", result.Decision)
+	}
+	if result.Reason == "" {
+		return nil, fmt.Errorf("submit_gate_result reason is required")
+	}
+	if result.Decision == "human" && result.ActionRequired == "" {
+		return nil, fmt.Errorf("submit_gate_result actionRequired is required for human decisions")
+	}
+	if len(result.Route) > 0 && result.Decision != "pass" && result.Decision != "human" {
+		return nil, fmt.Errorf("submit_gate_result route is only valid with pass or human decisions")
+	}
+	if len(result.Reason) > 4000 || len(result.ActionRequired) > 4000 || len(result.Summary) > 4000 || len(result.Findings) > 50 {
+		return nil, fmt.Errorf("submit_gate_result exceeds size limits")
+	}
+	for _, finding := range result.Findings {
+		if strings.TrimSpace(finding.Title) == "" || len(finding.Title) > 500 || len(finding.Severity) > 64 || len(finding.Evidence) > 4000 {
+			return nil, fmt.Errorf("submit_gate_result contains an invalid finding")
+		}
+	}
+	return &result, nil
+}
+
+// RouteValues accepts either a single label or a list from an agent or script.
+type RouteValues []string
+
+func (r *RouteValues) UnmarshalJSON(raw []byte) error {
+	var single string
+	if err := json.Unmarshal(raw, &single); err == nil {
+		*r = RouteValues{single}
+		return nil
+	}
+	var values []string
+	if err := json.Unmarshal(raw, &values); err != nil {
+		return err
+	}
+	*r = values
+	return nil
+}
+
+// SelectedEdges uses prefixed edge IDs (or indexes for edges without IDs).
+// Older decisions without EdgeKeyVersion use unprefixed snapshot indexes.
+type RouteDecision struct {
+	Values         RouteValues     `json:"values,omitempty"`
+	SelectedEdges  map[string]bool `json:"selectedEdges"`
+	EdgeKeyVersion int             `json:"edgeKeyVersion,omitempty"`
 }
 
 type GateFinding struct {
@@ -228,6 +313,9 @@ type TokenUsage struct {
 }
 
 type TelemetryEvent struct {
+	// ActorUserID identifies the account that made a manual gate decision.
+	// A configured approver or run owner need not have acted.
+	ActorUserID    int64             `json:"actorUserId,omitempty"`
 	SpecVersion    string            `json:"specVersion"`
 	ID             string            `json:"id"`
 	RunID          string            `json:"runId"`
@@ -255,8 +343,9 @@ type TelemetryEvent struct {
 }
 
 const (
-	RunEventSandboxSelected = "sandbox.selected"
-	RunEventFailed          = "run.failed"
+	RunEventSandboxSelected    = "sandbox.selected"
+	RunEventFailed             = "run.failed"
+	RunEventUndeliveredChanges = "workspace.undelivered_changes"
 )
 
 type RunEvent struct {
@@ -282,8 +371,29 @@ type Artifact struct {
 	SHA256    string `json:"sha256"`
 	Content   string `json:"content"`
 	BlobID    string `json:"-"`
+	Stale     bool   `json:"stale,omitempty"` // derived from the current node attempt
 	// RepositoryDir records which run repository workspace the artifact was
 	// collected from (empty = run workspace root, where LOOP deliverables live).
 	RepositoryDir string    `json:"repositoryDir,omitempty"`
 	CreatedAt     time.Time `json:"createdAt"`
+}
+
+// ArtifactIsStale identifies outputs from an inactive execution attempt.
+func (r Run) ArtifactIsStale(a Artifact) bool {
+	n := r.Nodes[a.NodeID]
+	// Run-level handoffs and legacy records without node state are unversioned.
+	if n == nil {
+		return false
+	}
+	if n.Status != "succeeded" && n.Status != "waiting_approval" {
+		return true
+	}
+	return n.Attempt != a.Attempt && !(a.Attempt == 0 && n.Attempt == 1)
+}
+
+// MarkStaleArtifacts retains history while identifying outputs from inactive attempts.
+func (r *Run) MarkStaleArtifacts() {
+	for i := range r.Artifacts {
+		r.Artifacts[i].Stale = r.ArtifactIsStale(r.Artifacts[i])
+	}
 }

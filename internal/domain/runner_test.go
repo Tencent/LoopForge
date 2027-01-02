@@ -119,6 +119,23 @@ func TestAgentCLIRuntimeAuthModeIsPersonal(t *testing.T) {
 	}
 }
 
+func TestRunnerCodeBuddyEndpointCompatibility(t *testing.T) {
+	const endpoint = "https://enterprise.example.test"
+	old := Runner{RunnerVersion: RunnerVersionReworkArtifacts}
+	current := Runner{RunnerVersion: RunnerVersionCodeBuddyEnterprise}
+	if err := old.CheckCodeBuddyEndpoint("internal", endpoint); err != nil {
+		t.Fatalf("previous runner should continue to support generic gateways: %v", err)
+	}
+	for _, edition := range []string{CodeBuddyCloudHosted, CodeBuddySelfHosted} {
+		if err := old.CheckCodeBuddyEndpoint(edition, endpoint); err == nil {
+			t.Fatalf("allowed enterprise %s on the previous runner", edition)
+		}
+		if err := current.CheckCodeBuddyEndpoint(edition, endpoint); err != nil {
+			t.Fatalf("rejected enterprise %s on the current runner: %v", edition, err)
+		}
+	}
+}
+
 func TestRunnerSupportsWorkBranchSync(t *testing.T) {
 	for version, want := range map[string]bool{
 		"": false, "dev": false, "0.1.0": false, "0.1.9": false,
@@ -142,6 +159,14 @@ func TestRunnerSupportsConversationSOPWorkspaceWithNestedCheckouts(t *testing.T)
 	for version, want := range map[string]bool{"0.12.2": false, "0.12.3": true, "0.13.0": true} {
 		if got := (Runner{RunnerVersion: version}).SupportsConversationSOPWorkspace(); got != want {
 			t.Errorf("SupportsConversationSOPWorkspace(%q) = %v, want %v", version, got, want)
+		}
+	}
+}
+
+func TestRunnerSupportsEvolutionReplayDisableBrowser(t *testing.T) {
+	for version, want := range map[string]bool{"": false, "dev": false, "0.13.0": false, "0.13.1": true, "v0.13.1": true, "0.14.0": true} {
+		if got := (Runner{RunnerVersion: version}).SupportsEvolutionReplayDisableBrowser(); got != want {
+			t.Errorf("SupportsEvolutionReplayDisableBrowser(%q) = %v, want %v", version, got, want)
 		}
 	}
 }

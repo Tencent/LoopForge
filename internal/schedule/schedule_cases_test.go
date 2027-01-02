@@ -38,12 +38,6 @@ func TestStartAndImmediateStop(t *testing.T) {
 	if err := st.PutProject(domain.Project{ID: "cvs-project", Name: "P", DefaultRepositoryID: "repo"}); err != nil {
 		t.Fatal(err)
 	}
-	if got := issueRepositoryIDs(st, domain.Issue{ProjectID: "cvs-project"}); len(got) != 1 || got[0] != "repo" {
-		t.Fatalf("repository IDs = %#v", got)
-	}
-	if got := issueRepositoryIDs(st, domain.Issue{RepositoryIDs: []string{"a", "b"}}); len(got) != 2 {
-		t.Fatalf("bound repository IDs = %#v", got)
-	}
 	if err := st.PutScheduleJob(domain.ScheduleJob{ID: "cvs-interrupted", Name: "Interrupted", ProjectID: "cvs-project", LastStatus: "running"}); err != nil {
 		t.Fatal(err)
 	}

@@ -199,6 +199,12 @@ func isPoolRun(run domain.Run) bool {
 // machine to return before continuing. Runs on a user's own machine are left
 // alone.
 func (e *Engine) bindPoolRunner(ctx context.Context, run domain.Run, nodeID string) (domain.Run, error) {
+	if ec := run.ExecutionContext; ec.WorkflowRunnerPinned {
+		if err := e.requireWorkflowRunner(ec.ProjectID, ec.ResponsibleUserID, ec.ExecutionRunnerID); err != nil {
+			return run, fmt.Errorf("绑定的执行机器%w", err)
+		}
+		return run, nil
+	}
 	if run.ExecutionContext.ExecutionPool == domain.ExecutionPoolProjectAuto {
 		// Even a pool-backed auto assignment has a frozen workspace target.
 		return run, e.validateAutoAssignBinding(run)

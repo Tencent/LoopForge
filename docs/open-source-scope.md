@@ -15,7 +15,7 @@ This repository contains the self-hosted platform and LoopForge Local. Detailed 
 | Git author identity | Local account name and a non-deliverable LoopForge email; no inferred corporate affiliation |
 | Language | Translation mechanism/dictionary with public UI copy; Chinese/English preference |
 | Theme | Upstream light/dark styles; preference applied before first paint and persisted |
-| LoopForge Local | Built-in workflows, host integrations, installers and tests under `local/`; guides under `docs/local/`; project policies and history at the repository root |
+| LoopForge Local | Deprecated (planned sunset, no longer actively maintained; the self-hosted platform is unaffected). Built-in workflows, host integrations, installers and tests under `local/`; guides under `docs/local/`; project policies and history at the repository root |
 
 Legacy organization-specific tracker and authentication protocol code remains as optional compatibility code with example endpoints. Its Web entry points (external tracker sync fields, TAPD import/push) stay hidden by default. The built-in public hosting API adapter targets github.com. GitHub Enterprise, GitLab, Gitea and other Git hosts can be bound for clone and push through [Git SSH](deployment.md#git-repositories-over-ssh); hosting API actions need their own adapter or MCP. Public defaults never install enterprise MCP servers or contact corporate identity/market services.
 

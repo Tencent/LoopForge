@@ -66,13 +66,18 @@ const readOnly = [
   ['/api/assistant/sessions', d => assert.ok(d)],
   ['/api/analytics', d => assert.ok(d)],
   ['/api/workflow-metrics', d => assert.ok(d)],
-  ['/api/sync/config', d => assert.ok('autoSyncEnabled' in d)],
+  ['/api/sync/config', d => assert.ok('autoSyncIntervalSec' in d)],
   ['/api/sync/status', d => assert.ok(d)],
   ['/api/sync/logs', d => assert.ok(d)],
   ['/api/knowledge/settings', d => assert.ok('enabled' in d)],
   ['/api/knowledge/usage', d => assert.ok(d)],
   ['/api/knowledge/candidates', d => assert.ok(d)],
   ['/api/knowledge/submissions', d => assert.ok(d)],
+  ['/api/knowledge/connector-types', d => assert.ok(Array.isArray(d) && d.length > 0)],
+  ['/api/knowledge/connectors', d => assert.ok(Array.isArray(d))],
+  ['/api/knowledge/reference-options', d => assert.ok(Array.isArray(d))],
+  ['/api/knowledge/usage/events', d => assert.ok(d && Array.isArray(d.items))],
+  ['/api/knowledge/oauth/presets', d => assert.ok(d && Array.isArray(d.presets))],
 ];
 
 for (const [path, check] of readOnly) {
@@ -83,8 +88,16 @@ for (const [path, check] of readOnly) {
 
 test('GET /api/knowledge/sources answers 503 with a reason when the knowledge base is not connected', async () => {
   const res = await api('GET', '/api/knowledge/sources', undefined, { expect: [200, 503], raw: true });
-  if (res.status === 503) assert.match(res.data.error, /知识库/);
-  else assert.ok(res.data);
+  if (res.status === 200) {
+    assert.ok(res.data);
+    return;
+  }
+  assert.match(res.data.error, /知识库/);
+  const english = await api('GET', '/api/knowledge/sources', undefined, {
+    expect: 503, raw: true, headers: { 'Accept-Language': 'en-US' },
+  });
+  assert.equal(english.headers.get('content-language'), 'en');
+  assert.match(english.data.error, /knowledge base is disconnected.*Connection Settings/);
 });
 
 test('GET /api/deployment-metrics is not served', async () => {
@@ -99,7 +112,7 @@ test('current user resolves through the token and model credentials are explicit
 });
 
 test('unknown resources answer 404 instead of 500', async () => {
-  for (const path of ['/api/runs/run-does-not-exist', '/api/workflows/e2e-missing', '/api/agents/e2e-missing', '/api/projects/e2e-missing']) {
+  for (const path of ['/api/runs/run-does-not-exist', '/api/workflows/e2e-missing', '/api/agents/e2e-missing', '/api/projects/e2e-missing', '/api/knowledge/connectors/e2e-missing']) {
     await api('GET', path, undefined, { expect: 404 });
   }
 });

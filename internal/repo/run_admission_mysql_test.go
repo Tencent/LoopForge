@@ -2,6 +2,7 @@ package repo
 
 import (
 	"crypto/rand"
+	"errors"
 	"fmt"
 	"os"
 	"slices"
@@ -115,6 +116,77 @@ func admissionMySQLPromoteConcurrently(t *testing.T, stores [2]*Store, ids []str
 		promoted = append(promoted, result.ids...)
 	}
 	return promoted
+}
+
+func TestMySQLCreateRunConflictingStartsAcrossStores(t *testing.T) {
+	stores, prefix := admissionMySQLStores(t)
+	id := prefix + "-same"
+	admissionMySQLCleanup(t, stores[0], []string{id})
+	start := make(chan struct{})
+	result := make(chan error, len(stores))
+	for i, store := range stores {
+		go func() {
+			run := admissionMySQLRun(id, prefix)
+			run.Input = fmt.Sprintf("request-%d", i)
+			run.ExecutionContext.ResponsibleUserID = int64(i + 1)
+			<-start
+			result <- store.CreateRun(run)
+		}()
+	}
+	close(start)
+	a, b := <-result, <-result
+	if !((a == nil && errors.Is(b, ErrRunIDConflict)) || (b == nil && errors.Is(a, ErrRunIDConflict))) {
+		t.Fatalf("expected one insert and one conflict, got %v and %v", a, b)
+	}
+	r, ok := stores[0].Run(id)
+	if !ok || r.Revision != 1 || r.Input != fmt.Sprintf("request-%d", r.ExecutionContext.ResponsibleUserID-1) {
+		t.Fatalf("conflicting insert changed the first run")
+	}
+}
+
+func TestMySQLCreateRunConflictingStartsAcrossBuckets(t *testing.T) {
+	stores, prefix := admissionMySQLStores(t)
+	id, runner := prefix+"-same", prefix+"-runner"
+	if err := stores[0].PutRunner(domain.Runner{ID: runner, OwnerUserID: 1}); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_ = stores[0].DeregisterRunner(runner, time.Now())
+		stores[0].DB.Where("id = ?", runnerAdmissionBucketKey(runner)).Delete(&runAdmissionLockRow{})
+	})
+	admissionMySQLCleanup(t, stores[0], []string{id})
+
+	platform := admissionMySQLRun(id, prefix)
+	personal := personalRun(id, prefix, runner)
+	platform.Input, personal.Input = "platform", "personal"
+
+	// The platform transaction has already read a missing ID. Commit the
+	// personal run on a separate connection before the platform INSERT.
+	var personalErr, insertErr error
+	create := stores[0].DB.Callback().Create()
+	if err := create.Before("gorm:create").Register("test:insert-personal-run", func(tx *gorm.DB) {
+		if tx.Statement.Table == "runs" {
+			personalErr = stores[1].CreateRun(personal)
+		}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := create.After("gorm:create").Register("test:observe-platform-insert", func(tx *gorm.DB) {
+		if tx.Statement.Table == "runs" {
+			insertErr = tx.Error
+		}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	err := stores[0].CreateRun(platform)
+	if personalErr != nil || !errors.Is(insertErr, gorm.ErrDuplicatedKey) || !errors.Is(err, ErrRunIDConflict) {
+		t.Fatalf("personal start = %v, platform INSERT = %v, platform start = %v", personalErr, insertErr, err)
+	}
+	row, ok := takeRun(stores[0].DB, id)
+	if !ok || row.Revision != 1 || row.Input != personal.Input || row.Status != "running" ||
+		row.QuotaBucket == nil || *row.QuotaBucket != runnerAdmissionBucketKey(runner) {
+		t.Fatal("conflicting platform insert changed the winning personal run")
+	}
 }
 
 func TestMySQLPlatformRunAdmissionConcurrentAcrossStores(t *testing.T) {

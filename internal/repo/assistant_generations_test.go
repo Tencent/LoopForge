@@ -193,6 +193,34 @@ func TestPeekAssistantGenerationLeavesStaleTurnRunning(t *testing.T) {
 	if peek.Status != "running" || time.Since(peek.UpdatedAt) > 5*time.Second {
 		t.Fatalf("heartbeat did not refresh the live turn: %+v", peek)
 	}
+
+	// An unchanged heartbeat renews updated_at without mutating the stored payload.
+	var beforePayload []byte
+	if err = s.DB.Table("assistant_generations").Select("payload").Where("session_id = ?", "live-chat").Row().Scan(&beforePayload); err != nil {
+		t.Fatal(err)
+	}
+	beforeUpdated := peek.UpdatedAt
+	time.Sleep(5 * time.Millisecond)
+	if err = s.HeartbeatAssistantGeneration(g); err != nil {
+		t.Fatal(err)
+	}
+	var afterPayload []byte
+	if err = s.DB.Table("assistant_generations").Select("payload").Where("session_id = ?", "live-chat").Row().Scan(&afterPayload); err != nil {
+		t.Fatal(err)
+	}
+	peek, _ = s.PeekAssistantGeneration(11, "live-chat")
+	if string(afterPayload) != string(beforePayload) || !peek.UpdatedAt.After(beforeUpdated) {
+		t.Fatalf("unchanged heartbeat mutated payload or skipped lease renewal")
+	}
+	// A changed payload is still written on heartbeat.
+	g.Events = []domain.AssistantGenerationEvent{{Sequence: 1, Data: []byte(`{"kind":"status"}`)}}
+	if err = s.HeartbeatAssistantGeneration(g); err != nil {
+		t.Fatal(err)
+	}
+	peek, _ = s.PeekAssistantGeneration(11, "live-chat")
+	if len(peek.Events) != 1 {
+		t.Fatalf("changed heartbeat did not persist events: %+v", peek.Events)
+	}
 }
 
 // Only the reader whose update reaps a turn gets its lease back, and the next

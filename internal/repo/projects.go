@@ -2,6 +2,7 @@ package repo
 
 import (
 	"crypto/sha256"
+	"errors"
 	"fmt"
 	"sort"
 	"strings"
@@ -35,14 +36,25 @@ func (r *ProjectsRepo) lockProjectInTx(tx *gorm.DB, id string) error {
 // Projects lists live projects; deleted (archived) ones are left out. Project
 // still returns an archived project so its history and restore keep working.
 func (r *ProjectsRepo) Projects() []domain.Project {
+	projects, _ := r.ProjectsWithMemberships()
+	return projects
+}
+
+// ProjectsWithMemberships surfaces failures from either directory read.
+// Authorization must never treat a failed membership query as an open project.
+func (r *ProjectsRepo) ProjectsWithMemberships() ([]domain.Project, error) {
 	var rows []projectRow
 	if err := r.DB.Find(&rows).Error; err != nil {
-		return []domain.Project{}
+		return []domain.Project{}, err
 	}
 	var memberRows []projectMemberRow
 	members := map[string][]domain.ProjectMember{}
 	if len(rows) > 0 {
-		_ = r.DB.Order("user_id").Find(&memberRows).Error
+		if err := r.DB.Order("user_id").Find(&memberRows).Error; err != nil {
+			// Projects also serves callers without an error result. Never turn
+			// a roster outage into a list of apparently open projects.
+			return []domain.Project{}, err
+		}
 		for _, member := range memberRows {
 			members[member.ProjectID] = append(members[member.ProjectID], domain.ProjectMember{UserID: member.UserID, Role: member.Role})
 		}
@@ -70,7 +82,7 @@ func (r *ProjectsRepo) Projects() []domain.Project {
 		out = append(out, project)
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
-	return out
+	return out, nil
 }
 
 func (r *ProjectsRepo) Project(id string) (domain.Project, bool) {
@@ -176,15 +188,27 @@ func (r *ProjectsRepo) SetProjectArchived(id string, at *time.Time, by int64) er
 // PutProject preserves members when omitted. Replacing an existing roster
 // requires the MembersVersion returned by Project or Projects.
 func (r *ProjectsRepo) PutProject(v domain.Project) error {
-	return r.writeProject(v)
+	return r.writeProject(v, false)
 }
 
-func (r *ProjectsRepo) writeProject(v domain.Project) error {
+// CreateProject retries a rolled-back create and never replaces an existing ID.
+func (r *ProjectsRepo) CreateProject(v domain.Project) error {
+	return RetryDeadlock(func() error { return r.writeProject(v, true) })
+}
+
+func projectIDConflict() error {
+	return apperr.New(apperr.Conflict, "项目标识已被占用，请换一个").With("code", "project_id_conflict")
+}
+
+func (r *ProjectsRepo) writeProject(v domain.Project, createOnly bool) error {
 	return r.DB.Transaction(func(tx *gorm.DB) error {
 		var current projectRow
 		err := r.locking(tx).Where("id = ?", v.ID).Take(&current).Error
 		if err != nil && err != gorm.ErrRecordNotFound {
 			return err
+		}
+		if createOnly && err == nil {
+			return projectIDConflict()
 		}
 		now := time.Now().UTC()
 		v.CreatedAt, v.UpdatedAt = now, now
@@ -210,6 +234,18 @@ func (r *ProjectsRepo) writeProject(v domain.Project) error {
 				v.CreatedAt = *current.Created
 			}
 		}
+		// Separate RSI settings endpoints own SOPDetection and EvolutionBudget;
+		// saving general project settings must never clear them.
+		v.SOPDetection = nil
+		v.EvolutionBudget = nil
+		if current.ID != "" {
+			var stored domain.Project
+			if err := jsonUnmarshal(current.Payload, &stored); err != nil {
+				return err
+			}
+			v.SOPDetection = stored.SOPDetection
+			v.EvolutionBudget = stored.EvolutionBudget
+		}
 		payload := v
 		payload.Members, payload.MembersVersion = nil, ""
 		payload.GitToken, payload.CodeBuddyAPIKey = "", ""
@@ -220,10 +256,20 @@ func (r *ProjectsRepo) writeProject(v domain.Project) error {
 		// Only SetProjectBusinessDomain owns the assignment, even for stale project payloads.
 		v.BusinessDomainID = current.BusinessDomainID
 		payload.BusinessDomainID = current.BusinessDomainID
-		if err := upsert(tx, "projects", map[string]any{
+		values := map[string]any{
 			"id": v.ID, "business_domain_id": v.BusinessDomainID, "project_key": v.Key, "name": v.Name, "owner_user_id": owner,
 			"payload": mustJSON(payload), "created_at": timePtr(v.CreatedAt), "updated_at": timePtr(v.UpdatedAt),
-		}); err != nil {
+		}
+		if createOnly {
+			// Two concurrent transactions can both observe an unused ID.
+			err = tx.Table("projects").Create(values).Error
+			if errors.Is(err, gorm.ErrDuplicatedKey) {
+				return projectIDConflict()
+			}
+		} else {
+			err = upsert(tx, "projects", values)
+		}
+		if err != nil {
 			return err
 		}
 		if err := tx.Where("project_id = ?", v.ID).Delete(&projectMemberRow{}).Error; err != nil {

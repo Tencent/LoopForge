@@ -15,7 +15,7 @@ export function normalizeApprovalMode(value) {
 }
 
 // `glyph` is a rendered brand mark. Options that only set `icon` keep the Harness icon.
-export default function PermissionPicker({ value, onSelect, open: requestedOpen, disabled = false, onOpenChange, label = "操作确认方式", icon, options = modes }) {
+export default function PermissionPicker({ value, onSelect, open: requestedOpen, disabled = false, onOpenChange, label = "操作确认方式", icon, options = modes, placeholder }) {
   const open = requestedOpen && !disabled;
   const trigger = useRef(null);
   const panel = useRef(null);
@@ -25,7 +25,7 @@ export default function PermissionPicker({ value, onSelect, open: requestedOpen,
   const identity = `permission-picker-${useId().replaceAll(":", "")}`;
   const presence = usePanelPresence(open, 160);
   const [position, setPosition] = useState({ top: 0, left: 0, width: 260, maxHeight: 360, placement: "top" });
-  const current = options.find((mode) => mode.id === value) || options[0];
+  const current = options.find((mode) => mode.id === value) || (placeholder ? null : options[0]);
 
   const place = useCallback(() => {
     if (!trigger.current || !panel.current) return;
@@ -123,8 +123,9 @@ export default function PermissionPicker({ value, onSelect, open: requestedOpen,
     if (returnFocus) trigger.current?.focus({ preventScroll: true });
     callbacks.current.onOpenChange(false);
   }
-  function choose(id) {
-    callbacks.current.onSelect(id);
+  function choose(option) {
+    if (option.disabled) return;
+    callbacks.current.onSelect(option.id);
     close(true);
   }
   function keyDown(event) {
@@ -160,7 +161,7 @@ export default function PermissionPicker({ value, onSelect, open: requestedOpen,
         type="button"
         disabled={disabled}
         className="permission-selector"
-        data-tone={current.tone}
+        data-tone={current?.tone}
         aria-label={label}
         aria-haspopup="menu"
         aria-expanded={open}
@@ -177,8 +178,8 @@ export default function PermissionPicker({ value, onSelect, open: requestedOpen,
           } else if (open && ["Escape", "Tab"].includes(event.key)) keyDown(event);
         }}
       >
-        {current.glyph || <HarnessIcon name={icon || current.icon} size={16} aria-hidden="true" />}
-        <span>{current.label}</span>
+        {current?.glyph || <HarnessIcon name={icon || current?.icon || "terminal"} size={16} aria-hidden="true" />}
+        <span>{current?.label || placeholder}</span>
         <HarnessIcon name="chevron-down" size={12} aria-hidden="true" />
       </button>
       {presence.mounted ? createPortal(
@@ -204,9 +205,10 @@ export default function PermissionPicker({ value, onSelect, open: requestedOpen,
               role="menuitemradio"
               aria-label={mode.label}
               aria-describedby={`${identity}-${mode.id}-detail`}
-              aria-checked={mode.id === current.id}
-              tabIndex={mode.id === current.id ? 0 : -1}
-              onClick={() => choose(mode.id)}
+              aria-checked={mode.id === current?.id}
+              aria-disabled={mode.disabled || undefined}
+              tabIndex={mode.id === current?.id ? 0 : -1}
+              onClick={() => choose(mode)}
             >
               {mode.glyph || <HarnessIcon name={mode.icon} size={16} aria-hidden="true" />}
               <span className="permission-menu-copy">
@@ -214,7 +216,7 @@ export default function PermissionPicker({ value, onSelect, open: requestedOpen,
                 <small id={`${identity}-${mode.id}-detail`}>{mode.detail}</small>
               </span>
               <span className="permission-menu-check" aria-hidden="true">
-                {mode.id === current.id ? <HarnessIcon name="check" size={14} interactive={false} aria-hidden="true" /> : null}
+                {mode.id === current?.id ? <HarnessIcon name="check" size={14} interactive={false} aria-hidden="true" /> : null}
               </span>
             </button>
           ))}

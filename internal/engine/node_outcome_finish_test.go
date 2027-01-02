@@ -5,7 +5,51 @@ import (
 	"time"
 
 	"agentflow/internal/domain"
+
+	"gorm.io/gorm"
 )
+
+func TestRunCancellationWinsOverFailureSettlement(t *testing.T) {
+	e, store := newRecoveryEngine(t)
+	run := domain.Run{
+		ID:     "cancel-during-failure",
+		Status: "running",
+		Nodes: map[string]*domain.NodeRun{
+			"work": {NodeID: "work", Status: "failed", Error: "script failed"},
+			"gate": {NodeID: "gate", Status: "pending"},
+		},
+	}
+	if err := store.PutRun(run); err != nil {
+		t.Fatal(err)
+	}
+	if !e.claimRunning(run.ID, func() {}) {
+		t.Fatal("could not register the scheduler")
+	}
+	t.Cleanup(func() { e.clearRunning(run.ID) })
+
+	// Accept the cancellation after the scheduler has read its settlement snapshot.
+	var cancelErr error
+	cancelled := false
+	if err := store.DB.Callback().Query().After("gorm:query").Register("test:cancel_during_run_settlement", func(db *gorm.DB) {
+		if !cancelled && db.Statement.Table == "runs" && db.Error == nil {
+			cancelled = true
+			cancelErr = e.Cancel(run.ID)
+		}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	e.finishAt(run.ID, run.Generation, "failed", pipelineFailedMessage)
+	if !cancelled || cancelErr != nil {
+		t.Fatalf("cancel did not interleave: called=%t err=%v", cancelled, cancelErr)
+	}
+	got, ok := store.RunState(run.ID)
+	if !ok || got.Status != "cancelled" {
+		t.Fatalf("accepted cancellation settled as %q", got.Status)
+	}
+	if got.Nodes["work"].Status != "failed" || got.Nodes["work"].Error != "script failed" || got.Nodes["gate"].Status != "pending" {
+		t.Fatalf("cancelling lost the original node outcomes: work=%+v gate=%+v", got.Nodes["work"], got.Nodes["gate"])
+	}
+}
 
 func TestHasActiveNode(t *testing.T) {
 	for _, active := range []string{"running", "waiting_approval", "pending_input"} {

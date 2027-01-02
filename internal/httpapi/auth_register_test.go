@@ -117,6 +117,7 @@ func TestRegisterFirstAccountBecomesAdminAndSignupToggle(t *testing.T) {
 	call := func(method, path, origin, body string) *httptest.ResponseRecorder {
 		r := httptest.NewRequest(method, "http://localhost"+path, bytes.NewBufferString(body))
 		r.Header.Set("Content-Type", "application/json")
+		r.Header.Set("Accept-Language", "en")
 		if origin != "" {
 			r.Header.Set("Origin", origin)
 		}
@@ -155,8 +156,8 @@ func TestRegisterFirstAccountBecomesAdminAndSignupToggle(t *testing.T) {
 	if needs, signup := setup(); needs || !signup {
 		t.Fatalf("after setup: needs=%v signup=%v", needs, signup)
 	}
-	if w := register("owner"); w.Code != 409 {
-		t.Fatalf("duplicate login: %d", w.Code)
+	if w := register("owner"); w.Code != 409 || !strings.Contains(w.Body.String(), "This username is already in use.") {
+		t.Fatalf("duplicate login: %d %s", w.Code, w.Body.String())
 	}
 	if err := s.PutProject(domain.Project{ID: welcomeProjectID, Name: "Welcome"}); err != nil {
 		t.Fatal(err)

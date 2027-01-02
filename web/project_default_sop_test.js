@@ -14,12 +14,13 @@ const ctx = {
     {id:"generic-backend-delivery",name:"Backend",generic:true},
   ]}},
   escapeHTML:s=>String(s).replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c])),
+  lfT:zh=>zh, // boot.js fallback: the page always defines it
   clone:v=>JSON.parse(JSON.stringify(v)),captureRepoRows:()=>{},invalidateProjectJoinMembers:()=>{},
   toast:s=>notices.push(s),renderAll:()=>{},localStorage:{setItem:()=>{}},
   api:async(url,init)=>{const body=JSON.parse(init.body);requests.push({url,body});return body;},
 };
 vm.createContext(ctx);
-for(const name of ["projectDefaultSOPField","applyProjectDefaultSOP","buildProjectPayload","validateProjectPayload","storeSavedProject","persistProject","saveProjectAdmin"]){
+for(const name of ["canManageProjectSettings","workflowDisplayName","projectDefaultSOPField","applyProjectDefaultSOP","buildProjectPayload","validateProjectPayload","storeSavedProject","persistProject","saveProjectAdmin"]){
   const start=source.search(new RegExp("^(?:async )?function "+name+"\\(","m"));
   assert.ok(start>=0,name);
   const rest=source.slice(start),next=/\n(?:async )?function \w+\(/.exec(rest);

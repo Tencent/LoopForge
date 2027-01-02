@@ -43,6 +43,78 @@ func TestWaitingNodeStale(t *testing.T) {
 	}
 }
 
+func TestApprovalReminderAfterOneHour(t *testing.T) {
+	for _, outcome := range []string{"waiting", "approved", "new attempt", "paused", "cancel requested", "target changed"} {
+		t.Run(outcome, func(t *testing.T) {
+			svc, provider, bot, run := serviceFixture(t)
+			ctx := context.Background()
+			if processed, err := svc.ProcessOne(ctx); !processed || err != nil || provider.sent != 1 {
+				t.Fatalf("first notification: processed=%v sent=%d err=%v", processed, provider.sent, err)
+			}
+			if processed, err := svc.ProcessOne(ctx); processed || err != nil {
+				t.Fatalf("reminder was processed early: processed=%v err=%v", processed, err)
+			}
+
+			var reminder domain.NotificationDelivery
+			if err := svc.Store.DB.Where("event_type = ?", domain.NotificationEventWaitingReminder).Take(&reminder).Error; err != nil {
+				t.Fatal(err)
+			}
+			wantDue := run.Events[0].Timestamp.Add(time.Hour)
+			if !reminder.NextAttemptAt.Equal(wantDue) || reminder.Attempts != 0 {
+				t.Fatalf("reminder due at %s, want %s; attempts %d", reminder.NextAttemptAt, wantDue, reminder.Attempts)
+			}
+
+			switch outcome {
+			case "approved":
+				run.Nodes["n"].Status = "succeeded"
+			case "new attempt":
+				run.Nodes["n"].Attempt++
+			case "paused", "cancel requested":
+				request := svc.Store.RequestRunPause
+				if outcome == "cancel requested" {
+					request = svc.Store.RequestRunCancel
+				}
+				if _, err := request(run.ID); err != nil {
+					t.Fatal(err)
+				}
+			case "target changed":
+				bot.Target = &domain.BotChat{ID: "another-chat", Name: "新研发群", Type: "group"}
+				if err := svc.Store.SaveNotificationBot(bot, ""); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := svc.Store.PutRun(run); err != nil {
+				t.Fatal(err)
+			}
+			if err := svc.Store.DB.Model(&reminder).Update("next_attempt_at", time.Now().UTC().Add(-time.Second)).Error; err != nil {
+				t.Fatal(err)
+			}
+			if processed, err := svc.ProcessOne(ctx); !processed || err != nil {
+				t.Fatalf("process due reminder: processed=%v err=%v", processed, err)
+			}
+			got, err := svc.Store.NotificationDelivery(reminder.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			switch outcome {
+			case "waiting":
+				if got.Status != "sent" || provider.sent != 2 || !strings.Contains(provider.content, "至少 1 小时") ||
+					!strings.Contains(provider.content, "https://platform.example/#/runs/r") {
+					t.Fatalf("reminder: status=%s sends=%d content=%q", got.Status, provider.sent, provider.content)
+				}
+			case "target changed":
+				if got.Status != "target_unavailable" || provider.sent != 1 {
+					t.Fatalf("changed target: status=%s sends=%d", got.Status, provider.sent)
+				}
+			default:
+				if got.Status != "expired" || provider.sent != 1 {
+					t.Fatalf("stale reminder: status=%s sends=%d", got.Status, provider.sent)
+				}
+			}
+		})
+	}
+}
+
 // Delivery rows queued before waiting policies were standardized may still
 // carry WaitingPolicy "event". Those record the transition itself, so they are
 // delivered even after the wait ends, but must tell the reader it is over.

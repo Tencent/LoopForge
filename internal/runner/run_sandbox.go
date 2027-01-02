@@ -49,12 +49,13 @@ func (d *Daemon) acquireExecutionTaskSandbox(ctx context.Context, task domain.Ru
 }
 
 func taskRepositoryContext(ctx context.Context, task domain.RunnerTask, sandbox runtime.Sandbox, inv *domain.RunnerInvocation) context.Context {
+	ctx = runtime.WithRepositoryCacheFor(ctx, runnerTaskSandboxDriver(task))
 	if preparesBorrowedCheckout(inv) {
 		credentials := invocationGitCredentials(inv)
 		credentials.GitSSHKeys = inv.GitSSHKeys
 		return runtime.WithSandboxGit(ctx, sandbox, credentials)
 	}
-	return runtime.WithRepositoryCacheFor(ctx, runnerTaskSandboxDriver(task))
+	return ctx
 }
 
 // acquireTaskSandbox returns the sandbox a task executes in and the function
@@ -64,6 +65,7 @@ func (d *Daemon) acquireTaskSandbox(ctx context.Context, task domain.RunnerTask)
 	if task.Sandbox == nil {
 		return nil, nil, fmt.Errorf("frozen run sandbox definition is required")
 	}
+	ctx = runtime.WithPrivilegedSandboxSetting(ctx, d.client.privilegedSandboxSetting)
 	requirements, resources := taskSandboxSpec(task)
 	key, id, shared := runSandboxKey(task, requirements, resources)
 	if !shared || d.cfg.DisableRunSandboxReuse {

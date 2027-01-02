@@ -10,6 +10,7 @@ import (
 	"agentflow/internal/procwatch"
 	"agentflow/internal/repo"
 	"agentflow/internal/runtime"
+	"agentflow/internal/textclip"
 )
 
 func (e *Engine) workspaceSandboxProfile(run domain.Run) (domain.SandboxProfile, runtime.SandboxResources, error) {
@@ -19,7 +20,7 @@ func (e *Engine) workspaceSandboxProfile(run domain.Run) (domain.SandboxProfile,
 		if id == "" {
 			id = repo.DefaultSandboxProfileID
 		}
-		profile, ok := e.repo.Sandbox(id)
+		profile, ok := e.repo.WorkflowSandbox(id)
 		if !ok {
 			return profile, runtime.SandboxResources{}, fmt.Errorf("sandbox profile %q not found", id)
 		}
@@ -32,6 +33,12 @@ func (e *Engine) workspaceSandboxProfile(run domain.Run) (domain.SandboxProfile,
 		return domain.SandboxProfile{}, runtime.SandboxResources{}, err
 	}
 	return spec.Profile, sandboxResourcesFromSnapshot(spec), nil
+}
+
+// RunUsesNativeSandbox uses the same frozen sandbox as workspace execution.
+func (e *Engine) RunUsesNativeSandbox(run domain.Run) bool {
+	profile, _, err := e.workspaceSandboxProfile(run)
+	return err == nil && runtime.NativeSandboxDriver(profile.Driver)
 }
 
 // acquireConversationEnvironment does not acquire or steal the LOOP scheduler
@@ -64,11 +71,16 @@ func (e *Engine) acquireConversationEnvironment(ctx context.Context, run domain.
 		return nil, err
 	}
 	credentials := e.resolveRunCredentials(run)
+	ctx = runtime.WithPrivilegedSandboxSetting(ctx, e.repo.PlatformRunnerPrivilegedSandbox)
 	sb, err := e.sandboxes.AcquireRunIn(ctx, run.ID, workspaceRunID(run), profile, requirements, credentials, resources)
 	if err != nil {
 		return nil, err
 	}
 	env := &runEnvironment{sandbox: sb, credentials: credentials}
+	// A standalone conversation has a frozen sandbox but never acquires a
+	// scheduler generation. An existing LOOP opened from chat may have used
+	// Docker under an earlier owner and still needs normal teardown.
+	env.nativeOnly = run.IsWorkspace() && run.Generation == 0 && !sharesWorkspace(run) && env.matchesFrozenNativeSandbox(run)
 	e.runEnvs[run.ID] = env
 	return env, nil
 }
@@ -80,6 +92,27 @@ func (e *Engine) preparationSink(runID string) runtime.EventSink {
 			e.AppendRunEvent(runID, event.Name, event.Message)
 		}
 	}
+}
+
+// Send checkout milestones through the node's execution sink so they are
+// visible in telemetry and logs while the current attempt is still running.
+func withRepositoryProgress(ctx context.Context, sink runtime.EventSink) context.Context {
+	return procwatch.WithObserver(ctx, func(ev procwatch.Event) {
+		event := domain.TelemetryEvent{
+			Category: "sandbox", Name: "workspace." + ev.Stage + "." + string(ev.Kind),
+			Phase: "progress", Message: ev.Message,
+			Attributes: map[string]any{"elapsedMs": ev.Elapsed.Milliseconds()},
+		}
+		switch ev.Kind {
+		case procwatch.Started:
+			event.Phase = "start"
+		case procwatch.Completed:
+			event.Phase = "finish"
+		case procwatch.Failed:
+			event.Phase, event.Level = "finish", "error"
+		}
+		sink(event)
+	})
 }
 
 // withPreparationProgress records clone and image-build steps on the run while
@@ -106,7 +139,7 @@ func (e *Engine) prepareLocalEnvironment(ctx context.Context, run domain.Run, en
 			return runtime.WorkspacePreparationStatus{Status: "failed", Error: err.Error(), Steps: []runtime.WorkspacePreparationStep{}}, err
 		}
 	}
-	assets := e.resolveScriptMCPAssets(run.ExecutionContext.ProjectID, run.ExecutionContext.ResponsibleUserID)
+	assets := e.resolveRunScriptMCPAssets(run)
 	if len(runtime.PreparationNodes(workspacePreparationPlan(run))) > 0 {
 		if err := runtime.ProvisionMCPAssets(ctx, env, env.Workspace(), assets, nil); err != nil {
 			return runtime.WorkspacePreparationStatus{Status: "failed", Error: err.Error(), Steps: []runtime.WorkspacePreparationStep{}}, err
@@ -165,7 +198,7 @@ func (e *Engine) preparedWorkspaceRequest(run domain.Run, request domain.RunnerW
 	bindRunnerRepositories(invocation, run, credentials.GitUserName, credentials.GitUserEmail)
 	invocation.GitSSHUserID = 0
 	invocation.GitHTTPUserID = 0
-	assets := e.resolveScriptMCPAssets(run.ExecutionContext.ProjectID, run.ExecutionContext.ResponsibleUserID)
+	assets := e.resolveRunScriptMCPAssets(run)
 	invocation.Assets = assets
 	invocation.MCPCallServers = assets.MCPServers
 	request.PreparationInvocation = invocation
@@ -497,9 +530,7 @@ func workspacePreparationPlan(run domain.Run) domain.WorkflowDefinition {
 }
 
 func (e *Engine) recordNodeWorkspacePreparation(ctx context.Context, run domain.Run, env *runEnvironment, node domain.WorkflowNode, output string) error {
-	if len(output) > 32<<10 {
-		output = output[:32<<10]
-	}
+	output = textclip.Prefix(output, 32<<10)
 	if !node.RunOnWorkspaceRebuild {
 		return nil
 	}

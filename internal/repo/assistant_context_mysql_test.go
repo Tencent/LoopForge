@@ -26,7 +26,7 @@ func TestMySQLAssistantParticipantProjectionReadOnly(t *testing.T) {
 	r := &AssistantRepo{deps: &deps{DB: db}}
 	payload := `{"messages":[{"role":"user","authorId":11,"authorName":"alice","content":"hello"},{"role":"assistant","authorId":999,"content":"AI"},{"role":"user","authorId":12,"authorName":"bob","content":"world"},{"role":"user","content":"legacy"}]}`
 	var result string
-	if err := db.Raw("SELECT ("+r.assistantParticipantSummarySQL()+") FROM (SELECT CAST(? AS JSON) AS payload) AS legacy", payload).Scan(&result).Error; err != nil {
+	if err := db.Raw("SELECT ("+r.assistantParticipantSummarySQL()+") FROM (SELECT JSON_EXTRACT(?, '$') AS payload) AS legacy", payload).Scan(&result).Error; err != nil {
 		t.Fatal(err)
 	}
 	var messages []domain.AssistantMessage

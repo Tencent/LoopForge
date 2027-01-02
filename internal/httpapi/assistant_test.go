@@ -28,6 +28,32 @@ func TestDecodeAssistantCLIResult(t *testing.T) {
 	if _, err := decodeAssistantCLIResult("ok", false, errors.New("signal: killed"), []string{"x"}); err == nil || !strings.Contains(err.Error(), "signal: killed") {
 		t.Fatalf("process error should fail: %v", err)
 	}
+	// A non-zero exit keeps the error result that names the cause.
+	_, err = decodeAssistantCLIResult("Prompt is too long", true, errors.New("exit status 1"), nil)
+	if err == nil || !strings.Contains(err.Error(), "exit status 1") || !assistantContextLimitExceeded(context.Background(), err) {
+		t.Fatalf("error result lost on non-zero exit: %v", err)
+	}
+	if _, err := decodeAssistantCLIResult("partial reply", false, errors.New("exit status 1"), nil); err == nil || strings.Contains(err.Error(), "partial reply") {
+		t.Fatalf("non-error result leaked into the process error: %v", err)
+	}
+}
+
+func TestSynthesizedCLIErrorIsNotReplyOrProgress(t *testing.T) {
+	for _, line := range []string{
+		`{"type":"assistant","message":{"model":"<synthetic>","content":[{"type":"text","text":"Prompt is too long"}]},"error":"invalid_request"}`,
+		`{"type":"assistant","message":{"model":"<synthetic>","content":[{"type":"text","text":"Prompt is too long"}]}}`,
+		`{"type":"assistant","message":{"model":"claude-sonnet-4-5","content":[{"type":"text","text":"API Error: 400 prompt is too long"}]},"error":"invalid_request"}`,
+	} {
+		for _, ev := range assistantStreamEvents(line) {
+			if assistantPhaseProgress(ev) {
+				t.Fatalf("CLI error message counted as progress: %s -> %+v", line, ev)
+			}
+		}
+	}
+	reply := assistantStreamEvents(`{"type":"assistant","message":{"model":"claude-sonnet-4-5","content":[{"type":"text","text":"正常回复"}]},"error":null}`)
+	if len(reply) != 1 || reply[0].Kind != "answer" {
+		t.Fatalf("model reply dropped: %+v", reply)
+	}
 }
 
 func TestIsCredentialRejection(t *testing.T) {

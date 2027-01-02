@@ -45,6 +45,24 @@ describe("dispatched subagents", () => {
     ]);
   });
 
+  test("a saved interrupted dispatch stays interrupted during a later turn", () => {
+    const saved = { kind: "tool", id: "saved", tool: "Agent", role: "历史任务", at };
+    const current = { kind: "tool", id: "current", tool: "Agent", role: "当前任务", at };
+    const chat = {
+      busy: true,
+      session: { id: "s1", messages: [{ role: "assistant", activity: [saved] }] },
+      live: { activity: mergeActivity([], events(current)) },
+    };
+    const panel = (selected = null) => (
+      <ArtifactPanel artifacts={[]} runs={[]} selected={selected} setSelected={vi.fn()} chat={chat} onClose={vi.fn()} open />
+    );
+    const view = render(panel());
+    expect(screen.getByRole("button", { name: /历史任务.*已中断/ })).toBeTruthy();
+    expect(screen.getByRole("button", { name: /当前任务.*运行中/ })).toBeTruthy();
+    view.rerender(panel({ kind: "subagent", agentKey: "saved", dispatchId: "saved" }));
+    expect(screen.getByText("已中断")).toBeTruthy();
+  });
+
   test("the artifacts list has a 子 Agent section that opens like a LOOP node", async () => {
     const messages = [
       { role: "user", content: "补单测" },
@@ -242,6 +260,13 @@ describe("a resumed role's deliverable", () => {
     );
     return setSelected;
   };
+
+  test("names the reply that holds a dispatch by its stored index on a recent tail", () => {
+    const deliverable = (agents) => agents[0].published.find((item) => item.source === "交付物");
+    expect(deliverable(collectSubagents(saved)).messageIndex).toBe(1);
+    // The same two turns as the end of a transcript whose tail starts at 6.
+    expect(deliverable(collectSubagents(saved, [], "", 6)).messageIndex).toBe(7);
+  });
 
   test("waits for its own reply instead of opening the older file", async () => {
     const chat = {

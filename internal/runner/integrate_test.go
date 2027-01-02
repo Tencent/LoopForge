@@ -31,7 +31,7 @@ func TestRunnerModeScheduledRunIntegratesOnRunner(t *testing.T) {
 	server, s, e := newDaemonTestServer(t)
 	remote := bareRemoteWithBaseline(t)
 	seedIntegrationBranch(t, remote, "integration", "other.txt", "from another issue\n")
-	runner := startReportingRunner(t, s, server.URL)
+	runner := startReportingRunner(t, s, e, server.URL)
 	if !runner.SupportsIntegrate() {
 		t.Fatalf("runner version %q does not integrate", runner.RunnerVersion)
 	}

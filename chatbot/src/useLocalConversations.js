@@ -216,7 +216,12 @@ export function useLocalConversations(real) {
       if (current) {
         const model = real.models?.find((item) => item.id === value);
         update(current.id, (row) => ({ ...row, model: value, effort: modelEffort(model, row.effort) }));
-      } else if (!isLocalConversation(localIdRef.current)) real.setModel(value);
+        return true;
+      }
+      // The model picker closes only when the choice was taken, so pass on
+      // whether the server conversation accepted it.
+      if (!isLocalConversation(localIdRef.current)) return real.setModel(value);
+      return false;
     },
     setEffort(value) {
       const current = selected();

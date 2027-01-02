@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"agentflow/internal/domain"
+	"agentflow/internal/locale"
 	"agentflow/internal/tracker"
 )
 
@@ -293,11 +294,7 @@ func clarifyRequestTexts(request chatClarifyRequest) []string {
 	return texts
 }
 
-func (h *streamHandlers) clarifyMCPInstructions(issue domain.Issue, user domain.User, resumed bool, extras ...string) string {
-	return h.clarifyMCPInstructionsFor(issue, user, resumed, extras...)
-}
-
-func (h *streamHandlers) clarifyMCPInstructionsFor(issue domain.Issue, user domain.User, resumed bool, extras ...string) string {
+func (h *streamHandlers) clarifyMCPInstructions(lang locale.Language, issue domain.Issue, user domain.User, resumed bool) string {
 	projectID := strings.TrimSpace(issue.ProjectID)
 	if projectID == "" {
 		return ""
@@ -317,46 +314,51 @@ func (h *streamHandlers) clarifyMCPInstructionsFor(issue domain.Issue, user doma
 		}
 	}
 	var b strings.Builder
-	b.WriteString("\n\n## 可用工具（只读）\n使用当前项目和个人已安装的 HTTP MCP 以及 agentflow__* 查询原单、评论和文档。stdio MCP 不可用。不要调用写入类工具。资料足够后调用 submit_clarification。\n")
+	b.WriteString(lang.Text("\n\n## 可用工具（只读）\n使用当前项目和个人已安装的 HTTP MCP 以及 agentflow__* 查询原单、评论和文档。stdio MCP 不可用。不要调用写入类工具。资料足够后调用 submit_clarification。\n",
+		"\n\n## Available tools (read-only)\nUse installed project and personal HTTP MCP tools and agentflow__* to read source work items, comments, and documents. Use read-only tools. Stdio MCP is unavailable.\n"))
 	if len(tapd) > 0 {
-		b.WriteString("TAPD 的 id/workspace_id/entry_id 必须是字符串，读取用 tapd__proxy_execute_tool。\n")
+		b.WriteString(lang.Text("TAPD 的 id/workspace_id/entry_id 必须是字符串，读取用 tapd__proxy_execute_tool。\n",
+			"Use tapd__proxy_execute_tool to read TAPD. Pass id, workspace_id, and entry_id as strings.\n"))
 	}
 	if len(gongfeng) > 0 {
-		b.WriteString("代码托管 Issue 用 gongfeng__get_issue_detail、gongfeng__get_issue_notes 读取。\n")
+		b.WriteString(lang.Text("代码托管 Issue 用 gongfeng__get_issue_detail、gongfeng__get_issue_notes 读取。\n",
+			"Use gongfeng__get_issue_detail and gongfeng__get_issue_notes to read Gongfeng issues.\n"))
 	}
 	if len(servers) > 0 {
-		b.WriteString("当前项目和个人可用 HTTP MCP：\n")
+		b.WriteString(lang.Text("当前项目和个人可用 HTTP MCP：\n", "Available project and personal HTTP MCP servers:\n"))
 		for _, item := range servers {
-			fmt.Fprintf(&b, "- %s（id=%s", item.Name, item.ID)
+			fmt.Fprintf(&b, lang.Text("- %s（id=%s", "- %s (id=%s"), item.Name, item.ID)
 			if strings.TrimSpace(item.MarketID) != "" {
 				fmt.Fprintf(&b, ", marketId=%s", item.MarketID)
 			}
-			b.WriteString("）\n")
+			b.WriteString(lang.Text("）\n", ")\n"))
 		}
 	}
 	if len(tapd) > 0 && strings.EqualFold(strings.TrimSpace(issue.Source), "tapd") {
-		b.WriteString(clarifyTAPDReadInstruction(issue, project, resumed))
+		b.WriteString(clarifyTAPDReadInstruction(lang, issue, project, resumed))
 	}
 	if len(gongfeng) > 0 && strings.EqualFold(strings.TrimSpace(issue.Source), "gongfeng") {
-		b.WriteString(clarifyGongfengReadInstruction(issue, h.clarifyGongfengProjectID(issue), resumed))
+		b.WriteString(clarifyGongfengReadInstruction(lang, issue, h.clarifyGongfengProjectID(issue), resumed))
 	}
 	if issue.ID == "" && issue.ExternalRef == nil && (len(tapd) > 0 || len(gongfeng) > 0) {
-		b.WriteString("这是尚未建单的需求草稿，没有原单可拉。描述或对话里出现上述工具能读取的链接时必须先读取后再出题；没有链接不要为了找原单去 list。\n")
+		b.WriteString(lang.Text("这是尚未建单的需求草稿，没有原单可拉。描述或对话里出现上述工具能读取的链接时必须先读取后再出题；没有链接不要为了找原单去 list。\n",
+			"This draft has no filed source work item. Read supported links from the description or conversation before asking questions. Skip the lookup if there are no links.\n"))
 	}
 	if len(other) > 0 {
-		b.WriteString("其他已安装的 HTTP MCP 按工具名直接调用，仅限只读。\n")
+		b.WriteString(lang.Text("其他已安装的 HTTP MCP 按工具名直接调用，仅限只读。\n", "Call other installed HTTP MCP tools by name for read-only operations.\n"))
 	}
-	b.WriteString("资料足够后调用 submit_clarification。\n")
+	b.WriteString(lang.Text("资料足够后调用 submit_clarification。\n", "Call submit_clarification once you have enough information.\n"))
 	return b.String()
 }
 
 // clarifyTAPDReadInstruction tells the clarifier how to read a TAPD-sourced
 // issue and its comments via tapd__proxy_execute_tool. A resumed conversation
 // already holds the earlier analysis, so it is told not to fetch them again.
-func clarifyTAPDReadInstruction(issue domain.Issue, project domain.Project, resumed bool) string {
+func clarifyTAPDReadInstruction(lang locale.Language, issue domain.Issue, project domain.Project, resumed bool) string {
 	entryType, entryID := clarifyTAPDEntry(issue)
 	if resumed {
-		return fmt.Sprintf("这是 TAPD %s。对话里已有此前分析，不要再重拉原单和评论。仅当出现尚未读取的新文档链接时才用对应 MCP 读取。\n", entryType)
+		return fmt.Sprintf(lang.Text("这是 TAPD %s。对话里已有此前分析，不要再重拉原单和评论。仅当出现尚未读取的新文档链接时才用对应 MCP 读取。\n",
+			"This is a TAPD %s. Use the analysis already in the conversation. Use MCP only for new document links that have yet to be read.\n"), entryType)
 	}
 	ws := clarifyTAPDWorkspace(issue, project)
 	getTool := "stories_get"
@@ -366,23 +368,26 @@ func clarifyTAPDReadInstruction(issue domain.Issue, project domain.Project, resu
 	case "task":
 		getTool = "tasks_get"
 	}
-	return fmt.Sprintf("这是 TAPD %s。先静默读取原单和评论。调用 tapd__proxy_execute_tool：tool_name=%s，tool_args.workspace_id=%s，tool_args.id=%s（字符串），tool_args.limit=1。评论同样调用该工具，tool_name=comments_get，tool_args.workspace_id=%s，tool_args.entry_type=%s，tool_args.entry_id=%s。不要用 params，必须用 tool_args。\n",
+	return fmt.Sprintf(lang.Text("这是 TAPD %s。先静默读取原单和评论。调用 tapd__proxy_execute_tool：tool_name=%s，tool_args.workspace_id=%s，tool_args.id=%s（字符串），tool_args.limit=1。评论同样调用该工具，tool_name=comments_get，tool_args.workspace_id=%s，tool_args.entry_type=%s，tool_args.entry_id=%s。不要用 params，必须用 tool_args。\n",
+		"This is a TAPD %s. Read it silently before asking questions. Call tapd__proxy_execute_tool with tool_name=%s, tool_args.workspace_id=%s, tool_args.id=%s (a string), and tool_args.limit=1. Use the same tool for comments with tool_name=comments_get, tool_args.workspace_id=%s, tool_args.entry_type=%s, and tool_args.entry_id=%s. Pass arguments under tool_args.\n"),
 		entryType, getTool, ws, entryID, ws, entryType, entryID)
 }
 
 // clarifyGongfengReadInstruction tells the clarifier how to read a
 // Gongfeng-sourced issue and its notes. gongfengProject is the project path or
 // ID already resolved by the caller.
-func clarifyGongfengReadInstruction(issue domain.Issue, gongfengProject string, resumed bool) string {
+func clarifyGongfengReadInstruction(lang locale.Language, issue domain.Issue, gongfengProject string, resumed bool) string {
 	if resumed {
-		return "这是工蜂 Issue。对话里已有此前分析，不要再重拉原单和评论。\n"
+		return lang.Text("这是工蜂 Issue。对话里已有此前分析，不要再重拉原单和评论。\n",
+			"This is a Gongfeng issue. Use the work item and comments already reviewed in this conversation.\n")
 	}
 	issueID, issueIID := "", 0
 	if issue.ExternalRef != nil {
 		issueID = strings.TrimSpace(issue.ExternalRef.ExternalID)
 		issueIID = issue.ExternalRef.ExternalIID
 	}
-	return fmt.Sprintf("这是工蜂 Issue。必须读取原单：调用 gongfeng__get_issue_detail（project_id=%s, issue_iid=%d），并同步 gongfeng__get_issue_notes（project_id=%s, issue_id=%s）看评论。\n",
+	return fmt.Sprintf(lang.Text("这是工蜂 Issue。必须读取原单：调用 gongfeng__get_issue_detail（project_id=%s, issue_iid=%d），并同步 gongfeng__get_issue_notes（project_id=%s, issue_id=%s）看评论。\n",
+		"This is a Gongfeng issue. Read it with gongfeng__get_issue_detail (project_id=%s, issue_iid=%d) and its comments with gongfeng__get_issue_notes (project_id=%s, issue_id=%s).\n"),
 		gongfengProject, issueIID, gongfengProject, issueID)
 }
 

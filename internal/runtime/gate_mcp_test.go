@@ -91,6 +91,45 @@ func TestMaterializeInvocationInjectsGateMCP(t *testing.T) {
 	}
 }
 
+func TestMaterializeCursorGateMCPHintMatchesItsConfig(t *testing.T) {
+	workspace := t.TempDir()
+	options := InvocationOptions{GateResultPath: ".agentflow/gate-results/review/attempt-1.json"}
+	agent := domain.AgentDefinition{ID: "reviewer", Name: "Reviewer"}
+	compiled, err := materializeInvocation(workspace, "invoke-cursor", domain.ExecutorDefinition{Kind: AgentCLICursor}, agent, domain.AgentAssetBundle{}, options)
+	if err != nil {
+		t.Fatal(err)
+	}
+	home := WorkspaceAgentCLIHome(workspace, AgentCLIPrivateHomeKey(AgentCLICursor, agent.ID)).Path()
+	raw, err := os.ReadFile(filepath.Join(home, ".cursor", "mcp.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(raw), gateMCPServerID) || !strings.Contains(string(raw), "attempt-1.json") {
+		t.Fatalf("cursor mcp.json misses the gate server:\n%s", raw)
+	}
+	system := compiled.SystemPrompt
+	if strings.Contains(system, "已写入 `--mcp-config") {
+		t.Fatalf("cursor-agent has no --mcp-config; the hint must not claim it:\n%s", system)
+	}
+	for _, want := range []string{"$HOME/.cursor/mcp.json", "agentflow-gate-submit_gate_result", "不要根据进程命令行有没有 `--mcp-config`"} {
+		if !strings.Contains(system, want) {
+			t.Fatalf("cursor system prompt missing %q:\n%s", want, system)
+		}
+	}
+
+	claudeWorkspace := t.TempDir()
+	if _, err := materializeInvocation(claudeWorkspace, "invoke-claude", domain.ExecutorDefinition{Kind: "claude-code"}, agent, domain.AgentAssetBundle{}, options); err != nil {
+		t.Fatal(err)
+	}
+	raw, err = os.ReadFile(filepath.Join(claudeWorkspace, ".agentflow", "config", agent.ID, "agent-system.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(raw), "已写入 `--mcp-config .agentflow/config/<agent>/mcp.json`") {
+		t.Fatalf("claude-code loads MCP through --mcp-config; the hint must say so:\n%s", raw)
+	}
+}
+
 func TestMockGateDecisionSupportsAttemptSequence(t *testing.T) {
 	agent := domain.AgentDefinition{Prompt: "demo [[mock:gate=rework,pass]]"}
 	if got := mockGateDecision(agent, ".agentflow/gate-results/review/attempt-1.json"); got != "rework" {

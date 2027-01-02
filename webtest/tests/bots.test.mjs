@@ -176,6 +176,46 @@ test('feishu bot is created read-only and confirms its enterprise', async (t) =>
   assert.match(host().textContent, /企业已确认/);
 });
 
+test('wecom group webhook is created without a bot ID or members and goes straight to a test', async (t) => {
+  const app = await loadApp();
+  t.after(app.close);
+  const created = {
+    id: 'bot-wh', projectId: 'project-1', ownerId: 'user-1', name: 'Ops Webhook', channel: 'wecom_webhook',
+    botId: 'webhook-0011223344556677', model: 'glm-5.3-flash-ioa', enabled: true, interactionEnabled: false, writeApproval: 'readonly',
+    secretConfigured: true, health: 'ready', configVersion: 1, target: { id: 'webhook', name: 'Webhook 所在群聊', type: 'group' },
+  };
+  app.router.post('/api/notification-bots', (call) => ({ ...created, ...call.body, botId: created.botId, secret: undefined }));
+  app.router.post('/api/notification-bots/bot-wh/test', { targetName: 'Webhook 所在群聊' });
+  app.router.get('/api/notification-deliveries', []);
+  app.evaluate(`botUI.projectId=state.projectFilter;botUI.items=[];botUI.loading=false;renderBots();botOpenEditor(null)`);
+  const host = () => app.document.querySelector('#botsContent');
+  let form = host().querySelector('#botForm');
+  form.elements.channel.value = 'wecom_webhook';
+  form.elements.channel.dispatchEvent(new app.window.Event('change', { bubbles: true }));
+  await settle(4);
+  form = host().querySelector('#botForm');
+  assert.equal(form.elements.botId, undefined);
+  assert.equal(form.elements.interactionEnabled, undefined);
+  assert.match(host().textContent, /Webhook 地址/);
+  form.elements.name.value = 'Ops Webhook';
+  form.elements.secret.value = 'https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=example-webhook-key-0000';
+  form.dispatchEvent(new app.window.Event('input', { bubbles: true }));
+  form.dispatchEvent(new app.window.Event('submit', { bubbles: true, cancelable: true }));
+  await settle(8);
+  const post = app.router.calls.find(c => c.method === 'POST' && c.path === '/api/notification-bots').body;
+  assert.equal(post.channel, 'wecom_webhook');
+  assert.equal(post.interactionEnabled, false);
+  assert.equal(app.evaluate(`botUI.step`), 2);
+  assert.equal(host().querySelector('#botMentionForm'), null);
+  assert.deepEqual([...host().querySelectorAll('[data-bot-step]')].map(el => el.dataset.botStep), ['1', '2']);
+  assert.match(host().textContent, /发送测试/);
+
+  host().querySelector('#botSendTest').click();
+  await settle(8);
+  assert.ok(app.router.calls.some(c => c.method === 'POST' && c.path === '/api/notification-bots/bot-wh/test'));
+  assert.match(host().textContent, /测试通知已发送到 Webhook 所在群聊/);
+});
+
 test('records offer confirm and resend for unknown deliveries', async (t) => {
   const app = await loadApp();
   t.after(app.close);

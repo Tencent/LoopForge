@@ -30,6 +30,7 @@ func newBranchRemote(t *testing.T) string {
 	mustGit(t, source, "add", ".")
 	mustGit(t, source, "commit", "-qm", "base")
 	mustGit(t, source, "branch", "feature/existing")
+	mustGit(t, source, "commit", "--allow-empty", "-qm", "next base")
 	mustGit(t, "", "clone", "--bare", source, remote)
 	return remote
 }
@@ -48,6 +49,9 @@ func TestPrepareRepositoryCreatesCallerNamedBranchOnly(t *testing.T) {
 	}
 	if branch, _ := gitC(ctx, workspace, "branch", "--show-current"); strings.TrimSpace(branch) != create.WorkBranch {
 		t.Fatalf("work branch = %q, want %q", branch, create.WorkBranch)
+	}
+	if count, err := gitC(ctx, workspace, "rev-list", "--count", "HEAD"); err != nil || count != "1" {
+		t.Fatalf("fresh checkout should have one commit: count=%q err=%v", count, err)
 	}
 	if _, ok := gitRevParse(ctx, workspace, "origin/"+create.WorkBranch); ok {
 		t.Fatal("a new work branch must not be published by the checkout")
@@ -175,6 +179,9 @@ func TestPrepareRepositoryClonesFromRepositoryCache(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(workspace, ".git", "objects", "info", "alternates")); !os.IsNotExist(err) {
 		t.Fatalf("checkout depends on the host cache: %v", err)
 	}
+	if shallow, err := gitwork.IsShallowRepository(ctx, workspace); err != nil || !shallow {
+		t.Fatalf("workspace cloned from the bare cache should be shallow: shallow=%t err=%v", shallow, err)
+	}
 	if origin, _ := gitC(ctx, workspace, "remote", "get-url", "origin"); strings.TrimSpace(origin) != remote {
 		t.Fatalf("origin = %q, want %q", origin, remote)
 	}
@@ -183,5 +190,99 @@ func TestPrepareRepositoryClonesFromRepositoryCache(t *testing.T) {
 	}
 	if _, ok := gitRevParse(ctx, workspace, "origin/feature/existing"); ok {
 		t.Fatal("platform checkout fetched branches outside its requested ref")
+	}
+}
+
+func TestPrepareRepositoryFreshCloneUsesFetchedBaseline(t *testing.T) {
+	remote := newBranchRemote(t)
+	workspace := filepath.Join(t.TempDir(), "workspace")
+	fetches := 0
+	ctx := gitwork.WithWorkspaceExecutor(t.Context(), func(_ context.Context, dir string, command gitwork.WorkspaceCommand) (string, error) {
+		if command.Args[0] == "fetch" {
+			fetches++
+		}
+		return gitwork.RunWorkspaceCommand(t.Context(), dir, command)
+	})
+	repository := domain.RepositoryContext{RepositoryID: "repo", CloneURL: remote, BaseBranch: "master"}
+	if err := prepareRepository(ctx, workspace, repository); err != nil {
+		t.Fatal(err)
+	}
+	if fetches != 0 {
+		t.Fatalf("fresh checkout fetched the baseline again %d times", fetches)
+	}
+	base, _ := gitRevParse(ctx, workspace, "refs/remotes/origin/master")
+	head, _ := gitRevParse(ctx, workspace, "HEAD")
+	baseline, err := os.ReadFile(gitwork.BaselinePath(workspace))
+	if err != nil || base == "" || head != base || string(baseline) != base {
+		t.Fatalf("unexpected checkout baseline: ref=%q HEAD=%q frozen=%q error=%v", base, head, baseline, err)
+	}
+}
+
+func TestFreshNativeCheckoutSkipsOnlyTheInitialMountCheck(t *testing.T) {
+	remote := newBranchRemote(t)
+	bin := t.TempDir()
+	logPath := filepath.Join(bin, "inspect")
+	if err := os.WriteFile(filepath.Join(bin, "docker"), []byte("#!/bin/sh\necho \"$*\" >> \"$INSPECT_LOG\"\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	t.Setenv("INSPECT_LOG", logPath)
+
+	for _, tc := range []struct {
+		name                          string
+		native, existing, retry, skip bool
+	}{
+		{name: "new native", native: true, skip: true},
+		{name: "existing native", native: true, existing: true},
+		{name: "unknown driver"},
+		{name: "retry after failed clone", native: true, retry: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			dir := filepath.Join(root, "repo")
+			if tc.existing {
+				if err := os.Mkdir(dir, 0700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(filepath.Join(dir, "draft"), []byte("keep"), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			ctx := t.Context()
+			if tc.native {
+				ctx = context.WithValue(ctx, nativeCheckoutRootKey{}, root)
+			}
+			rc := domain.RepositoryContext{RepositoryID: "repo", WorkspaceDir: "repo", CloneURL: remote, BaseBranch: "master", ExplicitBaseBranch: true}
+			if tc.retry {
+				rc.BaseBranch = "missing"
+			}
+			if err := os.WriteFile(logPath, nil, 0600); err != nil {
+				t.Fatal(err)
+			}
+			err := prepareRepository(ctx, dir, rc)
+			if tc.retry || tc.existing {
+				if err == nil {
+					t.Fatal("unexpectedly cloned a missing branch or an occupied mount")
+				}
+			} else if err != nil {
+				t.Fatal(err)
+			}
+			if tc.existing {
+				if data, err := os.ReadFile(filepath.Join(dir, "draft")); err != nil || string(data) != "keep" {
+					t.Fatalf("mounted checkout changed: %q, %v", data, err)
+				}
+			}
+			got, err := os.ReadFile(logPath)
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := "inspect agentflow-repo\n"
+			if tc.skip {
+				want = ""
+			}
+			if string(got) != want {
+				t.Fatalf("Docker commands = %q, want %q", got, want)
+			}
+		})
 	}
 }

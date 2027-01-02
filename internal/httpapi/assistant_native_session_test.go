@@ -102,6 +102,16 @@ if [ -f ` + quote(filepath.Join(dir, "rejected-always")) + ` ] || { [ -n "$resum
   printf 'API Error: 400 the request parameters were rejected by the model provider\n' >&2
   exit 1
 fi
+if [ -n "$resumed" ] && [ -f ` + quote(filepath.Join(dir, "context-limit")) + ` ]; then
+  printf '%s\n' '{"type":"assistant","message":{"model":"<synthetic>","content":[{"type":"text","text":"Prompt is too long"}]},"error":"invalid_request"}'
+  printf '%s\n' '{"type":"result","subtype":"success","is_error":true,"result":"Prompt is too long"}'
+  exit 1
+fi
+if [ -n "$resumed" ] && [ -f ` + quote(filepath.Join(dir, "context-limit-untagged")) + ` ]; then
+  printf '%s\n' '{"type":"assistant","message":{"model":"<synthetic>","content":[{"type":"text","text":"Prompt is too long"}]}}'
+  printf '%s\n' '{"type":"result","subtype":"success","is_error":true,"result":"Prompt is too long"}'
+  exit 1
+fi
 if [ -n "$resumed" ] && [ -f ` + quote(filepath.Join(dir, "rejected-after-tool")) + ` ]; then
   rm ` + quote(filepath.Join(dir, "rejected-after-tool")) + `
   printf '%s\n' '{"type":"assistant","message":{"content":[{"type":"tool_use","id":"toolu_1","name":"Bash","input":{"command":"echo hi"}}]}}'
@@ -220,7 +230,7 @@ func TestSharedNativeSessionOffersMentionedRolesAsSubagents(t *testing.T) {
 	if err != nil || !strings.Contains(string(agent), "按 （运行时提供） 实现") {
 		t.Fatalf("role not offered as subagent: %s %v", agent, err)
 	}
-	if !strings.Contains(got[1].prompt(), "subagent_type=role-dev") {
+	if !strings.Contains(got[1].prompt(), "「开发工程师」→ role-dev") {
 		t.Fatal("dispatch hint missing for the mentioned role")
 	}
 	if strings.Contains(got[2].prompt(), "之前的主会话") {
@@ -330,6 +340,46 @@ func TestSharedNativeSessionRestartsAfterRejectedResume(t *testing.T) {
 			}
 			if prompt := got[2].prompt(); !strings.Contains(prompt, "恢复时需要的历史") || !strings.Contains(prompt, "本轮新问题") {
 				t.Fatal("fresh native session did not receive the full transcript")
+			}
+			_ = os.Remove(marker)
+			sendNativeTurn(t, h, a, session, "下一轮")
+			if next := calls()[3]; next.flag("--resume") != fresh {
+				t.Fatalf("next turn did not resume the fresh session: %q", next.args)
+			}
+		})
+	}
+}
+
+// Claude Code reports an overflowing journal as a synthesized assistant
+// message before its error result. That message is not model output, so the
+// turn must still compact history into a fresh session instead of failing on
+// every later turn.
+func TestSharedNativeSessionRecoversFromSynthesizedContextLimit(t *testing.T) {
+	for _, mode := range []string{"context-limit", "context-limit-untagged"} {
+		t.Run(mode, func(t *testing.T) {
+			h, a, b, _, session := sharedWorkbenchFixture(t)
+			dir, calls := nativeCLIRecorder(t)
+			session = sendNativeTurn(t, h, a, session, "恢复时需要的历史")
+			id := calls()[0].flag("--session-id")
+			marker := filepath.Join(dir, mode)
+			if err := os.WriteFile(marker, nil, 0600); err != nil {
+				t.Fatal(err)
+			}
+			session = sendNativeTurn(t, h, b, session, "本轮新问题")
+			got := calls()
+			if len(got) != 3 || got[1].flag("--resume") != id {
+				t.Fatalf("turn did not try the existing journal first: calls=%d", len(got))
+			}
+			fresh := got[2].flag("--session-id")
+			if fresh == "" || fresh == id || got[2].flag("--resume") != "" {
+				t.Fatalf("context limit did not restart in a new native session: %q", got[2].args)
+			}
+			if prompt := got[2].prompt(); !strings.Contains(prompt, "本轮新问题") || !strings.Contains(prompt, "原原生会话因上下文过长已自动压缩并重建") {
+				t.Fatal("fresh native session did not receive the compacted transcript")
+			}
+			reply := session.Messages[len(session.Messages)-1]
+			if strings.Contains(reply.Content, "Prompt is too long") {
+				t.Fatalf("synthesized error leaked into the reply: %s", reply.Content)
 			}
 			_ = os.Remove(marker)
 			sendNativeTurn(t, h, a, session, "下一轮")

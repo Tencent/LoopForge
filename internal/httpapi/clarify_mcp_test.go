@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"agentflow/internal/domain"
+	"agentflow/internal/locale"
 	"agentflow/internal/repo"
 )
 
@@ -213,7 +214,7 @@ func TestClarifyMCPInstructionsRequireTAPDComments(t *testing.T) {
 		Description: "方案见 https://wiki.example.com/pages/viewpage.action?pageId=999001",
 		ExternalRef: &domain.ExternalRef{Source: "tapd", ExternalID: "1010000000100000555", ExternalType: "story", ExternalURL: "https://tapd.example.com/tapd_fe/10000000/story/detail/1010000000100000555"},
 	}
-	prompt := h.clarifyMCPInstructions(issue, user, false)
+	prompt := h.clarifyMCPInstructions(locale.Chinese, issue, user, false)
 	for _, want := range []string{"submit_clarification", "tapd__proxy_execute_tool", "comments_get", "stories_get", "Wiki（id=mcp-wiki-project-platform", "其他已安装的 HTTP MCP"} {
 		if !strings.Contains(prompt, want) {
 			t.Fatalf("prompt missing %q:\n%s", want, prompt)
@@ -225,30 +226,30 @@ func TestClarifyMCPInstructionsRequireTAPDComments(t *testing.T) {
 	if strings.Contains(prompt, "mcpCalls") {
 		t.Fatalf("clarify instructions still mention mcpCalls:\n%s", prompt)
 	}
-	empty := h.clarifyMCPInstructions(domain.Issue{ProjectID: "platform", Source: "local", Title: "x"}, user, false)
+	empty := h.clarifyMCPInstructions(locale.Chinese, domain.Issue{ProjectID: "platform", Source: "local", Title: "x"}, user, false)
 	if strings.Contains(empty, "comments_get") {
 		t.Fatalf("local issue should not require TAPD comments:\n%s", empty)
 	}
 	draft := domain.Issue{ProjectID: "platform", Title: "新建", Description: "参考 https://tapd.example.com/tapd_fe/10000000/story/detail/1010000000100000555"}
 	hydrateClarifyIssueFromText(&draft)
-	draftPrompt := h.clarifyMCPInstructions(draft, user, false)
+	draftPrompt := h.clarifyMCPInstructions(locale.Chinese, draft, user, false)
 	for _, want := range []string{"stories_get", "comments_get", "1010000000100000555"} {
 		if !strings.Contains(draftPrompt, want) {
 			t.Fatalf("draft with TAPD URL missing %q:\n%s", want, draftPrompt)
 		}
 	}
-	plainDraft := h.clarifyMCPInstructions(domain.Issue{ProjectID: "platform", Title: "纯新建"}, user, false)
+	plainDraft := h.clarifyMCPInstructions(locale.Chinese, domain.Issue{ProjectID: "platform", Title: "纯新建"}, user, false)
 	if !strings.Contains(plainDraft, "尚未建单的需求草稿") || strings.Contains(plainDraft, "先静默读取原单和评论") {
 		t.Fatalf("plain draft should not force TAPD fetch:\n%s", plainDraft)
 	}
-	resumed := h.clarifyMCPInstructions(issue, user, true)
+	resumed := h.clarifyMCPInstructions(locale.Chinese, issue, user, true)
 	if strings.Contains(resumed, "先静默读取原单和评论") {
 		t.Fatalf("resumed clarify should not re-read TAPD:\n%s", resumed)
 	}
 	if !strings.Contains(resumed, "不要再重拉原单和评论") {
 		t.Fatalf("resumed clarify missing skip hint:\n%s", resumed)
 	}
-	native := h.clarifyMCPInstructionsFor(issue, user, false)
+	native := h.clarifyMCPInstructions(locale.Chinese, issue, user, false)
 	if strings.Contains(native, "mcpCalls") || strings.Contains(native, "不要输出 JSON") || strings.Contains(native, `{"tool_name"`) {
 		t.Fatalf("native MCP instructions still mention JSON protocol:\n%s", native)
 	}
@@ -272,7 +273,7 @@ func TestClarifyMCPInstructionsReadTAPDTask(t *testing.T) {
 		ExternalURL: "https://tapd.example.com/tapd_fe/10000000/task/detail/1010000000100001332",
 	}}
 	h := &streamHandlers{deps: &deps{repo: st}}
-	prompt := h.clarifyMCPInstructions(issue, user, false)
+	prompt := h.clarifyMCPInstructions(locale.Chinese, issue, user, false)
 	for _, want := range []string{"tool_name=tasks_get", "tool_args.entry_type=task", "tool_args.entry_id=1010000000100001332", "tool_args.workspace_id=10000000"} {
 		if !strings.Contains(prompt, want) {
 			t.Fatalf("task prompt missing %q: %s", want, prompt)
@@ -314,7 +315,7 @@ func TestClarifyMCPInstructionsRequireGongfengIssue(t *testing.T) {
 		ProjectID: "platform", Source: "gongfeng", Kind: "issue", RepositoryID: "repo-gf",
 		ExternalRef: &domain.ExternalRef{Source: "gongfeng", ExternalID: "88", ExternalIID: 12, ExternalType: "issue"},
 	}
-	prompt := h.clarifyMCPInstructions(issue, user, false)
+	prompt := h.clarifyMCPInstructions(locale.Chinese, issue, user, false)
 	for _, want := range []string{"get_issue_detail", "get_issue_notes", "dns/svc", "issue_iid=12", "issue_id=88"} {
 		if !strings.Contains(prompt, want) {
 			t.Fatalf("prompt missing %q:\n%s", want, prompt)

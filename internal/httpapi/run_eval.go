@@ -11,6 +11,8 @@ import (
 	"time"
 
 	"agentflow/internal/domain"
+	"agentflow/internal/locale"
+	"agentflow/internal/repo"
 	"agentflow/internal/runeval"
 
 	"github.com/gin-gonic/gin"
@@ -136,7 +138,7 @@ func (h *runsHandlers) startRunEval(c *gin.Context) {
 		c.JSON(http.StatusConflict, map[string]string{"error": "这次运行已有评测在进行"})
 		return
 	}
-	h.launchRunEval(rec, run, user)
+	h.launchRunEval(c.Request.Context(), rec, run, user)
 	c.JSON(http.StatusAccepted, rec)
 }
 
@@ -147,6 +149,10 @@ func (h *runsHandlers) getRunEval(c *gin.Context) {
 		return
 	}
 	if rec, ok := h.repo.LatestRunEval(id); ok {
+		c.JSON(http.StatusOK, rec)
+		return
+	}
+	if rec, ok := h.repo.RunEval(repo.SOPDetectionEvalID(id)); ok && rec.Status != domain.RunEvalRunning {
 		c.JSON(http.StatusOK, rec)
 		return
 	}
@@ -380,8 +386,7 @@ func (h *runsHandlers) ensureProjectWorkflow(run domain.Run, projectID, workflow
 	wf.ProjectID = projectID
 	wf.Generic = false
 	wf.Shared = false
-	wf.Status = "draft"
-	wf.Revision = 0
+	wf.Status, wf.Version, wf.Revision = "draft", 1, 0
 	wf.CreatedAt, wf.UpdatedAt = time.Time{}, time.Time{}
 	if err := h.repo.PutWorkflow(wf); err != nil {
 		return domain.WorkflowDefinition{}, err
@@ -438,9 +443,9 @@ func agentIDFromRun(run domain.Run, nodeID string) string {
 	return ""
 }
 
-func (h *runsHandlers) launchRunEval(rec domain.RunEvalRecord, run domain.Run, user domain.User) {
+func (h *runsHandlers) launchRunEval(parent context.Context, rec domain.RunEvalRecord, run domain.Run, user domain.User) {
 	hub := h.evalHub()
-	ctx, cancel := context.WithTimeout(context.Background(), runEvalTimeout)
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(parent), runEvalTimeout)
 	job := &runEvalJob{
 		runID:  rec.RunID,
 		evalID: rec.ID,
@@ -469,56 +474,65 @@ func (h *runsHandlers) runEvalJob(ctx context.Context, job *runEvalJob, rec doma
 	}()
 	hub := h.evalHub()
 	emit := func(event string, payload any) { job.publish(event, payload) }
-	emitRunEvalStage(emit, "queued", "评测已提交，正在等待执行")
+	lang := locale.FromContext(ctx)
+	fail := func(message string) {
+		if err := h.failRunEval(rec, message); err != nil {
+			log.Printf("run eval persist failure %s: %v", rec.ID, err)
+			message += lang.Text("（未能保存评测状态）", " (Could not save evaluation status.)")
+		}
+		job.publish("error", map[string]string{"evalId": rec.ID, "error": message})
+	}
+	emitRunEvalStage(emit, "queued", lang.Text("评测已提交，正在等待执行", "Evaluation submitted and waiting to run"))
 	select {
 	case hub.tokens <- struct{}{}:
 		defer func() { <-hub.tokens }()
 	case <-ctx.Done():
-		h.failRunEval(rec, "评测排队超时")
-		job.publish("error", map[string]string{"error": "评测排队超时"})
+	}
+	if ctx.Err() != nil {
+		fail("评测排队超时")
 		return
 	}
-	emitRunEvalStage(emit, "collecting", "正在整理本次 LOOP 轨迹")
+	emitRunEvalStage(emit, "collecting", lang.Text("正在整理本次 LOOP 轨迹", "Collecting the LOOP trace"))
+	// Keep the trace on the job's own record so both terminal writes retain it,
+	// including when the evaluator fails before returning a valid report.
+	rec.Facts = runeval.BuildFacts(run, runeval.BuildCatalog(run, h.repo.Agent))
+	if err := h.repo.UpdateRunningEval(rec); err != nil {
+		log.Printf("persist run evaluation facts %s: %v", rec.ID, err)
+		fail(lang.Text("未能保存评测所需的运行轨迹", "Could not save the run trace for evaluation."))
+		return
+	}
 	exec := currentRunEvalExec()
 	if exec == nil {
 		exec = h.executeRunEval
 	}
 	result, err := exec(ctx, rec, run, user, emit)
 	if err != nil {
-		h.failRunEval(rec, err.Error())
-		job.publish("error", map[string]string{"error": err.Error()})
+		fail(err.Error())
 		return
 	}
-	if saved, ok := h.repo.RunEval(rec.ID); ok {
-		rec = saved
-	}
-	rec.Status = domain.RunEvalSucceeded
-	rec.Score = result.Score
-	rec.Passed = result.Passed
-	rec.Result = result
-	rec.FinishedAt = time.Now().UTC()
-	if err := h.repo.PutRunEval(rec); err != nil {
-		h.failRunEval(rec, err.Error())
-		job.publish("error", map[string]string{"error": err.Error()})
+	completed := rec
+	completed.Status = domain.RunEvalSucceeded
+	completed.Score = result.Score
+	completed.Passed = result.Passed
+	completed.Result = result
+	completed.FinishedAt = time.Now().UTC()
+	if err := h.repo.UpdateRunningEval(completed); err != nil {
+		log.Printf("persist run evaluation result %s: %v", rec.ID, err)
+		fail(lang.Text("未能保存评测报告", "Could not save the evaluation report."))
 		return
 	}
-	job.publish("done", rec)
+	job.publish("done", completed)
 }
 
-func (h *runsHandlers) executeRunEval(ctx context.Context, rec domain.RunEvalRecord, run domain.Run, user domain.User, emit func(string, any)) (domain.RunEvalResult, error) {
-	catalog := runeval.BuildCatalog(run, func(id string) (domain.AgentDefinition, bool) {
-		return h.repo.Agent(id)
-	})
-	facts := runeval.BuildFacts(run, catalog)
-	rec.Facts = facts
-	_ = h.repo.PutRunEval(rec)
-	system, prompt := runeval.BuildPrompt(rec.Policy, facts)
-	emitRunEvalStage(emit, "evaluating", "正在用 "+rec.Model+" 分析并评分")
+func (h *runsHandlers) executeRunEval(ctx context.Context, rec domain.RunEvalRecord, _ domain.Run, user domain.User, emit func(string, any)) (domain.RunEvalResult, error) {
+	system, prompt := runeval.BuildPrompt(rec.Policy, rec.Facts, locale.FromContext(ctx))
+	lang := locale.FromContext(ctx)
+	emitRunEvalStage(emit, "evaluating", lang.Text("正在用 "+rec.Model+" 分析并评分", "Evaluating the run with "+rec.Model))
 	raw, _, err := runAssistantCLI(ctx, assistantCLIRequest{Prompt: prompt, Model: rec.Model, SystemPrompt: system, UserID: user.ID, ReviewOnly: true}, user, nil)
 	if err != nil {
 		return domain.RunEvalResult{}, err
 	}
-	emitRunEvalStage(emit, "validating", "正在校验评分并保存报告")
+	emitRunEvalStage(emit, "validating", lang.Text("正在校验评分并保存报告", "Validating the score and saving the report"))
 	result, err := runeval.ParseModelResult(raw, rec.Policy)
 	if err != nil {
 		return domain.RunEvalResult{}, err
@@ -530,13 +544,11 @@ func emitRunEvalStage(emit func(string, any), stage, text string) {
 	emit("thought", map[string]string{"kind": "thinking", "stage": stage, "text": text})
 }
 
-func (h *runsHandlers) failRunEval(rec domain.RunEvalRecord, message string) {
+func (h *runsHandlers) failRunEval(rec domain.RunEvalRecord, message string) error {
 	rec.Status = domain.RunEvalFailed
 	rec.Error = message
 	rec.FinishedAt = time.Now().UTC()
-	if err := h.repo.PutRunEval(rec); err != nil {
-		log.Printf("run eval persist failure %s: %v", rec.ID, err)
-	}
+	return h.repo.UpdateRunningEval(rec)
 }
 
 func (j *runEvalJob) publish(event string, payload any) {

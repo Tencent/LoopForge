@@ -161,3 +161,25 @@ test("the project switcher stays visible on laptop widths and hides only at phon
   assert.match(mediaBlock("max-width: 520px"), /\.conversation-project-anchor\s*\{\s*display:\s*none/);
   assert.match(mediaBlock("max-width: 850px"), /\.conversation-title\s*\{\s*display:\s*none/);
 });
+
+test("screen-reader-only notes stay visually hidden globally so they cannot squeeze the title", () => {
+  const srOnly = rule(".sr-only");
+  assert.match(srOnly, /position:\s*absolute/);
+  assert.match(srOnly, /width:\s*1px/);
+  assert.match(srOnly, /height:\s*1px/);
+  assert.match(srOnly, /overflow:\s*hidden/);
+  assert.match(srOnly, /clip-path:\s*inset\(50%\)/);
+  assert.match(srOnly, /white-space:\s*nowrap/);
+  assert.match(app, /className="conversation-visibility"[\s\S]*?<span className="sr-only">\{conversationVisibility\}<\/span>/);
+});
+
+test("the visibility badge stays single-line and yields when the title container gets cramped", () => {
+  const visibility = rule(".conversation-visibility");
+  assert.match(visibility, /flex:\s*none/);
+  assert.match(visibility, /white-space:\s*nowrap/);
+  assert.match(styles, /\.conversation-title\s*\{[^}]*container:\s*conversation-title\s*\/\s*inline-size/);
+  assert.match(
+    styles,
+    /@container\s+conversation-title\s*\(max-width:\s*320px\)\s*\{\s*\.conversation-visibility\s*\{\s*display:\s*none/,
+  );
+});

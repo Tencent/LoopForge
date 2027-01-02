@@ -86,9 +86,11 @@ func TestSessionIssueBindingContextAndPrivacy(t *testing.T) {
 		c, w := workbenchContext(tc.actor, "GET", "/", bytes.NewBuffer(nil))
 		c.Params = gin.Params{{Key: "id", Value: "primary"}}
 		h.issueConversations(c)
-		var rows []domain.AssistantSession
-		_ = json.Unmarshal(w.Body.Bytes(), &rows)
-		if w.Code != 200 || len(rows) != tc.want {
+		var rows []runSessionView
+		if err := json.Unmarshal(w.Body.Bytes(), &rows); err != nil {
+			t.Fatal(err)
+		}
+		if w.Code != 200 || len(rows) != tc.want || !rows[0].ProjectVisible || rows[0].Shared {
 			t.Fatal(w.Code, w.Body.String())
 		}
 	}
@@ -113,13 +115,13 @@ func TestSessionIssueCreationAndSharedRunAssociation(t *testing.T) {
 		c, w := workbenchContext(tc.actor, "GET", "/", bytes.NewBuffer(nil))
 		c.Params = gin.Params{{Key: "id", Value: "run-issue"}}
 		h.issueConversations(c)
-		var rows []domain.AssistantSession
+		var rows []runSessionView
 		_ = json.Unmarshal(w.Body.Bytes(), &rows)
 		if tc.want == 0 {
 			if w.Code != 403 {
 				t.Fatal(w.Code, w.Body.String())
 			}
-		} else if w.Code != 200 || len(rows) != tc.want || rows[0].ID != repo.RunAssistantSessionID(run.ID) {
+		} else if w.Code != 200 || len(rows) != tc.want || rows[0].ID != repo.RunAssistantSessionID(run.ID) || !rows[0].Shared || rows[0].ProjectVisible {
 			t.Fatal(w.Code, w.Body.String())
 		}
 	}

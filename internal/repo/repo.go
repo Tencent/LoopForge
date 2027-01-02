@@ -23,6 +23,7 @@ import (
 )
 
 var (
+	ErrRunIDConflict     = errors.New("run ID already exists")
 	ErrRunDecisionStale  = errors.New("run changed before the decision was committed")
 	ErrRunLeaseHeld      = errors.New("run lease is held by another instance")
 	ErrRunLeaseLost      = errors.New("run lease ownership or generation changed")
@@ -77,6 +78,14 @@ func (d *deps) locking(q *gorm.DB) *gorm.DB {
 	return q
 }
 
+// lockingSkipLocked is for periodic sweeps that can revisit busy rows next tick.
+func (d *deps) lockingSkipLocked(q *gorm.DB) *gorm.DB {
+	if d.isMySQL() {
+		return q.Clauses(clause.Locking{Strength: "UPDATE", Options: "SKIP LOCKED"})
+	}
+	return q
+}
+
 // CatalogRepo owns the reusable definitions: agents, rules, skills, MCP
 // servers, executors, sandboxes (with their Dockerfile or install), workflows,
 // repositories, sync config, schedule jobs and definition revisions.
@@ -122,6 +131,7 @@ type UsersRepo struct {
 // TokensRepo owns API tokens.
 type TokensRepo struct {
 	*deps
+	users *UsersRepo
 }
 
 // AssistantRepo owns Studio AI assistant conversations and scheduled prompts.
@@ -200,6 +210,7 @@ type Store struct {
 	*GitHTTPHostTrustRepo
 	*NotificationsRepo
 	*BotInteractionsRepo
+	*EvolutionRepo
 }
 
 // newStore wires the shared deps and every cross-domain pointer. Domains have
@@ -213,7 +224,7 @@ func newStore(db *gorm.DB) *Store {
 	s.GitHTTPHostTrustRepo = &GitHTTPHostTrustRepo{deps: d}
 	s.UsersRepo = &UsersRepo{deps: d, gitHTTPHosts: s.GitHTTPHostTrustRepo}
 	s.BotInteractionsRepo = &BotInteractionsRepo{deps: d}
-	s.TokensRepo = &TokensRepo{deps: d}
+	s.TokensRepo = &TokensRepo{deps: d, users: s.UsersRepo}
 	s.AssistantRepo = &AssistantRepo{deps: d, users: s.UsersRepo}
 	s.TasksRepo = &TasksRepo{deps: d}
 	s.NotificationsRepo = &NotificationsRepo{deps: d, users: s.UsersRepo, projects: s.ProjectsRepo, interactions: s.BotInteractionsRepo}
@@ -231,6 +242,7 @@ func newStore(db *gorm.DB) *Store {
 	s.RoomsRepo = &RoomsRepo{deps: d}
 	s.SpacesRepo = &SpacesRepo{deps: d}
 	s.KnowledgeRepo = &KnowledgeRepo{deps: d}
+	s.EvolutionRepo = &EvolutionRepo{deps: d, catalog: s.CatalogRepo}
 	s.PlatformSettingsRepo = &PlatformSettingsRepo{deps: d}
 	s.SSHHostTrustRepo = &SSHHostTrustRepo{deps: d}
 	s.HTTPSHostTrustRepo = &HTTPSHostTrustRepo{deps: d}

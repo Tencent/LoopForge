@@ -1,13 +1,63 @@
 package runner
 
 import (
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"agentflow/internal/domain"
+	"agentflow/internal/runtime"
 )
+
+func TestPrepareTaskInvocationReusesOnlyVerifiedInput(t *testing.T) {
+	var downloads atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		downloads.Add(1)
+		_, _ = w.Write([]byte("plan"))
+	}))
+	defer server.Close()
+	d := &Daemon{client: NewClient(server.URL)}
+	workspace := t.TempDir()
+	const rel = ".agentflow/inputs/plan/result.md"
+	input := domain.RunnerInputFile{Path: rel, ArtifactID: "plan", SHA256: runtime.WorkspaceContentSHA("plan")}
+	inv := &domain.RunnerInvocation{ArtifactTransfer: true, Inputs: []domain.RunnerInputFile{input}}
+	name := filepath.Join(workspace, rel)
+	prepare := func(id string, want int32) {
+		t.Helper()
+		task := domain.RunnerTask{ID: id, Invocation: inv}
+		if err := d.prepareTaskInvocation(t.Context(), workspace, task); err != nil {
+			t.Fatal(err)
+		}
+		if n := downloads.Load(); n != want {
+			t.Fatalf("%s: got %d transfers, want %d", id, n, want)
+		}
+		if !runtime.ArtifactInputMatches(workspace, rel, input.SHA256) {
+			t.Fatalf("%s: missing or incorrect handoff", id)
+		}
+	}
+	prepare("first", 1)
+	prepare("later", 1)
+	if err := os.Chmod(name, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	prepare("writable", 2)
+	if err := os.Remove(name); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(name, []byte("edit"), 0o444); err != nil {
+		t.Fatal(err)
+	}
+	prepare("same-size-edit", 3)
+	inv.StaleInputs = []string{rel}
+	prepare("retired", 4)
+	inv.StaleInputs = nil
+	inv.Inputs[0].SHA256 = ""
+	prepare("legacy", 5)
+}
 
 func TestPrepareInvocationWorkspaceWritesInputsAndClearsGateResult(t *testing.T) {
 	workspace := t.TempDir()
@@ -88,5 +138,51 @@ func TestCollectTaskOutputsReportsOnlyRegularFilesInsideWorkspace(t *testing.T) 
 	}
 	if collectTaskOutputs(workspace, &domain.RunnerInvocation{}) != nil {
 		t.Fatal("outputs reported without ReportOutputs")
+	}
+}
+
+func TestRunnerReplayOutputsReportOnlyFreshFiles(t *testing.T) {
+	t.Parallel()
+	workspace := t.TempDir()
+	for _, path := range []string{"old.md", "rewritten.md"} {
+		if err := os.WriteFile(filepath.Join(workspace, path), []byte("report"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Mkdir(filepath.Join(workspace, "old"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(workspace, "old", "missing.md"), []byte("old"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	inv := &domain.RunnerInvocation{
+		ReportOutputs: true, RecoverOutputs: true, OutputFiles: []string{"old.md", "rewritten.md", "missing.md"},
+		FreshOutputFiles: []string{"old.md", "rewritten.md", "missing.md"},
+	}
+	baseline, err := runtime.SnapshotArtifactOutputs(workspace, inv.FreshOutputFiles)
+	if err != nil {
+		t.Fatal(err)
+	}
+	replacement := filepath.Join(workspace, "new-report.md")
+	if err := os.WriteFile(replacement, []byte("report"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(replacement, filepath.Join(workspace, "rewritten.md")); err != nil {
+		t.Fatal(err)
+	}
+	out := collectTaskOutputs(workspace, inv, baseline)
+	if out.FileErrors["old.md"] == "" || out.Files["old.md"] != "" ||
+		out.Files["rewritten.md"] != "report" || len(out.FreshOutputFiles) != 1 ||
+		out.FreshOutputFiles[0] != "rewritten.md" || len(out.Recovered) != 0 || out.Files["missing.md"] != "" {
+		t.Fatalf("incorrect replay report: %+v", out)
+	}
+	nextBaseline, err := runtime.SnapshotArtifactOutputs(workspace, inv.FreshOutputFiles)
+	if err != nil {
+		t.Fatal(err)
+	}
+	inv.RetainedOutputSHA256 = map[string]string{"rewritten.md": runtime.WorkspaceContentSHA("report")}
+	out = collectTaskOutputs(workspace, inv, nextBaseline)
+	if out.Files["rewritten.md"] != "report" || out.FileErrors["rewritten.md"] != "" || len(out.FreshOutputFiles) != 0 {
+		t.Fatalf("same verified body was lost between invocations: %+v", out)
 	}
 }

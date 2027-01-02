@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"agentflow/internal/domain"
@@ -63,6 +64,26 @@ func TestConversationRelayKeepsPendingToolCallOpen(t *testing.T) {
 	}
 }
 
+func TestKimiApprovedSubagentStreamsBeforeBufferedToolResult(t *testing.T) {
+	request := json.RawMessage(`{"method":"agentflow/nativeApproval","params":{"name":"Agent","toolCallId":"kimi-call","input":{"subagent_type":"coder"}}}`)
+	if line := kimiApprovedSubagent(request, json.RawMessage(`{"result":{"pending":true}}`)); line != "" {
+		t.Fatalf("pending approval emitted a tool start: %s", line)
+	}
+	line := kimiApprovedSubagent(request, json.RawMessage(`{"result":{"allow":true}}`))
+	translate := NewAgentCLITranslator(AgentCLIKimi)
+	opened := strings.Join(translate(line), "\n")
+	if !strings.Contains(opened, `"name":"Agent"`) || !strings.Contains(opened, `"id":"kimi-call"`) {
+		t.Fatalf("approval did not open the native dispatch: %s", opened)
+	}
+	if duplicate := translate(line); len(duplicate) != 0 {
+		t.Fatalf("duplicate tool call emitted another start: %v", duplicate)
+	}
+	result := strings.Join(translate(`{"role":"tool","tool_call_id":"kimi-call","content":"agent_id: child\nstatus: completed\n\nDone"}`), "\n")
+	if !strings.Contains(result, `"tool_use_id":"kimi-call"`) || !strings.Contains(result, `"status":"completed"`) {
+		t.Fatalf("native result did not close the same dispatch: %s", result)
+	}
+}
+
 func TestConversationStdinRemapsQuotedCodexWorkspace(t *testing.T) {
 	source, root := `/api/state "chat"`, `/runner/state "chat"\one`
 	workspace := `/runner/workspaces "project"\two`
@@ -104,6 +125,43 @@ func conversationPoll(t *testing.T, p *ConversationProcessPool, ctx context.Cont
 		}
 	}
 }
+
+func TestCursorConversationLoadsSyncedRolePlugin(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
+	defer cancel()
+	root := t.TempDir()
+	pool := &ConversationProcessPool{}
+	manifest := ConversationCursorRolePlugin + "/.cursor-plugin/plugin.json"
+	if _, err := pool.Handle(ctx, root, "", nil, ConversationProcessRequest{
+		Operation: "sync",
+		Files:     []ConversationFile{{Path: manifest, Data: []byte(`{"name":"loopforge-roles"}`), Mode: 0o644}},
+	}, nil); err != nil {
+		t.Fatal(err)
+	}
+	binary := filepath.Join(t.TempDir(), "cursor-agent")
+	if err := os.WriteFile(binary, []byte("#!/bin/sh\nprintf '[%s]' \"$@\"\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []bool{true, false} {
+		if !want {
+			if _, err := pool.Handle(ctx, root, "", nil, ConversationProcessRequest{Operation: "resetAssets"}, nil); err != nil {
+				t.Fatal(err)
+			}
+		}
+		result, err := pool.Handle(ctx, root, "", nil, ConversationProcessRequest{
+			Operation: "start",
+			Command:   &ConversationCommand{Provider: AgentCLICursor, Argv: []string{binary, "-p", "Review."}},
+		}, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		out := conversationPoll(t, pool, ctx, root, result.ID)
+		if strings.Contains(out, "[--plugin-dir]["+filepath.Join(root, ConversationCursorRolePlugin)+"]") != want {
+			t.Fatalf("Cursor plugin arguments with role assets %t: %q", want, out)
+		}
+	}
+}
+
 func TestConversationProcessBidirectionalAndRootFence(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
@@ -124,6 +182,9 @@ func TestConversationProcessBidirectionalAndRootFence(t *testing.T) {
 		t.Fatal(err)
 	}
 	output := conversationPoll(t, p, ctx, root, r.ID)
+	if p.Active() {
+		t.Fatal("poll reported Done while the process still held its root")
+	}
 	if !strings.Contains(output, filepath.Join(root, "ws/a")) || !strings.Contains(output, "err") {
 		t.Fatalf("duplex output: %s", output)
 	}
@@ -131,7 +192,7 @@ func TestConversationProcessBidirectionalAndRootFence(t *testing.T) {
 		t.Fatalf("stdin EOF after process completion: %v", err)
 	}
 	if _, err = p.Handle(ctx, root, "", nil, ConversationProcessRequest{Operation: "prepare"}, nil); err != nil {
-		t.Fatal("root released before completion:", err)
+		t.Fatal("root still reserved after completion:", err)
 	}
 }
 
@@ -475,7 +536,19 @@ func TestConversationAssetsResetChmodAndRejectSymlink(t *testing.T) {
 }
 func TestConversationRewriteOnlyGeneratedInputs(t *testing.T) {
 	root := t.TempDir()
-	for _, rel := range []string{"current-mcp.json", "home/.agents/skills/test/SKILL.md", "home/history.json"} {
+	rewritten := []string{
+		"current-mcp.json",
+		"home/.cursor/mcp.json",
+		"cursor-system.md",
+		conversationPromptInputDir + "/turn-1.md",
+	}
+	untouched := []string{
+		"home/.agents/skills/test/SKILL.md",
+		"home/history.json",
+		"home/.npm/_npx/transient/cache.json",
+		"home/.cursor/chats/session-1/state.json",
+	}
+	for _, rel := range append(append([]string(nil), rewritten...), untouched...) {
 		path := filepath.Join(root, rel)
 		if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
 			t.Fatal(err)
@@ -484,18 +557,36 @@ func TestConversationRewriteOnlyGeneratedInputs(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if err := replaceConversationGateway(root, "http://old", "http://new"); err != nil {
+	// Unmanaged CLI caches (e.g. home/.npm, home/.cache, home/.cursor/chats)
+	// must never be walked during gateway replacement so concurrent CLI helpers
+	// or broken cache symlinks cannot abort workspace handoff.
+	brokenLink := filepath.Join(root, "home/.npm/_npx/missing-target")
+	if err := os.Symlink(filepath.Join(root, "does-not-exist"), brokenLink); err != nil {
 		t.Fatal(err)
 	}
-	for _, rel := range []string{"home/.agents/skills/test/SKILL.md", "home/history.json"} {
+	unreadableDir := filepath.Join(root, "home/.cache/locked-helper")
+	if err := os.MkdirAll(unreadableDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(unreadableDir, 0000); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(unreadableDir, 0700) })
+
+	if err := replaceConversationGateway(root, "http://old", "http://new"); err != nil {
+		t.Fatalf("replaceConversationGateway failed with unmanaged CLI cache entries: %v", err)
+	}
+	for _, rel := range untouched {
 		b, _ := os.ReadFile(filepath.Join(root, rel))
 		if string(b) != "http://old" {
-			t.Fatal("rewrote native or user asset")
+			t.Fatalf("rewrote native or user asset %s", rel)
 		}
 	}
-	b, _ := os.ReadFile(filepath.Join(root, "current-mcp.json"))
-	if string(b) != "http://new" {
-		t.Fatal("gateway not rebound")
+	for _, rel := range rewritten {
+		b, _ := os.ReadFile(filepath.Join(root, rel))
+		if string(b) != "http://new" {
+			t.Fatalf("gateway not rebound in %s: got %q", rel, string(b))
+		}
 	}
 }
 func TestConversationGuardPathsRemainPlatformOwned(t *testing.T) {
@@ -621,4 +712,170 @@ func TestConversationProcessPollReturnsCancellation(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestConversationTerminalFrames(t *testing.T) {
+	for _, tc := range []struct {
+		provider, frame string
+		want            bool
+	}{
+		{"codebuddy", `{"type":"error","parent_tool_use_id":null}`, true},
+		{"codebuddy", `{"type":"result","parent_tool_use_id":""}`, true},
+		{"codebuddy", `{"type":"result","parent_tool_use_id":"task"}`, false},
+		{"codebuddy", `{"type":"result","parent_tool_use_id":42}`, false},
+		{"claude-code", `{"type":"error"}`, false},
+		{"cursor", `{"type":"result","parent_tool_use_id":42}`, true},
+	} {
+		if got := conversationStdoutTerminal(tc.provider, tc.frame); got != tc.want {
+			t.Errorf("%s %q: terminal=%t", tc.provider, tc.frame, got)
+		}
+	}
+}
+
+func TestConversationCodeBuddyWaitsForParentAndDrainsTerminalErrors(t *testing.T) {
+	for _, tc := range []struct {
+		name, script, want string
+	}{
+		{"child result", `printf '%s\n' '{"type":"result","parent_tool_use_id":"worker","result":"child"}'
+sleep 3.5
+printf '%s\n' '{"type":"result","result":"parent"}'`, `"result":"parent"`},
+		{"child error", `printf '%s\n' '{"type":"error","parent_tool_use_id":"worker","error":"tool closed"}'
+sleep 3.5
+printf '%s\n' '{"type":"result","result":"parent"}'`, `"result":"parent"`},
+		{"terminal error", `printf '%s\n' '{"type":"error","error":"provider unavailable"}'
+exec sleep 60`, "provider unavailable"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(t.Context(), 9*time.Second)
+			defer cancel()
+			root := t.TempDir()
+			pool := &ConversationProcessPool{}
+			started, err := pool.Handle(ctx, root, "", nil, ConversationProcessRequest{
+				Operation: "start", Command: &ConversationCommand{Provider: "codebuddy", Argv: []string{"sh", "-c", tc.script}},
+			}, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got := conversationPoll(t, pool, ctx, root, started.ID)
+			if !strings.Contains(got, tc.want) {
+				t.Fatalf("missing %q in %q", tc.want, got)
+			}
+		})
+	}
+}
+
+func TestConversationCodeBuddySilentStart(t *testing.T) {
+	for _, tc := range []struct {
+		name, limit, script string
+		wantTimeout         bool
+	}{
+		{"silent", "500ms", "exec sleep 5", true},
+		{"partial stderr", "500ms", "printf . >&2; sleep 1", false},
+		{"no newline", "500ms", "printf .; sleep 1", false},
+		{"waiting for a tool", "500ms", `echo '{"type":"system","subtype":"init"}'; sleep 1`, false},
+		{"disabled", "0", "sleep 1", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("AGENTFLOW_CODEBUDDY_FIRST_OUTPUT_TIMEOUT", tc.limit)
+			ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
+			defer cancel()
+			root := t.TempDir()
+			pool := &ConversationProcessPool{}
+			cmd := &ConversationCommand{Provider: "codebuddy", Argv: []string{"sh", "-c", tc.script, "codebuddy", "--output-format", "stream-json"}}
+			started, err := pool.Handle(ctx, root, "", nil, ConversationProcessRequest{Operation: "start", Command: cmd}, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			req := ConversationProcessRequest{Operation: "poll", ID: started.ID}
+			for {
+				r, err := pool.Handle(ctx, root, "", nil, req, nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				req.After = r.Sequence
+				if r.Done {
+					if r.NotStarted || tc.wantTimeout && !strings.Contains(r.Error, "CodeBuddy") || !tc.wantTimeout && r.Error != "" {
+						t.Fatalf("not started=%t, error=%q", r.NotStarted, r.Error)
+					}
+					break
+				}
+			}
+		})
+	}
+}
+
+// The startup watchdog may fire while a CLI that has not read its prompt
+// still owns the input pipe. The relay must leave the final timeout available
+// to poll instead of failing the turn with a secondary broken pipe error.
+func TestConversationCodeBuddySilentStartWhileRelayingInput(t *testing.T) {
+	t.Setenv("AGENTFLOW_CODEBUDDY_FIRST_OUTPUT_TIMEOUT", "750ms")
+	ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
+	defer cancel()
+	pool, root := &ConversationProcessPool{}, t.TempDir()
+	cmd := &ConversationCommand{Provider: "codebuddy", Interactive: true,
+		Argv: []string{"sh", "-c", "exec sleep 6", "codebuddy", "--output-format", "stream-json"}}
+	started, err := pool.Handle(ctx, root, "", nil, ConversationProcessRequest{Operation: "start", Command: cmd}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, part := range []string{strings.Repeat("x", 512<<10), "tail"} {
+		if _, writeErr := pool.Handle(ctx, root, "", nil, ConversationProcessRequest{Operation: "write", ID: started.ID, Data: part}, nil); writeErr != nil {
+			t.Errorf("the input relay would mask the timeout: %v", writeErr)
+		}
+	}
+	req := ConversationProcessRequest{Operation: "poll", ID: started.ID}
+	for {
+		r, err := pool.Handle(ctx, root, "", nil, req, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.After = r.Sequence
+		if r.Done {
+			if r.NotStarted || !strings.Contains(r.Error, "CodeBuddy first output timeout") {
+				t.Fatalf("not started=%t error=%q", r.NotStarted, r.Error)
+			}
+			break
+		}
+	}
+}
+
+func TestFirstProcessOutputConcurrentFinish(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		cmd, sink := watchFirstProcessOutput(CommandSpec{}, func(domain.TelemetryEvent) {}, time.Second, func() {
+			t.Error("startup expired after output and finish")
+		})
+		sink(domain.TelemetryEvent{Name: "process.started"})
+		go cmd.observeOutput("process.stdout", []byte("."))
+		sink(domain.TelemetryEvent{Name: "process.finished"})
+		synctest.Wait()
+		time.Sleep(2 * time.Second)
+	})
+}
+
+func TestFirstProcessOutputDeadline(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		expirations := 0
+		cmd, sink := watchFirstProcessOutput(CommandSpec{}, func(domain.TelemetryEvent) {}, time.Second, func() {
+			expirations++
+		})
+		start := domain.TelemetryEvent{Name: "process.started"}
+		sink(start)
+		time.Sleep(time.Second - time.Nanosecond)
+		cmd.observeOutput("process.stderr", []byte("."))
+		time.Sleep(time.Second)
+		sink(start)
+		time.Sleep(time.Second - time.Nanosecond)
+		sink(domain.TelemetryEvent{Name: "process.finished"})
+		time.Sleep(time.Second)
+		synctest.Wait()
+		if expirations != 0 {
+			t.Fatalf("late timeout after output or finish: %d", expirations)
+		}
+		sink(start)
+		time.Sleep(2 * time.Second)
+		synctest.Wait()
+		if expirations != 1 {
+			t.Fatalf("silent retry timed out %d times", expirations)
+		}
+	})
 }

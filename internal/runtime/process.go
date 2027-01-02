@@ -53,12 +53,24 @@ func runCommand(cmd *exec.Cmd, sink EventSink, commands ...CommandSpec) (string,
 		}
 		defer bridge.close()
 	}
+	var codex *codexSOPClient
+	if command.codexSOP != nil {
+		var err error
+		codex, err = newCodexSOPClient(cmd, command.codexSOP)
+		if err != nil {
+			return "", fmt.Errorf("%w: %w", errProcessNotStarted, err)
+		}
+		defer codex.close()
+	}
 	var buf bytes.Buffer
 	var mu sync.Mutex
 	redact := projectCredentialRedactor(command.projectCredentialEnv)
 	stdout := &processWriter{output: &buf, mu: &mu, sink: sink, name: "process.stdout", level: "info", observe: command.observeOutput, redact: redact}
 	if bridge != nil {
 		stdout.filter = bridge.filter
+	}
+	if codex != nil {
+		stdout.translate = codex.translate
 	}
 	stderr := &processWriter{output: &buf, mu: &mu, sink: sink, name: "process.stderr", level: "error", observe: command.observeOutput, redact: redact}
 	cmd.Stdout, cmd.Stderr = stdout, stderr
@@ -68,6 +80,14 @@ func runCommand(cmd *exec.Cmd, sink EventSink, commands ...CommandSpec) (string,
 	// at 100ms a busy host (CI running Go and JS tests together) dropped the
 	// tail of a 50KB failure log, which is the part users need.
 	cmd.WaitDelay = processWaitDelay
+	// Give a gated CLI and its MCP children a chance to close their pipes.
+	// WaitDelay bounds an ignored TERM. The group cleanup after Wait still
+	// kills any children left behind.
+	if command.gracefulAgentStop && cmd.Cancel != nil && cmd.SysProcAttr != nil && cmd.SysProcAttr.Setpgid {
+		cmd.Cancel = func() error {
+			return syscall.Kill(-cmd.Process.Pid, syscall.SIGTERM)
+		}
+	}
 	// Start launches the stdout/stderr copy goroutines. Hold the writers' lock
 	// until process.started is delivered so the sink stays serialized and the
 	// event always precedes the first output line.
@@ -105,6 +125,13 @@ func runCommand(cmd *exec.Cmd, sink EventSink, commands ...CommandSpec) (string,
 	if bridge != nil && bridge.result() != nil {
 		err = bridge.result()
 	}
+	if codex != nil {
+		if codex.err != nil {
+			err = codex.err
+		} else if err == nil && !codex.done {
+			err = fmt.Errorf("Codex app-server exited before completing the turn")
+		}
+	}
 	if sink != nil {
 		phase, level := "finish", "info"
 		if err != nil {
@@ -127,15 +154,16 @@ func runCommand(cmd *exec.Cmd, sink EventSink, commands ...CommandSpec) (string,
 }
 
 type processWriter struct {
-	filter  func(string) bool
-	observe func(string, []byte)
-	redact  func(string) string
-	output  *bytes.Buffer
-	mu      *sync.Mutex
-	sink    EventSink
-	name    string
-	level   string
-	pending bytes.Buffer
+	translate func(string) string
+	filter    func(string) bool
+	observe   func(string, []byte)
+	redact    func(string) string
+	output    *bytes.Buffer
+	mu        *sync.Mutex
+	sink      EventSink
+	name      string
+	level     string
+	pending   bytes.Buffer
 }
 
 func (w *processWriter) Write(p []byte) (int, error) {
@@ -174,6 +202,18 @@ func (w *processWriter) emitLines(includePartial bool) {
 }
 
 func (w *processWriter) emit(line string) {
+	if w.translate != nil {
+		for _, event := range strings.Split(w.translate(line), "\n") {
+			if event != "" {
+				w.emitLine(event)
+			}
+		}
+		return
+	}
+	w.emitLine(line)
+}
+
+func (w *processWriter) emitLine(line string) {
 	if w.filter != nil && !w.filter(line) {
 		return
 	}

@@ -34,6 +34,31 @@
       "description": "Awaiting maintainer classification"
     },
     {
+      "name": "need more info",
+      "color": "d876e3",
+      "description": "More information or reproduction needed"
+    },
+    {
+      "name": "discussion",
+      "color": "fef2c0",
+      "description": "Under design or roadmap discussion"
+    },
+    {
+      "name": "pending",
+      "color": "d93f0b",
+      "description": "On hold or blocked by prerequisite work"
+    },
+    {
+      "name": "accepted",
+      "color": "0e8a16",
+      "description": "Confirmed and ready to be worked on"
+    },
+    {
+      "name": "in progress",
+      "color": "006b75",
+      "description": "Someone is actively working on this"
+    },
+    {
       "name": "area:platform",
       "color": "1d76db",
       "description": "Platform UI, API and workflow behavior"

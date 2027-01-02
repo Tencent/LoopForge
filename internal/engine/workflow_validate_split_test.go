@@ -15,6 +15,8 @@ func TestValidateNodeChecksOwnFields(t *testing.T) {
 		{ID: "d", Type: "script", Script: "echo ok"},
 		{ID: "e", Type: "command", Command: "echo ok", ScriptLanguage: "ruby"},
 		{ID: "f", Type: "agent", ExecutionScope: domain.ExecutionScopeRepositories, ArtifactOutputs: []domain.ArtifactContract{{Name: "r", Path: "out/r.md"}}},
+		{ID: "g", Type: "agent", JoinRule: "all_success"},
+		{ID: "h", Type: "agent", JoinRule: "none_failed_min_one_success"},
 	}
 	for _, n := range ok {
 		if err := validateNode("wf", n); err != nil {
@@ -33,6 +35,7 @@ func TestValidateNodeChecksOwnFields(t *testing.T) {
 		{domain.WorkflowNode{ID: "a", Type: "agent", OnFailure: "bad"}, `node a has invalid onFailure "bad"`},
 		{domain.WorkflowNode{ID: "a", Type: "agent", ExecutionScope: " bad "}, `node a has invalid executionScope "bad"`},
 		{domain.WorkflowNode{ID: "a", Type: "agent", RetryStrategy: "bad"}, `node a has invalid retryStrategy "bad"`},
+		{domain.WorkflowNode{ID: "a", Type: "agent", JoinRule: "bad"}, `node a has invalid joinRule "bad"`},
 		{domain.WorkflowNode{ID: "a", Type: "agent", ArtifactOutputs: []domain.ArtifactContract{{Name: "x", Path: "/abs"}}}, `node a has invalid artifact contract "x"`},
 		{domain.WorkflowNode{ID: "a", Type: "agent", ArtifactOutputs: []domain.ArtifactContract{{Name: "x", Path: "a"}, {Name: "x", Path: "b"}}}, "node a has duplicate artifact x"},
 	}
@@ -45,18 +48,27 @@ func TestValidateNodeChecksOwnFields(t *testing.T) {
 }
 
 func TestValidateDAGRejectsMissingNodesAndCycles(t *testing.T) {
-	ids := map[string]bool{"a": true, "b": true, "c": true}
-	if err := validateDAG(ids, nil); err != nil {
+	wf := domain.WorkflowDefinition{
+		SandboxProfileID: "test-native",
+		Nodes: []domain.WorkflowNode{
+			{ID: "a", Type: "approval"},
+			{ID: "b", Type: "approval"},
+			{ID: "c", Type: "approval"},
+		},
+	}
+	if err := validate(wf); err != nil {
 		t.Fatalf("edgeless graph rejected: %v", err)
 	}
-	if err := validateDAG(ids, []domain.WorkflowEdge{{Source: "a", Target: "b"}, {Source: "a", Target: "c"}, {Source: "b", Target: "c"}}); err != nil {
+	wf.Edges = []domain.WorkflowEdge{{Source: "a", Target: "b"}, {Source: "a", Target: "c"}, {Source: "b", Target: "c"}}
+	if err := validate(wf); err != nil {
 		t.Fatalf("diamond DAG rejected: %v", err)
 	}
-	if err := validateDAG(ids, []domain.WorkflowEdge{{Source: "a", Target: "missing"}}); err == nil || err.Error() != "edge references missing node" {
+	wf.Edges = []domain.WorkflowEdge{{Source: "a", Target: "missing"}}
+	if err := validate(wf); err == nil || err.Error() != "edge references missing node" {
 		t.Fatalf("missing target err = %v", err)
 	}
-	cycle := []domain.WorkflowEdge{{Source: "a", Target: "b"}, {Source: "b", Target: "c"}, {Source: "c", Target: "b"}}
-	if err := validateDAG(ids, cycle); err == nil || !strings.Contains(err.Error(), "workflow must be a DAG") {
+	wf.Edges = []domain.WorkflowEdge{{Source: "a", Target: "b"}, {Source: "b", Target: "c"}, {Source: "c", Target: "b"}}
+	if err := validate(wf); err == nil || !strings.Contains(err.Error(), "workflow must be a DAG") {
 		t.Fatalf("cycle err = %v", err)
 	}
 }

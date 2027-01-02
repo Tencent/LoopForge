@@ -4,12 +4,14 @@ import (
 	"agentflow/internal/domain"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync/atomic"
+	"syscall"
 	"unicode/utf8"
 )
 
@@ -73,6 +75,109 @@ func RestoreMissingWorkspaceArtifact(root, path, digest string, source func() (i
 		defer body.Close()
 		return copyArtifact(out, body, digest)
 	})
+}
+
+var ErrStaleArtifactOutput = errors.New("产物仍是上一次执行留下的文件，请为本次执行重新生成")
+
+// ArtifactOutputBaseline records the files that a rerun might inherit from
+// an earlier attempt. Change time also detects writes that preserve mtime.
+type ArtifactOutputBaseline map[string]os.FileInfo
+
+func SnapshotArtifactOutputs(workspace string, paths []string) (ArtifactOutputBaseline, error) {
+	if len(paths) == 0 {
+		return nil, nil
+	}
+	root, err := os.OpenRoot(workspace)
+	if err != nil {
+		return nil, err
+	}
+	defer root.Close()
+	baseline := make(ArtifactOutputBaseline, len(paths))
+	for _, rel := range paths {
+		if !domain.SafeWorkspaceRelPath(rel) {
+			return nil, fmt.Errorf("unsafe output path %q", rel)
+		}
+		info, err := root.Stat(rel)
+		if err != nil && !os.IsNotExist(err) {
+			return nil, err
+		}
+		baseline[rel] = info
+	}
+	return baseline, nil
+}
+
+func (b ArtifactOutputBaseline) Unchanged(rel string, info os.FileInfo) bool {
+	before := b[rel]
+	return before != nil && os.SameFile(before, info) && before.Size() == info.Size() &&
+		before.ModTime().Equal(info.ModTime()) && artifactChangeTime(before) == artifactChangeTime(info)
+}
+
+// RemoveArtifactInputs retires handoff files in the runtime-owned input directory.
+func RemoveArtifactInputs(workspace string, paths []string) error {
+	if len(paths) == 0 {
+		return nil
+	}
+	base, err := os.OpenRoot(workspace)
+	if err != nil {
+		return err
+	}
+	defer base.Close()
+	for _, rel := range paths {
+		if !domain.SafeWorkspaceRelPath(rel) || !strings.HasPrefix(rel, ".agentflow/inputs/") {
+			return fmt.Errorf("unsafe input path %q", rel)
+		}
+		info, err := base.Lstat(rel)
+		if os.IsNotExist(err) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		if !info.Mode().IsRegular() {
+			return fmt.Errorf("artifact input path is not a regular file: %s", rel)
+		}
+		segments := strings.Split(filepath.ToSlash(filepath.Dir(rel)), "/")
+		if _, err := EnsureControlDirectory(workspace, segments[1:]...); err != nil {
+			return err
+		}
+		if err := base.Remove(rel); err != nil && !os.IsNotExist(err) {
+			return fmt.Errorf("remove stale input %s: %w", rel, err)
+		}
+	}
+	return nil
+}
+
+// ArtifactInputMatches checks an existing handoff against the digest supplied
+// by this invocation. A later node can see the same upstream file, but the
+// workspace is mutable. Never trust just its path, size or timestamps.
+func ArtifactInputMatches(workspace, rel, digest string) bool {
+	if len(digest) != sha256.Size*2 || !domain.SafeWorkspaceRelPath(rel) || !strings.HasPrefix(rel, ".agentflow/inputs/") {
+		return false
+	}
+	root, local, err := openWorkspacePath(workspace, filepath.Join(workspace, filepath.FromSlash(rel)))
+	if err != nil {
+		return false
+	}
+	defer root.Close()
+	before, err := root.Lstat(local)
+	if err != nil || before.Mode() != 0o444 || before.Size() > domain.MaxSOPArtifactBytes {
+		return false
+	}
+	stat, ok := before.Sys().(*syscall.Stat_t)
+	if !ok || stat.Nlink != 1 || int(stat.Uid) != os.Geteuid() {
+		return false
+	}
+	file, err := root.OpenFile(local, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return false
+	}
+	defer file.Close()
+	info, err := file.Stat()
+	if err != nil || !os.SameFile(before, info) || copyArtifact(io.Discard, file, digest) != nil {
+		return false
+	}
+	after, err := root.Lstat(local)
+	return err == nil && os.SameFile(before, after) && artifactChangeTime(before) == artifactChangeTime(after)
 }
 
 // WriteArtifactInput atomically materializes a read-only handoff file under

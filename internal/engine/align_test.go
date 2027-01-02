@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"agentflow/internal/domain"
+	"agentflow/internal/locale"
 	"agentflow/internal/repo"
 	"agentflow/internal/runtime"
 )
@@ -106,7 +107,7 @@ func TestParseConflictMarkersLongSideClipped(t *testing.T) {
 func TestAlignConflictErrorRenderBlocks(t *testing.T) {
 	t.Parallel()
 	e := &AlignConflictError{Integrate: "agentflow/integration", Default: "master", Blocks: []domain.ConflictBlock{{File: "a.txt", Ours: "ours content", Theirs: "theirs content"}}}
-	md := e.RenderBlocks()
+	md := e.RenderBlocks(locale.Chinese)
 	for _, want := range []string{"### 冲突文件 a.txt", "ours（集成分支 agentflow/integration）", "theirs（默认分支 master）", "ours content", "theirs content"} {
 		if !strings.Contains(md, want) {
 			t.Fatalf("rendered blocks missing %q in:\n%s", want, md)

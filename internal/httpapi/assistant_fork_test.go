@@ -18,6 +18,7 @@ func TestSharedConversationForkPreservesOriginalAndVisibility(t *testing.T) {
 	s, _ = h.repo.AssistantSession(a.ID, s.ID)
 	body, _ := json.Marshal(gin.H{"messageIndex": 2, "content": "修改后\n继续", "updatedAt": s.UpdatedAt})
 	c, w := workbenchContext(b, "POST", "/", bytes.NewBuffer(body))
+	c.Request.Header.Set("X-LoopForge-Language", "en")
 	c.Params = gin.Params{{Key: "id", Value: s.ID}}
 	h.forkSession(c)
 	if w.Code != 201 {
@@ -29,6 +30,9 @@ func TestSharedConversationForkPreservesOriginalAndVisibility(t *testing.T) {
 	}
 	if !branch.Shared || branch.ParentSessionID != s.ID || branch.UserID != b.ID || len(branch.Messages) != 3 || branch.Messages[2].AuthorID != b.ID || branch.Messages[2].Content != "修改后\n继续" || branch.Effort != "high" || branch.Executor != assistantEngineCodex {
 		t.Fatal("invalid branch", branch)
+	}
+	if branch.Title != "Branch · 修改后\n继续" {
+		t.Fatalf("localized branch title did not preserve the user's text: %q", branch.Title)
 	}
 	var draft map[string]any
 	json.Unmarshal([]byte(branch.Messages[1].Content), &draft)

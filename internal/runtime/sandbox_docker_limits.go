@@ -1,9 +1,14 @@
 package runtime
 
 import (
+	"context"
+	"encoding/json"
 	"fmt"
+	"log"
 	"math"
 	"os"
+	"os/exec"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -21,22 +26,35 @@ type dockerSandboxLimits struct {
 	cpuMillicores int64
 	memoryBytes   int64
 	pids          int64
+	storageBytes  int64
 }
 
 type dockerHostLimits struct {
-	NanoCPUs  int64 `json:"NanoCpus"`
-	Memory    int64
-	PidsLimit int64
+	NanoCPUs   int64 `json:"NanoCpus"`
+	Memory     int64
+	PidsLimit  int64
+	StorageOpt map[string]string
 }
 
-func (l dockerSandboxLimits) labelValue() string {
+func (l dockerSandboxLimits) storageSize() string {
+	return strconv.FormatInt(l.storageBytes, 10)
+}
+
+func (l dockerSandboxLimits) labelValue(skipStorage bool) string {
 	if l == (dockerSandboxLimits{}) {
 		return ""
 	}
-	return fmt.Sprintf("%d/%d/%d", l.cpuMillicores, l.memoryBytes, l.pids)
+	label := fmt.Sprintf("%d/%d/%d", l.cpuMillicores, l.memoryBytes, l.pids)
+	if l.storageBytes != 0 {
+		label += "/" + l.storageSize()
+		if skipStorage {
+			label += "/unsupported"
+		}
+	}
+	return label
 }
 
-func (l dockerSandboxLimits) createArgs() []string {
+func (l dockerSandboxLimits) createArgs(skipStorage bool) []string {
 	var args []string
 	if l.cpuMillicores != 0 {
 		args = append(args, "--cpus", fmt.Sprintf("%d.%03d", l.cpuMillicores/1000, l.cpuMillicores%1000))
@@ -47,15 +65,72 @@ func (l dockerSandboxLimits) createArgs() []string {
 	if l.pids != 0 {
 		args = append(args, "--pids-limit", strconv.FormatInt(l.pids, 10))
 	}
+	if l.storageBytes != 0 && !skipStorage {
+		args = append(args, "--storage-opt", "size="+l.storageSize())
+	}
 	// Override any label inherited from the image, including for an empty policy.
-	return append(args, "--label", dockerSandboxLimitsLabel+"="+l.labelValue())
+	return append(args, "--label", dockerSandboxLimitsLabel+"="+l.labelValue(skipStorage))
 }
 
 func (l dockerSandboxLimits) matches(metadata *dockerWorkspaceInspection) bool {
-	return metadata != nil && metadata.limitsLabel == l.labelValue() &&
+	if metadata == nil {
+		return false
+	}
+	storageSize := metadata.limits.StorageOpt["size"]
+	// The label records a deliberate fallback so the sandbox can be reused.
+	return metadata.limitsLabel == l.labelValue(storageSize == "") &&
 		(l.cpuMillicores == 0 || metadata.limits.NanoCPUs == l.cpuMillicores*1_000_000) &&
 		(l.memoryBytes == 0 || metadata.limits.Memory == l.memoryBytes) &&
-		(l.pids == 0 || metadata.limits.PidsLimit == l.pids)
+		(l.pids == 0 || metadata.limits.PidsLimit == l.pids) &&
+		(l.storageBytes == 0 || storageSize == "" || storageSize == l.storageSize())
+}
+
+func (l dockerSandboxLimits) skipStorageQuota(ctx context.Context) (bool, error) {
+	if l.storageBytes == 0 {
+		return false, nil
+	}
+	var stderr strings.Builder
+	cmd := exec.CommandContext(ctx, "docker", "info", "--format", "{{json .DriverStatus}}")
+	cmd.Stderr = &stderr
+	out, err := cmd.Output()
+	if err != nil {
+		return false, fmt.Errorf("inspect Docker storage driver: %w: %s", err, strings.TrimSpace(stderr.String()))
+	}
+	var status [][2]string
+	if err := json.Unmarshal(out, &status); err != nil {
+		return false, fmt.Errorf("decode Docker storage driver status: %w", err)
+	}
+	// Docker's containerd image store accepts the option in HostConfig but
+	// does not use it when preparing a writable snapshot.
+	return slices.Contains(status, [2]string{"driver-type", "io.containerd.snapshotter.v1"}), nil
+}
+
+func (l dockerSandboxLimits) createContainer(ctx context.Context, name string, args []string, skipStorage bool) error {
+	create := func(skip bool) ([]byte, error) {
+		createArgs := append([]string{"create", "--name", name}, l.createArgs(skip)...)
+		return exec.CommandContext(ctx, "docker", append(createArgs, args...)...).CombinedOutput()
+	}
+	if skipStorage {
+		log.Printf("Docker sandbox %s: storage quota skipped because the containerd image store ignores storage options", name)
+	}
+	out, err := create(skipStorage)
+	if err != nil && l.storageBytes != 0 && !skipStorage && dockerStorageQuotaUnsupported(string(out)) {
+		log.Printf("Docker sandbox %s: storage quota skipped: %s", name, strings.TrimSpace(string(out)))
+		out, err = create(true)
+	}
+	if err != nil {
+		return fmt.Errorf("docker create: %w: %s", err, strings.TrimSpace(string(out)))
+	}
+	return nil
+}
+
+func dockerStorageQuotaUnsupported(output string) bool {
+	msg := strings.ToLower(output)
+	return strings.Contains(msg, "--storage-opt is supported only for overlay") ||
+		strings.Contains(msg, "--storage-opt is not supported") ||
+		strings.Contains(msg, "filesystem does not support or has not enabled quotas") ||
+		strings.Contains(msg, "filesystem does not support, or has not enabled quotas") ||
+		(strings.Contains(msg, "failed to enable btrfs quota") && strings.Contains(msg, "operation not supported"))
 }
 
 func readDockerSandboxLimits(profile domain.SandboxProfile) (dockerSandboxLimits, error) {
@@ -74,10 +149,15 @@ func readDockerSandboxLimits(profile domain.SandboxProfile) (dockerSandboxLimits
 	if err != nil {
 		return dockerSandboxLimits{}, err
 	}
+	storage, err := readDockerSandboxLimit("STORAGE_MIB", 1, domain.DockerSandboxMaxStorageMiB)
+	if err != nil {
+		return dockerSandboxLimits{}, err
+	}
 	return dockerSandboxLimits{
 		cpuMillicores: lowerDockerLimit(cpu, profile.CPUMillicores),
 		memoryBytes:   lowerDockerLimit(memory, profile.MemoryMiB) << 20,
 		pids:          pids,
+		storageBytes:  lowerDockerLimit(storage, profile.StorageMiB) << 20,
 	}, nil
 }
 

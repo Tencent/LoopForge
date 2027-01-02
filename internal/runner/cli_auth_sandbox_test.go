@@ -30,7 +30,20 @@ case "${0##*/}" in
   codex)
     test -z "${CODEX_API_KEY:-}${OPENAI_API_KEY:-}"
     grep -q '"fixture":"codex-login"' "$CODEX_HOME/auth.json"
-    printf '%s\n' '{"type":"item.completed","item":{"type":"agent_message","text":"fixture-authenticated"}}'
+    if [ "${1:-}" = app-server ]; then
+      IFS= read -r request
+      case "$request" in *'"method":"initialize"'*) ;; *) exit 1 ;; esac
+      printf '%s\n' '{"id":1,"result":{}}'
+      IFS= read -r initialized
+      IFS= read -r request
+      case "$request" in *'"method":"thread/start"'*) ;; *) exit 1 ;; esac
+      printf '%s\n' '{"id":2,"result":{"thread":{"id":"fixture-thread"},"approvalsReviewer":"user","approvalPolicy":{"granular":{}}}}'
+      IFS= read -r request
+      case "$request" in *'"method":"turn/start"'*) ;; *) exit 1 ;; esac
+      printf '%s\n' '{"method":"item/completed","params":{"threadId":"fixture-thread","item":{"type":"agentMessage","text":"fixture-authenticated"}}}'
+    else
+      printf '%s\n' '{"type":"item.completed","item":{"type":"agent_message","text":"fixture-authenticated"}}'
+    fi
     ;;
   claude)
     test -z "${ANTHROPIC_API_KEY:-}"
@@ -53,6 +66,9 @@ if [ -d .agentflow/config ]; then
   test -n "$gate"
   mkdir -p "$(dirname "$gate")"
   printf '%s\n' '{"decision":"pass","reason":"fixture-authenticated"}' > "$gate"
+fi
+if [ "${0##*/}" = codex ] && [ "${1:-}" = app-server ]; then
+  printf '%s\n' '{"method":"turn/completed","params":{"threadId":"fixture-thread","turn":{"status":"completed"}}}'
 fi
 `
 

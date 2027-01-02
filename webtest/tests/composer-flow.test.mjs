@@ -32,7 +32,7 @@ test('new requirements preview Markdown and retain pasted images until saved', a
     new File(['screenshot'], 'checkout.png', { type: 'image/png' }),
   ]), true);
   assert.equal(app.document.querySelectorAll('#reqImages img').length, 2);
-  $('#reqImages button').click();
+  $('#reqImages [data-remove-att]').click();
   assert.deepEqual(released, ['blob:discard.png']);
   $('#reqPreviewToggle').click();
   assert.equal($('#chatInput').hidden, true);
@@ -51,11 +51,11 @@ test('new requirements preview Markdown and retain pasted images until saved', a
   assert.match($('#toastContainer').textContent, /Try again/);
 
   app.router.post('/api/issues', (call) => {
-    assert.equal(call.options.headers, undefined, 'the browser supplies the multipart boundary');
+    assert.equal(call.options.headers?.['Content-Type'], undefined, 'the browser supplies the multipart boundary');
     const issue = JSON.parse(call.body.get('issue'));
     assert.equal(issue.title, 'Checkout');
     assert.equal(issue.description, markdown);
-    assert.deepEqual(call.body.getAll('images').map((file) => file.name), ['checkout.png']);
+    assert.deepEqual(call.body.getAll('attachments').map((file) => file.name), ['checkout.png']);
     const saved = { ...issue, id: 'issue-with-images' };
     app.router.get('/api/issues/issue-with-images', {
       issue: saved, comments: [], images: [{ id: 'image-1', name: 'checkout.png' }],
@@ -79,7 +79,7 @@ test('the composer gates on the description and creates an undispatched issue wi
   assert.equal($('#reqSteps'), null, 'there is no step bar any more');
   assert.equal($('#reqCreate').disabled, true);
   assert.equal($('#reqCreateChat').disabled, true);
-  assert.equal($('#reqCreate').title, '先写一句需求');
+  assert.equal($('#reqCreate').title, '请填写标题或描述');
   assert.match($('#reqRepoChipLabel').textContent, /仓库 atlas-web/);
   assert.ok(!$('#reqRepository').textContent.includes('已全部选择'));
   assert.equal($('#reqTargetTAPDHint').textContent, '未配置');
@@ -146,11 +146,11 @@ test('创建并去对话澄清 creates the issue and opens a new chat with the r
   const frame = $('#chatNextFrame');
   const posted = [];
   frame.contentWindow.postMessage = (message) => posted.push(JSON.parse(JSON.stringify(message)));
-  assert.deepEqual(JSON.parse(JSON.stringify(app.evaluate(`pendingChatIssueMention`))), { issueId: 'issue-chat', projectId: 'project-1' });
+  assert.deepEqual(JSON.parse(JSON.stringify(app.evaluate(`pendingChatIssueMention`))), { issueId: 'issue-chat', projectId: 'project-1', intent: 'clarify' });
   app.window.dispatchEvent(new app.window.MessageEvent('message', {
     data: { type: 'agentflow-chat-ready' }, origin: app.window.location.origin, source: frame.contentWindow,
   }));
-  assert.deepEqual(posted[0], { type: 'agentflow-chat-mention-issue', issueId: 'issue-chat', projectId: 'project-1' });
+  assert.deepEqual(posted[0], { type: 'agentflow-chat-mention-issue', issueId: 'issue-chat', projectId: 'project-1', intent: 'clarify' });
   assert.equal(posted[1]?.type, 'agentflow-project-context', 'the project context follows the mention');
   assert.equal(app.evaluate(`pendingChatIssueMention`), null);
 
@@ -167,7 +167,15 @@ test('创建并去对话澄清 creates the issue and opens a new chat with the r
   const cold = new URL(frame.src, 'http://localhost');
   assert.equal(cold.pathname, '/chatbot/');
   assert.equal(cold.searchParams.get('mentionIssue'), 'issue-cold');
+  assert.equal(cold.searchParams.get('mentionIntent'), null);
   assert.equal(cold.searchParams.get('projectId'), 'project-1');
+  assert.equal(app.evaluate(`pendingChatIssueMention`), null);
+
+  // A cold chat opened for clarification carries mentionIntent=clarify in its URL.
+  app.evaluate(`switchView('issues');$('#chatNextFrame').dataset.src='';openIssueInChat({id:'issue-cold-clarify',projectId:'project-1'},{intent:'clarify'})`);
+  const coldClarify = new URL(frame.src, 'http://localhost');
+  assert.equal(coldClarify.searchParams.get('mentionIssue'), 'issue-cold-clarify');
+  assert.equal(coldClarify.searchParams.get('mentionIntent'), 'clarify');
   assert.equal(app.evaluate(`pendingChatIssueMention`), null);
 });
 
@@ -185,6 +193,7 @@ test('Ctrl+Enter hands the requirement to the chat and TAPD sync failures are re
 
   app.evaluate(`
     Object.assign(currentProject(),{tapdWorkspaceId:'ws',tapdIterationId:'it'});
+    state.data.mcpServers=[{id:'project-tapd',scope:'project',projectId:currentProject().id,marketId:'70',url:'https://tapd.example/mcp',headers:{Authorization:'Bearer test'}}];
     state.data.syncConfig={...(state.data.syncConfig||{}),tapdMcpUrl:'https://tapd.example/mcp'};
     openRequirementWizard();
   `);

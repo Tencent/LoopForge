@@ -112,6 +112,9 @@ test('LOOP switcher lists, filters, switches and opens the template wizard', asy
   assert.match(doc.getElementById('flowSwitchList').textContent, /没有匹配的 LOOP/);
   q.value = '';
   q.dispatchEvent(new app.window.Event('input', { bubbles: true }));
+  q.dispatchEvent(new app.window.KeyboardEvent('keydown', { key: 'Enter', isComposing: true, bubbles: true, cancelable: true }));
+  q.dispatchEvent(new app.window.KeyboardEvent('keydown', { key: 'Enter', keyCode: 229, bubbles: true, cancelable: true }));
+  assert.equal(app.evaluate(`flowPalette.isSwitcherOpen()`), true, 'IME Enter must not pick the first LOOP');
   q.dispatchEvent(new app.window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
   assert.equal(app.evaluate(`flowPalette.isSwitcherOpen()`), false);
 

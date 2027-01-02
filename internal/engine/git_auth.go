@@ -6,7 +6,9 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
+	"time"
 
 	"agentflow/internal/domain"
 	"agentflow/internal/gitwork"
@@ -92,22 +94,74 @@ func resolveGitIdentity(s *repo.Store, userID int64) gitIdentity {
 	return gitIdentity{name: login, email: login + "@users.noreply.loopforge.invalid"}
 }
 
-func applyWorkspaceGitIdentity(ctx context.Context, workspace string) error {
-	identity := gitIdentityFrom(ctx)
-	if identity.name == "" || identity.email == "" {
-		return nil
+func (e *Engine) resolveGitIdentityForRun(run domain.Run, creds map[string]domain.GitHTTPExecutionCredential) gitIdentity {
+	var store *repo.Store
+	if e != nil {
+		store = e.repo
 	}
-	for _, item := range []struct {
-		key, value string
-	}{
-		{key: "user.name", value: identity.name},
-		{key: "user.email", value: identity.email},
-	} {
-		if _, err := gitC(ctx, workspace, "config", "--local", item.key, item.value); err != nil {
-			return fmt.Errorf("configure git %s: %w", item.key, err)
+	fallback := resolveGitIdentity(store, run.ExecutionContext.ResponsibleUserID)
+	if fallback == (gitIdentity{}) || len(creds) == 0 || e == nil || e.ResolveGitCommitIdentity == nil {
+		return fallback
+	}
+	for _, host := range runGitCredentialHostOrder(run, creds) {
+		cred, ok := creds[host]
+		if !ok || cred.Token == "" || (cred.APIBase() == "" && !cred.Managed) {
+			continue
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		name, email := e.ResolveGitCommitIdentity(ctx, run.ExecutionContext.ResponsibleUserID, domain.GitHTTPCredentialSecret{
+			GitHTTPCredential: cred.GitHTTPCredential, Token: cred.Token, ExpiresAt: cred.ExpiresAt,
+		})
+		cancel()
+		if email = strings.TrimSpace(email); email != "" {
+			name = strings.TrimSpace(name)
+			if name == "" {
+				name = fallback.name
+			}
+			return gitIdentity{name: name, email: email}
 		}
 	}
-	return nil
+	return fallback
+}
+
+func runGitCredentialHostOrder(run domain.Run, creds map[string]domain.GitHTTPExecutionCredential) []string {
+	var out []string
+	seen := make(map[string]bool, len(creds)+2)
+	add := func(host string) {
+		host = strings.TrimSpace(host)
+		if host == "" || seen[host] {
+			return
+		}
+		if _, ok := creds[host]; !ok {
+			return
+		}
+		seen[host] = true
+		out = append(out, host)
+	}
+	for _, rc := range run.RepositoryContexts() {
+		if ep, ok := gitwork.GitHTTPRemoteEndpoint(rc.CloneURL); ok {
+			add(ep.Scope())
+		} else if sshRef, err := gitwork.ParseSSHRemote(rc.CloneURL); err == nil {
+			add(sshRef.Host)
+		}
+	}
+	add("github.com")
+	rest := make([]string, 0, len(creds))
+	for host := range creds {
+		if !seen[host] {
+			rest = append(rest, host)
+		}
+	}
+	slices.Sort(rest)
+	for _, host := range rest {
+		add(host)
+	}
+	return out
+}
+
+func applyWorkspaceGitIdentity(ctx context.Context, workspace string) error {
+	identity := gitIdentityFrom(ctx)
+	return gitwork.EnsureLocalIdentity(ctx, workspace, identity.name, identity.email)
 }
 
 func resolveGitHubToken(s *repo.Store, userID int64) string {
@@ -119,10 +173,7 @@ func resolveGitHubToken(s *repo.Store, userID int64) string {
 	return ""
 }
 
-var (
-	gitCommandFailure = regexp.MustCompile(`(?i)repository checkout|git (clone|fetch|pull|push|ls-remote)`)
-	gitAuthFailure    = regexp.MustCompile(`(?i)could not read Username|Authentication failed|HTTP Basic: Access denied|requested URL returned error: 40[13]|Invalid username or password`)
-)
+var gitCommandFailure = regexp.MustCompile(`(?i)repository checkout|git (clone|fetch|pull|push|ls-remote)`)
 
 const gitTokenFixHint = "请责任人到「个人配置 → Git 访问令牌」为仓库的协议、主机和端口配置令牌，并填写该平台要求的用户名、确认仓库权限，然后重试本节点"
 
@@ -134,7 +185,7 @@ func explainGitAuthFailure(err error, tokenConfigured bool) error {
 		return nil
 	}
 	msg := err.Error()
-	if strings.Contains(msg, "Git Token") || !gitCommandFailure.MatchString(msg) || !gitAuthFailure.MatchString(msg) {
+	if strings.Contains(msg, "Git Token") || !gitCommandFailure.MatchString(msg) || !gitwork.IsHTTPAuthFailure(err) {
 		return err
 	}
 	if !tokenConfigured {

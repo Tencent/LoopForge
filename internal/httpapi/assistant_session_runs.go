@@ -16,6 +16,8 @@ import (
 // looked ownerless.
 type runSessionView struct {
 	assistantConversation
+	// Shared marks a run discussion. Ordinary project chats use a separate visibility rule.
+	ProjectVisible bool   `json:"projectVisible,omitempty"`
 	DisplayTitle   string `json:"displayTitle,omitempty"`
 	RunStatus      string `json:"runStatus,omitempty"`
 	RunStatusLabel string `json:"runStatusLabel,omitempty"`
@@ -24,6 +26,20 @@ type runSessionView struct {
 	// MessageCount is omitted when it could not be read, so a failed count
 	// never makes a discussed run look untouched and hide it.
 	MessageCount *int `json:"messageCount,omitempty"`
+	// MessagesPartial is set when this response holds only the tail of a long
+	// transcript. The full conversation is loaded separately.
+	MessagesPartial bool `json:"messagesPartial,omitempty"`
+	// MessagesOffset is the stored index of the first message in that tail.
+	MessagesOffset int `json:"messagesOffset,omitempty"`
+	// IssueUnavailable is computed for an opened conversation only.
+	IssueUnavailable bool `json:"issueUnavailable,omitempty"`
+}
+
+func newRunSessionView(item assistantConversation) runSessionView {
+	return runSessionView{
+		assistantConversation: item,
+		ProjectVisible:        repo.ProjectSharedAssistantSession(item),
+	}
 }
 
 // rootRunConversation reports whether the session is the shared conversation of
@@ -54,7 +70,7 @@ func decorateRunSessions(st *repo.Store, items []assistantConversation) []runSes
 	}
 	issues := st.IssueSidebarIdentities(issueIDs)
 	for _, item := range items {
-		view := runSessionView{assistantConversation: item}
+		view := newRunSessionView(item)
 		if meta, ok := metas[item.RunID]; ok && rootRunConversation(item) {
 			count, counted := counts[item.ID]
 			applyRunSessionMeta(&view, meta, issues[meta.IssueID], count, counted)
@@ -112,7 +128,7 @@ func disambiguateRunTitles(views []runSessionView, metas map[string]repo.Sidebar
 // decorateRunSessionView decorates a single conversation opened by its URL, so
 // the header shows the same name as the history row.
 func decorateRunSessionView(st *repo.Store, item assistantConversation) runSessionView {
-	view := runSessionView{assistantConversation: item}
+	view := newRunSessionView(item)
 	if !rootRunConversation(item) {
 		return view
 	}

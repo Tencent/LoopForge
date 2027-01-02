@@ -52,11 +52,24 @@ func botTestToolSession(t *testing.T, userID int64) *AgentToolSession {
 	return nil
 }
 
-// Removing project access or unbinding takes effect on the next turn.
+// Disabling the account, removing project access or unbinding takes effect
+// on the next turn.
 func TestBotRevocationAppliesToNextTurn(t *testing.T) {
 	s, h, bot := botFixture(t)
 	if _, err := h.botExecutionUser(bot, "new-wecom-user"); err != nil {
 		t.Fatal(err)
+	}
+	if _, err := s.SetUserDisabled(43, true, "bot-owner"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.botExecutionUser(bot, "new-wecom-user"); err == nil || !strings.Contains(err.Error(), "已停用") {
+		t.Fatalf("disabled account kept execution rights: %v", err)
+	}
+	if _, err := s.SetUserDisabled(43, false, "bot-owner"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.botExecutionUser(bot, "new-wecom-user"); err != nil {
+		t.Fatalf("re-enabled account = %v", err)
 	}
 	project, _ := s.Project("p")
 	project.Members = []domain.ProjectMember{}

@@ -148,7 +148,7 @@ func TestAutomaticDiscoveryUsesSameEffortsForColdValidation(t *testing.T) {
 	t.Cleanup(gateway.Close)
 	ctx := context.Background()
 	user := domain.User{CodexAPIKey: "fixture-key", CodexBaseURL: gateway.URL}
-	key := assistantDiscoveryKey("", user.CodexAPIKey, user.CodexBaseURL)
+	key := assistantDiscoveryKey(assistantEngineCodex, "", user.CodexAPIKey, user.CodexBaseURL)
 	t.Cleanup(func() { assistantDiscoveryCache.Delete(key) })
 	catalog, _ := assistantEngineModels(ctx, user, nil)
 	if !slices.ContainsFunc(catalog, func(model assistantModel) bool {
@@ -206,6 +206,32 @@ func TestKimiThinkingSwitchSurvivesSavedCatalog(t *testing.T) {
 	}
 	if err := validateAssistantEffort(context.Background(), owner, "kimi:kimi-for-coding-highspeed", "thinking"); err == nil {
 		t.Fatal("Kimi gateway accepted an unsupported per-turn override")
+	}
+}
+
+func TestDSHZhipuFlashEffortsMatchThePersonalCatalog(t *testing.T) {
+	const model = "dsh:glm-5.3-flash"
+	const endpoint = "https://open.bigmodel.cn/api/paas/v4/"
+	known := []string{"low", "high", "max"}
+	custom, discovered, empty := []string{"none", "max"}, []string{"high"}, []string{}
+	for _, tc := range []struct {
+		name, base       string
+		explicit, probed *[]string
+		want             []string
+	}{
+		{"gateway", endpoint, nil, nil, known},
+		{"old probe", endpoint, nil, &empty, known},
+		{"provider subset", endpoint, nil, &discovered, discovered},
+		{"personal subset", endpoint, &custom, &discovered, []string{"max"}},
+		{"explicit default only", endpoint, &empty, nil, nil},
+		{"other gateway", "https://gateway.example/v1", nil, nil, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			catalog := []domain.CLIModel{{ID: "glm-5.3-flash", ReasoningEfforts: tc.explicit, DiscoveredReasoningEfforts: tc.probed}}
+			if got := assistantModelEffortsForBaseURL(model, catalog, tc.base); !slices.Equal(got, tc.want) {
+				t.Fatalf("efforts %v, want %v", got, tc.want)
+			}
+		})
 	}
 }
 

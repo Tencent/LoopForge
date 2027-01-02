@@ -14,6 +14,24 @@ import (
 	"agentflow/internal/repo"
 )
 
+func TestIssueCommentUsesAuthenticatedAuthor(t *testing.T) {
+	t.Setenv("AGENTFLOW_AUTH_REQUIRED", "true")
+	f := cvBNewHTTPFixture(t)
+	if err := f.s.PutIssue(domain.Issue{ID: "discussion-issue", ProjectID: "platform", Title: "Discuss delivery"}); err != nil {
+		t.Fatal(err)
+	}
+	path := "/api/issues/discussion-issue/comments"
+	requestJSONAuthed[map[string]string](t, f.h, f.user, http.MethodPost, path, map[string]string{"body": "  "}, http.StatusBadRequest)
+	result := requestJSONAuthed[struct {
+		OK      bool                `json:"ok"`
+		Comment domain.IssueComment `json:"comment"`
+	}](t, f.h, f.user, http.MethodPost, path, domain.IssueComment{Body: "  Acceptance reviewed. ", AuthorID: "someone-else", AuthorType: "agent"}, http.StatusOK)
+	comments := f.s.Comments("discussion-issue")
+	if !result.OK || len(comments) != 1 || result.Comment != comments[0] || result.Comment.Body != "Acceptance reviewed." || result.Comment.AuthorType != "member" || result.Comment.AuthorID == "someone-else" || result.Comment.AuthorID == "" {
+		t.Fatalf("unexpected comment response or persistence: %+v / %+v", result, comments)
+	}
+}
+
 func TestIssueImagesCreateReadAndDelete(t *testing.T) {
 	t.Setenv("AGENTFLOW_AUTH_REQUIRED", "true")
 	f := cvBNewHTTPFixture(t)

@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"agentflow/internal/domain"
+	"agentflow/internal/locale"
 
 	"gorm.io/gorm"
 )
@@ -28,6 +29,63 @@ func BaselineAlignResolverAgent() domain.AgentDefinition {
 		Description: "全平台共用：把默认分支合入集成分支并解决冲突。不跑项目测试，不写修复报告，不发 MR。",
 		Prompt:      "你只做基线对齐，不是需求修复。\n1. 在当前工作分支执行 git fetch 并 merge 默认分支\n2. 逐块解决冲突，保留双方有效实现；拿不准时选对业务影响更小的一侧并在提交说明里写清\n3. git add 冲突文件并创建合并提交，提交说明列出冲突文件与取舍\n4. 不要 push，不要改默认分支，不要跑项目单测或 E2E，不要写 fix-plan.md / fix-report.md / review-report.md\n5. 结束后用几句话说明每个冲突文件的取舍即可",
 	}
+}
+
+func (r *CatalogRepo) evolutionAsset(tx *gorm.DB, kind, id string) (string, []byte, error) {
+	table := "agents"
+	if kind == domain.EvoAssetRule {
+		table = "rules"
+	} else if kind != domain.EvoAssetAgent {
+		return "", nil, errors.New("unsupported evolution asset")
+	}
+	var row struct{ Payload []byte }
+	if err := r.locking(tx.Table(table).Where("id = ?", id)).Take(&row).Error; err != nil {
+		return "", nil, err
+	}
+	if kind == domain.EvoAssetAgent {
+		var asset domain.AgentDefinition
+		if err := json.Unmarshal(row.Payload, &asset); err != nil {
+			return "", nil, err
+		}
+		return asset.Prompt, row.Payload, nil
+	}
+	var asset domain.RuleDefinition
+	if err := json.Unmarshal(row.Payload, &asset); err != nil {
+		return "", nil, err
+	}
+	return asset.Content, row.Payload, nil
+}
+
+func (r *CatalogRepo) writeEvolutionAsset(tx *gorm.DB, kind, id, content string, original []byte) error {
+	table := "agents"
+	var payload []byte
+	now := time.Now().UTC()
+	if kind == domain.EvoAssetAgent {
+		var asset domain.AgentDefinition
+		if err := json.Unmarshal(original, &asset); err != nil {
+			return err
+		}
+		asset.Prompt, asset.UpdatedAt = content, now
+		payload = mustJSON(asset)
+	} else if kind == domain.EvoAssetRule {
+		table = "rules"
+		var asset domain.RuleDefinition
+		if err := json.Unmarshal(original, &asset); err != nil {
+			return err
+		}
+		asset.Content, asset.UpdatedAt = content, now
+		payload = mustJSON(asset)
+	} else {
+		return errors.New("unsupported evolution asset")
+	}
+	result := tx.Table(table).Where("id = ? AND CAST(payload AS CHAR) = CAST(? AS CHAR)", id, string(original)).Updates(map[string]any{"payload": payload, "updated_at": timePtr(now)})
+	if result.Error != nil {
+		return result.Error
+	}
+	if result.RowsAffected != 1 {
+		return ErrEvoStale
+	}
+	return nil
 }
 
 // ---------- Agents ----------
@@ -203,23 +261,40 @@ func mcpDefinitionRow(v *domain.MCPServerDefinition) mcpServerRow {
 
 var ErrMCPServerChanged = errors.New("MCP 已被创建或更改，请刷新后重试")
 
+// ErrMCPImportDuplicateID is returned when a batch import contains two entries
+// that resolve to the same stored row (identical or collation-equivalent IDs).
+var ErrMCPImportDuplicateID = errors.New("导入批次中存在重复的 MCP id，请检查 id 大小写后重试")
+
 // MCPServerChange carries the stored definition used to authorize the write.
 // An empty Previous means the ID must be unused.
 type MCPServerChange struct {
 	Definition domain.MCPServerDefinition
 	Previous   domain.MCPServerDefinition
+	// CopyFilesFrom is the authorized source of a new project clone.
+	CopyFilesFrom *domain.MCPServerDefinition
 }
 
 // SaveMCPServers checks the authorized scope and owner under the write lock.
 // An import either saves every definition or leaves the catalog untouched.
 func (r *CatalogRepo) SaveMCPServers(changes ...MCPServerChange) ([]domain.MCPServerDefinition, error) {
 	saved := make([]domain.MCPServerDefinition, 0, len(changes))
+	// writtenIDs tracks the canonical row IDs written so far in this transaction.
+	// A later entry whose DB lookup resolves to an already-written row is a
+	// duplicate regardless of how the application-level IDs compare textually
+	// (e.g. collation-equivalent non-ASCII strings like "Straße" / "STRASSE").
+	writtenIDs := make(map[string]struct{}, len(changes))
 	err := r.DB.Transaction(func(tx *gorm.DB) error {
 		for _, change := range changes {
-			v, err := r.saveMCPServer(tx, change)
+			v, err := r.saveMCPServer(tx, change, writtenIDs)
 			if err != nil {
 				return err
 			}
+			if source := change.CopyFilesFrom; source != nil {
+				if err := r.copyMCPFiles(tx, *source, v); err != nil {
+					return err
+				}
+			}
+			writtenIDs[v.ID] = struct{}{}
 			saved = append(saved, v)
 		}
 		return nil
@@ -230,7 +305,7 @@ func (r *CatalogRepo) SaveMCPServers(changes ...MCPServerChange) ([]domain.MCPSe
 	return saved, nil
 }
 
-func (r *CatalogRepo) saveMCPServer(tx *gorm.DB, change MCPServerChange) (domain.MCPServerDefinition, error) {
+func (r *CatalogRepo) saveMCPServer(tx *gorm.DB, change MCPServerChange, writtenIDs map[string]struct{}) (domain.MCPServerDefinition, error) {
 	v := change.Definition
 	v.Scope = strings.TrimSpace(v.Scope)
 	var row mcpServerRow
@@ -243,6 +318,12 @@ func (r *CatalogRepo) saveMCPServer(tx *gorm.DB, change MCPServerChange) (domain
 	case err != nil:
 		return v, err
 	default:
+		// The DB found a row for this ID (possibly via a collation-equivalent
+		// match). If this transaction already wrote that row, the batch contains
+		// duplicate IDs that the application-level ToLower check could not catch.
+		if _, dup := writtenIDs[row.ID]; dup {
+			return v, ErrMCPImportDuplicateID
+		}
 		var current domain.MCPServerDefinition
 		if err := json.Unmarshal(row.Payload, &current); err != nil {
 			return v, err
@@ -373,7 +454,36 @@ func (r *CatalogRepo) Sandboxes() []domain.SandboxProfile {
 	return profiles
 }
 
+// SandboxDockerfiles reads the catalog's build inputs for image reclamation.
+// An unreadable recipe makes the keep set incomplete and must prevent deletion.
+func (r *CatalogRepo) SandboxDockerfiles() ([]domain.DockerfileDefinition, error) {
+	var rows []sandboxRow
+	if err := r.DB.Select("id", "payload").Find(&rows).Error; err != nil {
+		return nil, err
+	}
+	dockerfiles := make([]domain.DockerfileDefinition, 0, len(rows)+1)
+	for _, row := range rows {
+		var payload struct {
+			Dockerfile *domain.SandboxDockerfile `json:"dockerfile"`
+		}
+		if err := json.Unmarshal(row.Payload, &payload); err != nil {
+			return nil, fmt.Errorf("decode sandbox %q Dockerfile: %w", row.ID, err)
+		}
+		if d := payload.Dockerfile; d != nil && strings.TrimSpace(d.Content) != "" {
+			dockerfiles = append(dockerfiles, domain.DockerfileDefinition{Content: d.Content, Files: d.Files})
+		}
+	}
+	if fallback := domain.RunnerSandbox(GenericDockerSandbox()).Dockerfile; fallback != nil {
+		dockerfiles = append(dockerfiles, *fallback)
+	}
+	return dockerfiles, nil
+}
+
 func (r *CatalogRepo) Sandbox(id string) (domain.SandboxProfile, bool) {
+	id = strings.TrimSpace(id)
+	if id == "" {
+		return domain.SandboxProfile{}, false
+	}
 	isDefault := isDefaultSandboxID(id)
 	if isDefault {
 		id = DefaultSandboxProfileID
@@ -405,6 +515,27 @@ func (r *CatalogRepo) Sandbox(id string) (domain.SandboxProfile, bool) {
 		profile.ID = DefaultSandboxProfileID
 	}
 	return platformSandboxProfile(profile), true
+}
+
+// WorkflowSandbox resolves a stored workflow's sandbox profile for execution.
+// Pre-041 workflows that still reference the removed built-in "local" default
+// fall back to DefaultSandboxProfileID only when no "local" row exists in the
+// catalog; a stored "local" row, corrupt payload, or database error is never
+// masked. An empty or blank id is a configuration error and stays not found.
+func (r *CatalogRepo) WorkflowSandbox(id string) (domain.SandboxProfile, bool) {
+	id = strings.TrimSpace(id)
+	if profile, ok := r.Sandbox(id); ok {
+		return profile, true
+	}
+	if !strings.EqualFold(id, domain.SandboxDriverLocal) {
+		return domain.SandboxProfile{}, false
+	}
+	var row struct{ ID string }
+	err := r.DB.Table("sandboxes").Select("id").Where("id = ?", id).Take(&row).Error
+	if !errors.Is(err, gorm.ErrRecordNotFound) {
+		return domain.SandboxProfile{}, false
+	}
+	return r.Sandbox(DefaultSandboxProfileID)
 }
 
 func isDefaultSandboxID(id string) bool {
@@ -476,6 +607,7 @@ func (r *CatalogRepo) PutSandbox(v domain.SandboxProfile) error {
 }
 
 func (r *CatalogRepo) DeleteSandbox(id string) error {
+	id = strings.TrimSpace(id)
 	reserved, err := r.IsReservedSandboxID(id)
 	if err != nil {
 		return err
@@ -483,13 +615,34 @@ func (r *CatalogRepo) DeleteSandbox(id string) error {
 	if reserved {
 		return errors.New("默认运行沙箱不能删除；可编辑配置或新建其他沙箱")
 	}
-	if _, ok := r.Sandbox(id); !ok {
+	profile, ok := r.Sandbox(id)
+	if !ok {
 		return fmt.Errorf("sandbox not found")
+	}
+	if profile.ID != "" {
+		id = profile.ID
 	}
 	return r.DB.Table("sandboxes").Where("id = ?", id).Delete(nil).Error
 }
 
 // ---------- Workflows ----------
+
+// HasProjectWorkflow is a chat hint, not an access check. An unavailable
+// catalog omits the hint. Stop at the first project definition and keep
+// generic template IDs reserved without loading any graphs.
+func (r *CatalogRepo) HasProjectWorkflow(projectID string) bool {
+	if projectID == "" {
+		return false
+	}
+	templates := r.DB.Model(&genericTemplateRow{}).Select("id")
+	var ids []string
+	err := r.DB.Model(&workflowRow{}).
+		Where(r.sqlPayloadJSONText("projectId")+" = ?", projectID).
+		Where("id = "+r.sqlPayloadJSONText("id")).
+		Where("id NOT IN (?)", templates).
+		Limit(1).Pluck("id", &ids).Error
+	return err == nil && len(ids) == 1
+}
 
 // Workflows lists project LOOPs plus stored generic templates. A leftover
 // workflows-table row occupying a generic id is filtered out so the template
@@ -540,7 +693,15 @@ func (r *CatalogRepo) storedWorkflow(id string) (domain.WorkflowDefinition, bool
 }
 
 func (r *CatalogRepo) PutWorkflow(v domain.WorkflowDefinition) error {
-	return r.putWorkflow(v, false)
+	if !v.Shared {
+		return r.putWorkflow(v, false)
+	}
+	// Commit the shared LOOP, its direct roles and their assets together.
+	return r.DB.Transaction(func(tx *gorm.DB) error {
+		catalog := *r
+		catalog.deps = &deps{DB: tx}
+		return catalog.putWorkflow(v, false)
+	})
 }
 
 func workflowContent(v domain.WorkflowDefinition) string {
@@ -558,6 +719,14 @@ func workflowPublishedRevision(v domain.WorkflowDefinition) int {
 
 func workflowNeedsPublish(v domain.WorkflowDefinition) bool {
 	return v.Status != "published" || workflowPublishedRevision(v) != v.Revision
+}
+
+func nextWorkflowVersion(v domain.WorkflowDefinition) int {
+	// Older evaluation copies can carry the source version before their first publication.
+	if v.Version < 1 || workflowPublishedRevision(v) == 0 {
+		return 1
+	}
+	return v.Version + 1
 }
 
 // PublishWorkflow is idempotent until the saved definition changes.
@@ -583,10 +752,13 @@ func (r *CatalogRepo) publishStoredWorkflow(id string) (domain.WorkflowDefinitio
 		return domain.WorkflowDefinition{}, errors.New("workflow not found")
 	}
 	if !workflowNeedsPublish(v) {
+		if err := domain.ValidateWorkflowDAG(v); err != nil {
+			return domain.WorkflowDefinition{}, err
+		}
 		return v, nil
 	}
+	v.Version = nextWorkflowVersion(v)
 	v.Status = "published"
-	v.Version++
 	if err := r.putWorkflow(v, true); err != nil {
 		return domain.WorkflowDefinition{}, err
 	}
@@ -601,10 +773,21 @@ func (r *CatalogRepo) putWorkflow(v domain.WorkflowDefinition, publishing bool) 
 	if err := domain.ValidateWorkflowPreparation(v); err != nil {
 		return err
 	}
+	if err := domain.ValidateWorkflowKnowledge(v); err != nil {
+		return err
+	}
 	if err := domain.ValidateWorkflowMetricStages(v); err != nil {
 		return err
 	}
+	if err := domain.ValidateWorkflowApprovers(v); err != nil {
+		return err
+	}
 	v = normalizeWorkflowDefinition(v)
+	if publishing || v.Status == "published" {
+		if err := domain.ValidateWorkflowDAG(v); err != nil {
+			return err
+		}
+	}
 	if !v.AutoSelectSandbox {
 		if _, ok := r.Sandbox(v.SandboxProfileID); !ok {
 			return fmt.Errorf("sandbox profile %q not found", v.SandboxProfileID)
@@ -612,11 +795,37 @@ func (r *CatalogRepo) putWorkflow(v domain.WorkflowDefinition, publishing bool) 
 	}
 	now := time.Now().UTC()
 	old, ok := r.storedWorkflow(v.ID)
+	switch {
+	case !v.Shared || v.Generic:
+		v.Sharing = nil
+	case ok && old.Shared:
+		v.Sharing = old.Sharing
+	default:
+		by := ""
+		if v.Sharing != nil {
+			by = v.Sharing.By
+		}
+		v.Sharing = &domain.WorkflowSharing{By: by, At: now}
+	}
 	if ok {
 		v.ProjectID = domain.KeepCatalogProjectID(v.ProjectID, old.ProjectID)
+		v.SourceTemplateVersion = old.SourceTemplateVersion
 		if v.Revision != old.Revision {
 			return fmt.Errorf("workflow revision conflict: current revision is %d", old.Revision)
 		}
+	}
+	if v.Shared && !v.Generic {
+		roles, err := r.privateWorkflowAgents(v)
+		if err != nil {
+			return err
+		}
+		for _, id := range roles {
+			if err := r.ShareAgent(id); err != nil {
+				return fmt.Errorf("share LOOP role %q: %w", id, err)
+			}
+		}
+	}
+	if ok {
 		if !publishing && workflowContent(v) == workflowContent(old) {
 			return nil
 		}
@@ -775,6 +984,13 @@ func (r *CatalogRepo) PutScheduleJob(v domain.ScheduleJob) error {
 			v.CreatedAt = now
 		}
 		v.UpdatedAt = now
+		v.NextRunAt = nil
+		v.LastFinishedAt = old.LastFinishedAt
+		if v.Enabled && (old.ID == "" || !old.Enabled) {
+			v.EnabledAt = now
+		} else {
+			v.EnabledAt = old.EnabledAt
+		}
 		if strings.TrimSpace(v.Cron) == "" && v.IntervalSec < 30 {
 			v.IntervalSec = 30
 		}
@@ -795,7 +1011,7 @@ func (r *CatalogRepo) PutScheduleJob(v domain.ScheduleJob) error {
 			if result == "" {
 				result = v.LastAssistantMessage
 			}
-			return r.notifications.enqueueTaskNotifications(tx, "schedule_job", v.ID, v.ProjectID, v.Name, trigger, v.LastRunAt, old.NotificationSnapshot, result, v.LastError)
+			return r.notifications.enqueueTaskNotifications(tx, "schedule_job", v.ID, v.ProjectID, v.Name, trigger, v.LastRunAt, old.NotificationSnapshot, result, v.LastError, locale.Language(v.Language))
 		}
 		return nil
 	})
@@ -813,8 +1029,13 @@ func (r *CatalogRepo) SetScheduleJobEnabled(id string, enabled bool) (domain.Sch
 		if err := json.Unmarshal(row.Payload, &out); err != nil {
 			return err
 		}
+		now := time.Now().UTC()
+		if enabled && !out.Enabled {
+			out.EnabledAt = now
+		}
 		out.Enabled = enabled
-		out.UpdatedAt = time.Now().UTC()
+		out.UpdatedAt = now
+		out.NextRunAt = nil
 		flag := 0
 		if enabled {
 			flag = 1
@@ -953,6 +1174,7 @@ func (r *CatalogRepo) RestoreWorkflowRevision(id string) (domain.WorkflowDefinit
 		return domain.WorkflowDefinition{}, fmt.Errorf("workflow %s not found", wf.ID)
 	}
 	wf.Revision = current.Revision
+	wf.Sharing = nil
 	// Version numbers the published releases. The restored content is a new
 	// draft on top of the latest release, so publishing it must not reuse a
 	// version number that already names different content.
@@ -1054,11 +1276,16 @@ func normalizeSandboxProfile(profile domain.SandboxProfile) domain.SandboxProfil
 	if profile.Driver != domain.SandboxDriverDocker {
 		profile.Dockerfile = nil
 		profile.Privileged = false
+		profile.DependencyCache = false
 	}
 	switch profile.Driver {
 	case domain.SandboxDriverLocal, domain.SandboxDriverNative, domain.SandboxDriverSeatbelt, domain.SandboxDriverBwrap:
 		profile.Driver = domain.SandboxDriverNative
 		profile.ReadOnlyRootFS = false
+		profile.NativeWritablePaths = domain.NormalizeNativeWritablePaths(profile.NativeWritablePaths)
+	default:
+		// Only native sandboxes write to host directories.
+		profile.NativeWritablePaths = nil
 	}
 	return profile
 }
@@ -1071,6 +1298,7 @@ func normalizeWorkflowDefinition(workflow domain.WorkflowDefinition) domain.Work
 	}
 	for index := range workflow.Nodes {
 		node := &workflow.Nodes[index]
+		node.Approvers = domain.NormalizeNodeApprovers(node.Approvers)
 		if node.Type == "command" {
 			node.Type = "script"
 			if strings.TrimSpace(node.Script) == "" {
